@@ -177,11 +177,11 @@ func (a *App) homeSideState(c *ui.Context) (sideDevice, float32, bool) {
 
 // renderTopSideHeader renders the multi-tab header row inside the top of the right floating card,
 // aligned with the left sidebar's title row.
-func (a *App) renderTopSideHeader(c *ui.Context, d sideDevice, connected bool, h, rightInset float32) {
+func (a *App) renderTopSideHeader(c *ui.Context, d sideDevice, connected bool, h float32) {
 	t := c.Theme()
 	a.ensureSideTabs()
 
-	ui.Row(c.Key("home-side-topbar")).FillWidth().Height(h).Shrink(0).Padding(0, max(float32(sideInset), rightInset), 0, sideInset).Gap(4).AlignItems(ui.Center).DragWindow().Children(func() {
+	ui.Row(c.Key("home-side-topbar")).FillWidth().Height(h).Shrink(0).Padding(0, sideInset, 0, sideInset).Gap(4).AlignItems(ui.Center).DragWindow().Children(func() {
 		ui.Row(c.Key("home-side-tabstrip")).Grow(1).Basis(0).MinWidth(0).Gap(4).AlignItems(ui.Center).Clip().Children(func() {
 			for _, tb := range a.homeSideTabs {
 				tb := tb
@@ -248,8 +248,10 @@ func (a *App) renderTopSideHeader(c *ui.Context, d sideDevice, connected bool, h
 	})
 }
 
-// renderHomeSidePanel renders the right side drawer as a full-height floating rounded card
-// extending all the way to the top edge of the window, mirroring renderDesktopSidebar on the left.
+// renderHomeSidePanel renders the right side drawer as a full-height floating rounded card.
+// On macOS (rightInset == 0) it extends all the way to the top edge, mirroring renderDesktopSidebar.
+// On Windows (rightInset > 0) it sits cleanly below the native top-right caption buttons (— □ ×)
+// so they never overlap the card's rounded corner or crush the tab bar.
 func (a *App) renderHomeSidePanel(c *ui.Context, d sideDevice, w, rightInset float32) {
 	bar := c.TitleBar()
 	t := c.Theme()
@@ -258,13 +260,24 @@ func (a *App) renderHomeSidePanel(c *ui.Context, d sideDevice, w, rightInset flo
 	if t.Dark {
 		border, shadow = ui.RGBA(255, 255, 255, 0.07), ui.RGBA(0, 0, 0, 0.35)
 	}
-	ui.Box(c.Key("home-side")).Width(w + sideMargin).Shrink(0).FillHeight().Padding(sideMargin, sideMargin, sideMargin, 0).Children(func() {
-		ui.Column(c.Key("home-chat")).Fill().Radius(14).Clip().
-			Background(sidebarBg(t)).Border(1, border).Shadow(0, 8, 30, 0, shadow).Children(func() {
-			hdrH := max(float32(desktopBarH)-sideMargin, bar.Height-sideMargin)
-			a.renderTopSideHeader(c, d, connected, hdrH, rightInset)
-			ui.Box(c).FillWidth().Height(0.5).Shrink(0).Background(t.Text.Alpha(0.08))
-			a.renderHomeSideDrawer(c, d, w)
+	ui.Column(c.Key("home-side")).Width(w + sideMargin).Shrink(0).FillHeight().Children(func() {
+		topPad := float32(sideMargin)
+		if rightInset > 0 {
+			// Leave room for Windows caption buttons (— □ ×) above the floating card.
+			ui.Box(c).FillWidth().Height(max(bar.Height, float32(TitleBarHeight))).Shrink(0).DragWindow()
+			topPad = 0
+		}
+		ui.Box(c).FillWidth().Grow(1).Basis(0).MinHeight(0).Padding(topPad, sideMargin, sideMargin, 0).Children(func() {
+			ui.Column(c.Key("home-chat")).Fill().Radius(14).Clip().
+				Background(sidebarBg(t)).Border(1, border).Shadow(0, 8, 30, 0, shadow).Children(func() {
+				hdrH := float32(desktopBarH - sideMargin)
+				if rightInset == 0 {
+					hdrH = max(hdrH, bar.Height-sideMargin)
+				}
+				a.renderTopSideHeader(c, d, connected, hdrH)
+				ui.Box(c).FillWidth().Height(0.5).Shrink(0).Background(t.Text.Alpha(0.08))
+				a.renderHomeSideDrawer(c, d, w)
+			})
 		})
 	})
 }
