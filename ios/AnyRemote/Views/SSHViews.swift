@@ -101,9 +101,13 @@ struct FoundServersSection: View {
                             }
                             Spacer(minLength: 0)
                         }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 12)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.bouncyCard)
+                    .deviceCard()
+                    .cardRow()
                 }
             }
         }
@@ -128,13 +132,21 @@ private struct ServerRow: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            Button { if !HoldGate.justHeld { screens.opened = host } } label: { SSHHostRow(host: host).contentShape(Rectangle()) }
-                .buttonStyle(.bouncyCard)
-                // Holding it opens its menu, only when let go without dragging: a pull that starts on
-                // a row is the list's to refresh.
-                .holdMenu { menu }
-            if dots { HeaderDots(name: host.displayTitle) { menu } }
+            Button { if !HoldGate.justHeld { screens.opened = host } } label: {
+                SSHHostRow(host: host)
+                    .padding(.vertical, 12)
+                    .padding(.leading, 14)
+                    .padding(.trailing, dots ? 0 : 14)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.bouncyCard)
+            // Holding it opens its menu, only when let go without dragging: a pull that starts on
+            // a row is the list's to refresh.
+            .holdMenu { menu }
+            if dots { HeaderDots(name: host.displayTitle) { menu }.padding(.trailing, 4) }
         }
+        .deviceCard()
+        .cardRow()
         .swipeActions {
             Button("删除", role: .destructive) { deleting = true }
             Button("编辑") { screens.editing = host }.tint(.gray)

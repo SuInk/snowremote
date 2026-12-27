@@ -105,7 +105,14 @@ struct ComputerList: View {
                                     Text("现在不能直接连同一个局域网里的电脑，会绕远路，很慢或连不上。").font(.footnote).foregroundStyle(Color.secondary)
                                 }
                             } icon: { Image(systemName: "wifi.exclamationmark") }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 12)
+                            .contentShape(Rectangle())
                         }
+                        .buttonStyle(.plain)
+                        .deviceCard()
+                        .cardRow()
                     }
                 }
                 ForEach(sections, id: \.self) { group in
