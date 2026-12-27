@@ -413,8 +413,6 @@ private struct CurrentConnectionRow: View {
                             .foregroundStyle(Color.secondary)
                             .lineLimit(1)
                     }
-                    let why = s.phase == .connected ? "" : s.note.isEmpty ? model.retryReason : s.note
-                    if !why.isEmpty { Text(why).font(.footnote).foregroundStyle(Color.secondary).lineLimit(2) }
                 } else {
                     RouteLine(route: model.route(), short: model.route(short: true), ms: model.rttMs, wraps: !s.route.isEmpty)
                 }

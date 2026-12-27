@@ -600,7 +600,7 @@ func (c *Core) dial(ctx context.Context, seq uint64, endpoint string, cands []st
 			refused := ""
 			if code != ErrCodeNetwork {
 				refused = endpoint
-				c.setState(StateEvent{Phase: PhaseConnecting, Endpoint: fallback, Host: snap.Host, Note: "局域网里没让直接连，正在走 Tailscale…"})
+				c.setState(StateEvent{Phase: PhaseConnecting, Endpoint: fallback, Host: snap.Host})
 			}
 			c.dial(ctx, seq, fallback, nil, expect, refused, nil, false)
 			return
@@ -618,7 +618,7 @@ func (c *Core) dial(ctx context.Context, seq uint64, endpoint string, cands []st
 		if refusedAt != "" && code == ErrCodeNetwork {
 			if c.askToConnect.Load() {
 				log.Printf("[mobilecore] Tailscale doesn't get through; asking at %s", refusedAt)
-				c.setState(StateEvent{Phase: PhaseConnecting, Endpoint: refusedAt, Note: "Tailscale 连不通，正在局域网里请电脑允许…"})
+				c.setState(StateEvent{Phase: PhaseConnecting, Endpoint: refusedAt})
 				c.dial(ctx, seq, refusedAt, nil, expect, "", nil, false)
 				return
 			}
