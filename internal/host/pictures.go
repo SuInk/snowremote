@@ -200,8 +200,11 @@ func (c *clientConn) handlePictureUDP(req protocol.PictureUDP, reqID string) {
 	answer := protocol.PictureUDP{}
 	if !req.Off {
 		if pc, from := c.listenPictures(); pc != nil {
-			var err error
-			udp, answer.SRTP, err = transport.NewUDPSender(pc, from.AddrPort().Addr())
+			gen, params, err := c.sec.NewPictureKeys()
+			if err == nil {
+				udp, err = transport.NewUDPSender(pc, from.AddrPort().Addr(), params)
+			}
+			answer.Generation = gen
 			if err != nil {
 				_ = pc.Close()
 				return

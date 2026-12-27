@@ -1,7 +1,6 @@
 package transport
 
 import (
-	"crypto/rand"
 	"errors"
 	"net"
 	"net/netip"
@@ -15,7 +14,7 @@ import (
 // media.go's packets in SRTP on the tailnet or the local network, rather than in the WebSocket, whose TCP holds everything behind a lost
 // packet. WebRTC stays off the tailnet: it is for the way around it, which is quicker when it exists.
 //
-// Every packet uses SRTP, with fresh keys sent inside device-to-device TLS. The
+// Every packet uses SRTP, with keys exported from device-to-device TLS. The
 // computer opens a socket when asked and tells its port over the WebSocket. The device sends empty
 // packets there until pictures or probes come back; from the first the computer knows where to
 // send. After that the device's packets are media reports, and an empty one now and then keeps
@@ -45,18 +44,14 @@ type UDPSender struct {
 }
 
 // NewUDPSender takes over pc and waits on it for the device at from.
-func NewUDPSender(pc net.PacketConn, from netip.Addr) (*UDPSender, []byte, error) {
-	params := make([]byte, 2*pictureParamsSize)
-	if _, err := rand.Read(params); err != nil {
-		return nil, nil, err
-	}
+func NewUDPSender(pc net.PacketConn, from netip.Addr, params []byte) (*UDPSender, error) {
 	s, err := newPictureSRTP(params, true)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	u := &UDPSender{pc: pc, from: from.Unmap(), session: s}
 	go u.read()
-	return u, params, nil
+	return u, nil
 }
 
 func (u *UDPSender) read() {

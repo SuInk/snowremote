@@ -16,7 +16,7 @@ import (
 
 // fakeHost answers a hello as a computer that will ask its person. commit makes what it commits to out of
 // its value; reveal is the value it gives after learning the device's.
-func fakeHost(t *testing.T, commit func(securechan.Transcript, string) string, reveal func(string) string) string {
+func fakeHost(t *testing.T, commit func(*securechan.Channel, string) string, reveal func(string) string) string {
 	id, err := auth.LoadOrCreateStore(t.TempDir(), "")
 	if err != nil {
 		t.Fatal(err)
@@ -35,10 +35,10 @@ func fakeHost(t *testing.T, commit func(securechan.Transcript, string) string, r
 		if _, err := sec.ReadHandshake(); err != nil {
 			return
 		}
-		tr := sec.Binding
+
 		value, _ := securechan.NewCodeNonce()
 		chal, _ := protocol.NewEnvelope(protocol.MsgHelloChallenge, "1", protocol.HelloChallenge{
-			Approval: true, CodeCommit: commit(tr, value), Host: protocol.HostInfo{HostID: me.DeviceID}, HostPublicKey: me.PublicKeyBase64()})
+			Approval: true, CodeCommit: commit(sec, value), Host: protocol.HostInfo{HostID: me.DeviceID}, HostPublicKey: me.PublicKeyBase64()})
 		if writeJSONEnvelope(sec, chal) != nil {
 			return
 		}
@@ -55,14 +55,14 @@ func fakeHost(t *testing.T, commit func(securechan.Transcript, string) string, r
 
 // A computer that doesn't commit to its part of the code, or changes it afterwards, gets no code shown.
 func TestApprovalCodeCheating(t *testing.T) {
-	honest := func(tr securechan.Transcript, v string) string { c, _ := securechan.CodeCommit(tr, v); return c }
+	honest := func(tr *securechan.Channel, v string) string { c, _ := tr.CodeCommit(v); return c }
 	same := func(v string) string { return v }
 	for name, c := range map[string]struct {
 		ep    string
 		shown bool
 	}{
 		"honest":        {fakeHost(t, honest, same), true},
-		"no commitment": {fakeHost(t, func(securechan.Transcript, string) string { return "" }, same), false},
+		"no commitment": {fakeHost(t, func(*securechan.Channel, string) string { return "" }, same), false},
 		"changed":       {fakeHost(t, honest, func(string) string { v, _ := securechan.NewCodeNonce(); return v }), false},
 	} {
 		s, err := auth.LoadOrCreateStore(t.TempDir(), "")
@@ -80,8 +80,8 @@ func TestApprovalCodeCheating(t *testing.T) {
 }
 
 func TestUnknownHostCannotSkipPIN(t *testing.T) {
-	ep := fakeHost(t, func(tr securechan.Transcript, nonce string) string {
-		c, _ := securechan.CodeCommit(tr, nonce)
+	ep := fakeHost(t, func(tr *securechan.Channel, nonce string) string {
+		c, _ := tr.CodeCommit(nonce)
 		return c
 	}, func(s string) string { return s })
 	s, err := auth.LoadOrCreateStore(t.TempDir(), "")

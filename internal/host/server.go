@@ -1463,7 +1463,7 @@ func (c *clientConn) performHandshake() bool {
 		if codeNonce, err = securechan.NewCodeNonce(); err != nil {
 			return false
 		}
-		if codeCommit, err = securechan.CodeCommit(sec.Binding, codeNonce); err != nil {
+		if codeCommit, err = sec.CodeCommit(codeNonce); err != nil {
 			return false
 		}
 	}
@@ -1527,7 +1527,7 @@ func (c *clientConn) performHandshake() bool {
 		}
 		c.srv.noteTailnetPeer(hello.DeviceID, hello.PublicKey)
 	} else if approval {
-		code, err := securechan.ApprovalCode(sec.Binding, authMsg.CodeNonce, codeNonce)
+		code, err := sec.ApprovalCode(authMsg.CodeNonce, codeNonce)
 		if err != nil {
 			c.sendSyncError(authEnv.RequestID, "auth_failed", err.Error())
 			return false

@@ -11,7 +11,7 @@ import (
 	"github.com/pion/srtp/v3"
 )
 
-// The authenticated TLS control connection carries fresh, independent SRTP
+// The authenticated TLS control connection exports fresh, independent SRTP
 // parameters for each direction each time the host creates a UDP socket.
 // RFC 7714 AEAD_AES_256_GCM uses a 32-byte master key and a 12-byte salt.
 const (

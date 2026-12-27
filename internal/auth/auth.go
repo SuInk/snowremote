@@ -34,15 +34,6 @@ func (id Identity) PublicKeyBase64() string {
 	return base64.StdEncoding.EncodeToString(id.PublicKey)
 }
 
-func (id Identity) SignNonce(nonceBase64 string) (string, error) {
-	raw, err := base64.StdEncoding.DecodeString(nonceBase64)
-	if err != nil {
-		return "", err
-	}
-	sig := ed25519.Sign(id.PrivateKey, raw)
-	return base64.StdEncoding.EncodeToString(sig), nil
-}
-
 // TrustedPeer stores a paired client or host public key.
 type TrustedPeer struct {
 	DeviceID   string `json:"device_id"`
@@ -496,15 +487,8 @@ func (s *Store) IsSelf(deviceID, pubKeyB64 string) bool {
 	return deviceID == s.identity.DeviceID || pubKeyB64 == s.identity.PublicKeyBase64()
 }
 
-func (s *Store) VerifyAndAuthenticate(deviceID, deviceName, pubKeyB64, nonceB64, sigB64, pin string) error {
-	if err := VerifyDeviceSignature(deviceID, pubKeyB64, nonceB64, sigB64); err != nil {
-		return err
-	}
-	return s.AuthenticateVerifiedDevice(deviceID, deviceName, pubKeyB64, pin)
-}
-
 // AuthenticateVerifiedDevice requires the caller to have verified possession
-// of the given device key and its fingerprint through mutual TLS or a signature.
+// of the given device key and its fingerprint through mutual TLS.
 // A pairing code proven with SCRAM must still be valid and unused here.
 func (s *Store) AuthenticateVerifiedDevice(deviceID, deviceName, pubKeyB64, pin string) error {
 	if s.IsTrusted(deviceID, pubKeyB64) {
@@ -528,7 +512,7 @@ func (s *Store) AuthenticateVerifiedDevice(deviceID, deviceName, pubKeyB64, pin 
 	return s.trustLocked(deviceID, deviceName, pubKeyB64)
 }
 
-// TrustApproved trusts a device the person at this computer allowed (after VerifyDeviceSignature).
+// TrustApproved trusts a device the person at this computer allowed (after mutual TLS).
 func (s *Store) TrustApproved(deviceID, deviceName, pubKeyB64 string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -580,32 +564,6 @@ func (s *Store) PairingLocked() bool {
 	return s.now().Before(s.lockedUntil)
 }
 
-// VerifyDeviceSignature checks that pubKeyB64 is deviceID's key and signed the nonce.
-func VerifyDeviceSignature(deviceID, pubKeyB64, nonceB64, sigB64 string) error {
-	pubBytes, err := base64.StdEncoding.DecodeString(pubKeyB64)
-	if err != nil || len(pubBytes) != ed25519.PublicKeySize {
-		return errors.New("invalid ed25519 public key")
-	}
-	sum := sha256.Sum256(pubBytes)
-	expectedID := hex.EncodeToString(sum[:8])
-	if deviceID != expectedID {
-		return errors.New("device_id does not match public key fingerprint")
-	}
-
-	nonce, err := base64.StdEncoding.DecodeString(nonceB64)
-	if err != nil || len(nonce) < 16 {
-		return errors.New("invalid challenge nonce")
-	}
-	sig, err := base64.StdEncoding.DecodeString(sigB64)
-	if err != nil || len(sig) != ed25519.SignatureSize {
-		return errors.New("invalid signature encoding")
-	}
-	if !ed25519.Verify(ed25519.PublicKey(pubBytes), nonce, sig) {
-		return errors.New("ed25519 signature verification failed")
-	}
-	return nil
-}
-
 // failLocked counts one wrong pairing code and locks pairing after PairingMaxFailures of them.
 func (s *Store) failLocked() error {
 	s.pinFailures++
@@ -639,14 +597,6 @@ func (s *Store) NotePairingFailure() error {
 		return ErrPairingLocked
 	}
 	return s.failLocked()
-}
-
-func NewChallengeNonce() (string, error) {
-	buf := make([]byte, 32)
-	if _, err := rand.Read(buf); err != nil {
-		return "", err
-	}
-	return base64.StdEncoding.EncodeToString(buf), nil
 }
 
 func (s *Store) loadPeers() error {

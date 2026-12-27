@@ -225,7 +225,7 @@ func (e *chainWanted) Error() string { return ErrPINRequired.Error() }
 
 // readApprovalCode takes the computer's part of the approval code, checks it is the one it committed to
 // before it knew this device's, and returns the code to show.
-func readApprovalCode(sec *securechan.Channel, tr securechan.Transcript, commit, own string) (string, error) {
+func readApprovalCode(sec *securechan.Channel, commit, own string) (string, error) {
 	raw, err := sec.ReadHandshake()
 	if err != nil {
 		return "", err
@@ -246,10 +246,10 @@ func readApprovalCode(sec *securechan.Channel, tr securechan.Transcript, commit,
 	if env.Type != protocol.MsgHelloCode || json.Unmarshal(env.Payload, &hc) != nil {
 		return "", errors.New("unexpected approval code message")
 	}
-	if err := securechan.CheckCodeCommit(tr, commit, hc.Nonce); err != nil {
+	if err := sec.CheckCodeCommit(commit, hc.Nonce); err != nil {
 		return "", &ErrPairingDenied{Reason: "两边的核对信息对不上，可能有人在中间，已停止连接"}
 	}
-	return securechan.ApprovalCode(tr, own, hc.Nonce)
+	return sec.ApprovalCode(own, hc.Nonce)
 }
 
 func Connect(opts ConnectOptions) (*Client, protocol.StateSnapshot, error) {
@@ -451,7 +451,7 @@ func connect(opts ConnectOptions, tail []devicechain.Record, preConn net.Conn, p
 	}
 
 	if chal.Approval {
-		code, err := readApprovalCode(sec, sec.Binding, chal.CodeCommit, codeNonce)
+		code, err := readApprovalCode(sec, chal.CodeCommit, codeNonce)
 		if err != nil {
 			_ = ws.Close()
 			return nil, protocol.StateSnapshot{Host: chal.Host}, err
@@ -1416,7 +1416,10 @@ func (c *Client) readLoop() {
 		case protocol.MsgPictureUDP:
 			var p protocol.PictureUDP
 			if json.Unmarshal(env.Payload, &p) == nil && p.Port != 0 {
-				go c.openPictureUDP(p.Port, p.SRTP)
+				// Consume each generation once, in TLS message order, before starting the socket.
+				if params, err := c.sec.AcceptPictureKeys(p.Generation); err == nil {
+					go c.openPictureUDP(p.Port, params)
+				}
 			}
 		case protocol.MsgPong:
 			var p protocol.PingPayload

@@ -362,10 +362,10 @@ type HelloChallenge struct {
 	ChainWanted bool   `json:"chain_wanted,omitempty"`
 	ChainSeq    uint64 `json:"chain_seq,omitempty"`
 	// Approval answers HelloRequest.AskApproval: the computer will ask the person at it (who sees the
-	// same securechan.ApprovalCode the device shows) after HelloAuth, so no code goes into the channel key.
+	// same securechan.Channel.ApprovalCode the device shows) after HelloAuth, so no code goes into the channel key.
 	// The HelloAck can take as long as that person does, up to PairingApprovalTimeout.
 	Approval bool `json:"approval,omitempty"`
-	// CodeCommit commits the computer to its part of that code (securechan.CodeCommit). A device refuses
+	// CodeCommit commits the computer to its part of that code (securechan.Channel.CodeCommit). A device refuses
 	// an Approval without it.
 	CodeCommit string `json:"code_commit,omitempty"`
 }
@@ -1059,10 +1059,10 @@ type WebRTCCandidatePayload struct {
 // or to close it again (Off); the answer says which port it is on, at the address of the WebSocket,
 // or 0 when there is none.
 type PictureUDP struct {
-	// SRTP contains secret master keys, salts and SSRCs. Only send via device TLS.
-	SRTP []byte `json:"srtp,omitempty"`
-	Off  bool   `json:"off,omitempty"`
-	Port uint16 `json:"port,omitempty"`
+	// Generation is the public TLS exporter context for a fresh UDP socket.
+	Generation uint64 `json:"generation,omitempty"`
+	Off        bool   `json:"off,omitempty"`
+	Port       uint16 `json:"port,omitempty"`
 }
 
 // BinaryVideoFrame encodes a low-latency video/window frame over binary WebRTC DataChannel or WS.

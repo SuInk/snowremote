@@ -26,7 +26,6 @@ import (
 )
 
 const (
-	label      = "anyremote approval v3"
 	maxMessage = 64 << 20
 	// Cap allocations before the device has been authorized.
 	maxHandshake = 2 << 20
@@ -39,14 +38,12 @@ var (
 	ErrLegacy         = errors.New("对端不支持新版端到端加密，请更新两端的 AnyRemote")
 )
 
-// Transcript binds the human confirmation to this TLS session. It is not a traffic key.
-type Transcript [32]byte
-
 type Channel struct {
-	conn            *tls.Conn
-	PeerID, PeerKey string
-	Binding         Transcript
-	writeMu         sync.Mutex
+	conn              *tls.Conn
+	PeerID, PeerKey   string
+	pictureMu         sync.Mutex
+	pictureGeneration uint64
+	writeMu           sync.Mutex
 }
 
 type stream struct {
@@ -150,12 +147,6 @@ func handshake(ws *websocket.Conn, id auth.Identity, timeout time.Duration, chec
 		}
 		return nil, err
 	}
-	state := ch.conn.ConnectionState()
-	binding, err := state.ExportKeyingMaterial("EXPORTER-AnyRemote-Approval", nil, len(ch.Binding))
-	if err != nil {
-		return nil, err
-	}
-	copy(ch.Binding[:], binding)
 	return ch, nil
 }
 
@@ -224,7 +215,7 @@ func HostIDForKey(pubB64 string) (string, error) {
 // nonces of two handshakes, could otherwise try values offline until the two codes match. So each side
 // adds a random value of its own, and the computer commits to its value first:
 //
-//	challenge:  the computer sends CodeCommit(transcript, its value)
+//	challenge:  the computer sends CodeCommit(its value)
 //	auth:       the device sends its value (sealed)
 //	hello_code: the computer sends its value (sealed); the device checks it against the commitment
 //
@@ -252,22 +243,23 @@ func codeNonce(b64 string) ([]byte, error) {
 	return b, nil
 }
 
-// CodeCommit binds the computer to its value for this transcript.
-func CodeCommit(t Transcript, hostNonceB64 string) (string, error) {
+// CodeCommit binds the computer to its value for this TLS session.
+func (ch *Channel) CodeCommit(hostNonceB64 string) (string, error) {
 	n, err := codeNonce(hostNonceB64)
 	if err != nil {
 		return "", err
 	}
-	h := sha256.New()
-	h.Write([]byte(label + " approval commit\x00"))
-	h.Write(t[:])
-	h.Write(n)
-	return base64.StdEncoding.EncodeToString(h.Sum(nil)), nil
+	state := ch.conn.ConnectionState()
+	commit, err := state.ExportKeyingMaterial("EXPORTER-AnyRemote-Approval-Commit", n, 32)
+	if err != nil {
+		return "", err
+	}
+	return base64.StdEncoding.EncodeToString(commit), nil
 }
 
 // CheckCodeCommit is the device's check of the value the computer revealed.
-func CheckCodeCommit(t Transcript, commit, hostNonceB64 string) error {
-	want, err := CodeCommit(t, hostNonceB64)
+func (ch *Channel) CheckCodeCommit(commit, hostNonceB64 string) error {
+	want, err := ch.CodeCommit(hostNonceB64)
 	if err != nil {
 		return err
 	}
@@ -278,7 +270,7 @@ func CheckCodeCommit(t Transcript, commit, hostNonceB64 string) error {
 }
 
 // ApprovalCode is the six digits both screens show.
-func ApprovalCode(t Transcript, clientNonceB64, hostNonceB64 string) (string, error) {
+func (ch *Channel) ApprovalCode(clientNonceB64, hostNonceB64 string) (string, error) {
 	c, err := codeNonce(clientNonceB64)
 	if err != nil {
 		return "", err
@@ -287,12 +279,13 @@ func ApprovalCode(t Transcript, clientNonceB64, hostNonceB64 string) (string, er
 	if err != nil {
 		return "", err
 	}
-	h := sha256.New()
-	h.Write([]byte(label + " approval code\x00"))
-	h.Write(t[:])
-	h.Write(c)
-	h.Write(n)
-	return fmt.Sprintf("%06d", binary.BigEndian.Uint64(h.Sum(nil))%1_000_000), nil
+	state := ch.conn.ConnectionState()
+	// Fixed-size client and host values, in wire order.
+	code, err := state.ExportKeyingMaterial("EXPORTER-AnyRemote-Approval-Code", append(c, n...), 8)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%06d", binary.BigEndian.Uint64(code)%1_000_000), nil
 }
 
 // IsHostID reports whether id has the form HostIDForKey gives.

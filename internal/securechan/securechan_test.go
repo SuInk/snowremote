@@ -68,8 +68,8 @@ func TestDeviceTLS(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.PeerKey != host.Identity().PublicKeyBase64() || h.PeerKey != phone.Identity().PublicKeyBase64() || c.Binding != h.Binding || c.Binding == (Transcript{}) {
-		t.Fatal("wrong device or binding")
+	if c.PeerKey != host.Identity().PublicKeyBase64() || h.PeerKey != phone.Identity().PublicKeyBase64() {
+		t.Fatal("wrong device")
 	}
 	for _, ch := range []*Channel{c, h} {
 		state := ch.conn.ConnectionState()
@@ -77,10 +77,10 @@ func TestDeviceTLS(t *testing.T) {
 			t.Fatal("expected mutual hybrid TLS 1.3")
 		}
 	}
-	// New TLS sessions reuse the pinned identity but must not reuse approval codes.
+	// New TLS sessions reuse the pinned identity after reconnect.
 	phone.PinHostKey(c.PeerID, c.PeerKey)
 	next, _, err := pair(t, phone, host)
-	if err != nil || next.Binding == c.Binding {
+	if err != nil || next.PeerKey != c.PeerKey {
 		t.Fatalf("reconnect: %v", err)
 	}
 	for _, payload := range [][]byte{nil, []byte("abc"), bytes.Repeat([]byte{7}, 3<<20)} {
@@ -145,5 +145,37 @@ func TestHandshakeSizeLimit(t *testing.T) {
 	}
 	if _, err := h.ReadHandshake(); !errors.Is(err, ErrOpen) {
 		t.Fatal(err)
+	}
+}
+
+func TestPictureKeyExport(t *testing.T) {
+	phone, host := store(t), store(t)
+	var previous [][]byte
+	for range 2 {
+		client, server, err := pair(t, phone, host)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for range 2 {
+			gen, params, err := server.NewPictureKeys()
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := client.AcceptPictureKeys(gen)
+			if err != nil || len(got) != 96 || !bytes.Equal(got, params) {
+				t.Fatalf("SRTP exporter mismatch: %v", err)
+			}
+			for _, old := range previous {
+				if bytes.Equal(old, got) {
+					t.Fatal("SRTP keys reused")
+				}
+			}
+			previous = append(previous, got)
+			for _, stale := range []uint64{0, gen - 1, gen} {
+				if _, err := client.AcceptPictureKeys(stale); err == nil {
+					t.Fatal("accepted stale generation")
+				}
+			}
+		}
 	}
 }

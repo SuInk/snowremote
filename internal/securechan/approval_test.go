@@ -6,41 +6,43 @@ import (
 )
 
 func TestApprovalCode(t *testing.T) {
-	tr := Transcript{1}
-	other := Transcript{2}
-	c, _ := NewCodeNonce()
-	h, _ := NewCodeNonce()
-	h2, _ := NewCodeNonce()
-	commit, err := CodeCommit(tr, h)
+	phone, host := store(t), store(t)
+	client, server, err := pair(t, phone, host)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := CheckCodeCommit(tr, commit, h); err != nil {
+	other, _, err := pair(t, phone, host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, _ := NewCodeNonce()
+	h, _ := NewCodeNonce()
+	h2, _ := NewCodeNonce()
+	commit, err := server.CodeCommit(h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := client.CheckCodeCommit(commit, h); err != nil {
 		t.Fatal(err)
 	}
 	// The computer can't come up with another value later, nor use the commitment in another handshake.
-	if err := CheckCodeCommit(tr, commit, h2); !errors.Is(err, ErrCodeCommit) {
+	if err := client.CheckCodeCommit(commit, h2); !errors.Is(err, ErrCodeCommit) {
 		t.Fatalf("another value: %v", err)
 	}
-	if err := CheckCodeCommit(other, commit, h); !errors.Is(err, ErrCodeCommit) {
+	if err := other.CheckCodeCommit(commit, h); !errors.Is(err, ErrCodeCommit) {
 		t.Fatalf("another handshake: %v", err)
 	}
-	code, err := ApprovalCode(tr, c, h)
+	code, err := server.ApprovalCode(c, h)
 	if err != nil || len(code) != 6 {
 		t.Fatalf("%q, %v", code, err)
 	}
-	if again, _ := ApprovalCode(tr, c, h); again != code {
+	if again, _ := client.ApprovalCode(c, h); again != code {
 		t.Fatal("not the same on both sides")
 	}
 	// Every part counts: over many values the code moves with each of them.
 	for name, f := range map[string]func(n string) (string, error){
-		"device's value":   func(n string) (string, error) { return ApprovalCode(tr, n, h) },
-		"computer's value": func(n string) (string, error) { return ApprovalCode(tr, c, n) },
-		"handshake": func(n string) (string, error) {
-			x := tr
-			copy(x[:], n)
-			return ApprovalCode(x, c, h)
-		},
+		"device's value":   func(n string) (string, error) { return client.ApprovalCode(n, h) },
+		"computer's value": func(n string) (string, error) { return client.ApprovalCode(c, n) },
 	} {
 		seen := map[string]bool{}
 		for range 50 {
@@ -56,7 +58,7 @@ func TestApprovalCode(t *testing.T) {
 		}
 	}
 	for _, bad := range []string{"", "AAAA", "!"} {
-		if _, err := ApprovalCode(tr, bad, h); err == nil {
+		if _, err := client.ApprovalCode(bad, h); err == nil {
 			t.Errorf("took %q", bad)
 		}
 	}
