@@ -101,7 +101,7 @@ struct StreamView: View {
                     }
                 }
             }
-            .background { DirectTyping(session: active, active: $typing, bump: typingBump).frame(width: 1, height: 1).opacity(0.01) }
+            .background { DirectTyping(session: active, active: $typing, bump: typingBump).frame(maxWidth: .infinity, minHeight: 44).opacity(0.01).allowsHitTesting(false) }
         }
         .overlay(alignment: .top) {
             if let up = model.upload { UploadCapsule(upload: up).padding(.top, 52) }
@@ -478,6 +478,7 @@ struct DirectTyping: UIViewRepresentable {
 
     func makeUIView(context: Context) -> KeyCatcher {
         let v = KeyCatcher()
+        v.useCaretSentinel = true
         v.allowsFocus = active
         v.onResign = {
             if context.coordinator.active.wrappedValue {
@@ -522,7 +523,44 @@ final class KeyCatcher: UITextField, UITextFieldDelegate {
     /// Only allow becoming first responder while DirectTyping wants the keyboard up.
     /// Prevents UIKit from auto-restoring a ghost keyboard when a modal picker (photos/files) dismisses.
     var allowsFocus = true
+    /// Keeps an invisible zero-width-space buffer centered around the caret so third-party iOS
+    /// keyboards (e.g. WeType / Sogou / Baidu / Gboard) that use `adjustTextPosition(byCharacterOffset:)`
+    /// can slide the remote computer's cursor left and right.
+    var useCaretSentinel = false
+    private static let sentinelChar: Character = "\u{200B}"
+    private static let sentinelHalf = 8
+    private static let sentinel = String(repeating: "\u{200B}", count: 16)
+    private var updatingSentinel = false
+
     override var canBecomeFirstResponder: Bool { allowsFocus && super.canBecomeFirstResponder }
+
+    override var selectedTextRange: UITextRange? {
+        didSet {
+            guard useCaretSentinel, !updatingSentinel, slide == nil, markedTextRange == nil,
+                  text == Self.sentinel, let r = selectedTextRange, r.isEmpty else { return }
+            let pos = offset(from: beginningOfDocument, to: r.start)
+            let delta = pos - Self.sentinelHalf
+            guard delta != 0 else { return }
+            resetSentinel()
+            let key = delta < 0 ? "left" : "right"
+            for _ in 0..<abs(delta) {
+                onKey?(key)
+            }
+        }
+    }
+
+    private func resetSentinel() {
+        guard useCaretSentinel else {
+            text = ""
+            return
+        }
+        updatingSentinel = true
+        text = Self.sentinel
+        if let pos = position(from: beginningOfDocument, offset: Self.sentinelHalf) {
+            selectedTextRange = textRange(from: pos, to: pos)
+        }
+        updatingSentinel = false
+    }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -561,21 +599,50 @@ final class KeyCatcher: UITextField, UITextFieldDelegate {
         guard keyboardType != type else { return }
         if on, markedTextRange != nil {
             unmarkText()
-            text = ""
+            resetSentinel()
         }
         keyboardType = type
         if isFirstResponder { reloadInputViews() }
     }
 
     @objc private func changed() {
+        guard !updatingSentinel else { return }
         // An input method still choosing (pinyin, say) has marked text: wait for the choice.
-        guard markedTextRange == nil, let t = text, !t.isEmpty else { return }
+        guard markedTextRange == nil else { return }
+        let raw = text ?? ""
+        if useCaretSentinel {
+            let typed = String(raw.filter { $0 != Self.sentinelChar })
+            if !typed.isEmpty {
+                resetSentinel()
+                onText?(typed)
+            } else if raw.count < Self.sentinel.count {
+                let deleted = max(1, Self.sentinel.count - raw.count)
+                resetSentinel()
+                for _ in 0..<deleted { onKey?("backspace") }
+            }
+            return
+        }
+        guard !raw.isEmpty else { return }
         text = ""
-        onText?(t)
+        onText?(raw)
     }
 
     override func deleteBackward() {
-        if markedTextRange != nil || !(text ?? "").isEmpty {
+        if markedTextRange != nil {
+            super.deleteBackward()
+            return
+        }
+        if useCaretSentinel {
+            let raw = text ?? ""
+            if raw.contains(where: { $0 != Self.sentinelChar }) {
+                super.deleteBackward()
+            } else {
+                resetSentinel()
+                onKey?("backspace")
+            }
+            return
+        }
+        if !(text ?? "").isEmpty {
             super.deleteBackward()
         } else {
             onKey?("backspace")
@@ -601,6 +668,13 @@ final class KeyCatcher: UITextField, UITextFieldDelegate {
     override func endFloatingCursor() {
         if slide == nil { super.endFloatingCursor() }
         slide = nil
+        if useCaretSentinel, markedTextRange == nil { resetSentinel() }
+    }
+
+    func textFieldDidBeginEditing(_ textField: UITextField) {
+        if useCaretSentinel, markedTextRange == nil {
+            resetSentinel()
+        }
     }
 
     func textFieldShouldReturn(_ textField: UITextField) -> Bool {
