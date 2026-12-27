@@ -350,7 +350,7 @@ func (a *App) renderComputerTabs(c *ui.Context, d sideDevice, cur navPage) {
 	}
 	tabs := []tab{
 		{navDevices, tr("主页")}, {navWindows, tr("窗口")}, {navTerminals, tr("终端")},
-		{navFiles, tr("文件")}, {navPorts, tr("端口转发")},
+		{navChat, tr("会话")}, {navFiles, tr("文件")}, {navPorts, tr("端口转发")},
 	}
 	if d.kind == devPC && d.pc.server {
 		tabs = slices.DeleteFunc(tabs, func(tb tab) bool { return tb.pg == navWindows })
