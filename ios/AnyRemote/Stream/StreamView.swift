@@ -9,6 +9,7 @@ struct StreamView: View {
     @Environment(\.scenePhase) private var scenePhase
     @StateObject private var session: StreamSession
     @State private var typing = false
+    @State private var voiceCardOpen = false
     @State private var skydive = false
     /// 说话: the phone's microphone as the computer's, until it is stopped.
     @StateObject private var mic = LiveMicrophone()
@@ -38,13 +39,14 @@ struct StreamView: View {
             && !lockCovers && busyText(session) == nil
     }
 
-    /// Where speech goes: pure AI chat apps auto-submit; AI IDEs type immediately without an unsure
-    /// dialog and let the user toggle one-tap auto-submit ("直发"); generic windows type only.
+    /// Where speech goes: pure AI chat apps auto-submit; AI IDEs and desktop let the user choose
+    /// one-tap insert vs send (and toggle default auto-submit in options).
     private var voiceTarget: VoiceInput.Target {
         _ = voiceToggleTick
         let t = active.target
         if t.isDesktop {
-            return .window(t.window.windowID, submit: false)
+            let submit = VoiceInput.autoSubmit(forAppID: VoiceInput.desktopAppID, default: false)
+            return .window(t.window.windowID, submit: submit, toggleAppID: VoiceInput.desktopAppID)
         }
         let app = model.snapshot?.apps.first(where: { $0.id == t.app.id }) ?? t.app
         let submit = VoiceInput.autoSubmit(for: app)
@@ -63,10 +65,24 @@ struct StreamView: View {
                     .padding(.horizontal, 12)
                     .padding(.vertical, 6)
             }
-            pane(session, isActive: !splitActive)
-            if let split {
-                pane(split, isActive: splitActive)
+            VStack(spacing: 0) {
+                pane(session, isActive: !splitActive)
+                if let split {
+                    pane(split, isActive: splitActive)
+                }
             }
+            .overlay(alignment: .bottom) {
+                if !skydive, voiceCardOpen || voice.phase != .idle {
+                    VoiceOverlayCard(voice: voice, target: voiceTarget) {
+                        voice.cancel()
+                        voiceCardOpen = false
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 10)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+            }
+            .animation(.spring(response: 0.3, dampingFraction: 0.85), value: voiceCardOpen || voice.phase != .idle)
             if mic.active { LiveMicStatus(mic: mic) }
             // Bottom, everything in one row, the part picked shown in its place: switching apps, how
             // it shows, the mouse, keys, split screen, files and typing. While typing, it rides on
@@ -74,13 +90,8 @@ struct StreamView: View {
             Group {
                 if skydive {
                     SkydiveBar(mic: mic, askMic: $askMic) { skydive = false }
-                } else if voice.phase != .idle {
-                    // Speaking to the window, in the row's place and as tall: a picture that changed
-                    // height would have the computer reshape its window or screen.
-                    VoiceBar(voice: voice, target: voiceTarget, pressEnter: { active.key("enter") }, onToggleAutoSubmit: { voiceToggleTick &+= 1 })
-                        .frame(height: streamRowHeight + 12)
                 } else {
-                    StreamControls(session: session, active: active, voice: voice, mic: mic, askMic: $askMic, skydive: $skydive, typing: $typing, panel: $panel,
+                    StreamControls(session: session, active: active, voice: voice, voiceCardOpen: $voiceCardOpen, mic: mic, askMic: $askMic, skydive: $skydive, typing: $typing, panel: $panel,
                                    status: connectionText, appLink: appLink, homeScreenHelp: $homeScreenHelp,
                                    below: split?.target.window.windowID, floating: false) { t in
                         if let t { openSplit(t) } else { closeSplit() }
@@ -723,6 +734,7 @@ private struct StreamControls<Back: View>: ToolbarStyling {
     @ObservedObject var session: StreamSession
     @ObservedObject var active: StreamSession
     @ObservedObject var voice: VoiceInput
+    @Binding var voiceCardOpen: Bool
     @ObservedObject var mic: LiveMicrophone
     @Binding var askMic: Bool
     @Binding var skydive: Bool
@@ -850,7 +862,7 @@ private struct StreamControls<Back: View>: ToolbarStyling {
             skydive = true
         }
         case .microphone: doRow(item) { askMic = true }
-        case .voice: doRow(item) { voice.start(model) }
+        case .voice: doRow(item) { typing = false; voiceCardOpen = true }
         case .quality: doRow(item, stays: true) { over = .quality }
         case .pip: doRow(item) { session.pip?.toggle() }
         case .sound: switchRow(item, $model.soundOn)
@@ -940,7 +952,18 @@ private struct StreamControls<Back: View>: ToolbarStyling {
             skydive = true
         }
         case .microphone: action(item.symbol, item.title) { askMic = true }
-        case .voice: action("mic", "听写") { voice.start(model) }
+        case .voice:
+            let activeVoice = voiceCardOpen || voice.phase != .idle
+            action(activeVoice ? "mic.fill" : "mic", "听写", on: activeVoice) {
+                if activeVoice {
+                    voice.cancel()
+                    voiceCardOpen = false
+                } else {
+                    close()
+                    typing = false
+                    voiceCardOpen = true
+                }
+            }
         case .quality: opens(.quality, item.symbol, item.title)
         case .pip: action(item.symbol, item.title, on: session.inPip) { session.pip?.toggle() }
         case .sound: action(model.soundOn ? "speaker.wave.2" : "speaker.slash", "声音", on: model.soundOn) { model.soundOn.toggle() }

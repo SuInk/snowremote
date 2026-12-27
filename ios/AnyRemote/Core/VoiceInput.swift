@@ -17,12 +17,18 @@ final class VoiceInput: NSObject, ObservableObject {
         case window(UInt32, submit: Bool, toggleAppID: String? = nil)
     }
 
+    static let desktopAppID = "__desktop__"
+
     static func autoSubmit(for app: AppEntry) -> Bool {
-        let key = "voiceAutoSubmit.\(app.id)"
+        autoSubmit(forAppID: app.id, default: app.effectiveWindowVoice == "submit")
+    }
+
+    static func autoSubmit(forAppID appID: String, default fallback: Bool) -> Bool {
+        let key = "voiceAutoSubmit.\(appID)"
         if UserDefaults.standard.object(forKey: key) != nil {
             return UserDefaults.standard.bool(forKey: key)
         }
-        return app.effectiveWindowVoice == "submit"
+        return fallback
     }
 
     static func setAutoSubmit(_ on: Bool, for appID: String) {
@@ -294,9 +300,42 @@ final class VoiceInput: NSObject, ObservableObject {
         try Task.checkCancellation()
         if done == "unsure" && !force {
             phase = .unsure(said)
-        } else {
-            phase = .sent(said)
+        } else if done == "sent" {
+            phase = .sent("已发送：\(said)")
             await finish(after: 1.6)
+        } else {
+            phase = .sent("已填入：\(said)")
+            await finish(after: 1.6)
+        }
+    }
+
+    /// Sends an edited draft string directly to a window without re-recording.
+    func submitDraft(_ draft: String, to target: Target, core: MobilecoreCore?, submit: Bool = false) {
+        let cleaned = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty else { cancel(); return }
+        guard let core else { phase = .failed("还没连上电脑", canRetry: false); return }
+        sending?.cancel()
+        sending = Task {
+            defer { sending = nil }
+            do {
+                if case .window(let id, _, _) = target {
+                    phase = .working("正在填入…")
+                    let done: String = try await Task.detached {
+                        var err: NSError?
+                        let r = core.sendVoice(toWindow: Int64(id), text: cleaned, submit: submit, force: true, error: &err)
+                        if let err { throw err }
+                        return r
+                    }.value
+                    try Task.checkCancellation()
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    dropFile()
+                    heard = ""
+                    phase = .idle
+                }
+            } catch {
+                guard !Task.isCancelled else { return }
+                phase = .failed(error.localizedDescription, canRetry: false)
+            }
         }
     }
 
@@ -382,9 +421,29 @@ final class VoiceInput: NSObject, ObservableObject {
     }
     /// Those there are to pick, each in its own words, and what the button shows for it.
     nonisolated static let languages: [(id: String, name: String, short: String)] = [
-        ("", "自动", "自动"), ("zh-CN", "普通话", "中"), ("yue-CN", "粤语", "粤"), ("en-US", "English", "EN"),
+        ("", "自动", "自动"), ("zh-CN", "简体中文", "中"), ("yue-CN", "粤语", "粤"), ("en-US", "English", "EN"),
         ("ja-JP", "日本語", "日"), ("ko-KR", "한국어", "한"),
     ]
+
+    /// Resolves "" (follow phone) to the concrete language ID from `languages` that iOS will actually use.
+    nonisolated static func resolvedLanguage(_ picked: String, phone: [String] = Locale.preferredLanguages) -> String {
+        if !picked.isEmpty, languages.contains(where: { $0.id == picked }) { return picked }
+        for code in spoken(phone) {
+            let lower = code.lowercased()
+            if lower.hasPrefix("yue") || lower.hasPrefix("zh-hk") { return "yue-CN" }
+            if lower.hasPrefix("zh") { return "zh-CN" }
+            if lower.hasPrefix("ja") { return "ja-JP" }
+            if lower.hasPrefix("ko") { return "ko-KR" }
+            if lower.hasPrefix("en") { return "en-US" }
+        }
+        return "zh-CN"
+    }
+
+    nonisolated static func languageDisplayName(_ id: String, phone: [String] = Locale.preferredLanguages) -> String {
+        let concrete = resolvedLanguage(id, phone: phone)
+        let name = languages.first { $0.id == concrete }?.name ?? "简体中文"
+        return id.isEmpty ? "自动（\(name)）" : name
+    }
     /// The languages to try, best first.
     nonisolated static func toTry(_ picked: String, phone: [String]) -> [String] {
         (picked.isEmpty ? [] : picked == "yue-CN" ? ["yue-CN", "zh-HK"] : [picked]) + spoken(phone)
@@ -495,7 +554,12 @@ struct VoiceBar: View {
                 Text(since, style: .timer).monospacedDigit().fixedSize()
                 Spacer(minLength: 0)
                 options
-                done(toWindow ? "填入" : "发送", toWindow ? "checkmark" : "arrow.up") { send() }
+                if toWindow {
+                    icon("仅填入", "checkmark") { send(submitOverride: false) }
+                    done("发送", "arrow.up") { send(submitOverride: true) }
+                } else {
+                    done("发送", "arrow.up") { send() }
+                }
             case .working(let what):
                 icon("取消", "xmark") { voice.cancel() }
                 Spacer(minLength: 0)
@@ -538,7 +602,15 @@ struct VoiceBar: View {
         }
     }
 
-    private func send(force: Bool = true) { voice.send(to: target, core: model.core, force: force) }
+    private func send(force: Bool = true, submitOverride: Bool? = nil) {
+        let resolved: VoiceInput.Target
+        if let submitOverride, case .window(let id, _, let toggleAppID) = target {
+            resolved = .window(id, submit: submitOverride, toggleAppID: toggleAppID)
+        } else {
+            resolved = target
+        }
+        voice.send(to: resolved, core: model.core, force: force)
+    }
 
     private func said(_ what: String) -> some View {
         Text(what).font(.footnote).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
@@ -564,7 +636,7 @@ struct VoiceBar: View {
     private var options: some View {
         Menu {
             Picker("语言", selection: Binding(get: { language }, set: { voice.speak($0, model, hears: hears) })) {
-                ForEach(VoiceInput.languages, id: \.id) { Text($0.name).tag($0.id) }
+                ForEach(VoiceInput.languages, id: \.id) { Text(VoiceInput.languageDisplayName($0.id)).tag($0.id) }
             }
             if let t = toggleApp {
                 Toggle("说完直接发送", isOn: Binding(get: { t.submit }, set: {
@@ -596,6 +668,7 @@ private struct VoiceWords: View {
         .frame(height: min(max(height, 48), 150))
         .background(Color(white: 0.11), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
         .padding(.horizontal, 8)
+        .padding(.bottom, 8)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.updatesFrequently)
     }
@@ -607,6 +680,241 @@ private struct VoiceWords: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
+    }
+}
+
+/// FerryRemote-style unified frosted-glass dictation card floating above the persistent StreamBar.
+struct VoiceOverlayCard: View {
+    @EnvironmentObject private var model: AppModel
+    @ObservedObject var voice: VoiceInput
+    let target: VoiceInput.Target
+    var onClose: () -> Void = {}
+    @AppStorage("voiceLanguage") private var language = ""
+    @State private var draftText = ""
+
+    private var languageName: String {
+        let concrete = VoiceInput.resolvedLanguage(language)
+        return VoiceInput.languages.first { $0.id == concrete }?.name ?? "简体中文"
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            switch voice.phase {
+            case .idle:
+                Text("准备好后点右侧麦克风开始听写")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(.white.opacity(0.65))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.vertical, 2)
+
+                HStack(spacing: 8) {
+                    Button(action: onClose) {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 16, weight: .semibold))
+                            .frame(width: 40, height: 40)
+                            .background(Color.white.opacity(0.16), in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("关闭")
+
+                    languageMenu
+
+                    Spacer(minLength: 4)
+
+                    Button { voice.start(model) } label: {
+                        Image(systemName: "mic.fill")
+                            .font(.system(size: 16, weight: .semibold))
+                            .frame(width: 40, height: 40)
+                            .background(Color.accentColor, in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("开始听写")
+                }
+
+            case .recording:
+                HStack(alignment: .top, spacing: 10) {
+                    ScrollView {
+                        Text(voice.heard.isEmpty ? "正在听，请说…" : voice.heard)
+                            .font(.title3.weight(.medium))
+                            .foregroundStyle(.white.opacity(voice.heard.isEmpty ? 0.55 : 1))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .defaultScrollAnchor(.bottom)
+                    .scrollIndicators(.hidden)
+                    .frame(minHeight: 28, maxHeight: 110)
+
+                    VoiceLevel(voice: voice)
+                        .foregroundStyle(Color.accentColor)
+                        .padding(.top, 5)
+                }
+
+                HStack(spacing: 8) {
+                    Button(action: onClose) {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 16, weight: .semibold))
+                            .frame(width: 40, height: 40)
+                            .background(Color.white.opacity(0.16), in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("取消")
+
+                    languageMenu
+
+                    Spacer(minLength: 4)
+
+                    Button { voice.send(to: .draft, core: model.core) } label: {
+                        Image(systemName: "stop.fill")
+                            .font(.system(size: 14, weight: .bold))
+                            .frame(width: 40, height: 40)
+                            .background(Color.accentColor, in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("停止录音")
+                }
+
+            case .working(let what):
+                HStack(spacing: 10) {
+                    Button(action: onClose) {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 15, weight: .semibold))
+                            .frame(width: 36, height: 36)
+                            .background(Color.white.opacity(0.14), in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("取消")
+                    Text(voice.heard.isEmpty ? what : voice.heard)
+                        .font(.subheadline.weight(.medium))
+                        .lineLimit(2)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    ProgressView().tint(.white)
+                }
+
+            case .sent(let what):
+                Button { voice.start(model) } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                        Text(what).font(.subheadline.weight(.medium)).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+                .buttonStyle(.plain)
+
+            case .typed(let what):
+                TextField("核对或编辑识别文字", text: $draftText, axis: .vertical)
+                    .font(.body.weight(.medium))
+                    .foregroundStyle(.white)
+                    .lineLimit(1...5)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .onAppear { draftText = what }
+                    .onChange(of: what) { _, next in draftText = next }
+
+                HStack(spacing: 8) {
+                    Button(action: onClose) {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 16, weight: .semibold))
+                            .frame(width: 40, height: 40)
+                            .background(Color.white.opacity(0.16), in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("取消")
+
+                    languageMenu
+
+                    Spacer(minLength: 4)
+
+                    Button { voice.start(model) } label: {
+                        Image(systemName: "mic")
+                            .font(.system(size: 16, weight: .semibold))
+                            .frame(width: 40, height: 40)
+                            .background(Color.white.opacity(0.16), in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("重新说")
+
+                    Button {
+                        voice.submitDraft(draftText, to: target, core: model.core, submit: false)
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text("填入").font(.subheadline.weight(.semibold))
+                            Image(systemName: "arrow.up").font(.system(size: 13, weight: .bold))
+                        }
+                        .padding(.horizontal, 16)
+                        .frame(height: 40)
+                        .background(Color.accentColor, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .accessibilityLabel("填入电脑输入框")
+                }
+
+            case .unsure(let what):
+                HStack(spacing: 8) {
+                    Button(action: onClose) {
+                        Image(systemName: "xmark").frame(width: 36, height: 36).background(Color.white.opacity(0.14), in: Circle())
+                    }.buttonStyle(.plain)
+                    Text("没找到输入框：\(what)").font(.footnote).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
+                    Button("仍然填入") { send(force: true, submitOverride: false) }
+                        .buttonStyle(.bordered).buttonBorderShape(.capsule).fixedSize()
+                }
+
+            case .failed(let why, let canRetry):
+                HStack(spacing: 8) {
+                    Button(action: onClose) {
+                        Image(systemName: "xmark").frame(width: 36, height: 36).background(Color.white.opacity(0.14), in: Circle())
+                    }.buttonStyle(.plain)
+                    Text(why).font(.footnote).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
+                    if canRetry {
+                        Button("重试") { send() }
+                            .font(.footnote.weight(.semibold))
+                            .padding(.horizontal, 12).frame(height: 36)
+                            .background(Color.white.opacity(0.16), in: Capsule())
+                            .buttonStyle(.plain)
+                    }
+                    Button("重新说") { voice.start(model) }
+                        .font(.footnote.weight(.semibold))
+                        .padding(.horizontal, 12).frame(height: 36)
+                        .background(Color.accentColor, in: Capsule())
+                        .buttonStyle(.plain)
+                }
+            }
+        }
+        .foregroundStyle(.white)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .frame(maxWidth: 560)
+        .barGlass(RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.16), lineWidth: 0.5)
+        )
+    }
+
+    private var languageMenu: some View {
+        Menu {
+            Picker("语言", selection: Binding(get: { language }, set: { voice.speak($0, model, hears: false) })) {
+                ForEach(VoiceInput.languages, id: \.id) { Text(VoiceInput.languageDisplayName($0.id)).tag($0.id) }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Text(languageName).font(.subheadline.weight(.medium))
+                Image(systemName: "chevron.up.chevron.down").font(.system(size: 10, weight: .semibold)).foregroundStyle(.white.opacity(0.7))
+            }
+            .padding(.horizontal, 12)
+            .frame(height: 40)
+            .background(Color.white.opacity(0.16), in: Capsule())
+        }
+        .accessibilityLabel("识别语言：\(languageName)")
+    }
+
+    private func send(force: Bool = true, submitOverride: Bool? = nil) {
+        let resolved: VoiceInput.Target
+        if let submitOverride, case .window(let id, _, let toggleAppID) = target {
+            resolved = .window(id, submit: submitOverride, toggleAppID: toggleAppID)
+        } else {
+            resolved = target
+        }
+        voice.send(to: resolved, core: model.core, force: force)
     }
 }
 

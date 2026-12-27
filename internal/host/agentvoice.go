@@ -94,7 +94,7 @@ func (s *Server) windowVoice(req protocol.AgentVoice) protocol.AgentVoiceResult 
 		return res
 	}
 	ev := protocol.InputEvent{WindowID: req.WindowID, Kind: protocol.InputIMEText, Text: text}
-	if req.Submit && (target == platform.TypingTextBox || (target == platform.TypingUnknown && mode != "")) {
+	if req.Submit && (target == platform.TypingTextBox || (target == platform.TypingUnknown && (mode != "" || (req.Force && protocol.IsDisplayStream(req.WindowID))))) {
 		waiting := false
 		if ai, ok := s.plat.(platform.AIStatusInspector); ok {
 			waiting = ai.AIStatus(req.WindowID) == protocol.AIApproval // Enter might answer its question
