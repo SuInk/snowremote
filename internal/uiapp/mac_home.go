@@ -159,73 +159,15 @@ func (a *App) homeSideFits(c *ui.Context, d sideDevice) bool {
 	return a.homeSideWidth(c, d) > 0
 }
 
-// renderTopSideHeader renders the Antigravity-style top bar directly aligned over the right side
-// pane (width == sideW): left-aligned dynamic multi-tab strip ([ 会话 ] [ 终端 ] [ + ]) and
-// right-aligned [ ⤢ ] [ ◨ ] controls.
+// renderTopSideHeader renders only the right-aligned sidebar toggle button over the right pane.
 func (a *App) renderTopSideHeader(c *ui.Context, d sideDevice, connected bool, sideW float32) {
 	t := c.Theme()
-	a.ensureSideTabs()
-	canClose := len(a.homeSideTabs) > 1
 
-	ui.Row(c.Key("home-side-topbar")).Width(sideW).Height(pageBarH).Shrink(0).Gap(4).AlignItems(ui.Center).Children(func() {
-		ui.Row(c.Key("home-side-tabstrip")).Grow(1).Basis(0).MinWidth(0).Gap(3).AlignItems(ui.Center).Clip().Children(func() {
-			for _, tb := range a.homeSideTabs {
-				tb := tb
-				title, sym, ic := sideTabMeta(tb.kind)
-				active := tb.id == a.homeSideActive
-				tabEl := ui.Row(c.Key(fmt.Sprintf("side-tab-%d", tb.id))).Height(28).Padding(0, 6, 0, 9).Radius(8).Gap(5).
-					Shrink(0).AlignItems(ui.Center)
-				if active {
-					bg := ui.RGB(255, 255, 255)
-					if t.Dark {
-						bg = ui.RGBA(255, 255, 255, 0.14)
-					}
-					tabEl.Background(bg)
-				} else if tabEl.Hovered() {
-					tabEl.Background(t.Text.Alpha(0.06))
-				}
-				tabEl.Children(func() {
-					pick := ui.ButtonBase(c.Key(fmt.Sprintf("side-tab-pick-%d", tb.id))).Height(28).Gap(5).AlignItems(ui.Center).
-						Label(tr("侧栏标签 ") + title).FocusRing(false)
-					col := t.TextMuted
-					weight := 400
-					if active {
-						col = t.Text
-						weight = 600
-					}
-					pick.Children(func() {
-						sf(c, sym, ic, 12).Color(col)
-						ui.Text(c, title).FontSize(12).FontWeight(weight).TextColor(col).SingleLine()
-					})
-					if pick.Clicked() {
-						a.homeSideActive = tb.id
-					}
-					if canClose {
-						cls := ui.ButtonBase(c.Key(fmt.Sprintf("side-tab-close-%d", tb.id))).Size(16, 16).Radius(4).Center().
-							Label(tr("关闭侧栏标签")).FocusRing(false)
-						if cls.Hovered() {
-							cls.Background(t.Text.Alpha(0.14))
-						}
-						cls.Children(func() { sf(c, "xmark", svgClose, 9).Color(t.TextMuted) })
-						if cls.Clicked() {
-							a.closeSideTab(tb.id)
-						}
-					}
-				})
-			}
-			if barIcon(c, "home-side-add", "plus", svgPlus, tr("新建右侧标签页"), false).Size(26, 26).Clicked() {
-				a.addSideTab(sideTabLauncher)
-			}
-		})
-
-		// Rightmost sidebar.right toggle button
+	ui.Row(c.Key("home-side-topbar")).Width(sideW).Height(pageBarH).Shrink(0).Justify(ui.End).AlignItems(ui.Center).Children(func() {
 		b := ui.ButtonBase(c.Key("home-chat-toggle")).Size(30, 30).Radius(8).Shrink(0).Center().
 			Label(tr("收起会话")).Tooltip(tr("收起会话") + " " + keyLabel("⇧\\")).Selected(true).FocusRing(false).Background(t.Text.Alpha(0.14))
 		b.Children(func() {
 			sf(c, "sidebar.right", svgSideRight, 15).Color(t.Text.Alpha(0.85))
-			if a.activeSideTabKind() != sideTabChat && connected && a.chatUnread > 0 {
-				ui.Box(c).Absolute().Right(4).Top(4).Size(6, 6).Radius(3).Background(t.Danger)
-			}
 		})
 		if b.Clicked() {
 			a.showHomeChat(false)
@@ -233,41 +175,12 @@ func (a *App) renderTopSideHeader(c *ui.Context, d sideDevice, connected bool, s
 	})
 }
 
-// renderHomeSideDrawer renders the Antigravity-style right pane content cleanly without a second
-// nested header bar (tabs, +, expand, and sidebar.right toggle all live in the top bar).
+// renderHomeSideDrawer directly renders the performance stats card without any tab bar.
 func (a *App) renderHomeSideDrawer(c *ui.Context, d sideDevice, w float32) {
 	t := c.Theme()
-	to := a.homeChatTo(d, w)
-	server := d.kind == devPC && d.pc.server
-	a.ensureSideTabs()
-	curTab := a.activeSideTab()
-	if server && curTab.kind == sideTabWindows {
-		curTab.kind = sideTabChat
-	}
-	if curTab.kind == sideTabChat && !a.chatAway(to) {
-		a.chatUnread = 0
-	}
-	borderCol := t.Text.Alpha(0.12)
 	ui.Column(c.Key("home-chat")).FillWidth().Grow(1).Basis(0).MinHeight(0).Radius(16).Clip().
 		Background(glassFill(t)).Border(0.5, t.Text.Alpha(0.14)).Children(func() {
-		switch curTab.kind {
-		case sideTabStats:
-			a.renderHomeSideStats(c, d, w)
-		case sideTabLauncher:
-			a.renderHomeSideLauncher(c, d, to, w)
-		case sideTabTerm:
-			a.renderHomeSideTerminals(c, d, w)
-		case sideTabWindows:
-			a.renderHomeSideWindows(c, d, w)
-		case sideTabFiles:
-			a.renderHomeSideFiles(c, d)
-		case sideTabPorts:
-			a.renderHomeSidePorts(c, d)
-		default:
-			a.renderPinnedClipboardCard(c, to, borderCol)
-			ui.Box(c).FillWidth().Height(0.5).Shrink(0).Background(borderCol)
-			a.renderChat(c, to)
-		}
+		a.renderHomeSideStats(c, d, w)
 	})
 }
 

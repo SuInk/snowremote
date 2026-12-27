@@ -119,7 +119,7 @@ func TestHomeLayout(t *testing.T) {
 // A picture pasted into the box waits over it, goes with 发送 as it was, and copies back as it was.
 func TestPasteAndCopyPicture(t *testing.T) {
 	a, tt, dir := connectedHome(t, false)
-	a.activeSideTab().kind = sideTabChat
+	a.page = navChat
 	tt.Frame()
 	pic := pngOf(t, testPicture(900, 600))
 	paste := func() {
@@ -223,7 +223,7 @@ func TestPasteAndCopyPicture(t *testing.T) {
 // Pasted for a computer that is away, a picture waits in the outbox; taken back, it is gone from there.
 func TestPastedPictureWaits(t *testing.T) {
 	a, tt := deskWithAway(t, true)
-	a.activeSideTab().kind = sideTabChat
+	a.page = navChat
 	tt.Frame()
 	if err := tt.Click("发给电脑的文字"); err != nil {
 		t.Fatal(err)
@@ -382,21 +382,5 @@ func TestHomeChatSide(t *testing.T) {
 	tt.Frame()
 	if a.homeChatW != was {
 		t.Errorf("double clicked: %v wide, usually %v", a.homeChatW, was)
-	}
-
-	// Antigravity-style multi-tab right drawer: clicking + opens a new launcher tab alongside 会话.
-	tt.SetSize(1440, 860)
-	click("新建右侧标签页")
-	if len(a.homeSideTabs) != 2 || a.activeSideTabKind() != sideTabLauncher {
-		t.Fatalf("new tab didn't open: tabs=%+v active=%d", a.homeSideTabs, a.homeSideActive)
-	}
-	saveSnap(t, tt, "home_tabs_launcher_1440.png")
-	a.activeSideTab().kind = sideTabTerm
-	tt.Frame()
-	saveSnap(t, tt, "home_tabs_multi_1440.png")
-	a.closeSideTab(a.homeSideActive)
-	tt.Frame()
-	if len(a.homeSideTabs) != 1 || a.activeSideTabKind() != sideTabStats {
-		t.Fatalf("closing second tab didn't restore 性能: tabs=%+v active=%d", a.homeSideTabs, a.homeSideActive)
 	}
 }

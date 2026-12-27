@@ -618,7 +618,7 @@ func (a *App) renderMacComputerDashboard(c *ui.Context, d sideDevice, screen *ui
 	openSubpage := func(pg navPage) { a.openDevicePage(d, pg) }
 	openDesktopMode := func(viewOnly bool) { a.enterDeviceDesktop(d, viewOnly) }
 
-	statsInSide := a.showsStats(d) && a.homeSideWidth(c, d) > 0 && a.activeSideTabKind() == sideTabStats
+	statsInSide := a.showsStats(d) && a.homeSideWidth(c, d) > 0
 	f := a.homeFrameOf(c, a.remoteScreenAspect(d.pc.ep, connected, screen), a.showsStats(d) && !statsInSide)
 	a.renderHome(c, d, f, func() {
 		if a.failedMsg != "" && !connected && !connecting {
@@ -640,7 +640,7 @@ func (a *App) renderMacComputerDashboard(c *ui.Context, d sideDevice, screen *ui
 		if f.chatW == 0 && !a.settings.HomeChatHidden { // else it is what the conversation is for
 			a.renderPreviewFootStrip(c, d, f.picW, connected)
 		}
-		if a.showsStats(d) && !(f.chatW > 0 && a.activeSideTabKind() == sideTabStats) {
+		if a.showsStats(d) && f.chatW == 0 {
 			a.renderHomeStats(c, f.picW)
 		}
 	})
