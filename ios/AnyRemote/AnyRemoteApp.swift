@@ -103,7 +103,7 @@ struct RootView: View {
                 ClipCapsule(text: n).padding(.top, 8)
             }
         }
-        .animation(.spring(response: 0.35), value: model.upload)
+        .animation(.spring(response: 0.35), value: model.upload != nil)
         .animation(.spring(response: 0.35), value: model.clipNotice)
         .animation(.spring(response: 0.35), value: model.gotNotice)
         .sheet(isPresented: Binding(get: { model.portForwardSheet && model.streaming == nil && !model.showComputers }, set: { model.portForwardSheet = $0 })) {

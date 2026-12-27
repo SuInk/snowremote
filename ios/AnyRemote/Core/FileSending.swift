@@ -14,8 +14,19 @@ struct Upload: Equatable {
     var pasted = false
     var savedAs = ""
     var error: String?
+    var lastProgress: ContinuousClock.Instant?
 
     var fraction: Double { total > 0 ? Double(sent) / Double(total) : 0 }
+
+    /// The core reports every 256 KiB. Limit view updates while typing over the stream.
+    mutating func recordProgress(sent: Int64, total: Int64, now: ContinuousClock.Instant = .now) -> Bool {
+        guard !done, error == nil, sent > self.sent else { return false }
+        if sent < total, let lastProgress, now - lastProgress < .milliseconds(100) { return false }
+        self.sent = sent
+        self.total = total
+        lastProgress = now
+        return true
+    }
 }
 
 /// A photo or video from the picker, copied out as a file (videos can be large: never whole in memory).
@@ -95,9 +106,10 @@ extension AppModel {
             transferProgress[id] = total > 0 ? sent / total : 0
             return
         }
-        guard p["upload_id"] as? String == currentUploadID else { return }
-        upload?.sent = (p["sent"] as? NSNumber)?.int64Value ?? 0
-        upload?.total = (p["total"] as? NSNumber)?.int64Value ?? 0
+        guard p["upload_id"] as? String == currentUploadID, var current = upload,
+              let sent = p["sent"] as? NSNumber, let total = p["total"] as? NSNumber,
+              current.recordProgress(sent: sent.int64Value, total: total.int64Value) else { return }
+        upload = current
     }
 }
 
