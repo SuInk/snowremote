@@ -1215,6 +1215,21 @@ private fun RowScope.KeyTile(label: String, color: Color = Color.White, enabled:
 }
 
 @Composable
+private fun KeyChip(label: String, turned: Boolean, on: Boolean = false, onClick: () -> Unit) {
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier.widthIn(min = 52.dp).height(48.dp).clip(RoundedCornerShape(14.dp))
+            .background(if (on) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.1f)).tapped(label, on, onClick = onClick)
+            .padding(horizontal = 12.dp),
+    ) {
+        Text(
+            label, color = Color.White, style = if (turned) MaterialTheme.typography.labelMedium else MaterialTheme.typography.titleMedium, maxLines = 1,
+            modifier = if (turned) Modifier.quarterTurned() else Modifier,
+        )
+    }
+}
+
+@Composable
 private fun key2(k: Any, content: @Composable () -> Unit) = androidx.compose.runtime.key(k) { content() }
 
 /// Pictures a second and how long one takes to arrive, on top of 显示.

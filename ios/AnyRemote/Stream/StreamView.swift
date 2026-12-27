@@ -1694,6 +1694,23 @@ private struct StreamControls<Back: View>: View {
                 .accessibilityAddTraits(held ? .isSelected : [])
         }
     }
+    private func chip(_ title: String, selected: Bool = false, action: @escaping () -> Void) -> some View {
+        Button {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            action()
+        } label: {
+            Text(title)
+                .font(.system(.subheadline, design: .rounded).weight(.semibold))
+                .padding(.horizontal, 6)
+                .quarterTurned(turned)
+                .frame(minWidth: 34, minHeight: 34)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain) // typed on: it stays put
+        .buttonBorderShape(.capsule)
+        .tint(selected ? .accentColor : .white)
+    }
+
     /// ⌘ goes down for the next key, or up again.
     private func press(_ k: StreamKey) {
         if k.isCommand { active.command.toggle() } else { active.key(k.name, modifiers: k.modifiers) }

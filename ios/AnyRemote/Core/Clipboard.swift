@@ -32,7 +32,7 @@ extension AppModel {
         let count = pb.changeCount
         defer { lastSeenPasteboardChangeCount = count }
         guard let prev = lastSeenPasteboardChangeCount else { return }
-        let syncOn = UserDefaults.standard.object(forKey: Self.clipSyncKey) as? Bool ?? true
+        let syncOn = clipSync(of: connection.host.hostID)
         guard syncOn, connection.phase == .connected, count != prev, pb.hasStrings else { return }
         clipOffer = true
     }
