@@ -41,7 +41,6 @@ func (a *App) accountNotes(c *ui.Context) {
 func (a *App) renderAnyRemotePrefs(c *ui.Context) {
 	a.freshenAccount()
 	t := c.Theme()
-	a.renderNewRecoveryCode(c)
 	active := a.accountActive()
 	a.accountNotes(c)
 	ui.Column(c).FillWidth().Gap(8).Children(func() {

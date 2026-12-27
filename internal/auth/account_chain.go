@@ -116,8 +116,7 @@ func (s *Store) AccountChainTail(seq uint64) []devicechain.Record {
 }
 
 // ExtendAccountChain takes records another device on the account brought along: they must follow this
-// device's chain exactly, from its last record on, and be signed by a device let in here (or with the
-// recovery code): one that merely signed in, or listens in and lists itself, must not be able to take
+// device's chain exactly, from its last record on, and be signed by a device let in here. A device one that merely signed in, or listens in and lists itself, must not be able to take
 // others off or lead this computer's list astray. Its own listing comes from the account service.
 // It reports whether the chain grew.
 func (s *Store) ExtendAccountChain(tail []devicechain.Record) (bool, error) {
@@ -137,7 +136,7 @@ func (s *Store) ExtendAccountChain(tail []devicechain.Record) (bool, error) {
 	}
 	j := s.judgeLocked(s.access.clone(), recs)
 	for _, r := range tail {
-		if !j.counts(r) {
+		if r.UsesRecovery() || !j.counts(r) {
 			return false, ErrChainFromService
 		}
 		if err := st.Apply(r); err != nil {

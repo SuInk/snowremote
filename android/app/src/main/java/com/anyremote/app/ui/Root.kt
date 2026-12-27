@@ -100,8 +100,7 @@ fun Root(model: AppModel) {
 
     model.account.linkResult?.let { LinkResultDialog(model.account, it) }
     model.account.mergeOffer?.let { MergeDialog(model.account, it) }
-    model.account.recoveryToShow?.let { RecoveryCodeDialog(model.account, it) }
-    if (model.account.recoveryToShow == null) model.account.approvals.firstOrNull()?.let { ApprovalDialog(model.account, it) }
+    model.account.approvals.firstOrNull()?.let { ApprovalDialog(model.account, it) }
     UnlockHost(model)
     PortForwardHost(model)
 
@@ -126,7 +125,7 @@ fun Root(model: AppModel) {
             },
         )
     }
-    if (model.account.remindTailscale && model.account.recoveryToShow == null && !model.tailnet.status.running && !model.wireguard.on && !signInFromTailnet) {
+    if (model.account.remindTailscale && !model.tailnet.status.running && !model.wireguard.on && !signInFromTailnet) {
         AlertDialog(
             onDismissRequest = { model.account.dismissTailscaleRemind() },
             title = { Text("AnyRemote 已登录，顺便连接 Tailscale 吗？") },

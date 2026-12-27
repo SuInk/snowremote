@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"anyremote/internal/devicechain"
+	"anyremote/internal/testutil/legacychain"
 )
 
 type nopListener struct{}
@@ -25,7 +26,7 @@ func TestAccountChainAPI(t *testing.T) {
 	_, macKey, _ := ed25519.GenerateKey(nil)
 	mac, _ := devicechain.DeviceSigner(macKey)
 	me, _ := devicechain.DeviceSigner(c.store.Identity().PrivateKey)
-	rec, _ := devicechain.RecoverySigner(devicechain.NewRecoveryCode())
+	rec := legacychain.Signer()
 	st := devicechain.NewState("acct")
 	var recs []devicechain.Record
 	mk, rk, pk := mac.Keys(), rec.Keys(), me.Keys()

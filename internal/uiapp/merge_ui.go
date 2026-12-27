@@ -87,7 +87,7 @@ func (a *App) renderMergeSheet(c *ui.Context) {
 		}
 		list(tr("一起过来的登录方式"), ways)
 		list(tr("一起过来的设备"), o.Devices)
-		ui.Text(c, tr("合并后不能再分开。那边的恢复码会作废，这边的照常能用；装着旧版 App 的设备要重新登录一次。")).
+		ui.Text(c, tr("合并后不能再分开。装着旧版 App 的设备要重新登录一次。")).
 			FontSize(12).LineHeight(1.45).TextColor(t.TextMuted).FillWidth()
 		a.sheetButtons(c, "merge", &a.mergeAsk, func() bool {
 			return macButton(c.Key("merge-go"), tr("合并"), true).Clicked()
@@ -146,7 +146,7 @@ func (a *App) deleteAccount() {
 		a.settings.AccountUser, a.settings.LastSignInWay = "", ""
 		a.saveSettings()
 		a.acctUserDraft = ""
-		a.acctStatus, a.acctSignIns, a.acctNewCode = accountsession.Status{}, nil, ""
+		a.acctStatus, a.acctSignIns = accountsession.Status{}, nil
 		a.acctNote = tr("账号已注销")
 		a.pushChainToHost()
 	})

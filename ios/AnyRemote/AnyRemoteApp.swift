@@ -116,9 +116,6 @@ struct RootView: View {
             ChatView(chat: model.chat)
         }
         .modelPrompts(when: !model.showComputers && !model.chatSheet && model.streaming == nil) // over a remote screen, StreamView shows it
-        .sheet(item: Binding(get: { model.recoveryToShow.map { RecoveryCode(code: $0) } }, set: { if $0 == nil { model.recoveryToShow = nil } })) { r in
-            RecoveryCodeSheet(code: r.code)
-        }
         .noticeSheet("已登录", text: $model.signInNote)
         .alert("\(model.tailnetShown?.service ?? "Tailscale") 已登录，顺便登录 AnyRemote 吗？", isPresented: Binding(
             get: { model.tailnetRemindAnyRemote && !model.signedIn && !showAnyRemoteSignIn },
@@ -137,7 +134,7 @@ struct RootView: View {
             Text("登录同一个 AnyRemote 账号后，你的电脑和手机会自动互信，连接时免认证、无需配对。")
         }
         .alert("AnyRemote 已登录，顺便连接 Tailscale 吗？", isPresented: Binding(
-            get: { model.accountRemindTailscale && model.recoveryToShow == nil && !model.tailnet.running && !model.wireguardOn && !showAnyRemoteSignIn },
+            get: { model.accountRemindTailscale && !model.tailnet.running && !model.wireguardOn && !showAnyRemoteSignIn },
             set: { if !$0 { model.accountRemindTailscale = false; model.accountRemindTailscaleDismissed = true } }
         )) {
             Button("用 Tailscale 登录") {
@@ -155,9 +152,4 @@ struct RootView: View {
         .signInSheet($showAnyRemoteSignIn)
         .modifier(ApprovalAlert())
     }
-}
-
-private struct RecoveryCode: Identifiable {
-    let code: String
-    var id: String { code }
 }

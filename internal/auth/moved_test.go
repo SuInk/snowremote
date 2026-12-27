@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"anyremote/internal/devicechain"
+	"anyremote/internal/testutil/legacychain"
 )
 
 // movedChain is an account's chain kept by its signers, with the recovery key at hand.
@@ -34,7 +35,7 @@ func (c *movedChain) join(d *Store) {
 }
 
 func (c *movedChain) recovery(by *devicechain.Signer) {
-	c.rec, _ = devicechain.RecoverySigner(devicechain.NewRecoveryCode())
+	c.rec = legacychain.Signer()
 	k := c.rec.Keys()
 	c.add(by, devicechain.Record{Op: devicechain.OpRecovery, Recovery: &k})
 }
@@ -75,7 +76,7 @@ func TestMovedToAnotherAccount(t *testing.T) {
 				}
 
 				c := &movedChain{t: t, st: devicechain.NewState("other")}
-				c.rec, _ = devicechain.RecoverySigner(devicechain.NewRecoveryCode())
+				c.rec = legacychain.Signer()
 				first := map[string]*Store{"stranger": thief, "phone": phone, "computer": host}[owner]
 				fs, rk := signer(first), c.rec.Keys()
 				fk := fs.Keys()
@@ -175,7 +176,7 @@ func TestRecoveryKeyOfAnAccountJoined(t *testing.T) {
 				allow(phone)
 			}
 			c := &movedChain{t: t, st: devicechain.NewState("other")}
-			c.rec, _ = devicechain.RecoverySigner(devicechain.NewRecoveryCode())
+			c.rec = legacychain.Signer()
 			fs, rk := signer(first), c.rec.Keys()
 			fk := fs.Keys()
 			c.add(fs, devicechain.Record{Op: devicechain.OpGenesis, DeviceID: fs.ID, DeviceKeys: &fk, Recovery: &rk})

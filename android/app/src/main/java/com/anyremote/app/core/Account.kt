@@ -60,7 +60,6 @@ data class AccountStatus(
     @SerialName("device_id") val deviceId: String = "",
     @SerialName("device_status") val deviceStatus: String = "",
     @SerialName("approval_code") val approvalCode: String = "",
-    @SerialName("recovery_code") val recoveryCode: String = "",
     val usernames: List<String> = emptyList(),
     val identities: List<AccountIdentity> = emptyList(),
     val devices: List<AccountDevice> = emptyList(),
@@ -161,8 +160,6 @@ class AccountModel(private val core: Core?, private val prefs: SharedPreferences
     var busy by mutableStateOf(false)
         private set
     var error by mutableStateOf<String?>(null)
-    /// A recovery code to show once (a new account, or a new code made).
-    var recoveryToShow by mutableStateOf<String?>(null)
     var remindTailscale by mutableStateOf(false)
     private var tailscaleRemindDismissed = false
 
@@ -313,7 +310,6 @@ class AccountModel(private val core: Core?, private val prefs: SharedPreferences
         rememberWay(st.provider)
         status = st
         signedIn = true
-        if (st.recoveryCode.isNotEmpty()) recoveryToShow = st.recoveryCode
         if (!tailscaleRemindDismissed) remindTailscale = true
         startPolling()
     }
@@ -582,14 +578,6 @@ class AccountModel(private val core: Core?, private val prefs: SharedPreferences
         core?.accountOAuthCancel()
     }
 
-    fun joinWithRecoveryCode(code: String, done: () -> Unit) {
-        val c = core ?: return
-        call({ c.accountJoinWithRecoveryCode(code.trim()) }) {
-            done()
-            refresh()
-        }
-    }
-
     fun approve(a: PendingApproval) {
         val c = core ?: return
         call({ c.accountApprove(a.id) }) {
@@ -608,19 +596,9 @@ class AccountModel(private val core: Core?, private val prefs: SharedPreferences
         call({ c.accountRemoveDevice(d.deviceId) }) { refresh() }
     }
 
-    fun newRecoveryCode() {
-        val c = core ?: return
-        call({ c.accountNewRecoveryCode() }) { recoveryToShow = it }
-    }
-
     fun changePassword(old: String, new: String, done: () -> Unit) {
         val c = core ?: return
         call({ c.accountChangePassword(old, new) }) { done() }
-    }
-
-    fun resetPassword(user: String, recovery: String, new: String, done: () -> Unit) {
-        val c = core ?: return
-        call({ c.accountResetPassword(ACCOUNT_SERVICE, user.trim(), recovery.trim(), new) }) { done() }
     }
 
     fun signOut() {

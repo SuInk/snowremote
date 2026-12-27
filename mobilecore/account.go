@@ -13,11 +13,9 @@ import (
 //
 // Everything that signs with this device's key is here, so the apps only show screens:
 //
-//   - First run: AccountRegister (new account) or AccountSignIn. Both answer AccountStatus. A new account
-//     answers its recovery_code once: show it and have the person write it down; it is the only way back
-//     in (and to reset the password) if every device is lost.
+//   - First run: AccountRegister (new account) or AccountSignIn. Both answer AccountStatus.
 //   - A device whose status is "pending" waits for a device on the account to approve it (both screens
-//     show approval_code), or joins at once with AccountJoinWithRecoveryCode. AccountStatusJSON re-checks.
+//     show approval_code). AccountStatusJSON re-checks.
 //   - A device on the account lists requests with AccountApprovalsJSON and approves (AccountApprove) or
 //     denies (AccountDeny) them; removes devices with AccountRemoveDevice.
 //   - The core keeps the account's device chain itself (SetAccountChain is called for you), so devices on
@@ -48,7 +46,6 @@ type AccountStatus struct {
 	DeviceID     string   `json:"device_id"`
 	DeviceStatus string   `json:"device_status"`           // "active" or "pending"
 	ApprovalCode string   `json:"approval_code,omitempty"` // pending: the two digits both screens show
-	RecoveryCode string   `json:"recovery_code,omitempty"` // only when this call made it: show it once
 	Usernames    []string `json:"usernames"`
 	// Identities are the ways to sign in to the account: [{"id", "provider", "email", "username"}].
 	Identities []account.IdentitySummary `json:"identities"`
@@ -105,7 +102,7 @@ func statusJSON(st accountsession.Status, err error) (string, error) {
 }
 
 // AccountRegister makes an account with a username and password, signs this device in and starts the
-// account's device list with it. Answers AccountStatus JSON, with the new recovery_code.
+// account's device list with it. Answers AccountStatus JSON.
 func (c *Core) AccountRegister(serviceURL, username, password string) (string, error) {
 	return statusJSON(c.account().Register(serviceURL, username, password))
 }
@@ -177,28 +174,13 @@ func (c *Core) AccountApprove(approvalID string) error { return c.account().Appr
 // AccountDeny turns down a device's request to join.
 func (c *Core) AccountDeny(approvalID string) error { return c.account().Deny(approvalID) }
 
-// AccountJoinWithRecoveryCode lets this (pending) device in with the account's recovery code, when no
-// device on the account is at hand.
-func (c *Core) AccountJoinWithRecoveryCode(code string) error {
-	return c.account().JoinWithRecoveryCode(code)
-}
-
 // AccountRemoveDevice takes a device off the account: it stops connecting without a code, and is
 // signed out of the account.
 func (c *Core) AccountRemoveDevice(deviceID string) error { return c.account().RemoveDevice(deviceID) }
 
-// AccountNewRecoveryCode replaces the account's recovery code; the old one stops working. Answers the
-// new one, to show once.
-func (c *Core) AccountNewRecoveryCode() (string, error) { return c.account().NewRecoveryCode() }
-
 // AccountChangePassword changes the account's password from this device.
 func (c *Core) AccountChangePassword(oldPassword, newPassword string) error {
 	return c.account().ChangePassword(oldPassword, newPassword)
-}
-
-// AccountResetPassword sets a new password with the account's recovery code (no sign-in needed).
-func (c *Core) AccountResetPassword(serviceURL, username, recoveryCode, newPassword string) error {
-	return accountsession.ResetPassword(serviceURL, username, recoveryCode, newPassword)
 }
 
 // AccountSetName changes the account's nickname ("" clears it). Answers AccountStatus JSON.

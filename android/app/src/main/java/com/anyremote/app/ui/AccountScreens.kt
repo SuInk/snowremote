@@ -50,12 +50,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
@@ -78,7 +75,6 @@ import com.anyremote.app.core.PendingApproval
 @Composable
 fun AccountGroup(model: AppModel) {
     val acct = model.account
-    var recoveryJoin by remember { mutableStateOf(false) }
     var changePassword by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
     var history by remember { mutableStateOf(false) }
@@ -103,8 +99,6 @@ fun AccountGroup(model: AppModel) {
             }
         }
         Divider()
-        Row2("手边没有别的设备？用恢复码加入", "", color = MaterialTheme.colorScheme.primary) { recoveryJoin = true }
-        Divider()
         Row2("退出登录", "", color = MaterialTheme.colorScheme.error) { acct.signOut() }
     }
 
@@ -114,8 +108,6 @@ fun AccountGroup(model: AppModel) {
         AccountDevicesGroup(model)
         if (acct.profile.signIns.isNotEmpty()) Group("") { IconRow(Icons.Outlined.History, "登录记录") { history = true } }
         Group("安全") {
-            Row2("生成新的恢复码", "") { acct.newRecoveryCode() }
-            Divider()
             if (st?.identity("password") != null) {
                 Row2("修改密码", "") { changePassword = true }
                 Divider()
@@ -125,12 +117,11 @@ fun AccountGroup(model: AppModel) {
             Row2("注销账号", "", color = MaterialTheme.colorScheme.error) { confirmDelete = true }
         }
     }
-    acct.error?.takeIf { acct.mergeOffer == null && !recoveryJoin && !changePassword }?.let {
+    acct.error?.takeIf { acct.mergeOffer == null && !changePassword }?.let {
         Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(start = 16.dp, bottom = 16.dp))
     }
 
     if (history) SubPage("登录记录", { history = false }) { item { SignInHistoryGroup(acct) } }
-    if (recoveryJoin) RecoveryJoinDialog(acct) { recoveryJoin = false }
     if (changePassword) ChangePasswordDialog(acct) { changePassword = false }
     if (confirmSignOut) {
         AlertDialog(
@@ -365,29 +356,6 @@ private fun DeviceRow(platform: String, name: String, value: String, remove: (()
 }
 
 @Composable
-private fun RecoveryJoinDialog(acct: AccountModel, close: () -> Unit) {
-    var code by remember { mutableStateOf("") }
-    AlertDialog(
-        onDismissRequest = { acct.error = null; close() },
-        title = { Text("用恢复码加入") },
-        text = {
-            Column {
-                Text("注册时给你的那串字符", style = MaterialTheme.typography.bodyMedium)
-                Spacer(Modifier.height(12.dp))
-                OutlinedTextField(
-                    code, { code = it }, label = { Text("恢复码") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
-                    textStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = FontFamily.Monospace),
-                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters, autoCorrectEnabled = false),
-                )
-                acct.error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp)) }
-            }
-        },
-        confirmButton = { TextButton(enabled = code.isNotBlank() && !acct.busy, onClick = { acct.joinWithRecoveryCode(code) { close() } }) { Text("加入") } },
-        dismissButton = { TextButton(onClick = { acct.error = null; close() }) { Text("取消") } },
-    )
-}
-
-@Composable
 private fun ChangePasswordDialog(acct: AccountModel, close: () -> Unit) {
     var old by remember { mutableStateOf("") }
     var new by remember { mutableStateOf("") }
@@ -406,28 +374,6 @@ private fun ChangePasswordDialog(acct: AccountModel, close: () -> Unit) {
         },
         confirmButton = { TextButton(enabled = old.isNotEmpty() && new.length >= 8 && !acct.busy, onClick = { acct.changePassword(old, new) { close() } }) { Text("修改") } },
         dismissButton = { TextButton(onClick = { acct.error = null; close() }) { Text("取消") } },
-    )
-}
-
-/// Shown once: the only way back in if every device is lost.
-@Composable
-fun RecoveryCodeDialog(acct: AccountModel, code: String) {
-    val clip = LocalClipboardManager.current
-    var copied by remember { mutableStateOf(false) }
-    AlertDialog(
-        onDismissRequest = {},
-        title = { Text("抄下你的恢复码") },
-        text = {
-            Column {
-                Text("所有设备都丢了、或者忘了密码时，只能靠它找回账号。它只显示这一次。", style = MaterialTheme.typography.bodyMedium)
-                Spacer(Modifier.height(14.dp))
-                Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceContainerHighest, modifier = Modifier.fillMaxWidth()) {
-                    Text(code, fontFamily = FontFamily.Monospace, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center, modifier = Modifier.padding(14.dp))
-                }
-                TextButton(onClick = { clip.setText(AnnotatedString(code)); copied = true }) { Text(if (copied) "已复制" else "复制") }
-            }
-        },
-        confirmButton = { TextButton(onClick = { acct.recoveryToShow = null }) { Text("我已抄好") } },
     )
 }
 
@@ -492,7 +438,7 @@ fun MergeDialog(acct: AccountModel, o: MergeOffer) {
                 list("一起过来的设备", o.devices)
                 Spacer(Modifier.height(14.dp))
                 Text(
-                    "合并后不能再分开。那边的恢复码会作废，这边的照常能用；装着旧版 App 的设备要重新登录一次。",
+                    "合并后不能再分开。装着旧版 App 的设备要重新登录一次。",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 acct.error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp)) }
