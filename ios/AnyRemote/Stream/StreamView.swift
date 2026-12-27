@@ -994,9 +994,42 @@ private struct StreamControls<Back: View>: ToolbarStyling {
     private func button(_ item: StreamBarItem) -> some View {
         switch item {
         case .apps:
-            Button {
-                UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                switchApps()
+            let current = session.target
+            let running = (model.snapshot?.apps ?? []).filter { !$0.windows.isEmpty }
+            Menu {
+                if !running.isEmpty {
+                    Section("正在运行") {
+                        ForEach(running) { app in
+                            if app.windows.count > 1 {
+                                Menu(app.name) {
+                                    ForEach(app.windows) { w in
+                                        Button { go(app, w) } label: {
+                                            let label = w.title.isEmpty ? app.name : w.title
+                                            if !current.isDesktop, w.windowID == current.window.windowID {
+                                                Label(label, systemImage: "checkmark")
+                                            } else {
+                                                Text(label)
+                                            }
+                                        }
+                                    }
+                                }
+                            } else if let w = app.windows.first {
+                                Button { go(app, w) } label: {
+                                    if !current.isDesktop, w.windowID == current.window.windowID {
+                                        Label(app.name, systemImage: "checkmark")
+                                    } else {
+                                        Text(app.name)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                Section {
+                    Button { close(); switching = true } label: {
+                        Label("全部应用…", systemImage: "square.grid.2x2")
+                    }
+                }
             } label: {
                 barFace(on: panel == .apps)
             }
@@ -1527,7 +1560,7 @@ private struct StreamToolbar<Back: View, Face: View, ExtraButton: View, ExtraRow
     @ViewBuilder
     private func rowButton(_ item: StreamBarItem) -> some View {
         switch item {
-        case .share, .files: button(item)
+        case .share, .files, .apps: button(item)
         default: button(item).simultaneousGesture(LongPressGesture(minimumDuration: 0.45).onEnded { _ in customize() })
         }
     }
