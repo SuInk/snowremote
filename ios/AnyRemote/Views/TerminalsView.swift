@@ -233,10 +233,11 @@ struct WorkspaceView: View {
             }
 
             if !urgentSessions.isEmpty || !urgentWins.isEmpty {
+                let hereName = snap.map(name(of:)) ?? ""
                 Section("等你处理") {
-                    ForEach(urgentSessions) { SessionRow(session: $0) }
+                    ForEach(urgentSessions) { SessionRow(session: $0, hostName: hereName) }
                     ForEach(urgentWins, id: \.1.windowID) { app, w in
-                        AppRow(app: app, window: w, showStatus: true, query: q)
+                        AppRow(app: app, window: w, showStatus: true, query: q, hostName: hereName)
                     }
                 }
             }
@@ -285,9 +286,9 @@ struct WorkspaceView: View {
     @ViewBuilder
     private func row(for item: WorkspaceItem, query q: String) -> some View {
         switch item {
-        case .liveApp(let app, _, _, let pinned):
+        case .liveApp(let app, _, let hostName, let pinned):
             VStack(spacing: 0) {
-                AppRow(app: app, window: app.windows[0], showStatus: true, query: q)
+                AppRow(app: app, window: app.windows[0], showStatus: true, query: q, hostName: hostName)
                 ForEach(app.windows.dropFirst()) { w in
                     Divider().padding(.leading, 46).padding(.top, 10)
                     SubWindowRow(app: app, window: w, index: app.windows.firstIndex(where: { $0.windowID == w.windowID }) ?? 0)
@@ -301,6 +302,7 @@ struct WorkspaceView: View {
             }
         case .pinnedApp(let link, let computer):
             let offline = computer != nil && computer?.reach == .offline && !model.canWake(computer!)
+            let host = computer?.name ?? link.hostName
             Button { model.open(app: link) } label: {
                 HStack(spacing: 12) {
                     if connected?.host.hostID == link.hostID {
@@ -314,11 +316,11 @@ struct WorkspaceView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(link.appName)
                             .font(.body.weight(.medium))
-                            .foregroundStyle(offline ? .secondary : .primary)
-                        if !link.hostName.isEmpty {
-                            Text(link.hostName)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
+                            .foregroundStyle(offline ? Color.secondary : Color.primary)
+                        if !host.isEmpty {
+                            Text(host)
+                                .font(.subheadline)
+                                .foregroundStyle(Color.secondary)
                         }
                     }
                     Spacer(minLength: 0)
@@ -329,8 +331,8 @@ struct WorkspaceView: View {
             .swipeActions(allowsFullSwipe: false) {
                 Button("移除") { PinnedApps.remove(&pinnedRaw, link) }.tint(.red)
             }
-        case .liveTerminal(let s, _):
-            SessionRow(session: s)
+        case .liveTerminal(let s, let hostName):
+            SessionRow(session: s, hostName: hostName)
         case .savedTerminal(let t, let c):
             SavedTerminalRow(terminal: t, computer: c)
         }
@@ -388,7 +390,8 @@ private struct SavedTerminalRow: View {
                     .frame(width: 32)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(terminal.name).foregroundStyle(Color.primary)
-                    Text(opening && model.waking[computer.id] != nil ? "正在唤醒电脑…" : "上次开着")
+                    let state = opening && model.waking[computer.id] != nil ? "正在唤醒电脑…" : "上次开着"
+                    Text(computer.name.isEmpty ? state : "\(computer.name) · \(state)")
                         .font(.subheadline).foregroundStyle(Color.secondary)
                 }
                 Spacer(minLength: 0)
@@ -409,6 +412,7 @@ private struct SavedTerminalRow: View {
 private struct SessionRow: View {
     @EnvironmentObject private var model: AppModel
     let session: TermSession
+    var hostName = ""
     @State private var ending = false
     @AppStorage(SavedTerminals.key) private var savedRaw = ""
 
@@ -440,7 +444,8 @@ private struct SessionRow: View {
                     Text(s.title.isEmpty ? "终端" : s.title)
                         .font(.body.weight(.medium))
                         .foregroundStyle(Color.primary)
-                    Text(s.clients > 1 ? "\(s.doing) · \(s.clients) 台设备在用" : s.doing)
+                    let detail = s.clients > 1 ? "\(s.doing) · \(s.clients) 台设备在用" : s.doing
+                    Text([hostName, detail].filter { !$0.isEmpty }.joined(separator: " · "))
                         .font(.subheadline).foregroundStyle(Color.secondary)
                 }
                 Spacer(minLength: 0)
