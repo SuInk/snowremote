@@ -24,6 +24,7 @@ var (
 	pDisplayConfigGetDeviceInfo  = user32.NewProc("DisplayConfigGetDeviceInfo")
 	pDisplayConfigSetDeviceInfo  = user32.NewProc("DisplayConfigSetDeviceInfo")
 	pGetLastInputInfo            = user32.NewProc("GetLastInputInfo")
+	pSendMessageTimeoutW         = user32.NewProc("SendMessageTimeoutW")
 )
 
 // Places in a DEVMODEW, in 32-bit words.
@@ -159,12 +160,14 @@ func readableScale(short, points int) (at int) {
 
 // turnedScreen is a display shown to a phone as a whole, and what it was before.
 type turnedScreen struct {
-	Dev     string `json:"display"`
-	Turned  bool   `json:"turned"`
-	Scaled  bool   `json:"scaled"`
-	Steps   int32  `json:"steps"` // its scale before
-	Virtual bool   `json:"virtual,omitempty"`
-	PID     int    `json:"pid"`
+	Dev         string `json:"display"`
+	Turned      bool   `json:"turned"`
+	HasOrigTurn bool   `json:"hasOrigTurn,omitempty"`
+	OrigTurn    uint32 `json:"origTurn,omitempty"`
+	Scaled      bool   `json:"scaled"`
+	Steps       int32  `json:"steps"` // its scale before
+	Virtual     bool   `json:"virtual,omitempty"`
+	PID         int    `json:"pid"`
 }
 
 func turnedNote() string {
@@ -188,10 +191,16 @@ func (t *turnedScreen) note() {
 
 // shape has the display upright or lying, about so many points across its short side.
 func (t *turnedScreen) shape(display fitRect, upright bool, points int) error {
+	if !t.HasOrigTurn {
+		if m, ok := currentMode(t.Dev); ok {
+			t.HasOrigTurn, t.OrigTurn = true, m[modeTurn]
+		}
+	}
 	if s, ok := scaleOf(t.Dev); ok && !t.Scaled {
 		t.Scaled, t.Steps = true, s.now
 	}
 	t.note() // before: it may be the last thing done
+	turnedNow := false
 	if (display.h > display.w) != upright {
 		was := t.Turned
 		t.Turned = !was
@@ -200,6 +209,10 @@ func (t *turnedScreen) shape(display fitRect, upright bool, points int) error {
 			t.Turned = was
 			return err
 		}
+		turnedNow = true
+	}
+	if turnedNow {
+		time.Sleep(250 * time.Millisecond)
 	}
 	s, ok := scaleOf(t.Dev)
 	if !ok {
@@ -211,6 +224,65 @@ func (t *turnedScreen) shape(display fitRect, upright bool, points int) error {
 	return nil
 }
 
+// waitTurnSettled waits for a display orientation change to take effect before querying or setting
+// DPI scaling, avoiding races where Windows drops or overwrites DisplayConfig scale updates mid-modeset.
+func waitTurnSettled(dev string, wantTurn uint32, hasWant bool, timeout time.Duration) {
+	if !hasWant {
+		time.Sleep(350 * time.Millisecond)
+		return
+	}
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		if m, ok := currentMode(dev); ok && m[modeTurn] == wantTurn {
+			time.Sleep(150 * time.Millisecond)
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+// restoreScale retries setting the display's DPI scale until DisplayConfig confirms it stuck.
+func restoreScale(dev string, wantSteps int32) (changed, ok bool) {
+	const (
+		attempts = 8
+		interval = 250 * time.Millisecond
+	)
+	for i := range attempts {
+		s, got := scaleOf(dev)
+		if got {
+			if s.now == wantSteps {
+				return changed, true
+			}
+			if s.set(wantSteps) {
+				changed = true
+			}
+		}
+		if i+1 < attempts {
+			time.Sleep(interval)
+		}
+	}
+	if s, got := scaleOf(dev); got && s.now == wantSteps {
+		return changed, true
+	}
+	log.Printf("Windows 图形: %s 的缩放未能确认还原到 %d", dev, wantSteps)
+	return changed, false
+}
+
+// notifyDisplaySettingsChanged broadcasts WM_SETTINGCHANGE so Explorer desktop icons and
+// wallpaper utilities refresh their metrics after DPI scaling is restored.
+func notifyDisplaySettingsChanged() {
+	if pSendMessageTimeoutW.Find() != nil {
+		return
+	}
+	const (
+		hwndBroadcast   = 0xffff
+		wmSettingChange = 0x001A
+		smtoAbortIfHung = 0x0002
+	)
+	var res uintptr
+	pSendMessageTimeoutW.Call(hwndBroadcast, wmSettingChange, 0, 0, smtoAbortIfHung, 500, uintptr(unsafe.Pointer(&res)))
+}
+
 // undo has the display as it was.
 func (t *turnedScreen) undo() {
 	if t.Virtual {
@@ -218,12 +290,20 @@ func (t *turnedScreen) undo() {
 	}
 	if t.Turned {
 		displaysAsSet()
+		waitTurnSettled(t.Dev, t.OrigTurn, t.HasOrigTurn, 1500*time.Millisecond)
 	}
-	if s, ok := scaleOf(t.Dev); ok && t.Scaled && s.now != t.Steps {
-		s.set(t.Steps)
+	scaleOK := true
+	if t.Scaled {
+		var changed bool
+		changed, scaleOK = restoreScale(t.Dev, t.Steps)
+		if changed {
+			notifyDisplaySettingsChanged()
+		}
 	}
-	if p := turnedNote(); p != "" {
-		_ = os.Remove(p)
+	if scaleOK {
+		if p := turnedNote(); p != "" {
+			_ = os.Remove(p)
+		}
 	}
 }
 
