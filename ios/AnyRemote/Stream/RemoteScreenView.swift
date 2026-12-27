@@ -634,8 +634,6 @@ final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
 
     private var dragging = false
     private var pressStart: CGPoint?
-    /// How far a finger held down may stray before that is a drag: a hand isn't quite still.
-    private static let dragSlop: CGFloat = 12
 
     @objc private func handlePress(_ g: UILongPressGestureRecognizer) {
         let loc = g.location(in: self)
@@ -643,21 +641,15 @@ final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
             switch g.state {
             case .began:
                 pressStart = loc
-                dragging = false
+                dragging = true
                 UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                onDragBegin?(c)
             case .changed:
-                guard let start = pressStart else { return }
-                if !dragging {
-                    guard hypot(loc.x - start.x, loc.y - start.y) > Self.dragSlop else { return }
-                    dragging = true
-                    onDragBegin?(c)
-                    pressStart = loc // the cursor doesn't jump by what it took to tell
-                } else {
-                    moveCursor(by: CGPoint(x: loc.x - start.x, y: loc.y - start.y), velocity: .zero)
-                    pressStart = loc
-                }
+                guard dragging, let start = pressStart else { return }
+                moveCursor(by: CGPoint(x: loc.x - start.x, y: loc.y - start.y), velocity: .zero)
+                pressStart = loc
             case .ended, .cancelled, .failed:
-                if dragging { onDragEnd?(c) } else if g.state == .ended { onPointerTap?(1) }
+                if dragging { onDragEnd?(c) }
                 dragging = false
                 pressStart = nil
             default:
@@ -667,25 +659,14 @@ final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
         }
         switch g.state {
         case .began:
+            guard let p = windowPoint(loc) else { return }
             pressStart = loc
-            dragging = false
+            dragging = true
             UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            onDragBegin?(p)
         case .changed:
-            guard let start = pressStart else { return }
-            if !dragging, hypot(loc.x - start.x, loc.y - start.y) > Self.dragSlop, let p = windowPoint(start) {
-                dragging = true
-                onDragBegin?(p)
-            }
             if dragging, let p = nearestPoint(loc) { onDragMove?(p) }
-        case .ended:
-            if dragging {
-                if let p = nearestPoint(loc) { onDragEnd?(p) }
-            } else if let p = pressStart.flatMap(windowPoint) {
-                onRightClick?(p)
-            }
-            dragging = false
-            pressStart = nil
-        case .cancelled, .failed:
+        case .ended, .cancelled, .failed:
             if dragging, let p = nearestPoint(loc) { onDragEnd?(p) }
             dragging = false
             pressStart = nil

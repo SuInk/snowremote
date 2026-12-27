@@ -56,21 +56,16 @@ private struct HoldPress: UIGestureRecognizerRepresentable {
         switch g.state {
         case .began:
             guard c.enabled else { return }
-            c.moved = false
-            g.still = g.location(in: g.view)
+            g.fired = true
             UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-        case .changed:
-            guard let still = g.still else { return }
-            let p = g.location(in: g.view)
-            if HoldRule.moves(CGSize(width: p.x - still.x, height: p.y - still.y)) { c.moved = true }
-        case .ended:
-            let open = c.enabled && HoldRule.opens(ready: g.still != nil, moved: c.moved)
-            c.moved = false
-            g.still = nil
-            if open { c.onOpen() }
+            c.onOpen()
+        case .ended, .cancelled, .failed:
+            if g.fired {
+                HoldGate.held()
+                g.fired = false
+            }
         default:
-            c.moved = false
-            g.still = nil
+            break
         }
     }
 }
@@ -78,8 +73,8 @@ private struct HoldPress: UIGestureRecognizerRepresentable {
 /// A long press that never keeps the list from scrolling or being pulled to refresh, nor a card from
 /// being swiped sideways: it recognizes alongside anything else that is tracking the touch.
 final class HoldPressRecognizer: UILongPressGestureRecognizer, UIGestureRecognizerDelegate {
-    /// Where the finger was when the wait was over; for telling a held finger from one that is dragging.
-    var still: CGPoint?
+    /// Whether this hold already opened the menu, so lifting the finger still suppresses the row tap.
+    var fired = false
 
     override init(target: Any?, action: Selector?) {
         super.init(target: target, action: action)
