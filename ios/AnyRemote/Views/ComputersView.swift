@@ -84,6 +84,7 @@ struct ComputerList: View {
             let up = { (c: Computer) in model.onTop.contains(c.id) || c.id == current }
             let q = query.trimmingCharacters(in: .whitespaces)
             let all = (placed.filter(up) + placed.filter { !up($0) }).filter { q.isEmpty || $0.name.localizedCaseInsensitiveContains(q) }
+            let allServers = model.sshHosts.filter { q.isEmpty || $0.matches(q) }
             // Dialed by address, or gone from the list: the current one still gets a row, at its group's end.
             let unlisted = active && q.isEmpty && !all.contains { $0.id == current }
             // Names shown more than once get a short ID, to tell the computers apart.
@@ -117,8 +118,9 @@ struct ComputerList: View {
                 }
                 ForEach(sections, id: \.self) { group in
                     let rows = all.filter { model.groupOf[$0.id] == group }
+                    let servers = allServers.filter { model.groupOf[$0.id] == group }
                     let extra = unlisted && model.groupOf[current] == group
-                    let count = rows.count + (extra ? 1 : 0)
+                    let count = rows.count + servers.count + (extra ? 1 : 0)
                     // The ungrouped section is left out when every computer is in a group.
                     // In 编辑 it is there to drag to, last, so no card moves for it.
                     if arranging || (q.isEmpty ? !(group == nil && count == 0 && !model.computerGroups.isEmpty) : count > 0) {
@@ -143,6 +145,10 @@ struct ComputerList: View {
                                 }
                                 if extra {
                                     CurrentConnectionRow(editing: $editing).cardRow()
+                                }
+                                ForEach(servers) { h in
+                                    ServerRow(host: h, dots: q.isEmpty)
+                                        .modifier(NotArranged(on: arranging))
                                 }
                             }
                         } header: {
@@ -176,7 +182,6 @@ struct ComputerList: View {
                     .modifier(NotArranged(on: arranging))
                 }
 
-                SSHServersSection(adding: $adding, query: q).modifier(NotArranged(on: arranging))
                 if q.isEmpty { FoundServersSection().modifier(NotArranged(on: arranging)) }
 
                 // A failure no row owns: its label, and the panel, as a card has them.
@@ -841,7 +846,7 @@ extension View {
 }
 
 /// A section's title that folds it: the count, and a chevron that turns.
-private struct FoldHeader<Items: View>: View {
+struct FoldHeader<Items: View>: View {
     let title: String
     @Binding var open: Bool
     var busy = false
@@ -873,7 +878,7 @@ private struct FoldHeader<Items: View>: View {
 
 /// One of a group title's menu items: does its work after the menu has gone (a question can't come
 /// up while it is still there).
-private struct FoldMenuButton: View {
+struct FoldMenuButton: View {
     @Environment(\.menuPick) private var pick
     let title: String
     let symbol: String

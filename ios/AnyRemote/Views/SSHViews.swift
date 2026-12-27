@@ -118,8 +118,8 @@ extension View {
     func presentsServers() -> some View { modifier(ServerPresenter()) }
 }
 
-/// One server, and what its menu opens.
-private struct ServerRow: View {
+/// One server, and what its menu opens, drawn as a computer card with its screen thumbnail.
+struct ServerRow: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var screens: ServerScreens
     let host: SSHHost
@@ -130,18 +130,39 @@ private struct ServerRow: View {
         ServerMenu(host: host, open: { screens.opened = host }, edit: { screens.editing = host }, delete: { deleting = true })
     }
 
+    private var badge: ScreenThumb.Badge {
+        switch host.kind {
+        case "rdp": return .init(text: "RDP", color: .blue)
+        case "vnc": return .init(text: "VNC", color: .purple)
+        default: return .init(text: "SSH", color: .gray)
+        }
+    }
+
     var body: some View {
         Button { if !HoldGate.justHeld { screens.opened = host } } label: {
-            SSHHostRow(host: host)
-                .padding(.vertical, 12)
-                .padding(.leading, 14)
-                .padding(.trailing, dots ? cardMenuWidth : 14)
-                .contentShape(Rectangle())
-                .deviceCard()
+            HStack(spacing: 14) {
+                ScreenThumb(image: host.isDesktop ? model.cardPicture(host.id) : nil,
+                            badge: badge, server: !host.isDesktop)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(host.displayTitle)
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(Color.primary)
+                        .lineLimit(1)
+                    Text(host.summaryText)
+                        .font(.subheadline)
+                        .foregroundStyle(Color.secondary)
+                        .lineLimit(1)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 4)
+            }
+            .padding(.trailing, dots ? cardMenuWidth : 14)
+            .deviceCard()
         }
         .buttonStyle(.bouncyCard)
         .modifier(ServerRowMenu(dots: dots, name: host.displayTitle) { menu })
         .cardRow()
+        .onAppear { if host.isDesktop { model.loadScreenStill(host.id) } }
         .swipeActions {
             Button("删除", role: .destructive) { deleting = true }
             Button("编辑") { screens.editing = host }.tint(.gray)

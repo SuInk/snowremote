@@ -242,17 +242,6 @@ func (a *App) updateChat(id int, fn func(*chatItem)) {
 	}
 }
 
-// latestRemoteClip returns the most recent clipboard item received from the given peer IDs.
-func (a *App) latestRemoteClip(ids []string) (chatItem, bool) {
-	items := a.messagesWith(ids)
-	for i := len(items) - 1; i >= 0; i-- {
-		if items[i].kind == chatClip {
-			return items[i], true
-		}
-	}
-	return chatItem{}, false
-}
-
 // noteRemoteClipboard deduplicates incoming clipboard text for background system clipboard sync.
 // It does not inject passive clipboard changes into the transfer/chat message list.
 func (a *App) noteRemoteClipboard(text string) bool {
@@ -538,13 +527,6 @@ func (a *App) renderChat(c *ui.Context, to chatTo) {
 		q, pad = "", 14 // the search is the page's
 	}
 	items := slices.DeleteFunc(a.messagesWith(to.ids), func(it chatItem) bool { return !nameMatches(it.text+" "+it.name, q) })
-	// In the home side panel, the latest remote clipboard item is pinned in its own top card,
-	// so omit that duplicate entry from the scrolling timeline.
-	if to.panel > 0 && !to.phone {
-		if pinned, ok := a.latestRemoteClip(to.ids); ok {
-			items = slices.DeleteFunc(items, func(it chatItem) bool { return it.id == pinned.id })
-		}
-	}
 	coming := a.receivingFrom(to.ids...)
 	area := ui.Column(c.Key("chat-area")).Grow(1).Basis(0).FillWidth()
 	if files := area.DroppedFiles(); len(files) > 0 {

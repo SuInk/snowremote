@@ -491,6 +491,7 @@ func (p *winProvider) AppIcon(appPath string, size int) ([]byte, error) {
 }
 
 // WriteClipboardFiles places local file paths onto the Windows clipboard as CF_HDROP so Explorer and apps can paste them.
+// For a single image file, it also writes CF_DIB and "PNG" (matching macOS) so chat/Electron/browser apps can paste the image.
 func (p *winProvider) WriteClipboardFiles(paths []string) error {
 	clean := make([]string, 0, len(paths))
 	for _, path := range paths {
@@ -506,25 +507,29 @@ func (p *winProvider) WriteClipboardFiles(paths []string) error {
 	if len(raw) == 0 {
 		return errors.New("no file paths for clipboard")
 	}
+	var imgPNG, imgDIB []byte
+	if len(clean) == 1 {
+		imgPNG, imgDIB, _ = imageFileToClipboardPNGAndDIB(clean[0])
+	}
 	if !openClipboard() {
 		return errors.New("剪贴板被别的程序占着")
 	}
 	defer pCloseClipboard.Call()
 	pEmptyClipboard.Call()
-	const gmemMoveable = 0x2
-	const cfHDrop = 15
-	h, _, _ := pGlobalAlloc.Call(gmemMoveable, uintptr(len(raw)))
-	if h == 0 {
-		return errors.New("GlobalAlloc 失败")
+	const (
+		cfDIB   = 8
+		cfHDrop = 15
+	)
+	if err := setClipboardGlobalBytes(cfHDrop, raw); err != nil {
+		return fmt.Errorf("写不进文件剪贴板：%v", err)
 	}
-	ptr, _, _ := pGlobalLock.Call(h)
-	if ptr == 0 {
-		return errors.New("GlobalLock 失败")
+	if len(imgDIB) > 0 {
+		_ = setClipboardGlobalBytes(cfDIB, imgDIB)
 	}
-	copy(unsafe.Slice((*byte)(ptrOf(ptr)), len(raw)), raw)
-	pGlobalUnlock.Call(h)
-	if r, _, e := pSetClipboardData.Call(cfHDrop, h); r == 0 {
-		return fmt.Errorf("写不进文件剪贴板：%v", e)
+	if len(imgPNG) > 0 {
+		if pngFmt := winPNGClipboardFormat(); pngFmt != 0 {
+			_ = setClipboardGlobalBytes(pngFmt, imgPNG)
+		}
 	}
 	s, _, _ := pGetClipboardSequenceNumber.Call()
 	p.clipMu.Lock()

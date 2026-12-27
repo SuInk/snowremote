@@ -41,7 +41,9 @@ private final class DesktopSinkBox: NSObject, MobilecoreDesktopSinkProtocol {
         guard let jpeg, let img = UIImage(data: jpeg)?.cgImage else { return }
         DispatchQueue.main.async { [weak self] in
             guard let self, let s = self.session, s.attempt == self.attempt else { return }
+            let first = s.frame == nil
             s.frame = Picture(img)
+            if first { s.onFirstFrame?(img) }
         }
     }
 
@@ -69,6 +71,7 @@ final class RemoteDesktopSession: ObservableObject, TypingTarget {
     // Frames go straight to the layer. Keep the first even if it precedes the connection result.
     var frame: Picture? { didSet { if let frame { onFrame?(frame) } } }
     var onFrame: ((Picture) -> Void)?
+    var onFirstFrame: ((CGImage) -> Void)?
     @Published var command = false
     var commandChanges: Published<Bool>.Publisher { $command }
     @Published var pointer = false
@@ -223,6 +226,7 @@ private struct DesktopSurface: UIViewRepresentable {
 }
 
 struct RemoteDesktopScreen: View {
+    @EnvironmentObject private var model: AppModel
     @Environment(\.dismiss) private var dismiss
     @StateObject private var session: RemoteDesktopSession
     @State private var typing = false
@@ -266,8 +270,18 @@ struct RemoteDesktopScreen: View {
         .onChange(of: session.phase) { _, phase in
             if phase != .connected { typing = false; session.command = false }
         }
-        .onAppear { session.connect() }
-        .onDisappear { session.close() }
+        .onAppear {
+            session.onFirstFrame = { [weak model, id = host.id] img in
+                model?.saveDesktopStill(id, image: UIImage(cgImage: img))
+            }
+            session.connect()
+        }
+        .onDisappear {
+            if let img = session.frame?.contents as? CGImage {
+                model.saveDesktopStill(host.id, image: UIImage(cgImage: img))
+            }
+            session.close()
+        }
     }
 
     @ViewBuilder private var overlay: some View {

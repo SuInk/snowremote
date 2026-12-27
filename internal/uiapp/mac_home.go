@@ -246,7 +246,6 @@ func (a *App) renderHomeSideDrawer(c *ui.Context, d sideDevice, w float32) {
 	if curTab.kind == sideTabChat && !a.chatAway(to) {
 		a.chatUnread = 0
 	}
-	borderCol := t.Text.Alpha(0.12)
 	ui.Column(c.Key("home-chat")).FillWidth().Grow(1).Basis(0).MinHeight(0).Radius(16).Clip().
 		Background(glassFill(t)).Border(0.5, t.Text.Alpha(0.14)).Children(func() {
 		switch curTab.kind {
@@ -267,8 +266,6 @@ func (a *App) renderHomeSideDrawer(c *ui.Context, d sideDevice, w float32) {
 		case sideTabPorts:
 			a.renderHomeSidePorts(c, d)
 		default:
-			a.renderPinnedClipboardCard(c, to, borderCol)
-			ui.Box(c).FillWidth().Height(0.5).Shrink(0).Background(borderCol)
 			a.renderChat(c, to)
 		}
 	})
@@ -698,48 +695,6 @@ func (a *App) renderHomeSideWindows(c *ui.Context, d sideDevice, w float32) {
 				}
 			})
 		}
-	})
-}
-
-func (a *App) renderPinnedClipboardCard(c *ui.Context, to chatTo, borderCol ui.Color) {
-	t := c.Theme()
-	clip, hasClip := a.latestRemoteClip(to.ids)
-	cardBg := ui.RGBA(0, 0, 0, 0.03)
-	if t.Dark {
-		cardBg = ui.RGBA(255, 255, 255, 0.045)
-	}
-	ui.Column(c.Key("home-pin-clip")).FillWidth().Padding(10, 12).Shrink(0).Children(func() {
-		ui.Column(c).FillWidth().Padding(9, 11).Radius(11).Gap(7).Background(cardBg).Border(0.5, borderCol).Children(func() {
-			ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-				sf(c, "doc.on.clipboard", svgClipboard, 11.5).Color(macAccent(t))
-				ui.Text(c, tr("电脑当前剪贴板")).FontSize(11.5).FontWeight(500).TextColor(t.TextMuted).SingleLine()
-				ui.Spacer(c)
-				if hasClip {
-					ui.Text(c, shortWhen(clip.at)).FontSize(11).FontFeatures("tnum").TextColor(t.TextMuted).SingleLine()
-				}
-			})
-			if hasClip {
-				ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, clip.text).FontSize(12.5).FontWeight(500).Grow(1).MinWidth(0).SingleLine()
-					accent := macAccent(t)
-					cp := ui.ButtonBase(c.Key("home-pin-copy")).Height(24).Padding(0, 9).Radius(6).Shrink(0).Center().
-						Label(tr("复制")).FocusRing(false)
-					cpBg := accent.Alpha(0.14)
-					if cp.Hovered() {
-						cpBg = accent.Alpha(0.24)
-					}
-					cp.Background(cpBg)
-					cp.Children(func() {
-						ui.Text(c, tr("复制")).FontSize(11.5).FontWeight(500).TextColor(accent).SingleLine()
-					})
-					if cp.Clicked() {
-						a.copyChatText(c, clip)
-					}
-				})
-			} else {
-				ui.Text(c, tr("电脑上复制的文字会置顶显示在这里")).FontSize(11.5).TextColor(t.TextMuted).SingleLine()
-			}
-		})
 	})
 }
 

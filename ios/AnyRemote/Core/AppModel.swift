@@ -1772,6 +1772,31 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// Saves a VNC/RDP desktop frame as the server's card thumbnail, both in memory and on disk.
+    func saveDesktopStill(_ hostID: String, image: UIImage) {
+        guard !hostID.isEmpty, let core else { return }
+        screenStills[hostID] = image
+        let path = core.screenStillPath(hostID)
+        Self.imageQueue.async {
+            let maxW: CGFloat = 640
+            let size = image.size
+            let scaled: UIImage
+            if size.width > maxW, size.height > 0 {
+                let target = CGSize(width: maxW, height: (size.height * maxW / size.width).rounded())
+                scaled = UIGraphicsImageRenderer(size: target).image { _ in
+                    image.draw(in: CGRect(origin: .zero, size: target))
+                }
+            } else {
+                scaled = image
+            }
+            if let data = scaled.jpegData(compressionQuality: 0.78) {
+                let url = URL(fileURLWithPath: path)
+                try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try? data.write(to: url, options: .atomic)
+            }
+        }
+    }
+
     /// Asks the connected computer for a fresh still of its main screen and its desktop picture, for the
     /// computers list. The screen goes first: an older anyremoted hangs on the desktop picture.
     func requestScreenStill() {
