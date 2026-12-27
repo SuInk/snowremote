@@ -261,13 +261,15 @@ struct UnlockPasswordDetail: View {
     @State private var confirmForget = false
 
     private var connectedHere: Bool { model.connection.phase == .connected && model.connection.host.hostID == entry.id }
+    private var current: AppModel.UnlockEntry { model.unlockEntries().first { $0.id == entry.id } ?? entry }
 
     var body: some View {
+        let cur = current
         List {
             Section {
-                LabeledContent("密码", value: entry.saved ? "已保存" : "未保存")
+                LabeledContent("密码", value: cur.saved ? "已保存" : "未保存")
                 if connectedHere, model.unlockSettings.canUnlock {
-                    Button(entry.saved ? "修改密码" : "保存密码") { model.unlockSheet = true }
+                    Button(cur.saved ? "修改密码" : "保存密码") { model.unlockSheet = true }
                 }
             } footer: {
                 if !connectedHere {
@@ -276,21 +278,22 @@ struct UnlockPasswordDetail: View {
                     Text("密码加密存在电脑上，手机只留钥匙")
                 }
             }
-            if entry.saved {
+            if cur.saved {
                 Section {
                     Toggle("锁屏时自动解锁", isOn: $auto)
-                        .onChange(of: auto) { _, v in model.setAutoUnlock(v, for: entry.id) }
+                        .onChange(of: auto) { _, v in model.setAutoUnlock(v, for: cur.id) }
                     Button("删除保存的密码", role: .destructive) { confirmForget = true }
                 }
             }
         }
-        .navigationTitle(entry.name)
+        .navigationTitle(cur.name)
         .navigationBarTitleDisplayMode(.inline)
-        .onAppear { auto = entry.auto }
+        .onAppear { auto = cur.auto }
+        .onChange(of: model.unlockRevision) { _, _ in auto = current.auto }
         .alert("删除开机密码？", isPresented: $confirmForget) {
             Button("取消", role: .cancel) {}
             Button("删除", role: .destructive) {
-                model.forgetUnlock(for: entry.id)
+                model.forgetUnlock(for: cur.id)
                 dismiss()
             }
         } message: {

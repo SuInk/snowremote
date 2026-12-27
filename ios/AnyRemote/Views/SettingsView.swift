@@ -6,19 +6,37 @@ import SwiftUI
 struct MeView: View {
     @EnvironmentObject private var model: AppModel
 
-    @State private var removing: AccountDevice?
     @AppStorage(AppModel.clipSyncKey) private var clipSync = true
 
     static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+
+    private var deviceCount: Int {
+        if model.signedIn, !model.accountPending, let devices = model.account?.devices, !devices.isEmpty {
+            return devices.count
+        }
+        if !model.signedIn, model.tailnet.running, !model.tailnet.onlinePeers.isEmpty {
+            return model.tailnet.onlinePeers.count
+        }
+        return model.computers.mine.count
+    }
 
     var body: some View {
         NavigationStack {
             List {
                 AccountsSection()
 
-                DevicesSection(removing: $removing)
-
                 Section {
+                    NavigationLink {
+                        MyDevicesView()
+                    } label: {
+                        LabeledContent {
+                            if deviceCount > 0 {
+                                Text("\(deviceCount)")
+                            }
+                        } label: {
+                            Label("我的设备", systemImage: "laptopcomputer.and.iphone")
+                        }
+                    }
                     if !model.onSomeAccount {
                         NavigationLink {
                             OwnNetworksView()
@@ -34,7 +52,7 @@ struct MeView: View {
                     NavigationLink {
                         SSHCredentialsView(core: model.core)
                     } label: {
-                        Label("密码和密钥", systemImage: "key")
+                        Label("凭证", systemImage: "key")
                     }
                     Toggle(isOn: $clipSync) {
                         Label {
@@ -68,14 +86,6 @@ struct MeView: View {
             .navigationDestination(isPresented: $model.showAccount) { AccountView() }
             .refreshable { if model.signedIn { await model.refreshAccount(showError: true) } }
             .task { if model.signedIn { await model.refreshAccount() } }
-            .alert("移除「\(removing.map(model.title) ?? "")」？", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } })) {
-                Button("取消", role: .cancel) {}
-                Button("移除", role: .destructive) {
-                    if let d = removing { Task { await model.removeFromAccount(d) } }
-                }
-            } message: {
-                Text("它会退出账号。没允许过这台手机的电脑，还要在那台电脑上移除它。")
-            }
         }
     }
 }
@@ -151,43 +161,189 @@ struct AccountsSection: View {
     }
 }
 
-/// 设置 › 设备: what is on the AnyRemote account; without one, what is online on Tailscale.
-private struct DevicesSection: View {
+/// 设置 › 我的设备: all devices on the account (or local/Tailscale devices), tap any device to edit.
+private struct MyDevicesView: View {
     @EnvironmentObject private var model: AppModel
-    @Binding var removing: AccountDevice?
+    @State private var editingComputer: EditedComputer?
+    @State private var editingDevice: AccountDevice?
+    @State private var removing: AccountDevice?
 
     var body: some View {
-        let devices = model.signedIn && !model.accountPending ? model.account?.devices ?? [] : []
-        if !devices.isEmpty {
-            let online = Set(model.computers.mine.filter(\.found).map(\.id))
-            Section {
-                ForEach(devices.sorted { ($0.isSelf ? 0 : 1, $0.deviceName) < ($1.isSelf ? 0 : 1, $1.deviceName) }) { d in
-                    let name = model.title(d)
-                    row(d.symbol, name.isEmpty ? "设备" : name, d.isSelf ? "本机" : online.contains(d.deviceID) ? "在线" : "")
+        let accountDevices = model.signedIn && !model.accountPending ? model.account?.devices ?? [] : []
+        let online = Set(model.computers.mine.filter(\.found).map(\.id))
+        let hasUnlock = model.unlockSaved
+
+        List {
+            if !accountDevices.isEmpty {
+                Section {
+                    ForEach(accountDevices.sorted { ($0.isSelf ? 0 : 1, $0.deviceName) < ($1.isSelf ? 0 : 1, $1.deviceName) }) { d in
+                        let title = model.title(d)
+                        let shown = title.isEmpty ? "设备" : title
+                        let status = d.isSelf ? "本机" : online.contains(d.deviceID) ? "在线" : ""
+                        Button {
+                            if d.isPhone {
+                                editingDevice = d
+                            } else {
+                                editingComputer = EditedComputer(id: d.deviceID, name: shown)
+                            }
+                        } label: {
+                            ChevronRow {
+                                LabeledContent {
+                                    HStack(spacing: 6) {
+                                        if !d.isPhone && hasUnlock.contains(d.deviceID) {
+                                            Image(systemName: "key.fill")
+                                                .font(.caption)
+                                                .foregroundStyle(.secondary)
+                                        }
+                                        if !status.isEmpty {
+                                            Text(status)
+                                        }
+                                    }
+                                } label: {
+                                    Label(shown, systemImage: d.symbol).lineLimit(1)
+                                }
+                            }
+                        }
+                        .buttonStyle(.plain)
                         .swipeActions {
                             if !d.isSelf { Button("移除", role: .destructive) { removing = d } }
                         }
+                    }
+                } footer: {
+                    Text("点击设备可编辑名称、连接设置与开机密码；左滑可移除设备。")
                 }
-            } header: {
-                Text("设备")
-            } footer: {
-                if devices.count > 1 { Text("左滑可以移除一台设备。") }
-            }
-        } else if !model.signedIn, model.tailnet.running, !model.tailnet.onlinePeers.isEmpty {
-            Section("在线的设备") {
-                ForEach(model.tailnet.onlinePeers) { p in
-                    row(["iOS", "android"].contains(p.os ?? "") ? "iphone" : "laptopcomputer", p.name, p.ips.first ?? "")
+            } else if !model.computers.mine.isEmpty {
+                Section {
+                    ForEach(model.computers.mine) { c in
+                        Button {
+                            editingComputer = EditedComputer(id: c.id, name: c.name)
+                        } label: {
+                            ChevronRow {
+                                LabeledContent {
+                                    HStack(spacing: 6) {
+                                        if hasUnlock.contains(c.id) {
+                                            Image(systemName: "key.fill")
+                                                .font(.caption)
+                                                .foregroundStyle(.secondary)
+                                        }
+                                        if c.found {
+                                            Text("在线")
+                                        }
+                                    }
+                                } label: {
+                                    Label(c.name, systemImage: "laptopcomputer").lineLimit(1)
+                                }
+                            }
+                        }
+                        .buttonStyle(.plain)
+                    }
+                } footer: {
+                    Text("点击设备可编辑名称、连接设置与开机密码。")
                 }
+            } else if !model.signedIn, model.tailnet.running, !model.tailnet.onlinePeers.isEmpty {
+                Section("在线的设备") {
+                    ForEach(model.tailnet.onlinePeers) { p in
+                        let isPhone = ["iOS", "android"].contains(p.os ?? "")
+                        if isPhone {
+                            LabeledContent {
+                                Text(p.ips.first ?? "")
+                            } label: {
+                                Label(p.name, systemImage: "iphone").lineLimit(1)
+                            }
+                        } else {
+                            Button {
+                                editingComputer = EditedComputer(id: p.id, name: p.name)
+                            } label: {
+                                ChevronRow {
+                                    LabeledContent {
+                                        Text(p.ips.first ?? "")
+                                    } label: {
+                                        Label(p.name, systemImage: "laptopcomputer").lineLimit(1)
+                                    }
+                                }
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            } else {
+                ContentUnavailableView("暂无设备", systemImage: "laptopcomputer.and.iphone")
             }
+        }
+        .navigationTitle("我的设备")
+        .navigationBarTitleDisplayMode(.inline)
+        .refreshable { if model.signedIn { await model.refreshAccount(showError: true) } }
+        .sheet(item: $editingComputer) { c in
+            ComputerEditView(id: c.id, name: c.name)
+        }
+        .sheet(item: $editingDevice) { d in
+            DeviceEditSheet(device: d, onRemove: d.isSelf ? nil : { removing = d })
+        }
+        .alert("移除「\(removing.map(model.title) ?? "")」？", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } })) {
+            Button("取消", role: .cancel) {}
+            Button("移除", role: .destructive) {
+                if let d = removing { Task { await model.removeFromAccount(d) } }
+            }
+        } message: {
+            Text("它会退出账号。没允许过这台手机的电脑，还要在那台电脑上移除它。")
         }
     }
+}
 
-    private func row(_ symbol: String, _ name: String, _ value: String) -> some View {
-        LabeledContent {
-            Text(value)
-        } label: {
-            Label(name, systemImage: symbol).lineLimit(1)
+/// Simple editor for phone/tablet devices in 设置 › 我的设备.
+private struct DeviceEditSheet: View {
+    @EnvironmentObject private var model: AppModel
+    @Environment(\.dismiss) private var dismiss
+    let device: AccountDevice
+    let onRemove: (() -> Void)?
+    @State private var name = ""
+
+    var body: some View {
+        let shown = model.title(device).isEmpty ? "设备" : model.title(device)
+        NavigationStack {
+            Form {
+                Section {
+                    VStack(spacing: 6) {
+                        Image(systemName: device.symbol).font(.system(size: 40)).foregroundStyle(Color.accentColor)
+                        Text(name.isEmpty ? shown : name).font(.title3.weight(.semibold))
+                        if device.isSelf {
+                            Text("本机").font(.subheadline).foregroundStyle(.secondary)
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+                    .listRowBackground(Color.clear)
+                }
+                Section {
+                    LabeledContent {
+                        TextField(shown, text: $name).multilineTextAlignment(.trailing)
+                    } label: {
+                        Label("名字", systemImage: "pencil")
+                    }
+                } footer: {
+                    Text("留空就用设备原本的名字")
+                }
+                if let onRemove {
+                    Section {
+                        Button("移除这台设备", role: .destructive) {
+                            dismiss()
+                            onRemove()
+                        }
+                    }
+                }
+            }
+            .navigationTitle("编辑设备")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("保存") {
+                        if name != shown { model.rename(id: device.deviceID, to: name) }
+                        dismiss()
+                    }
+                }
+            }
         }
+        .onAppear { name = shown }
     }
 }
 

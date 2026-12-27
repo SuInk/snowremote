@@ -99,24 +99,23 @@ struct SSHCredentialsView: View {
 
     var body: some View {
         List {
-            Section {
-                if computers.isEmpty {
-                    Text("没有记住的密码").foregroundStyle(Color.secondary)
-                }
-                ForEach(computers) { e in
-                    NavigationLink {
-                        UnlockPasswordDetail(entry: e)
-                    } label: {
-                        LabeledContent { Text(e.auto ? "自动解锁" : "") } label: { Text(e.name) }
+            if !computers.isEmpty {
+                Section {
+                    ForEach(computers) { e in
+                        NavigationLink {
+                            UnlockPasswordDetail(entry: e)
+                        } label: {
+                            LabeledContent { Text(e.auto ? "自动解锁" : "已保存") } label: { Text(e.name) }
+                        }
+                        .swipeActions(allowsFullSwipe: false) {
+                            Button("删除") { forgettingComputer = e }.tint(.red)
+                        }
                     }
-                    .swipeActions(allowsFullSwipe: false) {
-                        Button("删除") { forgettingComputer = e }.tint(.red)
-                    }
+                } header: {
+                    Text("电脑开机密码")
+                } footer: {
+                    Text("也可在「我的设备」中点击对应电脑管理；左滑可以删除。")
                 }
-            } header: {
-                Text("电脑的开机密码")
-            } footer: {
-                if !computers.isEmpty { Text("左滑可以删除。") }
             }
 
             Section {
@@ -170,13 +169,14 @@ struct SSHCredentialsView: View {
                 }
             }
         }
-        .navigationTitle("密码和密钥")
+        .navigationTitle("凭证")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
             creds.load()
             loadComputers()
         }
         .onChange(of: model.unlockSettings) { _, _ in loadComputers() }
+        .onChange(of: model.unlockRevision) { _, _ in loadComputers() }
         .sheet(isPresented: $adding) {
             SSHAddKeySheet(creds: creds)
         }

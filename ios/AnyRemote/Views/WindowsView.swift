@@ -430,8 +430,8 @@ struct AppPicking: Identifiable {
     let name: String
 }
 
-/// 窗口 › +: the apps with a window open on the computer, or that had one when it was last connected; a
-/// tick on the ones on the page.
+/// 窗口 / 工作台 管理应用: lists running apps AND all installed apps on the connected computer
+/// (or recently seen apps while disconnected) so any app can be pinned to the workspace.
 struct AddWindowsSheet: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.dismiss) private var dismiss
@@ -439,49 +439,86 @@ struct AddWindowsSheet: View {
     let host: AppPicking
     /// As they were when it opened: one that is unticked stays, to tick again.
     @State private var before: [RemoteAppLink] = []
+    @State private var query = ""
 
     private var live: StateSnapshot? {
         model.connection.phase == .connected && model.snapshot?.host.hostID == host.id ? model.snapshot : nil
     }
 
+    private var q: String { query.trimmingCharacters(in: .whitespaces) }
+    private func match(_ s: String) -> Bool { q.isEmpty || s.localizedCaseInsensitiveContains(q) }
+
     var body: some View {
         NavigationStack {
             List {
-                Section {
-                    if let live {
-                        ForEach(live.apps.filter { $0.category != "terminal" && !$0.windows.isEmpty }
-                            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }) { app in
-                            row(link(app.id, app.name), app.windows.count == 1 ? (app.windows[0].title.isEmpty ? "1 个窗口" : app.windows[0].title) : "\(app.windows.count) 个窗口") {
-                                AppIconView(app: app, size: 30)
+                if let live {
+                    let openApps = live.apps
+                        .filter { $0.category != "terminal" && !$0.windows.isEmpty && match($0.name) }
+                        .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+                    let openIDs = Set(live.apps.filter { !$0.windows.isEmpty }.map(\.id))
+                    let installed = model.installedApps
+                        .filter { !openIDs.contains($0.id) && match($0.name) }
+                        .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+
+                    if !openApps.isEmpty {
+                        Section {
+                            ForEach(openApps) { app in
+                                row(link(app.id, app.name), app.windows.count == 1 ? (app.windows[0].title.isEmpty ? "1 个窗口" : app.windows[0].title) : "\(app.windows.count) 个窗口") {
+                                    AppIconView(app: app, size: 30)
+                                }
+                            }
+                        } header: {
+                            Text("正在运行")
+                        } footer: {
+                            if installed.isEmpty {
+                                Text("一个都不选，就显示所有打开的窗口")
                             }
                         }
-                    } else {
-                        let titles = PinnedApps.titles()
-                        ForEach(before) { l in
-                            row(l, titles[l.id] ?? "上次开着") { SavedAppIcon(link: l).frame(width: 30, height: 30) }
+                    }
+                    if !installed.isEmpty {
+                        Section {
+                            ForEach(installed) { app in
+                                row(link(app.id, app.name), "未打开") {
+                                    AppIconView(app: AppEntry(id: app.id, name: app.name), size: 30)
+                                }
+                                .onAppear { model.needIcon(app.id) }
+                            }
+                        } header: {
+                            Text("已安装")
+                        } footer: {
+                            Text("一个都不选，就显示所有打开的窗口")
                         }
                     }
-                } footer: {
-                    if live != nil {
-                        Text("一个都不选，就显示所有窗口")
-                    } else {
-                        Text(before.isEmpty ? "连接后，这里会列出它开着的应用" : "上次开着的应用。要选别的，先连接。")
+                } else {
+                    Section {
+                        let titles = PinnedApps.titles()
+                        ForEach(before.filter { match($0.appName) }) { l in
+                            row(l, titles[l.id] ?? "上次开着") { SavedAppIcon(link: l).frame(width: 30, height: 30) }
+                        }
+                    } footer: {
+                        Text(before.isEmpty ? "连接后，这里会列出电脑上的应用" : "上次开着的应用。要选别的，先连接。")
                     }
-                }
-                if live == nil, let c = model.computers.mine.first(where: { $0.id == host.id }), c.reach != .offline || model.canWake(c) {
-                    Button("连接这台电脑") {
-                        dismiss()
-                        model.open(.windows, on: c)
+                    if let c = model.computers.mine.first(where: { $0.id == host.id }), c.reach != .offline || model.canWake(c) {
+                        Button("连接这台电脑") {
+                            dismiss()
+                            model.open(.windows, on: c)
+                        }
                     }
                 }
             }
-            .navigationTitle("添加窗口")
+            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索应用")
+            .navigationTitle("管理工作台应用")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } }
             }
         }
-        .onAppear { before = PinnedApps.pickable(pinnedRaw, UserDefaults.standard.string(forKey: PinnedApps.recentKey) ?? "[]", host: host.id) }
+        .onAppear {
+            before = PinnedApps.pickable(pinnedRaw, UserDefaults.standard.string(forKey: PinnedApps.recentKey) ?? "[]", host: host.id)
+            if live != nil {
+                model.requestInstalledApps()
+            }
+        }
     }
 
     private func link(_ id: String, _ name: String) -> RemoteAppLink {

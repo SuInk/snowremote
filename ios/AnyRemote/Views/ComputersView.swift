@@ -962,6 +962,7 @@ struct ComputerEditView: View {
         .onAppear(perform: load)
         .onAppear(perform: loadUnlock)
         .onChange(of: model.unlockSettings) { _, _ in loadUnlock() }
+        .onChange(of: model.unlockRevision) { _, _ in loadUnlock() }
     }
 
     private var status: String {
@@ -970,7 +971,10 @@ struct ComputerEditView: View {
         return (lists.mine + lists.nearbyOnly).first { $0.id == id }?.reach.text ?? "离线"
     }
 
-    private func loadUnlock() { unlock = model.unlockEntries().first { $0.id == id } }
+    private func loadUnlock() {
+        unlock = model.unlockEntries().first { $0.id == id }
+            ?? AppModel.UnlockEntry(id: id, name: name.isEmpty ? shown : name, saved: false, auto: false)
+    }
 
     private func load() {
         guard before == nil else { return }

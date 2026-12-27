@@ -138,6 +138,7 @@ final class AppModel: ObservableObject {
     /// The computer has just been unlocked: its open lock still shows (LockMotion).
     @Published private(set) var lockOpening = false
     @Published private(set) var unlockSettings = UnlockSettings()
+    @Published private(set) var unlockRevision = 0
     @Published var unlockSheet = false
     /// The port forwarding sheet is up.
     @Published var portForwardSheet = false
@@ -1349,6 +1350,7 @@ final class AppModel: ObservableObject {
     // MARK: - Unlocking
 
     func loadUnlockSettings() {
+        unlockRevision += 1
         guard let json = core?.unlockSettingsJSON(),
               let s = try? JSONDecoder().decode(UnlockSettings.self, from: Data(json.utf8)) else { return }
         if s != unlockSettings { unlockSettings = s }
@@ -1412,14 +1414,37 @@ final class AppModel: ObservableObject {
     func unlockEntries() -> [UnlockEntry] {
         struct Saved: Decodable { var host_id: String; var hostname: String; var auto: Bool }
         let list = (try? JSONDecoder().decode([Saved].self, from: Data((core?.unlockPasswordsJSON() ?? "[]").utf8))) ?? []
-        var out: [UnlockEntry] = saved.map { c in
-            let s = list.first { $0.host_id == c.hostID }
-            return UnlockEntry(id: c.hostID, name: c.name, saved: s != nil, auto: s?.auto ?? false)
+        var byID: [String: UnlockEntry] = [:]
+        func display(_ id: String, fallback: String) -> String {
+            let custom = computerNames[id]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if !custom.isEmpty { return custom }
+            return fallback.isEmpty ? "电脑" : fallback
         }
-        for s in list where !out.contains(where: { $0.id == s.host_id }) {
-            out.append(UnlockEntry(id: s.host_id, name: s.hostname.isEmpty ? "电脑" : s.hostname, saved: true, auto: s.auto))
+        // 1. Every saved unlock credential in the vault (source of truth for saved passwords).
+        for s in list where !s.host_id.isEmpty {
+            byID[s.host_id] = UnlockEntry(id: s.host_id, name: display(s.host_id, fallback: s.hostname), saved: true, auto: s.auto)
         }
-        return out
+        // 2. Currently connected computer, in case unlockSettings reports saved before vault list refresh.
+        if connection.phase == .connected, !connection.host.hostID.isEmpty {
+            let hid = connection.host.hostID
+            if var existing = byID[hid] {
+                if unlockSettings.saved { existing.saved = true; existing.auto = unlockSettings.auto }
+                byID[hid] = existing
+            } else {
+                byID[hid] = UnlockEntry(id: hid, name: display(hid, fallback: connection.host.hostname), saved: unlockSettings.saved, auto: unlockSettings.auto)
+            }
+        }
+        // 3. All known computers (saved + account/local computers) so 编辑 always shows 开机密码.
+        for c in saved where byID[c.hostID] == nil {
+            byID[c.hostID] = UnlockEntry(id: c.hostID, name: display(c.hostID, fallback: c.name), saved: false, auto: false)
+        }
+        for c in computers.mine where byID[c.id] == nil {
+            byID[c.id] = UnlockEntry(id: c.id, name: display(c.id, fallback: c.name), saved: false, auto: false)
+        }
+        return byID.values.sorted {
+            if $0.saved != $1.saved { return $0.saved }
+            return $0.name.localizedStandardCompare($1.name) == .orderedAscending
+        }
     }
 
     /// The computers with an unlock password saved here.
