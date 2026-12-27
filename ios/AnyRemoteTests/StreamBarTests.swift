@@ -3,6 +3,20 @@ import XCTest
 
 // The same cases as the Android app's StreamBarTest.kt.
 final class StreamBarTests: XCTestCase {
+    func testRemoteDesktopShowsOnlyImplementedActions() {
+        let layout = StreamBarLayout.standard
+        XCTAssertEqual(layout.visible.filter(\.availableOnRemoteDesktop), [.display, .keys, .keyboard])
+        XCTAssertEqual(StreamBarItem.more(layout.hiddenItems.filter(\.availableOnRemoteDesktop)), [.mouse, .enter, .rightClick])
+        var edited = layout
+        edited.append(.sound)
+        edited.append(.mouse)
+        edited.hide(.keys)
+        let saved = StreamBarLayout(saved: edited.saved)
+        XCTAssertEqual(saved.visible.filter(\.availableOnRemoteDesktop), [.display, .keyboard, .mouse])
+        XCTAssertEqual(saved.hiddenItems.filter(\.availableOnRemoteDesktop), [.keys, .enter, .rightClick])
+        XCTAssertTrue(saved.visible.contains(.sound))
+    }
+
     func testNeverEditedIsTheRowAsItComes() {
         let l = StreamBarLayout(saved: "")
         XCTAssertEqual(l, .standard)

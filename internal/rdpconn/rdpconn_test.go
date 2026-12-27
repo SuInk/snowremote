@@ -2,14 +2,75 @@ package rdpconn
 
 import (
 	"context"
+	"crypto/tls"
+	"encoding/binary"
 	"errors"
 	"image"
 	"net"
 	"reflect"
+	"slices"
 	"strconv"
 	"testing"
 	"time"
 )
+
+func TestMandatoryOrderFlags(t *testing.T) {
+	for _, cap := range new(Conn).capabilities() {
+		if binary.LittleEndian.Uint16(cap) != 3 {
+			continue
+		}
+		if len(cap) != 88 {
+			t.Fatalf("order capability length %d", len(cap))
+		}
+		if flags := binary.LittleEndian.Uint16(cap[34:]); flags&0x000a != 0x000a {
+			t.Fatalf("missing mandatory order flags: 0x%04x", flags)
+		}
+		return
+	}
+	t.Fatal("missing order capability")
+}
+
+func TestLicenceStatus(t *testing.T) {
+	if err := checkLicense([]byte{0xff, 3, 16, 0, 7, 0, 0, 0}); err != nil {
+		t.Fatal(err)
+	}
+	for _, b := range [][]byte{{0xff, 3, 16, 0}, {0xff, 3, 16, 0, 4, 0, 0, 0}, {1, 3, 4, 0}} {
+		if err := checkLicense(b); err == nil {
+			t.Fatalf("accepted unsupported licence response %x", b)
+		}
+	}
+}
+
+func TestWindowsTLS13ClientHello(t *testing.T) {
+	// Stop after ClientHello. No authentication is needed to reproduce this
+	// Schannel interoperability issue.
+	client, server := net.Pipe()
+	defer client.Close()
+	defer server.Close()
+	deadline := time.Now().Add(5 * time.Second)
+	client.SetDeadline(deadline)
+	server.SetDeadline(deadline)
+	hello := make(chan *tls.ClientHelloInfo, 1)
+	s := &TestServer{cfg: &tls.Config{
+		GetConfigForClient: func(info *tls.ClientHelloInfo) (*tls.Config, error) {
+			hello <- info
+			return nil, errors.New("stop after ClientHello")
+		},
+	}}
+	go func() {
+		defer close(hello)
+		_ = s.serve(server)
+	}()
+	_, _ = Handshake(client, Options{})
+	h := <-hello
+	if h == nil || !slices.Contains(h.SupportedVersions, uint16(tls.VersionTLS13)) {
+		t.Fatal("client did not offer TLS 1.3")
+	}
+	const pskKeyExchangeModes = 45
+	if !slices.Contains(h.Extensions, uint16(pskKeyExchangeModes)) {
+		t.Fatal("missing TLS 1.3 ticket support in RDP ClientHello")
+	}
+}
 
 func dialTest(t *testing.T, s *TestServer, o Options) (*Conn, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

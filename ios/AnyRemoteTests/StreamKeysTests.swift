@@ -3,6 +3,21 @@ import XCTest
 
 // The same cases as the Android app's StreamKeysTest.kt.
 final class StreamKeysTests: XCTestCase {
+    func testDesktopShortcutModifiersMatchTheirLabels() {
+        for (kind, user, os, modifier) in [("rdp", "user", "windows", "ctrl"),
+                                           ("vnc", "user", "darwin", "cmd"),
+                                           ("vnc", "", "linux", "ctrl")] {
+            var host = SSHHost()
+            host.kind = kind
+            host.user = user
+            XCTAssertEqual(host.desktopOS, os)
+            let copy = StreamKey.all(os: host.desktopOS).first { $0.name == "c" }!
+            XCTAssertEqual(host.desktopModifiers(copy.modifiers), [modifier])
+            XCTAssertEqual(host.desktopModifiers(["cmd", "shift"]), [modifier, "shift"])
+            XCTAssertEqual(host.desktopModifiers(["ctrl", "alt"]), ["ctrl", "alt"])
+        }
+    }
+
     func testCommandIsThirdAndShortcutsComeLast() {
         for (os, command) in [("darwin", "⌘"), ("windows", "Ctrl"), ("linux", "Ctrl")] {
             let all = StreamKey.all(os: os)

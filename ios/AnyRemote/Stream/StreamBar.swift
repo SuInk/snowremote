@@ -263,3 +263,14 @@ struct HoldAndDrag: UIGestureRecognizerRepresentable {
         }
     }
 }
+
+extension StreamBarItem {
+    /// RDP and VNC provide a fixed-size screen and input. The same filter applies to
+    /// the main row, More and the layout editor.
+    var availableOnRemoteDesktop: Bool {
+        switch self {
+        case .display, .mouse, .keys, .keyboard, .enter, .rightClick: return true
+        default: return false
+        }
+    }
+}
