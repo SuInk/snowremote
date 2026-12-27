@@ -180,6 +180,33 @@ func (p *winProvider) TypingTarget(windowID uint32) TypingTarget {
 	return TypingUnknown
 }
 
+var _ FocusInspector = (*winProvider)(nil)
+
+// TextInputAt reports whether the click at (rx, ry) in windowID landed in an editable text box so
+// mobile clients can automatically open or dismiss the on-screen keyboard.
+// It combines Win32 focus/caret inspection (Edit, RichEdit, Scintilla, active caret) with the
+// system cursor shape (IDC_IBEAM) so Chromium, Electron, WebView2, and UWP text fields work too.
+func (p *winProvider) TextInputAt(windowID uint32, rx, ry float64) (editable, known bool) {
+	if rx < 0 || ry < 0 {
+		return false, false
+	}
+	switch p.TypingTarget(windowID) {
+	case TypingTextBox, TypingPassword:
+		return true, true
+	}
+	var ci winCursorInfo
+	ci.CbSize = uint32(unsafe.Sizeof(ci))
+	if ok, _, _ := pGetCursorInfo.Call(uintptr(unsafe.Pointer(&ci))); ok != 0 && ci.Flags&1 != 0 && ci.HCursor != 0 {
+		const idcIBeam = 32513
+		ibeam, _, _ := pLoadCursorW.Call(0, idcIBeam)
+		if ibeam != 0 && ci.HCursor == ibeam {
+			return true, true
+		}
+		return false, true
+	}
+	return false, false
+}
+
 func (p *winProvider) UnlockScreen(password string, verifyOnly bool) (bool, error) {
 	return false, errors.New("Windows 主机暂不支持远程解锁屏幕")
 }

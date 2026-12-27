@@ -26,6 +26,7 @@ var (
 	pEnumDisplaySettingsW      = user32.NewProc("EnumDisplaySettingsW")
 	pGetMonitorInfoW           = user32.NewProc("GetMonitorInfoW")
 	pGetCursorInfo             = user32.NewProc("GetCursorInfo")
+	pLoadCursorW               = user32.NewProc("LoadCursorW")
 	pGetIconInfo               = user32.NewProc("GetIconInfo")
 	pDrawIconEx                = user32.NewProc("DrawIconEx")
 	pDestroyIcon               = user32.NewProc("DestroyIcon")
