@@ -20,7 +20,7 @@ import (
 //     anyremote://auth/github?… URL it ends on to AccountGitHubFinish.
 //   - Google on an iPhone: AccountGoogleBegin answers {"url", "callback_scheme"}: open the url in a
 //     web-auth session for that scheme, and hand the URL it ends on to AccountGoogleFinish.
-//   - Google on Android: Credential Manager's GetGoogleIdOption, with google_clients.web_client_id as
+//   - Google on Android: Credential Manager's GetSignInWithGoogleOption, with google_clients.web_client_id as
 //     the server client ID and AccountGoogleNonce() as the nonce; hand the ID token it gives to
 //     AccountGoogleSignIn.
 //

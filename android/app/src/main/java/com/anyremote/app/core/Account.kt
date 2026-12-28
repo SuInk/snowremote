@@ -7,6 +7,7 @@ import android.net.Uri
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -17,7 +18,7 @@ import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.credentials.exceptions.GetCredentialException
 import androidx.credentials.exceptions.NoCredentialException
-import com.google.android.libraries.identity.googleid.GetGoogleIdOption
+import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -494,10 +495,8 @@ class AccountModel(private val core: Core?, private val prefs: SharedPreferences
         oauthInFlight = "google"
         error = null
         scope.launch {
-            val option = GetGoogleIdOption.Builder()
-                .setServerClientId(clientId)
+            val option = GetSignInWithGoogleOption.Builder(clientId)
                 .setNonce(c.accountGoogleNonce())
-                .setFilterByAuthorizedAccounts(false)
                 .build()
             val request = GetCredentialRequest.Builder().addCredentialOption(option).build()
             val idToken = try {
@@ -511,10 +510,14 @@ class AccountModel(private val core: Core?, private val prefs: SharedPreferences
             } catch (e: GetCredentialCancellationException) {
                 null
             } catch (e: NoCredentialException) {
-                error = "这台手机上没有可用的 Google 账号"
+                Log.w("AccountModel", "google sign-in no credential: ${e.type} ${e.errorMessage}", e)
+                val detail = e.errorMessage?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+                error = if (detail != null) "无法使用 Google 登录：$detail" else "无法使用 Google 登录（请确认手机已启用 Google 服务并登录账号）"
                 null
             } catch (e: GetCredentialException) {
-                error = "Google 登录没有完成" + (e.errorMessage?.let { "：$it" } ?: "")
+                Log.w("AccountModel", "google sign-in failed: ${e.type} ${e.errorMessage}", e)
+                val detail = e.errorMessage?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+                error = "Google 登录没有完成" + (detail?.let { "：$it" } ?: "")
                 null
             }
             if (idToken == null) {
