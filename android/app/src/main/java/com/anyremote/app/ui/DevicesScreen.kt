@@ -197,7 +197,7 @@ fun DevicesScreen(model: AppModel, arranging: Boolean, arrange: (Boolean) -> Uni
                     if (all.isNotEmpty() || model.ssh.hosts.isNotEmpty() || model.computerGroups.isNotEmpty()) {
                         Box {
                             var menu by remember { mutableStateOf(false) }
-                            IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreHoriz, "分组和排序") }
+                            IconButton(onClick = { menu = true }) { Icon(Icons.Filled.Checklist, "分组和排序") }
                             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                                 DeviceGroupBy.entries.forEach { mode ->
                                     DropdownMenuItem(
