@@ -1406,8 +1406,10 @@
   "在浏览器里打开": "Opens in the browser",
   "新设备第一次连接时，在电脑上点「允许」": "The first time a device connects, click Allow on the computer",
   "请妥善保存密码，注册后建议绑定其他登录方式。": "Keep your password safe. We recommend adding another sign-in method after registration.",
-  "也能操作管理员程序、确认框和锁屏": "Also controls administrator programs, prompts and the lock screen",
-  "连上的设备也能操作管理员程序、Windows 的确认框和锁屏。": "Connected devices can also control administrator programs, Windows prompts and the lock screen.",
+  "允许操作管理员窗口和锁屏。RDP 断开后可在 Windows 登录界面远程解锁。": "Control administrator windows and the lock screen. Sign in remotely on the Windows sign-in screen after RDP disconnects.",
+  "连上的设备可以操作管理员程序、确认框和锁屏。RDP 断开后，还可以在本机登录界面输入密码。登录后，现场的人也能看到和操作桌面。": "Connected devices can control administrator programs, prompts and the lock screen. After RDP disconnects, they can enter a password at the console. Anyone nearby can see and use the desktop after sign-in.",
+  "更新服务后，RDP 断开时可在 Windows 登录界面远程解锁。": "Update the service to sign in remotely on the Windows sign-in screen after RDP disconnects.",
+  "更新服务": "Update service",
   "Windows 会问一次，点「是」。": "Windows asks once; click Yes.",
   "Windows 防火墙现在挡着它们。": "Windows Firewall is blocking them now.",
   "它不在你的账号上。允许后，它能看到并操作这台电脑。": "It isn't on your account. Once allowed, it can see and control this computer.",
@@ -1496,5 +1498,5 @@
   "本机屏幕可能保持解锁，现场的人可以查看和操作你的桌面。请确认这台电脑所在的环境安全。": "The PC may stay unlocked. Anyone nearby could see and use your desktop. Proceed only if the PC is in a secure location.",
   "断开并交回本机": "Disconnect and return to console",
   "Windows 会话已断开": "Windows session disconnected",
-  "请用同一账号在本机登录或重新连接 RDP。要结束 RDP 并继续控制，请在 Windows 端 AnyRemote 的「设置 › 通用」中选择「交回本机」。": "Sign in locally or reconnect via RDP with the same account. To end RDP and keep using AnyRemote, choose Return to console in Settings › General in the Windows app."
+  "请稍候。若未显示登录界面，请用同一账号登录本机或重新连接 RDP，在 Windows 端 AnyRemote「设置 › 通用」中开启或更新「控制管理员窗口和锁屏」。": "If the sign-in screen doesn’t appear shortly, sign in locally or reconnect via RDP with the same account. In AnyRemote for Windows, open Settings › General and enable or update “Control administrator windows and the lock screen”."
 }

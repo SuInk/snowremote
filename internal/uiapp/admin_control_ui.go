@@ -86,10 +86,12 @@ func (a *App) adminSubtitle() string {
 		return tr("在 Windows 弹出的窗口里点「是」…")
 	case a.admin.err != "":
 		return tr("没有设置成功，再试一次。") + " " + strconv.Quote(a.admin.err)
+	case a.admin.state == platform.AdminUpdate:
+		return tr("更新服务后，RDP 断开时可在 Windows 登录界面远程解锁。")
 	case a.admin.state == platform.AdminBroken:
 		return tr("没有生效。再打开一次，重新授权。")
 	}
-	return tr("也能操作管理员程序、确认框和锁屏")
+	return tr("允许操作管理员窗口和锁屏。RDP 断开后可在 Windows 登录界面远程解锁。")
 }
 
 // adminRowShows is whether there is such a thing here; asked while 设置 is open, it also keeps the
@@ -104,7 +106,12 @@ func (a *App) adminRowShows() bool {
 func (a *App) adminRow(c *ui.Context) {
 	title := tr("控制管理员窗口和锁屏")
 	macSettingRow(c, title, a.adminSubtitle(), func() {
-		on := a.admin.state == platform.AdminOn
+		if a.admin.state == platform.AdminUpdate && !a.admin.busy {
+			if macButton(c.Key("gen-admin-update"), tr("更新服务"), false).Clicked() {
+				a.turnAdmin(true)
+			}
+		}
+		on := a.admin.state == platform.AdminOn || a.admin.state == platform.AdminUpdate
 		if a.admin.busy {
 			on = a.admin.turning
 		}
@@ -132,7 +139,7 @@ func (a *App) adminAskShows() bool {
 func (a *App) renderAdminAsk(c *ui.Context) {
 	open := true
 	macDialog(c, &open, tr("要让远程也能操作管理员窗口吗？"),
-		tr("连上的设备也能操作管理员程序、Windows 的确认框和锁屏。"), func() {
+		tr("连上的设备可以操作管理员程序、确认框和锁屏。RDP 断开后，还可以在本机登录界面输入密码。登录后，现场的人也能看到和操作桌面。"), func() {
 			ui.Text(c, tr("Windows 会问一次，点「是」。")).
 				FontSize(12.5).LineHeight(1.45).TextColor(c.Theme().TextMuted)
 			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {

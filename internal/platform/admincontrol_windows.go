@@ -6,6 +6,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 	"unsafe"
@@ -26,11 +27,14 @@ import (
 //	-admin-helper SID APP       the helper, with the system's rights on the user's screen
 //	                            (adminhelper_windows.go); it does a few fixed things for APP
 //
-// All three are this same program, copied to Program Files: what an ordinary program can change must
+//	-admin-console SID APP SOURCE    sign-in screen only, for the disconnected RDP session
+//
+// All are this same program, copied to Program Files: what an ordinary program can change must
 // not run with the system's rights.
 
 const (
 	adminService = "AnyRemoteAdmin"
+	adminVersion = 2 // console sign-in requires explicit authorization of the new service
 	adminExe     = "AnyRemoteAdmin.exe"
 	adminKey     = `SOFTWARE\AnyRemote\AdminControl` // a key for each user (SID) that turned it on
 	adminGone    = 10 * time.Minute                  // an app missing for as long was uninstalled
@@ -57,7 +61,13 @@ func RunHelper(args []string) {
 	case args[1] == "-admin-service":
 		err = svc.Run(adminService, &adminKeeper{})
 	case args[1] == "-admin-helper" && len(args) == 4:
-		err = runAdminHelper(args[2], args[3])
+		err = runAdminHelper(args[2], args[3], 0)
+	case args[1] == "-admin-console" && len(args) == 5:
+		source, parseErr := strconv.ParseUint(args[4], 10, 32)
+		if parseErr != nil || source == 0 || uint32(source) == ownSession() {
+			os.Exit(1)
+		}
+		err = runAdminHelper(args[2], args[3], uint32(source))
 	default:
 		return
 	}
@@ -98,8 +108,11 @@ func AdminControl() AdminState {
 	proto, _, _ := k.GetIntegerValue("Protocol")
 	k.Close()
 	exe, err := os.Executable()
-	if err != nil || !strings.EqualFold(app, exe) || proto != adminProtocol || !adminRunning() {
+	if err != nil || !strings.EqualFold(app, exe) || !adminRunning() {
 		return AdminBroken
+	}
+	if proto != adminVersion {
+		return AdminUpdate
 	}
 	return AdminOn
 }
@@ -218,7 +231,7 @@ func installAdmin(sid string) error {
 	if err != nil {
 		return adminStep{5, err}
 	}
-	err = errors.Join(k.SetStringValue("App", exe), k.SetDWordValue("Protocol", adminProtocol))
+	err = errors.Join(k.SetStringValue("App", exe), k.SetDWordValue("Protocol", adminVersion))
 	k.Close()
 	if err != nil {
 		return adminStep{5, err}
@@ -340,9 +353,12 @@ func adminUsers() map[string]string {
 
 // adminKeeper keeps a helper running in every session of a user it is on for.
 type adminKeeper struct {
-	job     windows.Handle // the helpers end with the service
-	helpers map[uint32]adminChild
-	missing map[string]time.Time // apps that aren't where they were, since when
+	job          windows.Handle // the helpers end with the service
+	helpers      map[uint32]adminChild
+	rdp          map[uint32]string // last active transport by session and SID, before WTS clears it
+	login        loginRoute
+	loginProcess windows.Handle
+	missing      map[string]time.Time // apps that aren't where they were, since when
 }
 
 type adminChild struct {
@@ -357,7 +373,10 @@ func (k *adminKeeper) Execute(_ []string, asks <-chan svc.ChangeRequest, state c
 		k.job = job
 		in := windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION{}
 		in.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
-		_, _ = windows.SetInformationJobObject(job, windows.JobObjectExtendedLimitInformation, uintptr(unsafe.Pointer(&in)), uint32(unsafe.Sizeof(in)))
+		if _, err := windows.SetInformationJobObject(job, windows.JobObjectExtendedLimitInformation, uintptr(unsafe.Pointer(&in)), uint32(unsafe.Sizeof(in))); err != nil {
+			windows.CloseHandle(job)
+			k.job = 0
+		}
 	}
 	state <- svc.Status{State: svc.Running, Accepts: svc.AcceptStop | svc.AcceptShutdown | svc.AcceptSessionChange}
 	t := time.NewTicker(2 * time.Second)
@@ -391,6 +410,7 @@ func (k *adminKeeper) Execute(_ []string, asks <-chan svc.ChangeRequest, state c
 }
 
 func (k *adminKeeper) end() {
+	k.stopLogin()
 	for id := range k.helpers {
 		k.stop(id)
 	}
@@ -425,11 +445,13 @@ func (k *adminKeeper) keep() bool {
 		}
 	}
 	want := map[uint32]string{}
-	for id, sid := range userSessions() {
-		if users[sid] != "" {
-			want[id] = sid
+	sessions := userSessions()
+	for id, s := range sessions {
+		if users[s.sid] != "" {
+			want[id] = s.sid
 		}
 	}
+	k.keepLogin(sessions, users)
 	for id, c := range k.helpers {
 		if ev, _ := windows.WaitForSingleObject(c.process, 0); want[id] != c.sid || ev == windows.WAIT_OBJECT_0 {
 			k.stop(id)
@@ -439,7 +461,7 @@ func (k *adminKeeper) keep() bool {
 		if _, there := k.helpers[id]; there {
 			continue
 		}
-		if p, err := startAdminHelper(id, sid, users[sid]); err == nil {
+		if p, err := startAdminHelper(id, sid, users[sid], 0); err == nil {
 			if k.job != 0 {
 				_ = windows.AssignProcessToJobObject(k.job, p)
 			}
@@ -450,29 +472,24 @@ func (k *adminKeeper) keep() bool {
 }
 
 // userSessions are the sessions somebody is signed in to, with who.
-func userSessions() map[uint32]string {
+func userSessions() map[uint32]adminSession {
 	var list *windows.WTS_SESSION_INFO
 	var n uint32
 	if windows.WTSEnumerateSessions(0, 0, 1, &list, &n) != nil {
 		return nil
 	}
 	defer windows.WTSFreeMemory(uintptr(unsafe.Pointer(list)))
-	out := map[uint32]string{}
+	out := map[uint32]adminSession{}
 	for _, s := range unsafe.Slice(list, n) {
-		var tok windows.Token
-		if s.SessionID == 0 || windows.WTSQueryUserToken(s.SessionID, &tok) != nil {
-			continue
+		if sid := sessionSID(s.SessionID); sid != "" {
+			out[s.SessionID] = adminSession{sid, s.State}
 		}
-		if u, err := tok.GetTokenUser(); err == nil {
-			out[s.SessionID] = u.User.Sid.String()
-		}
-		tok.Close()
 	}
 	return out
 }
 
 // startAdminHelper starts the helper on a session's screen with the service's own rights.
-func startAdminHelper(session uint32, sid, app string) (windows.Handle, error) {
+func startAdminHelper(session uint32, sid, app string, source uint32) (windows.Handle, error) {
 	exe, err := os.Executable()
 	if err != nil {
 		return 0, err
@@ -489,8 +506,13 @@ func startAdminHelper(session uint32, sid, app string) (windows.Handle, error) {
 	if err := windows.SetTokenInformation(tok, windows.TokenSessionId, (*byte)(unsafe.Pointer(&session)), 4); err != nil {
 		return 0, err
 	}
-	line := windows.ComposeCommandLine([]string{exe, "-admin-helper", sid, app})
-	si := windows.StartupInfo{Desktop: windows.StringToUTF16Ptr(`winsta0\default`)}
+	args, desktop := []string{exe, "-admin-helper", sid, app}, `winsta0\default`
+	if source != 0 {
+		args = []string{exe, "-admin-console", sid, app, strconv.FormatUint(uint64(source), 10)}
+		desktop = `winsta0\Winlogon`
+	}
+	line := windows.ComposeCommandLine(args)
+	si := windows.StartupInfo{Desktop: windows.StringToUTF16Ptr(desktop)}
 	si.Cb = uint32(unsafe.Sizeof(si))
 	var pi windows.ProcessInformation
 	const noWindow = 0x08000000
