@@ -1,9 +1,24 @@
 package com.anyremote.app.ui
 
+import android.content.Context
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Checklist
+import androidx.compose.material.icons.outlined.MoreHoriz
+import androidx.compose.material.icons.outlined.NotificationsActive
+import androidx.compose.material.icons.outlined.NotificationsOff
+import androidx.compose.material3.CenterAlignedTopAppBar
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -63,65 +78,215 @@ import kotlinx.coroutines.delay
 
 private val TermSession.name: String get() = title.ifEmpty { "终端" }
 
-/// 工作台: unified flat workspace combining apps/windows, terminals, and SSH servers, with computer names
-/// shown on every row and a unified "+" menu.
+internal object WorkspaceUiPrefs {
+    const val PREFS = "anyremote_ui"
+    const val SHOW_URGENT = "workspaceShowUrgent"
+    const val GROUP_BY = "workspaceGroupBy"
+}
+
+enum class WorkspaceGroupBy(val raw: String, val title: String) {
+    BY_TYPE("type", "按类型分组"),
+    BY_COMPUTER("computer", "按电脑分组"),
+    NONE("none", "不分组");
+
+    companion object {
+        fun of(raw: String?) = entries.firstOrNull { it.raw == raw } ?: BY_TYPE
+    }
+}
+
+/// 工作台: unified workspace combining apps/windows, terminals, and SSH servers, with grouping modes,
+/// multi-select management, and an optional waiting-for-reply reminder toggle.
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun WorkspaceScreen(model: AppModel) {
+fun WorkspaceScreen(model: AppModel, onShowUrgentChanged: (Boolean) -> Unit = {}) {
+    val ctx = LocalContext.current
+    val prefs = remember(ctx) { ctx.getSharedPreferences(WorkspaceUiPrefs.PREFS, Context.MODE_PRIVATE) }
+    var showUrgent by remember { mutableStateOf(prefs.getBoolean(WorkspaceUiPrefs.SHOW_URGENT, true)) }
+    var groupBy by remember { mutableStateOf(WorkspaceGroupBy.of(prefs.getString(WorkspaceUiPrefs.GROUP_BY, null))) }
+    fun setShowUrgent(on: Boolean) {
+        showUrgent = on
+        prefs.edit().putBoolean(WorkspaceUiPrefs.SHOW_URGENT, on).apply()
+        onShowUrgentChanged(on)
+    }
+    fun setGroupBy(mode: WorkspaceGroupBy) {
+        groupBy = mode
+        prefs.edit().putString(WorkspaceUiPrefs.GROUP_BY, mode.raw).apply()
+    }
+
     val snap = model.snapshot?.takeIf { model.connection.connected }
     val bar = rememberPageBar()
     var addMenu by remember { mutableStateOf(false) }
+    var optionsMenu by remember { mutableStateOf(false) }
     var pickingApps by remember { mutableStateOf<Computer?>(null) }
     var addingSsh by remember { mutableStateOf(false) }
+    var selecting by remember { mutableStateOf(false) }
+    var selectedIds by remember { mutableStateOf(emptySet<String>()) }
     val others = model.computers.first.filter { it.id != snap?.host?.hostId }
     val q = bar.q
+    val exitSelect = { selecting = false; selectedIds = emptySet() }
+    BackHandler(selecting) { exitSelect() }
 
-    PullToRefresh(model, enabled = !bar.sorting) {
+    val lists = model.lists
+    val hereName = snap?.let { nameOf(model, it) }.orEmpty()
+    val sessions = snap?.let { ordered(model, it) }.orEmpty().filter {
+        q.isEmpty() || it.name.contains(q, true) || hereName.contains(q, true)
+    }
+    val liveApps = snap?.let { s ->
+        lists.onPage(s.host.hostId, openApps(s)) { it.id }
+            .filter { a -> q.isEmpty() || a.name.contains(q, true) || hereName.contains(q, true) || a.windows.any { it.title.contains(q, true) } }
+    }.orEmpty()
+    val otherSeenApps = others.flatMap { c -> lists.seenOn(c, q).map { c to it } }
+    val otherSavedTerms = others.flatMap { c ->
+        saved(model, c).filter { q.isEmpty() || it.name.contains(q, true) || c.name.contains(q, true) }.map { c to it }
+    }
+    val servers = orderedServers(model, lists.terminalSort, q)
+
+    val allSelectableKeys = remember(liveApps, otherSeenApps, sessions, otherSavedTerms, snap?.host?.hostId) {
+        buildList {
+            if (snap != null) {
+                liveApps.forEach { add("app:${snap.host.hostId}:${it.id}") }
+                sessions.forEach { add("term:${it.sessionId}") }
+            }
+            otherSeenApps.forEach { (c, a) -> add("app:${c.id}:${a.id}") }
+            otherSavedTerms.forEach { (c, t) -> add("saved:${c.id}:${t.id}") }
+        }
+    }
+    fun toggleKey(k: String) {
+        selectedIds = if (k in selectedIds) selectedIds - k else selectedIds + k
+    }
+    fun removeSelected() {
+        for (k in selectedIds) {
+            when {
+                k.startsWith("app:") -> {
+                    val rest = k.removePrefix("app:")
+                    val idx = rest.indexOf(':')
+                    if (idx > 0) {
+                        val hostId = rest.substring(0, idx)
+                        val appId = rest.substring(idx + 1)
+                        if (appId in lists.pickedOn(hostId)) lists.togglePicked(hostId, appId)
+                    }
+                }
+                k.startsWith("term:") -> {
+                    val sid = k.removePrefix("term:")
+                    sessions.firstOrNull { it.sessionId == sid }?.let(model::killTerminal)
+                }
+                k.startsWith("saved:") -> {
+                    val rest = k.removePrefix("saved:")
+                    val idx = rest.indexOf(':')
+                    if (idx > 0) model.removeSaved(rest.substring(idx + 1), rest.substring(0, idx))
+                }
+            }
+        }
+        exitSelect()
+    }
+
+    PullToRefresh(model, enabled = !selecting) {
         Scaffold(
             topBar = {
-                TabTopBar(say("工作台", "Workspace"), bar, "搜索应用、终端或服务器", sorts = snap != null || others.isNotEmpty()) {
-                    Box {
-                        IconButton(onClick = { addMenu = true }) { Icon(Icons.Filled.Add, "添加") }
-                        DropdownMenu(expanded = addMenu, onDismissRequest = { addMenu = false }) {
-                            DropdownMenuItem(
-                                text = { Text("添加应用") },
-                                enabled = snap != null,
-                                leadingIcon = { Icon(Icons.Outlined.WebAsset, null) },
-                                onClick = {
-                                    addMenu = false
-                                    snap?.let { pickingApps = computerOf(model, it.host) }
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("新建终端") },
-                                enabled = snap != null,
-                                leadingIcon = { Icon(Icons.Outlined.Terminal, null) },
-                                onClick = {
-                                    addMenu = false
-                                    model.newTerminalSheet = true
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("添加 SSH 服务器") },
-                                leadingIcon = { Icon(Icons.Outlined.Laptop, null) },
-                                onClick = {
-                                    addMenu = false
-                                    addingSsh = true
-                                },
-                            )
+                if (selecting) {
+                    CenterAlignedTopAppBar(
+                        title = { Text(if (selectedIds.isEmpty()) "选择项目" else "已选 ${selectedIds.size} 项") },
+                        navigationIcon = {
+                            val allPicked = allSelectableKeys.isNotEmpty() && selectedIds.size >= allSelectableKeys.size
+                            TextButton(onClick = { selectedIds = if (allPicked) emptySet() else allSelectableKeys.toSet() }) {
+                                Text(if (allPicked) "全不选" else "全选")
+                            }
+                        },
+                        actions = {
+                            TextButton(onClick = exitSelect) { Text("完成", fontWeight = FontWeight.SemiBold) }
+                        },
+                    )
+                } else {
+                    TabTopBar(say("工作台", "Workspace"), bar, "搜索应用、终端或服务器", sorts = false) {
+                        if (allSelectableKeys.isNotEmpty()) {
+                            IconButton(onClick = { selecting = true }) { Icon(Icons.Filled.Checklist, "选择") }
+                        }
+                        Box {
+                            IconButton(onClick = { optionsMenu = true }) { Icon(Icons.Outlined.MoreHoriz, "分组和提醒") }
+                            DropdownMenu(expanded = optionsMenu, onDismissRequest = { optionsMenu = false }) {
+                                WorkspaceGroupBy.entries.forEach { mode ->
+                                    DropdownMenuItem(
+                                        text = { Text(mode.title) },
+                                        trailingIcon = { if (groupBy == mode) Icon(Icons.Filled.Check, null, tint = MaterialTheme.colorScheme.primary) },
+                                        onClick = { optionsMenu = false; setGroupBy(mode) },
+                                    )
+                                }
+                                HorizontalDivider()
+                                DropdownMenuItem(
+                                    text = { Text("待回复提醒") },
+                                    leadingIcon = { Icon(if (showUrgent) Icons.Outlined.NotificationsActive else Icons.Outlined.NotificationsOff, null) },
+                                    trailingIcon = { if (showUrgent) Icon(Icons.Filled.Check, null, tint = MaterialTheme.colorScheme.primary) },
+                                    onClick = { optionsMenu = false; setShowUrgent(!showUrgent) },
+                                )
+                            }
+                        }
+                        Box {
+                            IconButton(onClick = { addMenu = true }) { Icon(Icons.Filled.Add, "添加") }
+                            DropdownMenu(expanded = addMenu, onDismissRequest = { addMenu = false }) {
+                                DropdownMenuItem(
+                                    text = { Text("添加应用") },
+                                    enabled = snap != null,
+                                    leadingIcon = { Icon(Icons.Outlined.WebAsset, null) },
+                                    onClick = {
+                                        addMenu = false
+                                        snap?.let { pickingApps = computerOf(model, it.host) }
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("新建终端") },
+                                    enabled = snap != null,
+                                    leadingIcon = { Icon(Icons.Outlined.Terminal, null) },
+                                    onClick = {
+                                        addMenu = false
+                                        model.newTerminalSheet = true
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("添加 SSH 服务器") },
+                                    leadingIcon = { Icon(Icons.Outlined.Laptop, null) },
+                                    onClick = {
+                                        addMenu = false
+                                        addingSsh = true
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            bottomBar = {
+                if (selecting) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        FilledTonalButton(
+                            enabled = selectedIds.isNotEmpty(),
+                            onClick = { removeSelected() },
+                            modifier = Modifier.fillMaxWidth().height(50.dp),
+                        ) {
+                            Text("移除 / 关闭已选", color = if (selectedIds.isNotEmpty()) MaterialTheme.colorScheme.error else Color.Unspecified)
                         }
                     }
                 }
             },
         ) { inner ->
-            Box(Modifier.padding(top = inner.calculateTopPadding()).fillMaxSize()) {
-                if (bar.sorting) {
-                    SortPage(model, model.lists.terminalSort, { model.lists.terminalSort = it }, sortGroups(model, snap, others))
-                } else WorkspaceContent(
+            Box(Modifier.padding(top = inner.calculateTopPadding(), bottom = if (selecting) inner.calculateBottomPadding() else 0.dp).fillMaxSize()) {
+                WorkspaceContent(
                     model = model,
                     snap = snap,
-                    others = others,
+                    hereName = hereName,
+                    sessions = sessions,
+                    liveApps = liveApps,
+                    otherSeenApps = otherSeenApps,
+                    otherSavedTerms = otherSavedTerms,
+                    servers = servers,
                     q = q,
+                    showUrgent = showUrgent,
+                    groupBy = groupBy,
+                    selecting = selecting,
+                    selectedIds = selectedIds,
+                    onToggleSelect = ::toggleKey,
                     onPickApps = { snap?.let { pickingApps = computerOf(model, it.host) } },
                     onNewTerminal = { model.newTerminalSheet = true },
                     onAddSsh = { addingSsh = true },
@@ -144,42 +309,53 @@ fun WorkspaceScreen(model: AppModel) {
 }
 
 @Composable
+private fun SelectableItem(selecting: Boolean, checked: Boolean, onToggle: () -> Unit, content: @Composable () -> Unit) {
+    if (!selecting) {
+        content()
+        return
+    }
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onToggle),
+    ) {
+        Checkbox(checked = checked, onCheckedChange = { onToggle() }, modifier = Modifier.padding(start = 8.dp))
+        Box(Modifier.weight(1f)) { content() }
+    }
+}
+
+@Composable
 private fun WorkspaceContent(
     model: AppModel,
     snap: StateSnapshot?,
-    others: List<Computer>,
+    hereName: String,
+    sessions: List<TermSession>,
+    liveApps: List<com.anyremote.app.core.AppEntry>,
+    otherSeenApps: List<Pair<Computer, com.anyremote.app.core.SeenApp>>,
+    otherSavedTerms: List<Pair<Computer, SavedTerminal>>,
+    servers: List<com.anyremote.app.core.SshHost>,
     q: String,
+    showUrgent: Boolean,
+    groupBy: WorkspaceGroupBy,
+    selecting: Boolean,
+    selectedIds: Set<String>,
+    onToggleSelect: (String) -> Unit,
     onPickApps: () -> Unit,
     onNewTerminal: () -> Unit,
     onAddSsh: () -> Unit,
 ) {
     val lists = model.lists
-    val hereName = snap?.let { nameOf(model, it) }.orEmpty()
-
-    val sessions = snap?.let { ordered(model, it) }.orEmpty().filter {
-        q.isEmpty() || it.name.contains(q, true) || hereName.contains(q, true)
+    val (urgentSessions, calmSessions) = if (showUrgent) {
+        sessions.partition { it.running && model.status(it)?.needsYou == true }
+    } else {
+        emptyList<TermSession>() to sessions
     }
-    val (urgentSessions, calmSessions) = sessions.partition { it.running && model.status(it)?.needsYou == true }
-
-    val liveApps = snap?.let { s ->
-        lists.onPage(s.host.hostId, openApps(s)) { it.id }
-            .filter { a -> q.isEmpty() || a.name.contains(q, true) || hereName.contains(q, true) || a.windows.any { it.title.contains(q, true) } }
-    }.orEmpty()
-    val urgentWins = liveApps.flatMap { app ->
-        app.windows.filter { model.status(it)?.needsYou == true }.map { app to it }
+    val urgentWins = if (showUrgent) {
+        liveApps.flatMap { app -> app.windows.filter { model.status(it)?.needsYou == true }.map { app to it } }
+    } else {
+        emptyList()
     }
     val urgentWinIds = urgentWins.map { it.second.windowId }.toSet()
-    val calmApps = liveApps.filter { app -> app.windows.any { it.windowId !in urgentWinIds } }
-
-    val otherSeenApps = others.flatMap { c ->
-        lists.seenOn(c, q).map { c to it }
-    }
-    val otherSavedTerms = others.flatMap { c ->
-        saved(model, c)
-            .filter { q.isEmpty() || it.name.contains(q, true) || c.name.contains(q, true) }
-            .map { c to it }
-    }
-    val servers = orderedServers(model, lists.terminalSort, q)
+    val calmApps = if (showUrgent) liveApps.filter { app -> app.windows.any { it.windowId !in urgentWinIds } } else liveApps
 
     val isEmptyAll = urgentSessions.isEmpty() && urgentWins.isEmpty() && calmApps.isEmpty() &&
         otherSeenApps.isEmpty() && calmSessions.isEmpty() && otherSavedTerms.isEmpty() && servers.isEmpty()
@@ -223,47 +399,155 @@ private fun WorkspaceContent(
             return@Column
         }
 
-        if (urgentSessions.isNotEmpty() || urgentWins.isNotEmpty()) {
+        if (showUrgent && (urgentSessions.isNotEmpty() || urgentWins.isNotEmpty())) {
             GroupTitle("等你处理")
-            TerminalCard(urgentSessions) { SessionRow(model, it, q, hostName = hereName) }
+            TerminalCard(urgentSessions) { s ->
+                val key = "term:${s.sessionId}"
+                SelectableItem(selecting, key in selectedIds, { onToggleSelect(key) }) {
+                    SessionRow(model, s, q, hostName = hereName)
+                }
+            }
             if (urgentSessions.isNotEmpty() && urgentWins.isNotEmpty()) Spacer(Modifier.height(8.dp))
             TerminalCard(urgentWins) { (app, w) ->
                 val st = model.status(w)
-                AppRow(
-                    model = model, app = app, w = w,
-                    subtitle = st?.doing() ?: w.title,
-                    status = st, query = q, hostName = hereName,
-                    onClick = { model.open(w) },
-                    onLongClick = {},
-                )
+                val key = "app:${snap?.host?.hostId.orEmpty()}:${app.id}"
+                SelectableItem(selecting, key in selectedIds, { onToggleSelect(key) }) {
+                    AppRow(
+                        model = model, app = app, w = w,
+                        subtitle = st?.doing() ?: w.title,
+                        status = st, query = q, hostName = hereName,
+                        onClick = { if (selecting) onToggleSelect(key) else model.open(w) },
+                        onLongClick = {},
+                    )
+                }
             }
         }
 
-        if (calmApps.isNotEmpty() || otherSeenApps.isNotEmpty()) {
-            GroupTitle("应用")
-            TerminalCard(calmApps) { app ->
-                val w = app.windows.firstOrNull { it.windowId !in urgentWinIds } ?: app.windows.first()
-                val st = model.status(w)
-                AppRow(
-                    model = model, app = app, w = w,
-                    subtitle = st?.doing() ?: w.title,
-                    status = st, query = q, hostName = hereName,
-                    onClick = { model.open(w) },
-                    onLongClick = {},
-                )
+        when (groupBy) {
+            WorkspaceGroupBy.BY_TYPE -> {
+                if (calmApps.isNotEmpty() || otherSeenApps.isNotEmpty()) {
+                    GroupTitle("应用")
+                    TerminalCard(calmApps) { app ->
+                        val w = app.windows.firstOrNull { it.windowId !in urgentWinIds } ?: app.windows.first()
+                        val st = if (showUrgent) model.status(w) else null
+                        val key = "app:${snap?.host?.hostId.orEmpty()}:${app.id}"
+                        SelectableItem(selecting, key in selectedIds, { onToggleSelect(key) }) {
+                            AppRow(
+                                model = model, app = app, w = w,
+                                subtitle = st?.doing() ?: w.title,
+                                status = st, query = q, hostName = hereName,
+                                onClick = { if (selecting) onToggleSelect(key) else model.open(w) },
+                                onLongClick = {},
+                            )
+                        }
+                    }
+                    if (calmApps.isNotEmpty() && otherSeenApps.isNotEmpty()) Spacer(Modifier.height(8.dp))
+                    TerminalCard(otherSeenApps) { (c, app) ->
+                        val key = "app:${c.id}:${app.id}"
+                        SelectableItem(selecting, key in selectedIds, { onToggleSelect(key) }) {
+                            SeenAppRow(model, c, app, q) { lists.togglePicked(c.id, app.id) }
+                        }
+                    }
+                }
+                if (calmSessions.isNotEmpty() || otherSavedTerms.isNotEmpty()) {
+                    GroupTitle("终端")
+                    TerminalCard(calmSessions) { s ->
+                        val key = "term:${s.sessionId}"
+                        SelectableItem(selecting, key in selectedIds, { onToggleSelect(key) }) {
+                            SessionRow(model, s, q, hostName = hereName)
+                        }
+                    }
+                    if (calmSessions.isNotEmpty() && otherSavedTerms.isNotEmpty()) Spacer(Modifier.height(8.dp))
+                    TerminalCard(otherSavedTerms) { (c, t) ->
+                        val key = "saved:${c.id}:${t.id}"
+                        SelectableItem(selecting, key in selectedIds, { onToggleSelect(key) }) {
+                            SwipeRow(t.id, "删除", action = { model.removeSaved(t.id, c.id) }) { SavedTerminalRow(model, c, t, q) }
+                        }
+                    }
+                }
             }
-            if (calmApps.isNotEmpty() && otherSeenApps.isNotEmpty()) Spacer(Modifier.height(8.dp))
-            TerminalCard(otherSeenApps) { (c, app) ->
-                SeenAppRow(model, c, app, q) { lists.togglePicked(c.id, app.id) }
+            WorkspaceGroupBy.BY_COMPUTER -> {
+                if (snap != null && (calmApps.isNotEmpty() || calmSessions.isNotEmpty())) {
+                    GroupTitle(hereName.ifEmpty { "这台电脑" })
+                    TerminalCard(calmApps) { app ->
+                        val w = app.windows.firstOrNull { it.windowId !in urgentWinIds } ?: app.windows.first()
+                        val st = if (showUrgent) model.status(w) else null
+                        val key = "app:${snap.host.hostId}:${app.id}"
+                        SelectableItem(selecting, key in selectedIds, { onToggleSelect(key) }) {
+                            AppRow(
+                                model = model, app = app, w = w,
+                                subtitle = st?.doing() ?: w.title,
+                                status = st, query = q, hostName = "",
+                                onClick = { if (selecting) onToggleSelect(key) else model.open(w) },
+                                onLongClick = {},
+                            )
+                        }
+                    }
+                    if (calmApps.isNotEmpty() && calmSessions.isNotEmpty()) Spacer(Modifier.height(8.dp))
+                    TerminalCard(calmSessions) { s ->
+                        val key = "term:${s.sessionId}"
+                        SelectableItem(selecting, key in selectedIds, { onToggleSelect(key) }) {
+                            SessionRow(model, s, q, hostName = "")
+                        }
+                    }
+                }
+                val otherHosts = (otherSeenApps.map { it.first } + otherSavedTerms.map { it.first }).distinctBy { it.id }
+                otherHosts.forEach { c ->
+                    val apps = otherSeenApps.filter { it.first.id == c.id }
+                    val terms = otherSavedTerms.filter { it.first.id == c.id }
+                    GroupTitle(c.name)
+                    TerminalCard(apps) { (_, app) ->
+                        val key = "app:${c.id}:${app.id}"
+                        SelectableItem(selecting, key in selectedIds, { onToggleSelect(key) }) {
+                            SeenAppRow(model, c, app, q) { lists.togglePicked(c.id, app.id) }
+                        }
+                    }
+                    if (apps.isNotEmpty() && terms.isNotEmpty()) Spacer(Modifier.height(8.dp))
+                    TerminalCard(terms) { (_, t) ->
+                        val key = "saved:${c.id}:${t.id}"
+                        SelectableItem(selecting, key in selectedIds, { onToggleSelect(key) }) {
+                            SwipeRow(t.id, "删除", action = { model.removeSaved(t.id, c.id) }) { SavedTerminalRow(model, c, t, q) }
+                        }
+                    }
+                }
             }
-        }
-
-        if (calmSessions.isNotEmpty() || otherSavedTerms.isNotEmpty()) {
-            GroupTitle("终端")
-            TerminalCard(calmSessions) { SessionRow(model, it, q, hostName = hereName) }
-            if (calmSessions.isNotEmpty() && otherSavedTerms.isNotEmpty()) Spacer(Modifier.height(8.dp))
-            TerminalCard(otherSavedTerms) { (c, t) ->
-                SwipeRow(t.id, "删除", action = { model.removeSaved(t.id, c.id) }) { SavedTerminalRow(model, c, t, q) }
+            WorkspaceGroupBy.NONE -> {
+                Spacer(Modifier.height(8.dp))
+                TerminalCard(calmApps) { app ->
+                    val w = app.windows.firstOrNull { it.windowId !in urgentWinIds } ?: app.windows.first()
+                    val st = if (showUrgent) model.status(w) else null
+                    val key = "app:${snap?.host?.hostId.orEmpty()}:${app.id}"
+                    SelectableItem(selecting, key in selectedIds, { onToggleSelect(key) }) {
+                        AppRow(
+                            model = model, app = app, w = w,
+                            subtitle = st?.doing() ?: w.title,
+                            status = st, query = q, hostName = hereName,
+                            onClick = { if (selecting) onToggleSelect(key) else model.open(w) },
+                            onLongClick = {},
+                        )
+                    }
+                }
+                if (calmApps.isNotEmpty() && otherSeenApps.isNotEmpty()) Spacer(Modifier.height(8.dp))
+                TerminalCard(otherSeenApps) { (c, app) ->
+                    val key = "app:${c.id}:${app.id}"
+                    SelectableItem(selecting, key in selectedIds, { onToggleSelect(key) }) {
+                        SeenAppRow(model, c, app, q) { lists.togglePicked(c.id, app.id) }
+                    }
+                }
+                if ((calmApps.isNotEmpty() || otherSeenApps.isNotEmpty()) && (calmSessions.isNotEmpty() || otherSavedTerms.isNotEmpty())) Spacer(Modifier.height(8.dp))
+                TerminalCard(calmSessions) { s ->
+                    val key = "term:${s.sessionId}"
+                    SelectableItem(selecting, key in selectedIds, { onToggleSelect(key) }) {
+                        SessionRow(model, s, q, hostName = hereName)
+                    }
+                }
+                if (calmSessions.isNotEmpty() && otherSavedTerms.isNotEmpty()) Spacer(Modifier.height(8.dp))
+                TerminalCard(otherSavedTerms) { (c, t) ->
+                    val key = "saved:${c.id}:${t.id}"
+                    SelectableItem(selecting, key in selectedIds, { onToggleSelect(key) }) {
+                        SwipeRow(t.id, "删除", action = { model.removeSaved(t.id, c.id) }) { SavedTerminalRow(model, c, t, q) }
+                    }
+                }
             }
         }
 

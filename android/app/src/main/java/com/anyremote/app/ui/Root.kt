@@ -80,13 +80,17 @@ fun Root(model: AppModel) {
     } else {
         // 编辑 on 电脑 puts its own bar in the tabs' place.
         var arranging by remember { mutableStateOf(false) }
+        val rootCtx = LocalContext.current
+        var workspaceShowUrgent by remember(rootCtx) {
+            mutableStateOf(rootCtx.getSharedPreferences(WorkspaceUiPrefs.PREFS, android.content.Context.MODE_PRIVATE).getBoolean(WorkspaceUiPrefs.SHOW_URGENT, true))
+        }
         Scaffold(
             bottomBar = {
                 if (!arranging) NavigationBar {
                     TabItem(model, AppModel.Tab.DEVICES, say("电脑", "Computers"), Icons.Outlined.Laptop, if (model.newNearby) -1 else 0)
                     TabItem(
                         model, AppModel.Tab.TERMINALS, say("工作台", "Workspace"), Icons.Outlined.GridView,
-                        model.windowsNeedingYou + model.terminalsNeedingYou,
+                        if (workspaceShowUrgent) model.windowsNeedingYou + model.terminalsNeedingYou else 0,
                         selected = model.tab == AppModel.Tab.TERMINALS || model.tab == AppModel.Tab.WINDOWS,
                     )
                     TabItem(model, AppModel.Tab.SETTINGS, say("设置", "Settings"), Icons.Outlined.Settings, if (model.account.approvals.isNotEmpty() || model.tailnet.status.state == "error" || model.updater.available != null) -1 else 0)
@@ -95,7 +99,7 @@ fun Root(model: AppModel) {
         ) { inner ->
             Box(Modifier.padding(bottom = inner.calculateBottomPadding())) {
                 when (model.tab) {
-                    AppModel.Tab.WINDOWS, AppModel.Tab.TERMINALS -> WorkspaceScreen(model)
+                    AppModel.Tab.WINDOWS, AppModel.Tab.TERMINALS -> WorkspaceScreen(model) { workspaceShowUrgent = it }
                     AppModel.Tab.DEVICES -> DevicesScreen(model, arranging) { arranging = it }
                     AppModel.Tab.SETTINGS -> SettingsScreen(model)
                 }
