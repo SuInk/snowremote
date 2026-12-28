@@ -50,6 +50,7 @@ struct RootView: View {
     @EnvironmentObject private var model: AppModel
     @State private var showAnyRemoteSignIn = false
     @AppStorage(WorkspacePrefs.showWindowsKey) private var showWindows = true
+    @AppStorage(WorkspacePrefs.showUrgentKey) private var showUrgent = true
 
     var body: some View {
         TabView(selection: $model.tab) {
@@ -63,7 +64,7 @@ struct RootView: View {
                 .tag(AppModel.Tab.computers)
             WorkspaceView()
                 .tabItem { Label(say("工作台", "Workspace"), systemImage: "square.grid.2x2") }
-                .badge(model.terminalsNeedingYou + (showWindows ? model.windowsNeedingYou : 0))
+                .badge(showUrgent ? model.terminalsNeedingYou + (showWindows ? model.windowsNeedingYou : 0) : 0)
                 .tag(AppModel.Tab.workspace)
             MeView()
                 .tabItem { Label(say("设置", "Settings"), systemImage: "gearshape") }

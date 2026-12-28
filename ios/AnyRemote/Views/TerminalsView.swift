@@ -4,6 +4,23 @@ import SwiftUI
 enum WorkspacePrefs {
     /// Whether app windows are shown alongside terminals in 工作台.
     static let showWindowsKey = "workspaceShowWindows"
+    /// Whether waiting-for-reply reminders (等你处理 & badge) are shown in 工作台.
+    static let showUrgentKey = "workspaceShowUrgent"
+    static let groupByKey = "workspaceGroupBy"
+}
+
+enum WorkspaceGroupBy: String, CaseIterable {
+    case byType = "type"
+    case byComputer = "computer"
+    case none = "none"
+
+    var title: String {
+        switch self {
+        case .byType: return "按类型分组"
+        case .byComputer: return "按电脑分组"
+        case .none: return "不分组"
+        }
+    }
 }
 
 /// One item in the user-curated 工作台 list (across any computer).
@@ -53,6 +70,9 @@ struct WorkspaceView: View {
     @AppStorage(PinnedApps.key) private var pinnedRaw = "[]"
     @AppStorage("workspaceFlatOrder") private var flatOrderRaw = "[]"
     @AppStorage(WorkspacePrefs.showWindowsKey) private var showWindows = true
+    @AppStorage(WorkspacePrefs.showUrgentKey) private var showUrgent = true
+    @AppStorage(WorkspacePrefs.groupByKey) private var groupByRaw = WorkspaceGroupBy.byType.rawValue
+    private var groupBy: WorkspaceGroupBy { WorkspaceGroupBy(rawValue: groupByRaw) ?? .byType }
 
     private var nothing: Bool {
         connected == nil && model.computers.mine.isEmpty && model.terminalPath.isEmpty
@@ -83,8 +103,22 @@ struct WorkspaceView: View {
                             SearchButton(label: "搜索工作台", searching: $searching)
                             if !flatItems.isEmpty {
                                 Button { withAnimation { editing = true } } label: { Image(systemName: "checklist") }
-                                    .accessibilityLabel("排序和管理")
+                                    .accessibilityLabel("选择和排序")
                             }
+                            Menu {
+                                Picker("分组方式", selection: $groupByRaw) {
+                                    ForEach(WorkspaceGroupBy.allCases, id: \.rawValue) { mode in
+                                        Text(mode.title).tag(mode.rawValue)
+                                    }
+                                }
+                                Divider()
+                                Toggle(isOn: $showUrgent) {
+                                    Label("待回复提醒", systemImage: showUrgent ? "bell.badge" : "bell.slash")
+                                }
+                            } label: {
+                                Image(systemName: "ellipsis.circle")
+                            }
+                            .accessibilityLabel("分组和提醒")
                             if connected != nil || !model.computers.mine.isEmpty {
                                 Menu {
                                     if let snap = connected {
@@ -276,7 +310,7 @@ struct WorkspaceView: View {
                 }
             }
 
-            if !urgentSessions.isEmpty || !urgentWins.isEmpty {
+            if showUrgent, !urgentSessions.isEmpty || !urgentWins.isEmpty {
                 let hereName = snap.map(name(of:)) ?? ""
                 Section("等你处理") {
                     ForEach(urgentSessions) { SessionRow(session: $0, hostName: hereName) }
@@ -287,17 +321,49 @@ struct WorkspaceView: View {
             }
 
             if !items.isEmpty {
-                Section {
-                    ForEach(items) { item in
-                        row(for: item, query: q, showHost: true)
+                if groupBy == .none || editing {
+                    Section {
+                        ForEach(items) { item in
+                            row(for: item, query: q, showHost: true)
+                        }
+                        .onMove { from, to in
+                            var ids = items.map(\.id)
+                            ids.move(fromOffsets: from, toOffset: to)
+                            saveOrder(ids)
+                        }
+                        .onDelete { offsets in
+                            for i in offsets { remove(items[i]) }
+                        }
                     }
-                    .onMove { from, to in
-                        var ids = items.map(\.id)
-                        ids.move(fromOffsets: from, toOffset: to)
-                        saveOrder(ids)
+                } else if groupBy == .byType {
+                    let appItems = items.filter {
+                        if case .liveApp = $0 { return true }
+                        if case .pinnedApp = $0 { return true }
+                        return false
                     }
-                    .onDelete { offsets in
-                        for i in offsets { remove(items[i]) }
+                    let termItems = items.filter {
+                        if case .liveTerminal = $0 { return true }
+                        if case .savedTerminal = $0 { return true }
+                        return false
+                    }
+                    if !appItems.isEmpty {
+                        Section("应用") {
+                            ForEach(appItems) { item in row(for: item, query: q, showHost: true) }
+                        }
+                    }
+                    if !termItems.isEmpty {
+                        Section("终端") {
+                            ForEach(termItems) { item in row(for: item, query: q, showHost: true) }
+                        }
+                    }
+                } else {
+                    let hostOrder = items.reduce(into: [String]()) { if !$0.contains($1.hostID) { $0.append($1.hostID) } }
+                    ForEach(hostOrder, id: \.self) { hostID in
+                        let groupItems = items.filter { $0.hostID == hostID }
+                        let title = groupItems.first?.hostName.isEmpty == false ? groupItems.first!.hostName : "设备"
+                        Section(title) {
+                            ForEach(groupItems) { item in row(for: item, query: q, showHost: false) }
+                        }
                     }
                 }
             } else if q.isEmpty, let snap {
@@ -332,7 +398,7 @@ struct WorkspaceView: View {
         switch item {
         case .liveApp(let app, _, let hostName, let pinned):
             VStack(spacing: 0) {
-                AppRow(app: app, window: app.windows[0], showStatus: true, query: q, hostName: showHost ? hostName : "")
+                AppRow(app: app, window: app.windows[0], showStatus: showUrgent, query: q, hostName: showHost ? hostName : "")
                 ForEach(app.windows.dropFirst()) { w in
                     Divider().padding(.leading, 46).padding(.top, 10)
                     SubWindowRow(app: app, window: w, index: app.windows.firstIndex(where: { $0.windowID == w.windowID }) ?? 0)
