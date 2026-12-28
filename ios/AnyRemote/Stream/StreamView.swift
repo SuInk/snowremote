@@ -244,10 +244,10 @@ struct StreamView: View {
                         Color.black.opacity(0.35)
                         VStack(spacing: 8) {
                             HStack(spacing: 10) {
-                                if !model.gaveUp { ProgressView().tint(.white).accessibilityLabel(busy.isEmpty ? "正在连接" : "") }
-                                if !busy.isEmpty { Text(busy).font(.subheadline.weight(.medium)).foregroundStyle(.white) }
+                                if !model.gaveUp { ProgressView().tint(.white).accessibilityHidden(true) }
+                                Text(busy).font(.subheadline.weight(.medium)).foregroundStyle(.white)
                             }
-                            .padding(.horizontal, busy.isEmpty ? 12 : 18).padding(.vertical, 12)
+                            .padding(.horizontal, 18).padding(.vertical, 12)
                             .background(.ultraThinMaterial, in: Capsule())
                             .accessibilityElement(children: .combine)
                             if model.gaveUp {
@@ -355,11 +355,8 @@ struct StreamView: View {
         .accessibilityLabel(session.mode == .reflow ? (session.target.isDesktop ? "返回并还原屏幕" : "返回并还原窗口") : "返回")
     }
 
-    /// "" while it is being reconnected: shown spinning.
     private var connectionText: String {
-        switch model.connection.phase {
-        case .connected where model.connection.checking: return ""
-        case .connected:
+        if model.connection.answers {
             var parts = [model.route(short: true)]
             if let st = model.streamStats, st.fps > 0 {
                 // The picture: how long a frame takes to arrive (and decode here), how many come,
@@ -371,9 +368,8 @@ struct StreamView: View {
                 parts.append("\(ms) ms")
             }
             return parts.joined(separator: " · ")
-        case .connecting: return ""
-        default: return "连接已断开"
         }
+        return model.gaveUp ? "连接已断开" : model.connectionProgressText
     }
 
     /// The computer's own picture, out of focus, until its desktop comes.
@@ -421,7 +417,7 @@ struct StreamView: View {
     /// The computer is locked: the lock goes over the picture, and stays while it starts again.
     private var lockCovers: Bool {
         guard model.connection.phase == .connected, let host = model.snapshot?.host else { return false }
-        return host.canUnlock && (host.screenLocked || model.lockOpening)
+        return host.sessionDisconnected || host.canUnlock && (host.screenLocked || model.lockOpening)
     }
 
     /// The window that keeps the computer from taking the mouse and keys.
@@ -433,14 +429,13 @@ struct StreamView: View {
     }
 
     /// What the picture waits for: the computer to answer, the first picture, or its windows going into place.
-    /// "" when the spinner says enough.
     private func busyText(_ s: StreamSession) -> String? {
         if lockCovers { return nil }
-        if !model.connection.answers { return model.gaveUp ? "连接已断开" : "" }
+        if !model.connection.answers { return connectionText }
         if windowGone(s) { return nil }
         if !s.hasPicture {
-            guard let host = model.snapshot?.host else { return "" }
-            return host.screenLocked || model.lockOpening || !host.screenRecordingGranted ? nil : ""
+            if let host = model.snapshot?.host, host.screenLocked || model.lockOpening || !host.screenRecordingGranted { return nil }
+            return "正在接收画面…"
         }
         return s.arranging ? "正在调整窗口…" : nil
     }

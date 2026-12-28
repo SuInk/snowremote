@@ -21,10 +21,12 @@ type PermissionStatus struct {
 
 // ScreenLockStatus reports whether the host OS session is currently screen-locked and supports remote unlock.
 type ScreenLockStatus struct {
-	CanUnlock    bool
-	ScreenLocked bool
-	Secure       bool // Windows' lock screen or prompt is up, also when it can be used (then not ScreenLocked)
-	LoginUser    string
+	CanUnlock           bool
+	ScreenLocked        bool
+	SessionDisconnected bool   // Windows session has no attached desktop, even with the admin helper
+	SessionGeneration   uint64 // changes when Windows switches between RDP and the console
+	Secure              bool   // Windows' lock screen or prompt is up, also when it can be used (then not ScreenLocked)
+	LoginUser           string
 }
 
 // StreamOptions configures per-window real-time frame capture.

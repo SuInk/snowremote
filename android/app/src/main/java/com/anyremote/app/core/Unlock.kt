@@ -60,7 +60,7 @@ class UnlockModel(private val core: Core?, private val app: AppModel) {
         if (now.screenLocked) {
             opening = false
             if (status?.phase == "done" || was?.screenLocked != true && status?.phase != "working") status = null
-        } else if (was?.screenLocked == true && was.hostId == now.hostId) {
+        } else if (was?.screenLocked == true && !was.sessionDisconnected && was.hostId == now.hostId) {
             opening = true
         }
     }

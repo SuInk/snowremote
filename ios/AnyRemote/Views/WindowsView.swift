@@ -941,7 +941,7 @@ struct WindowsLockBanner: View {
         HStack(spacing: 12) {
             LockGlyph(phase: phase)
             VStack(alignment: .leading, spacing: 2) {
-                Text(phase.title).font(.subheadline.weight(.semibold))
+                Text(host.sessionDisconnected ? "Windows 会话已断开" : phase.title).font(.subheadline.weight(.semibold))
                 Text(phase == .opened ? "可以看到和操作窗口了" : detail).font(.footnote).foregroundStyle(.secondary)
             }
             Spacer()
@@ -972,6 +972,7 @@ struct WindowsLockBanner: View {
     }
 
     private var detail: String {
+        if host.sessionDisconnected { return LockPage.sessionHelp }
         if let s = model.unlockStatus, s.phase != .done, !s.message.isEmpty { return s.message }
         return model.unlockSettings.auto ? "已开启自动解锁" : "解锁后才能看到和操作窗口"
     }

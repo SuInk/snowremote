@@ -163,7 +163,9 @@ func (a *App) computerLine(c *ui.Context, d sideDevice) (string, ui.Color) {
 		return tr("正在连接…"), t.Warning
 	case connected:
 		line, col := tr("已连接"), t.Success
-		if a.isDeviceLocked(d) {
+		if a.snapshot.Host.SessionDisconnected {
+			line, col = tr("Windows 会话已断开"), t.Warning
+		} else if a.isDeviceLocked(d) {
 			line, col = line+" · "+tr("已锁屏"), t.Warning
 		}
 		line += " · " + a.computerRouteSummary(d, true)

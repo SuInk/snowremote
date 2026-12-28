@@ -13,6 +13,7 @@ struct HostInfo: Codable, Equatable {
     var screenRecordingGranted: Bool = false
     var accessibilityGranted: Bool = false
     var screenLocked: Bool = false
+    var sessionDisconnected = false
     var canUnlock: Bool = false
     var loginUser: String = ""
     var resizedWindows: Int = 0
@@ -40,7 +41,7 @@ struct HostInfo: Codable, Equatable {
         case hasGUI = "has_gui"
         case screenRecordingGranted = "screen_recording_granted"
         case accessibilityGranted = "accessibility_granted"
-        case screenLocked = "screen_locked"
+        case screenLocked = "screen_locked", sessionDisconnected = "session_disconnected"
         case canUnlock = "can_unlock", loginUser = "login_user"
         case resizedWindows = "resized_windows"
         case power, wake
@@ -70,6 +71,7 @@ struct HostInfo: Codable, Equatable {
         screenRecordingGranted = try c.decodeIfPresent(Bool.self, forKey: .screenRecordingGranted) ?? false
         accessibilityGranted = try c.decodeIfPresent(Bool.self, forKey: .accessibilityGranted) ?? false
         screenLocked = try c.decodeIfPresent(Bool.self, forKey: .screenLocked) ?? false
+        sessionDisconnected = try c.decodeIfPresent(Bool.self, forKey: .sessionDisconnected) ?? false
         resizedWindows = try c.decodeIfPresent(Int.self, forKey: .resizedWindows) ?? 0
         canUnlock = try c.decodeIfPresent(Bool.self, forKey: .canUnlock) ?? false
         loginUser = try c.decodeIfPresent(String.self, forKey: .loginUser) ?? ""

@@ -392,7 +392,7 @@ func (a *App) enterComputer(pc sideComputer) {
 		switch {
 		case pc.server || len(a.snapshot.Displays) == 0:
 			a.page = navTerminals
-		case a.snapshot.Host.ScreenLocked:
+		case a.snapshot.Host.ScreenLocked && !a.snapshot.Host.SessionDisconnected:
 			a.page, a.wantDesktop = navWindows, true // where it is unlocked
 		default:
 			a.openChosenDesktop(a.settings.ViewOnly)

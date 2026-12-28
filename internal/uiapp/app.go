@@ -160,6 +160,7 @@ type App struct {
 	hasBattery          bool       // a laptop
 	lid                 *lidKeeper // 合盖也保持唤醒 (lid_awake.go)
 	admin               adminUI
+	rdp                 rdpUI
 	lan                 lanUI
 	lidAsking           bool // the administrator's password is being asked for
 	lidErr              string
@@ -1724,7 +1725,7 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 				a.page = navWindows
 			}
 			if a.wantDesktop {
-				if snap.Host.ScreenLocked && !a.settings.ViewOnly {
+				if snap.Host.ScreenLocked && !snap.Host.SessionDisconnected && !a.settings.ViewOnly {
 					// Stay on the device lock overlay until auto-unlock or password entry unlocks it.
 					a.page = navDevices
 					if !a.desktop {

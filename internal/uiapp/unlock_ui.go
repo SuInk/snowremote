@@ -136,6 +136,10 @@ func (a *App) renderTopUnlockBanners(c *ui.Context) {
 		_, saved := a.authStore.GetUnlockMeta(a.snapshot.Host.HostID)
 		ui.Row(c.Key("top-lock-strip")).FillWidth().Padding(8, 14).Gap(8).AlignItems(ui.Center).
 			Background(t.Warning.Alpha(0.12)).Children(func() {
+			if a.snapshot.Host.SessionDisconnected {
+				ui.Text(c, tr("Windows 会话已断开")).FontSize(12).Bold().TextColor(t.Warning)
+				return
+			}
 			lockGlyph(c, "top-lock", 14, t.Warning, a.unlockInProgress, false)
 			msg := tr("远端电脑已锁屏（解锁后可操控桌面窗口）")
 			if a.unlockInProgress {
@@ -190,6 +194,13 @@ func (a *App) renderRemoteLockCard(c *ui.Context, keyPrefix string) {
 	}
 	t := c.Theme()
 	h := a.snapshot.Host
+	if h.SessionDisconnected {
+		ui.Column(c).FillWidth().Padding(14).Gap(4).Children(func() {
+			ui.Text(c, tr("Windows 会话已断开")).Bold().TextColor(t.Warning)
+			ui.Text(c, sessionHelp()).FontSize(12).TextColor(t.TextMuted)
+		})
+		return
+	}
 	autoUnlock, saved := a.authStore.GetUnlockMeta(h.HostID)
 	if macStyle {
 		a.renderMacLockCard(c, keyPrefix, autoUnlock, saved)

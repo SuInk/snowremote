@@ -134,6 +134,9 @@ func (a *App) renderGeneralPrefs(c *ui.Context) {
 	if a.adminRowShows() {
 		rows = append(rows, a.adminRow)
 	}
+	if activeRDP() {
+		rows = append(rows, a.rdpRow)
+	}
 	prefsRows(c, rows...)
 	a.renderPermsMissing(c)
 	prefsSection(c, tr("启动和语言"), func() { prefsRows(c, a.loginRow, a.stayRow, a.languageRow) })

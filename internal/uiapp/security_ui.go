@@ -149,6 +149,9 @@ func (a *App) renderMacThisMacPrefs(c *ui.Context) {
 			if a.adminRowShows() {
 				rows = append(rows, a.adminRow)
 			}
+			if activeRDP() {
+				rows = append(rows, a.rdpRow)
+			}
 			rows = append(rows, a.notifyRow)
 			rows = append(rows, a.lanAskRow)
 			if a.lanRowShows() {

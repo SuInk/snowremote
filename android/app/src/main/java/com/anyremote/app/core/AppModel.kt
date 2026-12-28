@@ -611,8 +611,12 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     var retryReason by mutableStateOf("")
         private set
 
-    /// What the card of the computer being connected to says beside its spinner: what went wrong, if anything.
-    val connectingText: String get() = connection.note.ifEmpty { retryReason }
+    /// A foreground check and the pauses between retries both belong to the old connection.
+    val connectionProgressText: String
+        get() = if (connection.checking || reconnectHostId.isNotEmpty()) "正在重新连接…" else "正在连接…"
+
+    /// Keep the specific connection note or failure reason when one is available.
+    val connectingText: String get() = connection.note.ifEmpty { retryReason }.ifEmpty { connectionProgressText }
 
     /// Tapped, and it didn't connect: said at once, not only in small letters on the card.
     private fun sayFailure(s: ConnectionState) {

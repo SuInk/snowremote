@@ -574,6 +574,9 @@ func (p *winProvider) WindowThumbnail(windowID uint32, maxWidth int) ([]byte, in
 	if windowID == protocol.WallpaperStillID {
 		return p.wallpaper(maxWidth)
 	}
+	if currentSession().attachment == winDisconnected {
+		return nil, 0, 0, errSessionDisconnected
+	}
 	pix, w, h, _, err := shot(windowID, false, false)
 	if err != nil {
 		return nil, 0, 0, err
@@ -592,15 +595,17 @@ func (c *winStreamCtrl) RequestKeyframe() { c.wantKey.Store(true) }
 
 // SetDisplayFit changes the shape the display is shown in: the device turned.
 func (c *winStreamCtrl) SetDisplayFit(width, height int, exact bool) {
-	winFit.begin(c, c.get().WindowID, width, height, exact)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.opts.FitWidth, c.opts.FitHeight, c.opts.FitExact = width, height, exact
 }
 
 func (c *winStreamCtrl) Update(opts StreamOptions) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	id, codec := c.opts.WindowID, c.opts.Codec
+	opts.WindowID, opts.Codec = c.opts.WindowID, c.opts.Codec
+	opts.FitWidth, opts.FitHeight, opts.FitExact = c.opts.FitWidth, c.opts.FitHeight, c.opts.FitExact
 	c.opts = normalizeStream(opts)
-	c.opts.WindowID, c.opts.Codec = id, codec
 }
 
 func (c *winStreamCtrl) get() StreamOptions {
@@ -635,31 +640,43 @@ func (p *winProvider) StartWindowStream(ctx context.Context, opts StreamOptions,
 		return nil, err
 	}
 	ctrl := &winStreamCtrl{opts: normalizeStream(opts)}
-	fit := protocol.IsDisplayStream(opts.WindowID) && opts.FitWidth > 0 && opts.FitHeight > 0
-	if fit {
-		winFit.begin(ctrl, opts.WindowID, opts.FitWidth, opts.FitHeight, opts.FitExact)
-	} else if protocol.IsDisplayStream(opts.WindowID) {
-		winFit.asIs()
-	}
+	display := protocol.IsDisplayStream(opts.WindowID)
 	mfThread(func() {
 		var seq uint64
-		s := winStream{ctrl: ctrl, video: protocol.IsVideo(opts.Codec) || opts.Codec == protocol.CodecHEVC444,
-			send: func(cf CapturedFrame) { // one at a time: from the line until it fails, then from here
-				seq++
-				cf.Seq, cf.WindowID = seq, opts.WindowID
-				onFrame(cf)
-			}}
+		s := winStream{ctrl: ctrl, send: func(cf CapturedFrame) {
+			seq++
+			cf.Seq, cf.WindowID = seq, opts.WindowID
+			onFrame(cf)
+		}}
 		defer s.close()
-		if fit {
+		if display {
 			defer winFit.end(ctrl)
 		}
+		session := currentSession()
+		s.reset()
 		var lastErr string
 		due := time.Now()
 		for ctx.Err() == nil {
+			now := currentSession()
+			if now != session {
+				session = now
+				s.reset()
+				due = time.Now()
+			}
+			if session.attachment == winDisconnected {
+				// Don't resize displays or grab stale pixels while Windows has
+				// no active desktop. Keep the stream alive for reconnection.
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(sessionPoll):
+					continue
+				}
+			}
 			o := ctrl.get()
 			o.MaxFPS = s.pace(o)
-			if fit {
-				winFit.tick(ctrl)
+			if display {
+				s.fitDisplay(o)
 			}
 			sent, err := s.next(ctx, o)
 			switch {
@@ -698,6 +715,7 @@ type winStream struct {
 	ctrl     *winStreamCtrl
 	send     func(CapturedFrame)
 	video    bool
+	applied  *displayFit
 	view     screenView // the picture from the graphics card, when it has it
 	line     *videoLine // from the first video picture on
 	lastSum  uint64
@@ -708,12 +726,52 @@ type winStream struct {
 	hzAt time.Time
 }
 
+type displayFit struct {
+	width, height int
+	exact         bool
+}
+
+// Apply the latest requested shape once per change and again when Windows
+// attaches a new display. No display changes while the session is disconnected.
+func (s *winStream) fitDisplay(o StreamOptions) {
+	next := displayFit{o.FitWidth, o.FitHeight, o.FitExact}
+	if s.applied == nil || *s.applied != next {
+		if next.width > 0 && next.height > 0 {
+			winFit.begin(s.ctrl, o.WindowID, next.width, next.height, next.exact)
+		} else {
+			winFit.asIs()
+		}
+		s.applied = &next
+	} else if next.width > 0 && next.height > 0 {
+		winFit.tick(s.ctrl)
+	}
+}
+
 func (s *winStream) close() {
 	s.view.close()
 	if s.line != nil {
 		close(s.line.jobs)
 		s.line = nil
 	}
+}
+
+// reset discards the old desktop, including DXGI's cached frame and retry
+// delay. Wait for the old encoder to finish before reusing the send callback
+// (and its sequence counter) or asking for the next keyframe.
+func (s *winStream) reset() {
+	line := s.line
+	if t := s.view.tap; t != nil {
+		t.mu.Lock()
+		t.dead = true // other streams must also reopen this shared duplication
+		t.mu.Unlock()
+	}
+	s.close()
+	if line != nil {
+		<-line.done
+	}
+	o := s.ctrl.get()
+	*s = winStream{ctrl: s.ctrl, send: s.send, video: protocol.IsVideo(o.Codec) || o.Codec == protocol.CodecHEVC444}
+	s.ctrl.RequestKeyframe()
 }
 
 // pace is how many pictures a second to make. More than 60 only while the graphics card does all of
@@ -822,6 +880,7 @@ type videoJob struct {
 type videoLine struct {
 	ctrl   *winStreamCtrl
 	jobs   chan videoJob
+	done   chan struct{}
 	onCard atomic.Bool // the graphics card did all of the last picture
 	failed atomic.Bool // no video here: nothing more comes out
 
@@ -830,8 +889,9 @@ type videoLine struct {
 }
 
 func newVideoLine(ctrl *winStreamCtrl, send func(CapturedFrame)) *videoLine {
-	l := &videoLine{ctrl: ctrl, jobs: make(chan videoJob)}
+	l := &videoLine{ctrl: ctrl, jobs: make(chan videoJob), done: make(chan struct{})}
 	mfThread(func() {
+		defer close(l.done)
 		defer l.dropEncoder()
 		for j := range l.jobs {
 			if l.failed.Load() {
@@ -989,6 +1049,9 @@ func withMods(mods []uint16, f func()) {
 // InjectInput plays the clients' mouse and keys through SendInput. RX, RY (0–1) are of the window's
 // rectangle, or of the whole desktop for a display ID.
 func (p *winProvider) InjectInput(ev protocol.InputEvent) error {
+	if currentSession().attachment == winDisconnected {
+		return errSessionDisconnected
+	}
 	p.inputMu.Lock()
 	defer p.inputMu.Unlock()
 	secure := secureShown()

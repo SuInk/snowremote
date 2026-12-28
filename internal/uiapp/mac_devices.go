@@ -204,6 +204,9 @@ func (a *App) deviceRowMeta(c *ui.Context, d sideDevice) (string, ui.Color) {
 				return tr("正在重新连接…"), t.Warning
 			}
 			route := a.connectedRoute()
+			if a.snapshot.Host.SessionDisconnected {
+				return tr("Windows 会话已断开"), t.Warning
+			}
 			if locked {
 				return tr("已锁屏") + " · " + route, t.Warning
 			}
@@ -718,6 +721,10 @@ func (a *App) renderDesktopPreviewStage(
 		stage.AnimatePose(pose, ui.Snappy)
 	}()
 	stage.Children(func() {
+		if connected && a.snapshot.Host.SessionDisconnected {
+			sessionOverlay(c)
+			return
+		}
 		// Locked and unlocked share one layout: the picture, and the way in at the bottom. Unlocking only clears the picture.
 		opening := connected && !locked && a.lockOpening(c)
 		veilTo := float32(0)

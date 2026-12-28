@@ -403,6 +403,10 @@ func (a *App) renderDesktopStream(c *ui.Context) {
 			}()
 		}
 	}
+	if a.snapshot.Host.SessionDisconnected {
+		stage.Children(func() { sessionOverlay(c) })
+		return
+	}
 	if bmp := a.streamBitmap; bmp != nil && !a.settings.ViewOnly && a.conn != nil {
 		fw, fh := bmp.Size()
 		// The input method's candidates show by the pointer's last place.

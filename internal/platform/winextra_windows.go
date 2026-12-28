@@ -420,8 +420,16 @@ func drawWinCursor(memDC uintptr, originX, originY int) {
 
 // winLockStatus counts the secure desktop as locked, unless it can be shown and used like the rest.
 func winLockStatus() ScreenLockStatus {
-	secure := secureDesktop()
-	return ScreenLockStatus{ScreenLocked: secure && !adminPicture.up(), Secure: secure, LoginUser: os.Getenv("USERNAME")}
+	session := currentSession()
+	status := ScreenLockStatus{LoginUser: os.Getenv("USERNAME"), SessionGeneration: session.generation}
+	if session.attachment == winDisconnected {
+		// Older viewers already pause and restart on a lock transition.
+		status.SessionDisconnected, status.ScreenLocked = true, true
+		return status
+	}
+	status.Secure = secureDesktop()
+	status.ScreenLocked = status.Secure && !adminPicture.up()
+	return status
 }
 
 // AppIcon extracts the executable's shell icon as a PNG image of size×size pixels.

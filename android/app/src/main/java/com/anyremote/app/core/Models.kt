@@ -23,6 +23,7 @@ data class HostInfo(
     @SerialName("screen_recording_granted") val screenRecordingGranted: Boolean = false,
     @SerialName("accessibility_granted") val accessibilityGranted: Boolean = false,
     @SerialName("screen_locked") val screenLocked: Boolean = false,
+    @SerialName("session_disconnected") val sessionDisconnected: Boolean = false,
     /// The computer can unlock its screen with a password from the phone.
     @SerialName("can_unlock") val canUnlock: Boolean = false,
     @SerialName("login_user") val loginUser: String = "",

@@ -151,25 +151,28 @@ private fun SwitchRow(label: String, on: Boolean, enabled: Boolean, set: (Boolea
     }
 }
 
+private const val sessionHelp = "请用同一账号在本机登录或重新连接 RDP。要结束 RDP 并继续控制，请在 Windows 端 AnyRemote 的「设置 › 通用」中选择「交回本机」。"
+
 /// The lock state where it matters: what's happening, and the way to unlock.
 @Composable
 fun LockBanner(model: AppModel, modifier: Modifier = Modifier) {
     val u = model.unlock
     val status = u.status
     val phase = LockPhase.of(model.snapshot?.host, status)
+    val disconnected = model.snapshot?.host?.sessionDisconnected == true
     Column(modifier.lockShake(u.failures), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(verticalAlignment = Alignment.Top) {
             LockGlyph(phase, Modifier.size(24.dp))
             Spacer(Modifier.width(12.dp))
             Column {
-                Text(phase.title, fontWeight = FontWeight.SemiBold)
+                Text(if (disconnected) "Windows 会话已断开" else phase.title, fontWeight = FontWeight.SemiBold)
                 Text(
                     if (phase == LockPhase.OPENED) "可以看到和操作窗口了" else detail(model, status), style = MaterialTheme.typography.bodyMedium,
                     color = if (phase == LockPhase.LOCKED && status?.phase == "failed") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }
-        if (u.settings.canUnlock) {
+        if (!disconnected && u.settings.canUnlock) {
             // Opened: nothing left to press; the lock stays where it is.
             Row(Modifier.alpha(if (phase == LockPhase.OPENED) 0f else 1f), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Button(onClick = { u.unlockNow() }, enabled = phase == LockPhase.LOCKED, modifier = Modifier.weight(1f)) {
@@ -184,6 +187,7 @@ fun LockBanner(model: AppModel, modifier: Modifier = Modifier) {
 }
 
 private fun detail(model: AppModel, s: UnlockStatus?): String {
+    if (model.snapshot?.host?.sessionDisconnected == true) return sessionHelp
     if (s != null && s.phase != "done" && s.message.isNotEmpty()) return s.message
     val st = model.unlock.settings
     if (st.saved) return if (st.auto) "已开启自动解锁，点「解锁」可以立即再试一次。" else "已保存这台电脑的密码，点「解锁」即可。"
@@ -201,7 +205,8 @@ fun LockPage(model: AppModel, asks: Boolean) {
     val phase = LockPhase.of(host, status)
     val opened = phase == LockPhase.OPENED
     val name = host?.hostname?.ifEmpty { null } ?: model.connection.host.hostname.ifEmpty { "电脑" }
-    val canUnlock = s.canUnlock || host?.canUnlock == true
+    val disconnected = host?.sessionDisconnected == true
+    val canUnlock = !disconnected && (s.canUnlock || host?.canUnlock == true)
     var password by remember { mutableStateOf("") }
     var shown by remember { mutableStateOf(false) }
     var keep by remember { mutableStateOf(true) }
@@ -230,7 +235,7 @@ fun LockPage(model: AppModel, asks: Boolean) {
             contentAlignment = Alignment.Center,
             modifier = Modifier.size(60.dp).background(Color.White.copy(alpha = 0.14f), CircleShape).border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape),
         ) { LockGlyph(phase, Modifier.size(26.dp)) }
-        Text(if (opened) "$name 已解锁" else "$name 已锁屏", color = Color.White, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        Text(if (disconnected) "Windows 会话已断开" else if (opened) "$name 已解锁" else "$name 已锁屏", color = Color.White, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, maxLines = 1)
         // Opened: nothing left to press, and the lock stays where it is.
         Column(
             horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -239,6 +244,7 @@ fun LockPage(model: AppModel, asks: Boolean) {
             val failed = (error ?: status?.takeIf { it.phase == "failed" }?.message)?.ifEmpty { null }
             Text(
                 when {
+                    disconnected -> sessionHelp
                     phase == LockPhase.WORKING -> "正在解锁…"
                     failed != null -> failed
                     !canUnlock -> "在电脑上解锁后，才能看到和操作画面"

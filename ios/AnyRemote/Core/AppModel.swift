@@ -723,7 +723,7 @@ final class AppModel: ObservableObject {
                 }
                 noteAIStatus(s)
                 let first = snapshot == nil
-                if let was = snapshot?.host, was.screenLocked, !s.host.screenLocked, was.hostID == s.host.hostID { openLock() }
+                if let was = snapshot?.host, was.screenLocked, !was.sessionDisconnected, !s.host.screenLocked, was.hostID == s.host.hostID { openLock() }
                 snapshot = s
                 if first { requestScreenStill() }
                 loadUnlockSettings()
@@ -1152,6 +1152,11 @@ final class AppModel: ObservableObject {
 
     /// Not connected, and nothing is being tried: a picture still open waits for nothing.
     var gaveUp: Bool { connection.phase != .connected && !connection.isConnecting && reconnectHostID.isEmpty }
+
+    /// A foreground check and the pauses between retries both belong to the old connection.
+    var connectionProgressText: String {
+        connection.checking || !reconnectHostID.isEmpty ? "正在重新连接…" : "正在连接…"
+    }
 
     /// 重新连接 over a picture whose computer is gone.
     func reconnectPicked() {

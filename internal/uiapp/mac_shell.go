@@ -193,7 +193,9 @@ func (a *App) renderMacDialogs(c *ui.Context) {
 	if a.announceOpen {
 		a.renderAnnouncementDialog(c)
 	}
-	if a.adminAskShows() {
+	if a.rdp.ask {
+		a.renderRDPConfirm(c)
+	} else if a.adminAskShows() {
 		a.renderAdminAsk(c)
 	}
 	if a.lanFirewallAskShows() {

@@ -1487,5 +1487,14 @@
   "新建右侧标签页": "New Side Tab",
   "性能": "Performance",
   "它上线后这里显示实时性能": "Live performance shows here once it is online",
-  "这台电脑暂不支持性能监控": "This computer doesn't report performance stats yet"
+  "这台电脑暂不支持性能监控": "This computer doesn't report performance stats yet",
+  "结束 RDP 连接，保留打开的程序，继续用 AnyRemote 控制。": "End RDP and keep your apps open for control with AnyRemote.",
+  "未能交回本机，请检查管理员权限后重试。": "Could not return to the console. Check administrator permissions and retry.",
+  "Windows 远程桌面 (RDP)": "Windows Remote Desktop (RDP)",
+  "交回本机…": "Return to console…",
+  "断开 RDP 并将桌面交回本机？": "Disconnect RDP and return to the console?",
+  "本机屏幕可能保持解锁，现场的人可以查看和操作你的桌面。请确认这台电脑所在的环境安全。": "The PC may stay unlocked. Anyone nearby could see and use your desktop. Proceed only if the PC is in a secure location.",
+  "断开并交回本机": "Disconnect and return to console",
+  "Windows 会话已断开": "Windows session disconnected",
+  "请用同一账号在本机登录或重新连接 RDP。要结束 RDP 并继续控制，请在 Windows 端 AnyRemote 的「设置 › 通用」中选择「交回本机」。": "Sign in locally or reconnect via RDP with the same account. To end RDP and keep using AnyRemote, choose Return to console in Settings › General in the Windows app."
 }

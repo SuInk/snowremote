@@ -36,7 +36,7 @@ func (a *App) noteUnlocked(was protocol.HostInfo) {
 	now := a.snapshot.Host
 	if now.ScreenLocked {
 		a.lockOpenedAt = time.Time{}
-	} else if was.ScreenLocked && was.HostID == now.HostID {
+	} else if was.ScreenLocked && !was.SessionDisconnected && was.HostID == now.HostID {
 		a.lockOpenedAt = time.Now()
 	}
 }

@@ -530,6 +530,7 @@ func (s *Server) HostInfo() protocol.HostInfo {
 		ScreenRecordingGranted: perms.ScreenRecording,
 		AccessibilityGranted:   perms.Accessibility,
 		ScreenLocked:           lock.ScreenLocked,
+		SessionDisconnected:    lock.SessionDisconnected,
 		CanUnlock:              lock.CanUnlock,
 		LoginUser:              lock.LoginUser,
 		UnlockPublicKey:        s.auth.UnlockPublicKeyBase64(),
@@ -983,7 +984,7 @@ func (s *Server) broadcastEnvelope(msgType protocol.MessageType, payload any) {
 }
 
 func (s *Server) watchLockStateLoop(ctx context.Context) {
-	lastLocked, lastBlocked := s.plat.LockStatus().ScreenLocked, s.inputBlockedBy()
+	lastLock, lastBlocked := s.plat.LockStatus(), s.inputBlockedBy()
 	tk := time.NewTicker(1200 * time.Millisecond)
 	defer tk.Stop()
 	for {
@@ -1003,10 +1004,11 @@ func (s *Server) watchLockStateLoop(ctx context.Context) {
 			if !hasAuthed {
 				continue
 			}
-			curLocked := s.plat.LockStatus().ScreenLocked
+			lock := s.plat.LockStatus()
 			curBlocked := s.inputBlockedBy()
-			if curLocked != lastLocked || curBlocked != lastBlocked {
-				lastLocked, lastBlocked = curLocked, curBlocked
+			if lock.ScreenLocked != lastLock.ScreenLocked || lock.SessionDisconnected != lastLock.SessionDisconnected ||
+				lock.SessionGeneration != lastLock.SessionGeneration || curBlocked != lastBlocked {
+				lastLock, lastBlocked = lock, curBlocked
 				s.broadcastEnvelope(protocol.MsgStateSnapshot, s.Snapshot())
 			}
 		}

@@ -77,6 +77,7 @@ struct UnlockSheet: View {
 /// renderMacLockOverlayContent): the lock, the computer's name, and the password typed right here;
 /// one button when it is saved.
 struct LockPage: View {
+    static let sessionHelp = "请用同一账号在本机登录或重新连接 RDP。要结束 RDP 并继续控制，请在 Windows 端 AnyRemote 的「设置 › 通用」中选择「交回本机」。"
     @EnvironmentObject private var model: AppModel
     /// The pane being operated: its password box takes the keyboard at once.
     let asks: Bool
@@ -94,7 +95,8 @@ struct LockPage: View {
         let n = model.computerNames[id] ?? model.snapshot?.host.hostname ?? ""
         return n.isEmpty ? "电脑" : n
     }
-    private var canUnlock: Bool { model.unlockSettings.canUnlock || model.snapshot?.host.canUnlock == true }
+    private var disconnected: Bool { model.snapshot?.host.sessionDisconnected == true }
+    private var canUnlock: Bool { !disconnected && (model.unlockSettings.canUnlock || model.snapshot?.host.canUnlock == true) }
     private var typed: Bool { !model.unlockSettings.saved || changing || model.unlockStatus?.wrongPassword == true }
 
     var body: some View {
@@ -106,7 +108,7 @@ struct LockPage: View {
                 .frame(width: 60, height: 60)
                 .background(.white.opacity(0.14), in: Circle())
                 .overlay(Circle().strokeBorder(.white.opacity(0.22)))
-            Text(phase == .opened ? "\(name) 已解锁" : "\(name) 已锁屏")
+            Text(disconnected ? "Windows 会话已断开" : phase == .opened ? "\(name) 已解锁" : "\(name) 已锁屏")
                 .font(.title3.weight(.semibold)).lineLimit(1)
             // Opened: nothing left to press, and the lock stays where it is.
             VStack(spacing: 10) {
@@ -136,7 +138,9 @@ struct LockPage: View {
     private func note(_ phase: LockPhase, _ s: UnlockStatus?) -> some View {
         let failed = error ?? (s?.phase == .failed ? s?.message : nil)
         Group {
-            if phase == .working {
+            if disconnected {
+                Text(Self.sessionHelp)
+            } else if phase == .working {
                 Text("正在解锁…")
             } else if let failed, !failed.isEmpty {
                 Text(failed).foregroundStyle(Color(red: 1, green: 0.5, blue: 0.47))

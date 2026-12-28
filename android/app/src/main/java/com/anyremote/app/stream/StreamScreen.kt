@@ -1892,7 +1892,7 @@ private fun ColumnScope.StreamPane(
 
     // Locked: the lock goes over the picture, which starts again once it is open.
     val host = model.snapshot?.host
-    val lockShown = model.connection.connected && host != null && (host.canUnlock || videoSize == IntSize.Zero && jpeg == null) &&
+    val lockShown = model.connection.connected && host != null && (host.sessionDisconnected || host.canUnlock || videoSize == IntSize.Zero && jpeg == null) &&
         (host.screenLocked || model.unlock.opening)
 
     val upright = remember { booleanArrayOf(true) }
@@ -2040,8 +2040,7 @@ private fun ColumnScope.StreamPane(
                 LockPage(model, asks = !alongside)
             }
         }
-        // What the picture waits for, "" when the spinner says enough. Over an old one, or none: takes the touches meant for it, which
-        // would do nothing.
+        // The waiting message covers the old picture and takes touches meant for it.
         // Switching usually takes a moment only: no spinner flashes over it.
         var late by remember(target.windowId) { mutableStateOf(false) }
         LaunchedEffect(target.windowId) {
@@ -2050,9 +2049,9 @@ private fun ColumnScope.StreamPane(
         }
         val busy = when {
             lockShown -> null // the lock says it
-            !model.connection.answers -> if (model.gaveUp) "连接已断开" else ""
+            !model.connection.answers -> if (model.gaveUp) "连接已断开" else model.connectionProgressText
             target.windowId in model.goneWindows -> null // said below
-            videoSize == IntSize.Zero && jpeg == null -> if (switched && !late) null else ""
+            videoSize == IntSize.Zero && jpeg == null -> if (switched && !late) null else "正在接收画面…"
             target.windowId in model.arranging -> "正在调整窗口…"
             else -> null
         }
@@ -2086,10 +2085,10 @@ private fun ColumnScope.StreamPane(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.background(Color.Black.copy(alpha = 0.7f), RoundedCornerShape(50)).padding(horizontal = if ((busy ?: lastBusy).isEmpty()) 12.dp else 18.dp, vertical = 12.dp),
+                    modifier = Modifier.background(Color.Black.copy(alpha = 0.7f), RoundedCornerShape(50)).padding(horizontal = 18.dp, vertical = 12.dp),
                 ) {
                     if (!model.gaveUp) CircularProgressIndicator(Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
-                    (busy ?: lastBusy).let { if (it.isNotEmpty()) Text(it, color = Color.White) }
+                    Text(busy ?: lastBusy, color = Color.White)
                 }
             }
             // Outside the box above, which takes every touch.

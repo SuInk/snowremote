@@ -157,6 +157,7 @@ type HostInfo struct {
 	ScreenRecordingGranted bool     `json:"screen_recording_granted"`
 	AccessibilityGranted   bool     `json:"accessibility_granted"`
 	ScreenLocked           bool     `json:"screen_locked"`
+	SessionDisconnected    bool     `json:"session_disconnected,omitempty"`
 	CanUnlock              bool     `json:"can_unlock"`
 	LoginUser              string   `json:"login_user,omitempty"`
 	UnlockPublicKey        string   `json:"unlock_public_key,omitempty"`
