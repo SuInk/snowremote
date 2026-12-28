@@ -3,6 +3,24 @@ import XCTest
 
 // The same cases as the Android app's ListOrderTest.kt.
 final class ListOrderTests: XCTestCase {
+    func testWorkspaceDeleteSkipsLiveTerminalsAndKeepsHostIdentity() throws {
+        let session = try JSONDecoder().decode(TermSession.self, from: Data(#"{"session_id":"s","title":"Job","running":true}"#.utf8))
+        let live = WorkspaceItem.liveTerminal(session, hostID: "a", hostName: "Mac")
+        let computer = Computer(id: "b", name: "PC", reach: .offline)
+        let link = RemoteAppLink(hostID: "b", hostName: "PC", appID: "notes", appName: "Notes")
+        let plan = WorkspaceDeletePlan([
+            live, .savedTerminal(SavedTerminal(id: "s", name: "Shell"), computer: computer),
+            .pinnedApp(link, computer: computer),
+            .liveApp(AppEntry(id: "notes", name: "Notes"), hostID: "a", hostName: "Mac"),
+        ])
+        XCTAssertEqual(plan.count, 3)
+        XCTAssertEqual(plan.skipped, 1)
+        XCTAssertEqual(plan.apps.map(\.id), ["b/notes", "a/notes"])
+        XCTAssertEqual(plan.terminals.map(\.host), ["b"])
+        XCTAssertEqual(plan.terminals.map(\.id), ["s"])
+        XCTAssertEqual(WorkspaceDeletePlan([live]).count, 0)
+    }
+
     func testWorkspaceMovesAppsAndTerminalsTogetherAndUngroupsOnlyPickedItems() {
         let app = "app:a:notes", other = "app:b:notes"
         let terminal = WorkspaceLayout.terminalID("shell", host: "b")

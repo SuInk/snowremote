@@ -75,7 +75,7 @@ enum WorkspaceLayout {
 }
 
 /// One item in the user-curated 工作台 list (across any computer).
-private enum WorkspaceItem: Identifiable {
+enum WorkspaceItem: Identifiable {
     case liveApp(AppEntry, hostID: String, hostName: String)
     case pinnedApp(RemoteAppLink, computer: Computer?)
     case liveTerminal(TermSession, hostID: String, hostName: String)
@@ -87,6 +87,17 @@ private enum WorkspaceItem: Identifiable {
         case .pinnedApp(let link, _): "app:\(link.hostID):\(link.appID)"
         case .liveTerminal(let s, let host, _): WorkspaceLayout.terminalID(s.sessionID, host: host)
         case .savedTerminal(let t, let c): WorkspaceLayout.terminalID(t.id, host: c.id)
+        }
+    }
+
+    var appLink: RemoteAppLink? {
+        switch self {
+        case .liveApp(let app, let hostID, let hostName):
+            return RemoteAppLink(hostID: hostID, hostName: hostName, appID: app.id, appName: app.name)
+        case .pinnedApp(var link, let computer):
+            link.hostName = computer?.name ?? link.hostName
+            return link
+        case .liveTerminal, .savedTerminal: return nil
         }
     }
 
@@ -129,6 +140,33 @@ private enum WorkspaceItem: Identifiable {
     }
 }
 
+/// Freeze the selection when asking. Removing shortcuts must never end a live session.
+struct WorkspaceDeletePlan {
+    let apps: [RemoteAppLink]
+    let terminals: [(host: String, id: String)]
+    let skipped: Int
+    var count: Int { apps.count + terminals.count }
+
+    init(_ items: [WorkspaceItem]) {
+        apps = items.compactMap(\.appLink)
+        terminals = items.compactMap {
+            guard case .savedTerminal(let terminal, let computer) = $0 else { return nil }
+            return (computer.id, terminal.id)
+        }
+        skipped = items.count - apps.count - terminals.count
+    }
+
+    var title: String {
+        count == 0 ? "没有可删除的项目" : "从工作台删除这 \(count) 项？"
+    }
+
+    var note: String {
+        if count == 0 { return "运行中的终端会保留。如需结束，请退出多选后左滑终端。" }
+        return "只从工作台移除，不会关闭电脑上的应用或终端。"
+            + (skipped > 0 ? "另有 \(skipped) 个运行中的终端会保留。" : "")
+    }
+}
+
 /// 工作台: flat user-curated list of apps and terminals across computers.
 struct WorkspaceView: View {
     @EnvironmentObject private var model: AppModel
@@ -154,6 +192,7 @@ struct WorkspaceView: View {
     @State private var pendingGroupItems: [String] = []
     @State private var deletingGroup: String?
     @State private var deletingApp: RemoteAppLink?
+    @State private var deletion: WorkspaceDeletePlan?
     private var groupBy: WorkspaceGroupBy { WorkspaceGroupBy(rawValue: groupByRaw) ?? .byType }
 
     private var customGroups: [String] {
@@ -276,8 +315,8 @@ struct WorkspaceView: View {
         NavigationStack(path: $model.terminalPath) {
             list
                 .environment(\.editMode, .constant(editing ? .active : .inactive))
-                .navigationTitle(say("工作台", "Workspace"))
-                .toolbarTitleDisplayMode(.inlineLarge)
+                .navigationTitle(editing ? (picked.isEmpty ? "管理工作台" : "已选 \(picked.count) 项") : say("工作台", "Workspace"))
+                .toolbarTitleDisplayMode(editing ? .inline : .inlineLarge)
                 .toolbar {
                     if editing {
                         ToolbarItem(placement: .confirmationAction) {
@@ -722,10 +761,33 @@ struct WorkspaceView: View {
             }
         }
         .safeAreaInset(edge: .bottom) {
-            if editing { selectionBar }
+            if editing {
+                ArrangeActions(empty: picked.isEmpty, delete: {
+                    deletion = WorkspaceDeletePlan((items + reminders).filter { picked.contains($0.id) })
+                }) {
+                    CardSubmenu(title: "移到分组", symbol: "folder") {
+                        groupActions(for: Array(picked))
+                    }
+                }
+                .alert(deletion?.title ?? "", isPresented: Binding(
+                    get: { deletion != nil }, set: { if !$0 { deletion = nil } }
+                ), presenting: deletion) { plan in
+                    if plan.count > 0 {
+                        Button("删除", role: .destructive) {
+                            for link in plan.apps { removeApp(link) }
+                            for terminal in plan.terminals { SavedTerminals.remove(terminal.id, of: terminal.host) }
+                            picked.removeAll()
+                        }
+                    }
+                    Button(plan.count == 0 ? "好" : "取消", role: .cancel) {}
+                } message: { plan in
+                    Text(plan.note)
+                }
+            }
         }
         .onChange(of: ids) { _, current in
             picked.formIntersection(current)
+            if editing && current.isEmpty { setEditing(false) }
         }
         .overlay {
             if !q.isEmpty, urgentSessions.isEmpty, urgentWins.isEmpty, items.isEmpty {
@@ -738,27 +800,6 @@ struct WorkspaceView: View {
             await model.refreshPulled()
             if showWindows { model.requestThumbnails(force: true) }
         }
-    }
-
-    private var selectionBar: some View {
-        HStack(spacing: 12) {
-            Text("已选 \(picked.count) 项")
-                .monospacedDigit()
-                .foregroundStyle(.secondary)
-            Spacer()
-            Menu {
-                groupActions(for: Array(picked))
-            } label: {
-                Label("移到分组", systemImage: "folder")
-                    .frame(minHeight: 50)
-                    .padding(.horizontal, 20)
-                    .background(Color(uiColor: .secondarySystemGroupedBackground), in: Capsule())
-            }
-            .disabled(picked.isEmpty)
-        }
-        .font(.body.weight(.medium))
-        .padding(.horizontal, 20).padding(.vertical, 8)
-        .background(.bar)
     }
 
     @ViewBuilder
@@ -776,7 +817,8 @@ struct WorkspaceView: View {
         }
         if ids.contains(where: { map[$0] != nil }) {
             Button { assign(ids, to: nil) } label: {
-                Label("移出分组", systemImage: "folder.badge.minus")
+                if editing { CardMenuChoice(title: "不分组") }
+                else { Label("移出分组", systemImage: "folder.badge.minus") }
             }
         }
         Divider()
@@ -902,27 +944,13 @@ struct WorkspaceView: View {
 
     private func deleteButton(_ item: WorkspaceItem) -> some View {
         // A destructive swipe button would animate the row away before confirmation.
-        Button("删除") { remove(item) }.tint(.red)
+        Button("删除") { deletingApp = item.appLink }.tint(.red)
             .accessibilityHint("从工作台移除，不会关闭电脑上的应用")
     }
 
     private func removeApp(_ link: RemoteAppLink) {
         WorkspaceRemovedApps.set(true, link, in: &removedRaw)
         PinnedApps.remove(&pinnedRaw, link)
-    }
-
-    private func remove(_ item: WorkspaceItem) {
-        switch item {
-        case .liveApp(let app, let hostID, let hostName):
-            deletingApp = RemoteAppLink(hostID: hostID, hostName: hostName, appID: app.id, appName: app.name)
-        case .pinnedApp(var link, let computer):
-            link.hostName = computer?.name ?? link.hostName
-            deletingApp = link
-        case .liveTerminal(let s, _, _):
-            model.killTerminal(s)
-        case .savedTerminal(let t, let c):
-            SavedTerminals.remove(t.id, of: c.id)
-        }
     }
 }
 

@@ -1666,30 +1666,42 @@ private struct ArrangeBar: View {
             }
             return plan.note
         }()
-        HStack(spacing: 12) {
+        ArrangeActions(empty: empty, delete: { deleting = true }) {
             GroupMenu(ids: picked.map(\.id) + pickedServers.map(\.id), moved: clear)
+        }
+        .alert(deleteTitle, isPresented: $deleting) {
+            if canDelete {
+                Button("删除", role: .destructive) {
+                    plan.computers.forEach(model.forget)
+                    pickedServers.forEach(model.removeSSHHost)
+                    clear()
+                }
+            }
+            Button(canDelete ? "取消" : "好", role: .cancel) {}
+        } message: {
+            Text(deleteNote)
+        }
+    }
+}
+
+/// Shared by 电脑 and 工作台 while multiple rows can be selected.
+struct ArrangeActions<GroupPicker: View>: View {
+    let empty: Bool
+    let delete: () -> Void
+    @ViewBuilder var groupPicker: GroupPicker
+
+    var body: some View {
+        HStack(spacing: 12) {
+            groupPicker
                 .frame(maxWidth: .infinity, minHeight: 50)
                 .background(Color(uiColor: .secondarySystemGroupedBackground), in: Capsule())
-                .disabled(empty)
-            Button(role: .destructive) { deleting = true } label: {
+            Button(role: .destructive, action: delete) {
                 Label("删除", systemImage: "trash").frame(maxWidth: .infinity, minHeight: 50).contentShape(Capsule())
             }
             .foregroundStyle(empty ? Color.secondary : Color.red)
             .background(Color(uiColor: .secondarySystemGroupedBackground), in: Capsule())
-            .disabled(empty)
-            .alert(deleteTitle, isPresented: $deleting) {
-                if canDelete {
-                    Button("删除", role: .destructive) {
-                        plan.computers.forEach(model.forget)
-                        pickedServers.forEach(model.removeSSHHost)
-                        clear()
-                    }
-                }
-                Button(canDelete ? "取消" : "好", role: .cancel) {}
-            } message: {
-                Text(deleteNote)
-            }
         }
+        .disabled(empty)
         .buttonStyle(.bouncy)
         .font(.body.weight(.medium))
         .padding(.horizontal, 16).padding(.vertical, 8)
