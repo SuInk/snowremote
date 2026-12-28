@@ -46,6 +46,34 @@ enum WorkspaceGroupBy: String, CaseIterable {
     }
 }
 
+enum WorkspaceLayout {
+    static func terminalID(_ session: String, host: String) -> String { "saved:\(host):\(session)" }
+
+    /// Older versions used a second key while a saved terminal was connected.
+    static func groups(_ stored: [String: String], aliases: [String: String]) -> [String: String] {
+        var map = stored
+        for (old, id) in aliases {
+            if let group = map.removeValue(forKey: old), map[id] == nil { map[id] = group }
+        }
+        return map
+    }
+
+    static func assigning(_ ids: [String], to group: String?, in groups: [String: String]) -> [String: String] {
+        var map = groups
+        for id in ids { map[id] = group }
+        return map
+    }
+
+    /// Reorder just the section being dragged, keeping other groups and offline items in place.
+    static func moving(_ section: [String], from: IndexSet, to: Int, in order: [String]) -> [String] {
+        let members = Set(section)
+        var moved = section
+        moved.move(fromOffsets: from, toOffset: to)
+        var next = moved.makeIterator()
+        return order.map { members.contains($0) ? (next.next() ?? $0) : $0 }
+    }
+}
+
 /// One item in the user-curated 工作台 list (across any computer).
 private enum WorkspaceItem: Identifiable {
     case liveApp(AppEntry, hostID: String, hostName: String)
@@ -57,8 +85,28 @@ private enum WorkspaceItem: Identifiable {
         switch self {
         case .liveApp(let app, let hostID, _): "app:\(hostID):\(app.id)"
         case .pinnedApp(let link, _): "app:\(link.hostID):\(link.appID)"
-        case .liveTerminal(let s, _, _): "term:\(s.sessionID)"
-        case .savedTerminal(let t, let c): "saved:\(c.id):\(t.id)"
+        case .liveTerminal(let s, let host, _): WorkspaceLayout.terminalID(s.sessionID, host: host)
+        case .savedTerminal(let t, let c): WorkspaceLayout.terminalID(t.id, host: c.id)
+        }
+    }
+
+    var name: String {
+        switch self {
+        case .liveApp(let app, _, _): app.name
+        case .pinnedApp(let link, _): link.appName
+        case .liveTerminal(let session, _, _): session.title.isEmpty ? "终端" : session.title
+        case .savedTerminal(let terminal, _): terminal.name
+        }
+    }
+
+    var detail: String {
+        switch self {
+        case .liveApp(let app, _, _):
+            let title = app.windows.first?.title ?? ""
+            return title.isEmpty || title == app.name ? "窗口" : title
+        case .pinnedApp: return "未打开"
+        case .liveTerminal(let session, _, _): return session.doing
+        case .savedTerminal: return "上次开着"
         }
     }
 
@@ -87,6 +135,7 @@ struct WorkspaceView: View {
     @State private var query = ""
     @State private var searching = false
     @State private var editing = false
+    @State private var picked: Set<String> = []
     @State private var addingWindows: AppPicking?
     @State private var launchingApps: AppPicking?
     @AppStorage(SavedTerminals.key) private var savedRaw = ""
@@ -111,8 +160,21 @@ struct WorkspaceView: View {
         (try? JSONDecoder().decode([String].self, from: Data(customGroupsRaw.utf8))) ?? []
     }
 
+    private var terminalAliases: [String: String] {
+        var aliases: [String: String] = [:]
+        for (host, terminals) in SavedTerminals.decode(savedRaw) {
+            for t in terminals { aliases["term:" + t.id] = WorkspaceLayout.terminalID(t.id, host: host) }
+        }
+        if let snap = connected {
+            for s in snap.sessions { aliases["term:" + s.id] = WorkspaceLayout.terminalID(s.id, host: snap.host.hostID) }
+        }
+        return aliases
+    }
+
     private var groupOf: [String: String] {
-        (try? JSONDecoder().decode([String: String].self, from: Data(groupOfRaw.utf8))) ?? [:]
+        let map = (try? JSONDecoder().decode([String: String].self, from: Data(groupOfRaw.utf8))) ?? [:]
+        guard map.keys.contains(where: { $0.hasPrefix("term:") }) else { return map }
+        return WorkspaceLayout.groups(map, aliases: terminalAliases)
     }
 
     private var foldedGroups: Set<String> {
@@ -137,13 +199,22 @@ struct WorkspaceView: View {
         saveFolded(f)
     }
 
-    private func assign(_ ids: [String], to group: String?) {
-        var map = groupOf
-        for id in ids {
-            if let group { map[id] = group } else { map.removeValue(forKey: id) }
+    private func setEditing(_ active: Bool) {
+        var transaction = Transaction(animation: nil)
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            picked.removeAll()
+            editing = active
         }
-        saveGroupOf(map)
-        if group != nil { groupByRaw = WorkspaceGroupBy.custom.rawValue }
+    }
+
+    private func assign(_ ids: [String], to group: String?) {
+        saveGroupOf(WorkspaceLayout.assigning(ids, to: group, in: groupOf))
+        if group != nil || editing { groupByRaw = WorkspaceGroupBy.custom.rawValue }
+        if editing {
+            saveFolded(foldedGroups.subtracting([group ?? ""]))
+            picked.removeAll()
+        }
     }
 
     private func commitGroupDialog() {
@@ -210,7 +281,7 @@ struct WorkspaceView: View {
                 .toolbar {
                     if editing {
                         ToolbarItem(placement: .confirmationAction) {
-                            Button("完成") { withAnimation { editing = false } }
+                            Button("完成") { setEditing(false) }
                                 .fontWeight(.semibold)
                         }
                     } else {
@@ -226,10 +297,10 @@ struct WorkspaceView: View {
                                 Toggle(isOn: $showUrgent) {
                                     Label("待回复提醒", systemImage: showUrgent ? "bell.badge" : "bell.slash")
                                 }
-                                if !flatItems.isEmpty {
+                                if canSelect {
                                     Divider()
-                                    Button { withAnimation { editing = true } } label: {
-                                        Label("选择和排序", systemImage: "checklist")
+                                    Button { setEditing(true) } label: {
+                                        Label("排序和多选", systemImage: "checklist")
                                     }
                                 }
                             } label: {
@@ -298,6 +369,7 @@ struct WorkspaceView: View {
                         pendingGroupItems = []
                     }
                     Button(renamingGroup == nil ? "创建" : "保存") { commitGroupDialog() }
+                        .disabled(groupNameInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
                 .alert("删除分组「\(deletingGroup ?? "")」？", isPresented: Binding(get: { deletingGroup != nil }, set: { if !$0 { deletingGroup = nil } })) {
                     Button("取消", role: .cancel) {}
@@ -356,7 +428,11 @@ struct WorkspaceView: View {
     }
 
     private func savedOrder() -> [String] {
-        (try? JSONDecoder().decode([String].self, from: Data(flatOrderRaw.utf8))) ?? []
+        let ids = (try? JSONDecoder().decode([String].self, from: Data(flatOrderRaw.utf8))) ?? []
+        guard ids.contains(where: { $0.hasPrefix("term:") }) else { return ids }
+        let aliases = terminalAliases
+        var seen: Set<String> = []
+        return ids.map { aliases[$0] ?? $0 }.filter { seen.insert($0).inserted }
     }
 
     private func saveOrder(_ ids: [String]) {
@@ -373,6 +449,14 @@ struct WorkspaceView: View {
         }
     }
 
+    private var canSelect: Bool {
+        if !flatItems.isEmpty { return true }
+        guard showUrgent, let snap = connected else { return false }
+        return snap.sessions.contains { $0.running } || workspaceApps.contains { app in
+            app.windows.contains { model.status(of: $0)?.needsYou == true }
+        }
+    }
+
     private var flatItems: [WorkspaceItem] {
         let snap = connected
         let here = snap?.host.hostID ?? ""
@@ -381,9 +465,9 @@ struct WorkspaceView: View {
         let openByID = Dictionary(uniqueKeysWithValues: openApps.map { ($0.id, $0) })
 
         let urgentWinIDs = Set(openApps.flatMap { app in
-            app.windows.filter { model.status(of: $0)?.needsYou == true }.map(\.windowID)
+            app.windows.filter { showUrgent && model.status(of: $0)?.needsYou == true }.map(\.windowID)
         })
-        let sessions = (snap?.sessions ?? []).filter { $0.running && model.status(of: $0)?.needsYou != true }
+        let sessions = (snap?.sessions ?? []).filter { $0.running && (!showUrgent || model.status(of: $0)?.needsYou != true) }
 
         let pinnedLinks = PinnedApps.decode(pinnedRaw)
         let computersByID = Dictionary(uniqueKeysWithValues: model.computers.mine.map { ($0.id, $0) })
@@ -431,10 +515,7 @@ struct WorkspaceView: View {
         }
 
         // Apply user's drag order.
-        let ord = savedOrder()
-        if ord.isEmpty { return items }
-        let rank = Dictionary(uniqueKeysWithValues: ord.enumerated().map { ($1, $0) })
-        return items.sorted { (rank[$0.id] ?? Int.max) < (rank[$1.id] ?? Int.max) }
+        return ManualOrder.apply(items, savedOrder(), id: \.id)
     }
 
     /// Other saved computers besides the currently connected one, online first while preserving list order.
@@ -442,6 +523,21 @@ struct WorkspaceView: View {
         let here = connected?.host.hostID ?? ""
         let others = model.computers.mine.filter { $0.id != here }
         return others.filter { $0.reach != .offline } + others.filter { $0.reach == .offline }
+    }
+
+    /// Group an app once even when several of its windows need attention.
+    private func reminderItems(_ sessions: [TermSession], _ windows: [(AppEntry, WindowInfo)],
+                               host: String, name: String, excluding items: [WorkspaceItem]) -> [WorkspaceItem] {
+        guard showUrgent else { return [] }
+        var seen = Set(items.map(\.id))
+        var result = sessions.map { WorkspaceItem.liveTerminal($0, hostID: host, hostName: name) }
+        for (app, window) in windows {
+            var copy = app
+            copy.windows = [window]
+            let item = WorkspaceItem.liveApp(copy, hostID: host, hostName: name)
+            if seen.insert(item.id).inserted { result.append(item) }
+        }
+        return result
     }
 
     private var list: some View {
@@ -454,6 +550,10 @@ struct WorkspaceView: View {
             app.windows.filter { model.status(of: $0)?.needsYou == true }.map { (app, $0) }
         }.filter { match($0.0.name, $0.1.title) }
         let items = flatItems
+        let hereName = snap.map(name(of:)) ?? ""
+        let here = snap?.host.hostID ?? ""
+        let reminders = reminderItems(urgentSessions, urgentWins, host: here, name: hereName, excluding: items)
+        let ids = Set(items.map(\.id)).union(reminders.map(\.id))
 
         return List {
             if let snap, windowsEnabled, PermissionBanner.needed(snap.host) {
@@ -464,34 +564,23 @@ struct WorkspaceView: View {
                 .listRowBackground(Color.clear)
             }
 
-            if showUrgent, !urgentSessions.isEmpty || !urgentWins.isEmpty {
-                let hereName = snap.map(name(of:)) ?? ""
+            if showUrgent, editing ? !reminders.isEmpty : (!urgentSessions.isEmpty || !urgentWins.isEmpty) {
                 Section("等你处理") {
-                    ForEach(urgentSessions) { SessionRow(session: $0, hostName: hereName) }
-                    if let snap {
+                    if editing {
+                        ForEach(reminders) { selectionRow($0, showHost: true) }
+                    } else {
+                        ForEach(urgentSessions) { SessionRow(session: $0, hostName: hereName) }
                         ForEach(urgentWins, id: \.1.windowID) { app, w in
                             AppRow(app: app, window: w, showStatus: true, query: q, hostName: hereName)
-                                .swipeActions { deleteButton(.liveApp(app, hostID: snap.host.hostID, hostName: hereName)) }
+                                .swipeActions { deleteButton(.liveApp(app, hostID: here, hostName: hereName)) }
                         }
                     }
                 }
             }
 
             if !items.isEmpty || (groupBy == .custom && !customGroups.isEmpty && q.isEmpty) {
-                if groupBy == .none || editing {
-                    Section {
-                        ForEach(items) { item in
-                            row(for: item, query: q, showHost: true)
-                        }
-                        .onMove { from, to in
-                            var ids = items.map(\.id)
-                            ids.move(fromOffsets: from, toOffset: to)
-                            saveOrder(ids)
-                        }
-                        .onDelete { offsets in
-                            for i in offsets { remove(items[i]) }
-                        }
-                    }
+                if groupBy == .none {
+                    Section { rows(items, query: q) }
                 } else if groupBy == .custom {
                     let groups = customGroups
                     let map = groupOf
@@ -507,7 +596,7 @@ struct WorkspaceView: View {
                                             .font(.footnote)
                                             .foregroundStyle(.secondary)
                                     } else {
-                                        ForEach(gItems) { item in row(for: item, query: q, showHost: true) }
+                                        rows(gItems, query: q)
                                     }
                                 }
                             } header: {
@@ -558,7 +647,7 @@ struct WorkspaceView: View {
                         let ungroupedOpen = !folded.contains("") || !q.isEmpty
                         Section {
                             if ungroupedOpen {
-                                ForEach(ungrouped) { item in row(for: item, query: q, showHost: true) }
+                                rows(ungrouped, query: q)
                             }
                         } header: {
                             if !groups.isEmpty {
@@ -590,12 +679,12 @@ struct WorkspaceView: View {
                     }
                     if !appItems.isEmpty {
                         Section("应用") {
-                            ForEach(appItems) { item in row(for: item, query: q, showHost: true) }
+                            rows(appItems, query: q)
                         }
                     }
                     if !termItems.isEmpty {
                         Section("终端") {
-                            ForEach(termItems) { item in row(for: item, query: q, showHost: true) }
+                            rows(termItems, query: q)
                         }
                     }
                 } else {
@@ -604,11 +693,11 @@ struct WorkspaceView: View {
                         let groupItems = items.filter { $0.hostID == hostID }
                         let title = groupItems.first?.hostName.isEmpty == false ? groupItems.first!.hostName : "设备"
                         Section(title) {
-                            ForEach(groupItems) { item in row(for: item, query: q, showHost: false) }
+                            rows(groupItems, query: q, showHost: false)
                         }
                     }
                 }
-            } else if q.isEmpty, let snap {
+            } else if !editing, q.isEmpty, let snap {
                 Section {
                     if snap.host.hasGUI {
                         Button { addingWindows = AppPicking(id: snap.host.hostID, name: name(of: snap)) } label: {
@@ -622,6 +711,22 @@ struct WorkspaceView: View {
             }
         }
         .listStyle(.insetGrouped)
+        .toolbar(editing ? .hidden : .automatic, for: .tabBar)
+        .toolbar {
+            if editing {
+                ToolbarItem(placement: .topBarLeading) {
+                    let all = !ids.isEmpty && ids.isSubset(of: picked)
+                    Button(all ? "全不选" : "全选") { picked = all ? [] : ids }
+                        .disabled(ids.isEmpty)
+                }
+            }
+        }
+        .safeAreaInset(edge: .bottom) {
+            if editing { selectionBar }
+        }
+        .onChange(of: ids) { _, current in
+            picked.formIntersection(current)
+        }
         .overlay {
             if !q.isEmpty, urgentSessions.isEmpty, urgentWins.isEmpty, items.isEmpty {
                 ContentUnavailableView.search(text: q)
@@ -635,41 +740,102 @@ struct WorkspaceView: View {
         }
     }
 
-    @ViewBuilder
-    private func groupContextItems(for item: WorkspaceItem) -> some View {
-        let current = groupOf[item.id]
-        Menu {
-            ForEach(customGroups, id: \.self) { g in
-                Button {
-                    assign([item.id], to: current == g ? nil : g)
-                } label: {
-                    if current == g {
-                        Label(g, systemImage: "checkmark")
-                    } else {
-                        Text(g)
-                    }
-                }
-            }
-            if current != nil {
-                Divider()
-                Button {
-                    assign([item.id], to: nil)
-                } label: {
-                    Label("移出分组", systemImage: "folder.badge.minus")
-                }
-            }
-            Divider()
-            Button {
-                renamingGroup = nil
-                pendingGroupItems = [item.id]
-                groupNameInput = ""
-                groupDialogOpen = true
+    private var selectionBar: some View {
+        HStack(spacing: 12) {
+            Text("已选 \(picked.count) 项")
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+            Spacer()
+            Menu {
+                groupActions(for: Array(picked))
             } label: {
-                Label("新建分组…", systemImage: "folder.badge.plus")
+                Label("移到分组", systemImage: "folder")
+                    .frame(minHeight: 50)
+                    .padding(.horizontal, 20)
+                    .background(Color(uiColor: .secondarySystemGroupedBackground), in: Capsule())
             }
-        } label: {
-            Label("移到分组", systemImage: "folder")
+            .disabled(picked.isEmpty)
         }
+        .font(.body.weight(.medium))
+        .padding(.horizontal, 20).padding(.vertical, 8)
+        .background(.bar)
+    }
+
+    @ViewBuilder
+    private func groupActions(for ids: [String]) -> some View {
+        let map = groupOf
+        ForEach(customGroups, id: \.self) { group in
+            let current = !ids.isEmpty && ids.allSatisfy { map[$0] == group }
+            Button {
+                assign(ids, to: current && !editing ? nil : group)
+            } label: {
+                if current { Label(group, systemImage: "checkmark") }
+                else { Text(group) }
+            }
+            .disabled(editing && current)
+        }
+        if ids.contains(where: { map[$0] != nil }) {
+            Button { assign(ids, to: nil) } label: {
+                Label("移出分组", systemImage: "folder.badge.minus")
+            }
+        }
+        Divider()
+        Button {
+            renamingGroup = nil
+            pendingGroupItems = ids
+            groupNameInput = ""
+            groupDialogOpen = true
+        } label: {
+            Label("新建分组…", systemImage: "folder.badge.plus")
+        }
+    }
+
+    private func rows(_ items: [WorkspaceItem], query: String, showHost: Bool = true) -> some View {
+        ForEach(items) { item in
+            if editing {
+                selectionRow(item, showHost: showHost)
+            } else {
+                row(for: item, query: query, showHost: showHost)
+            }
+        }
+        .onMove { from, to in
+            let saved = savedOrder()
+            let known = Set(saved)
+            let order = saved + flatItems.map(\.id).filter { !known.contains($0) }
+            saveOrder(WorkspaceLayout.moving(items.map(\.id), from: from, to: to, in: order))
+        }
+    }
+
+    private func selectionRow(_ item: WorkspaceItem, showHost: Bool) -> some View {
+        let selected = picked.contains(item.id)
+        return Button {
+            if !picked.insert(item.id).inserted { picked.remove(item.id) }
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                    .font(.title2)
+                    .foregroundStyle(selected ? Color.accentColor : Color(uiColor: .tertiaryLabel))
+                    .accessibilityHidden(true)
+                switch item {
+                case .liveApp(let app, _, _):
+                    AppIconView(app: app, size: 34)
+                case .pinnedApp(let link, _):
+                    SavedAppIcon(link: link).frame(width: 34, height: 34)
+                case .liveTerminal, .savedTerminal:
+                    Image(systemName: "apple.terminal").font(.title3).frame(width: 34)
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(item.name).font(.body.weight(.medium)).lineLimit(1)
+                    Text([showHost ? item.hostName : "", item.detail].filter { !$0.isEmpty }.joined(separator: " · "))
+                        .font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                }
+                Spacer(minLength: 0)
+            }
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     @ViewBuilder
@@ -728,7 +894,9 @@ struct WorkspaceView: View {
             }
         }
         .contextMenu {
-            groupContextItems(for: item)
+            Menu { groupActions(for: [item.id]) } label: {
+                Label("移到分组", systemImage: "folder")
+            }
         }
     }
 

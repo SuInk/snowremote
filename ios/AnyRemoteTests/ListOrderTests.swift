@@ -3,6 +3,30 @@ import XCTest
 
 // The same cases as the Android app's ListOrderTest.kt.
 final class ListOrderTests: XCTestCase {
+    func testWorkspaceMovesAppsAndTerminalsTogetherAndUngroupsOnlyPickedItems() {
+        let app = "app:a:notes", other = "app:b:notes"
+        let terminal = WorkspaceLayout.terminalID("shell", host: "b")
+        let before = [app: "原分组", other: "保留"]
+        let moved = WorkspaceLayout.assigning([app, terminal], to: "工作", in: before)
+        XCTAssertEqual(moved, [app: "工作", terminal: "工作", other: "保留"])
+        XCTAssertEqual(WorkspaceLayout.assigning([terminal, app], to: nil, in: moved), [other: "保留"])
+    }
+
+    func testWorkspaceReorderingPreservesOtherSectionsAndOfflineItems() {
+        let order = ["a", "other", "b", "offline", "c"]
+        XCTAssertEqual(WorkspaceLayout.moving(["a", "b", "c"], from: IndexSet(integer: 2), to: 0, in: order),
+                       ["c", "other", "a", "offline", "b"])
+    }
+
+    func testWorkspaceKeepsTerminalGroupAcrossConnections() {
+        let key = WorkspaceLayout.terminalID("1", host: "a")
+        let other = WorkspaceLayout.terminalID("1", host: "b")
+        let aliases = ["term:1": key]
+        XCTAssertEqual(WorkspaceLayout.groups(["term:1": "开发", other: "测试"], aliases: aliases),
+                       [key: "开发", other: "测试"])
+        XCTAssertEqual(WorkspaceLayout.groups(["term:1": "旧", key: "新"], aliases: aliases), [key: "新"])
+    }
+
     func testSwipeRemovalSurvivesLastPinAndIsScopedToComputer() {
         var removed = "[]", pins = "[]"
         let a = RemoteAppLink(hostID: "a", hostName: "Mac", appID: "notes", appName: "Notes")
