@@ -104,6 +104,7 @@ struct WorkspaceView: View {
     @State private var renamingGroup: String?
     @State private var pendingGroupItems: [String] = []
     @State private var deletingGroup: String?
+    @State private var deletingApp: RemoteAppLink?
     private var groupBy: WorkspaceGroupBy { WorkspaceGroupBy(rawValue: groupByRaw) ?? .byType }
 
     private var customGroups: [String] {
@@ -306,6 +307,14 @@ struct WorkspaceView: View {
                 } message: {
                     Text("分组内的应用和终端不会被删除，会移回未分组。")
                 }
+                .alert("从工作台删除「\(deletingApp?.appName ?? "")」？", isPresented: Binding(
+                    get: { deletingApp != nil }, set: { if !$0 { deletingApp = nil } }
+                ), presenting: deletingApp) { link in
+                    Button("取消", role: .cancel) {}
+                    Button("删除", role: .destructive) { removeApp(link) }
+                } message: { link in
+                    Text("只从工作台移除，不会关闭「\(link.hostName.isEmpty ? "电脑" : link.hostName)」上的应用。")
+                }
                 .pageSearch($query, $searching, prompt: "搜索工作台")
                 .navigationDestination(for: TermSession.self) { s in
                     TerminalScreen(session: s)
@@ -462,7 +471,7 @@ struct WorkspaceView: View {
                     if let snap {
                         ForEach(urgentWins, id: \.1.windowID) { app, w in
                             AppRow(app: app, window: w, showStatus: true, query: q, hostName: hereName)
-                                .swipeActions { deleteButton(.liveApp(app, hostID: snap.host.hostID, hostName: hereName)) }
+                                .swipeActions(allowsFullSwipe: false) { deleteButton(.liveApp(app, hostID: snap.host.hostID, hostName: hereName)) }
                         }
                     }
                 }
@@ -676,7 +685,7 @@ struct WorkspaceView: View {
                             .padding(.top, 10)
                     }
                 }
-                .swipeActions { deleteButton(item) }
+                .swipeActions(allowsFullSwipe: false) { deleteButton(item) }
             case .pinnedApp(let link, let computer):
                 let offline = computer != nil && computer?.reach == .offline && !model.canWake(computer!)
                 let host = computer?.name ?? link.hostName
@@ -711,7 +720,7 @@ struct WorkspaceView: View {
                 }
                 .disabled(offline)
                 .onAppear { if connected?.host.hostID == link.hostID { model.needIcon(link.appID) } }
-                .swipeActions { deleteButton(item) }
+                .swipeActions(allowsFullSwipe: false) { deleteButton(item) }
             case .liveTerminal(let s, _, let hostName):
                 SessionRow(session: s, hostName: showHost ? hostName : "")
             case .savedTerminal(let t, let c):
@@ -724,7 +733,8 @@ struct WorkspaceView: View {
     }
 
     private func deleteButton(_ item: WorkspaceItem) -> some View {
-        Button("删除", role: .destructive) { remove(item) }
+        // A destructive swipe button would animate the row away before confirmation.
+        Button("删除") { remove(item) }.tint(.red)
             .accessibilityHint("从工作台移除，不会关闭电脑上的应用")
     }
 
@@ -736,9 +746,10 @@ struct WorkspaceView: View {
     private func remove(_ item: WorkspaceItem) {
         switch item {
         case .liveApp(let app, let hostID, let hostName):
-            removeApp(RemoteAppLink(hostID: hostID, hostName: hostName, appID: app.id, appName: app.name))
-        case .pinnedApp(let link, _):
-            removeApp(link)
+            deletingApp = RemoteAppLink(hostID: hostID, hostName: hostName, appID: app.id, appName: app.name)
+        case .pinnedApp(var link, let computer):
+            link.hostName = computer?.name ?? link.hostName
+            deletingApp = link
         case .liveTerminal(let s, _, _):
             model.killTerminal(s)
         case .savedTerminal(let t, let c):
