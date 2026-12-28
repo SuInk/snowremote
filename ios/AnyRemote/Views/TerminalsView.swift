@@ -603,14 +603,20 @@ struct WorkspaceView: View {
 
             if showUrgent, editing ? !reminders.isEmpty : (!urgentSessions.isEmpty || !urgentWins.isEmpty) {
                 Section("等你处理") {
-                    if editing {
-                        ForEach(reminders) { selectionRow($0, showHost: true) }
-                    } else {
-                        ForEach(urgentSessions) { SessionRow(session: $0, hostName: hereName) }
-                        ForEach(urgentWins, id: \.1.windowID) { app, w in
-                            AppRow(app: app, window: w, showStatus: true, query: q, hostName: hereName)
-                                .swipeActions { deleteButton(.liveApp(app, hostID: here, hostName: hereName)) }
-                        }
+                    ForEach(urgentSessions) { session in
+                        SessionRow(session: session, hostName: hereName)
+                            .modifier(selection(for: .liveTerminal(session, hostID: here, hostName: hereName)))
+                    }
+                    // Keep each window's identity across the transition, with just one selectable row per app.
+                    let shown = editing ? reminders.compactMap { item -> (AppEntry, WindowInfo)? in
+                        guard case .liveApp(let app, _, _) = item, let window = app.windows.first else { return nil }
+                        return (app, window)
+                    } : urgentWins
+                    ForEach(shown, id: \.1.windowID) { app, w in
+                        let item = WorkspaceItem.liveApp(app, hostID: here, hostName: hereName)
+                        AppRow(app: app, window: w, showStatus: true, query: q, hostName: hereName)
+                            .swipeActions { deleteButton(item) }
+                            .modifier(selection(for: item))
                     }
                 }
             }
@@ -748,6 +754,7 @@ struct WorkspaceView: View {
             }
         }
         .listStyle(.insetGrouped)
+        .animation(.default, value: editing)
         .toolbar(editing ? .hidden : .automatic, for: .tabBar)
         .toolbar {
             if editing {
@@ -832,11 +839,8 @@ struct WorkspaceView: View {
 
     private func rows(_ items: [WorkspaceItem], query: String, showHost: Bool = true) -> some View {
         ForEach(items) { item in
-            if editing {
-                selectionRow(item, showHost: showHost)
-            } else {
-                row(for: item, query: query, showHost: showHost)
-            }
+            row(for: item, query: query, showHost: showHost)
+                .modifier(selection(for: item, showHost: showHost))
         }
         .onMove { from, to in
             let saved = savedOrder()
@@ -846,29 +850,12 @@ struct WorkspaceView: View {
         }
     }
 
-    private func selectionRow(_ item: WorkspaceItem, showHost: Bool) -> some View {
-        let subtitle = [showHost ? item.hostName : "", item.detail].filter { !$0.isEmpty }.joined(separator: " · ")
-        return HStack(spacing: 12) {
-            switch item {
-            case .liveApp(let app, _, _):
-                AppIconView(app: app, size: 34)
-            case .pinnedApp(let link, _):
-                SavedAppIcon(link: link).frame(width: 34, height: 34)
-            case .liveTerminal, .savedTerminal:
-                Image(systemName: "apple.terminal").font(.title3).frame(width: 34)
-            }
-            VStack(alignment: .leading, spacing: 2) {
-                Text(item.name).font(.body.weight(.medium)).lineLimit(1)
-                Text(subtitle)
-                    .font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
-            }
-            Spacer(minLength: 0)
-        }
-        .frame(minHeight: 44)
-        .modifier(ArrangeCard(
-            on: true, name: [item.name, subtitle].filter { !$0.isEmpty }.joined(separator: ", "),
-            picked: picked.contains(item.id), draggable: false,
-            toggle: { if picked.remove(item.id) == nil { picked.insert(item.id) } }))
+    /// Leave the original row mounted so icons, badges and previews move together with the tick.
+    private func selection(for item: WorkspaceItem, showHost: Bool = true) -> some ViewModifier {
+        let label = [item.name, showHost ? item.hostName : "", item.detail].filter { !$0.isEmpty }.joined(separator: ", ")
+        return ArrangeCard(
+            on: editing, name: label, picked: picked.contains(item.id), draggable: false,
+            toggle: { if picked.remove(item.id) == nil { picked.insert(item.id) } })
     }
 
     @ViewBuilder

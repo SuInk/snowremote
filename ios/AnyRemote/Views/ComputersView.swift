@@ -183,7 +183,8 @@ struct ComputerList: View {
                                         CurrentConnectionRow(editing: $editing).cardRow()
                                     }
                                     ForEach(servers) { h in
-                                        ServerRow(host: h, dots: q.isEmpty && !arranging, reach: serverProber.states[h.id] ?? .unknown)
+                                        // CardMenu fades its dots in place. Switching menu types would rebuild the row.
+                                        ServerRow(host: h, dots: q.isEmpty, reach: serverProber.states[h.id] ?? .unknown)
                                             .modifier(ArrangeCard(
                                                 on: arranging, name: h.displayTitle, picked: pickedServers.contains(h.id),
                                                 draggable: false,
