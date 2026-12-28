@@ -25,7 +25,7 @@ struct ChatView: View {
     @State private var draft = ""
     @State private var clearing = false
     @State private var selecting = false
-    @State private var selected: Set<UUID> = []
+    @State private var selected: Set<Int> = []
     @State private var deletingSelected = false
 
     private var connected: Bool { model.connection.phase == .connected }
