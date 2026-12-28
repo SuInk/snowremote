@@ -117,6 +117,7 @@ type Client struct {
 	voiceWait map[string]chan protocol.AgentVoiceResult // things said to agents waiting for their answer, by ID
 
 	forceTCP atomic.Bool
+	lanInput bool // Keep gestures on the same control connection while WebRTC changes paths.
 	// viaTailnet: the signaling WebSocket went through the in-process Tailscale/WireGuard node.
 	// WebRTC still upgrades media to direct physical OS UDP (excluding tunnel/CGNAT virtual IPs) so
 	// native IPv6 / domestic STUN can bypass DERP relays and user-space TCP head-of-line blocking.
@@ -566,6 +567,7 @@ func connect(opts ConnectOptions, tail []devicechain.Record, preConn net.Conn, p
 
 	c.forceTCP.Store(opts.ForceTCP)
 	c.viaTailnet = viaTailnet.Load()
+	c.lanInput = localControlLink(ws.RemoteAddr(), c.viaTailnet)
 	if c.dialUDP = opts.DialUDP; c.dialUDP == nil {
 		c.dialUDP = tailnet.DialUDP
 	}
@@ -1185,7 +1187,7 @@ func (c *Client) inputCoalesceWorker() {
 
 				// Never stall discrete clicks/keys or direct WebRTC P2P control; only lightly pace
 				// pure pointer-move bursts when falling back to high-RTT TCP relay links.
-				if !hasDiscrete && (c.forceTCP.Load() || !c.IsRTCConnected()) {
+				if !hasDiscrete && (c.lanInput || c.forceTCP.Load() || !c.IsRTCConnected()) {
 					rtt := c.rttMs.Load()
 					if rtt > 180 {
 						time.Sleep(16 * time.Millisecond)
@@ -1198,20 +1200,28 @@ func (c *Client) inputCoalesceWorker() {
 	}
 }
 
+// On a LAN the control socket is already direct. A live video stream doesn't
+// guarantee the WebRTC input channel has recovered after a network change.
+func localControlLink(remote net.Addr, overlay bool) bool {
+	tcp, ok := remote.(*net.TCPAddr)
+	if !ok || overlay {
+		return false
+	}
+	ip := tcp.AddrPort().Addr().Unmap()
+	return (ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLoopback()) && !tailnet.IsTailnetHost(ip.String())
+}
+
 func (c *Client) deliverSingleInput(ev protocol.InputEvent) {
-	// Critical discrete inputs (clicks, keys, IME) always guarantee delivery over WS if RTC errors
-	isDiscrete := ev.Kind != protocol.InputMouseMove && ev.Kind != protocol.InputMouseDrag
-	c.rtcMu.Lock()
-	peer := c.rtc
-	c.rtcMu.Unlock()
-	if !c.forceTCP.Load() && peer != nil && peer.IsConnected() {
-		if peer.SendInput(ev) == nil {
+	if !c.lanInput && !c.forceTCP.Load() {
+		c.rtcMu.Lock()
+		peer := c.rtc
+		c.rtcMu.Unlock()
+		if peer != nil && peer.IsConnected() && peer.SendInput(ev) == nil {
 			return
 		}
 	}
-	if isDiscrete || c.forceTCP.Load() || peer == nil || !peer.IsConnected() {
-		_ = c.sendControl(protocol.MsgInputEvent, ev)
-	}
+	// Include moves and drags when the peer is up but its input channel isn't.
+	_ = c.sendControl(protocol.MsgInputEvent, ev)
 }
 
 func (c *Client) CreateTerm(req protocol.TermCreateRequest) error {
