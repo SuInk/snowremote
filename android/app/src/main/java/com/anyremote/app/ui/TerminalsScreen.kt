@@ -2,12 +2,17 @@ package com.anyremote.app.ui
 
 import android.content.Context
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Checklist
+import androidx.compose.material.icons.outlined.Laptop
 import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.NotificationsOff
@@ -16,6 +21,7 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -369,14 +375,87 @@ private fun WorkspaceContent(
                     textAlign = TextAlign.Center,
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 48.dp),
                 )
-            } else {
+            } else if (snap == null) {
+                val primary = MaterialTheme.colorScheme.primary
+                val connecting = model.connection.connecting
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier.fillMaxWidth().padding(top = 80.dp, bottom = 24.dp, start = 32.dp, end = 32.dp),
+                    verticalArrangement = Arrangement.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 120.dp, bottom = 32.dp, start = 32.dp, end = 32.dp),
                 ) {
-                    Icon(Icons.Outlined.Terminal, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(44.dp))
-                    Spacer(Modifier.height(12.dp))
-                    Text("工作台还是空的", style = MaterialTheme.typography.titleMedium)
+                    Box(contentAlignment = Alignment.Center) {
+                        Box(
+                            Modifier
+                                .size(96.dp)
+                                .background(primary.copy(alpha = 0.08f), CircleShape),
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(22.dp),
+                            color = Color.Transparent,
+                            border = BorderStroke(0.75.dp, primary.copy(alpha = 0.28f)),
+                            modifier = Modifier
+                                .size(68.dp)
+                                .background(
+                                    Brush.linearGradient(
+                                        listOf(primary.copy(alpha = 0.20f), primary.copy(alpha = 0.08f)),
+                                    ),
+                                    RoundedCornerShape(22.dp),
+                                ),
+                        ) {
+                            Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                                if (connecting) {
+                                    CircularProgressIndicator(Modifier.size(26.dp), strokeWidth = 2.5.dp, color = primary)
+                                } else {
+                                    Icon(Icons.Outlined.Laptop, null, tint = primary, modifier = Modifier.size(30.dp))
+                                }
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(18.dp))
+                    Text(
+                        if (connecting) "正在连接电脑…" else "还没连接电脑",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "连接电脑后，常用的应用和终端会出现在这里",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                    )
+                    Spacer(Modifier.height(22.dp))
+                    Button(
+                        onClick = { model.tab = AppModel.Tab.DEVICES },
+                        shape = RoundedCornerShape(50),
+                        contentPadding = PaddingValues(horizontal = 28.dp, vertical = 12.dp),
+                    ) {
+                        Text("选择电脑", fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            } else {
+                val primary = MaterialTheme.colorScheme.primary
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.fillMaxWidth().padding(top = 100.dp, bottom = 24.dp, start = 32.dp, end = 32.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Box(Modifier.size(92.dp).background(primary.copy(alpha = 0.08f), CircleShape))
+                        Surface(
+                            shape = RoundedCornerShape(22.dp),
+                            color = primary.copy(alpha = 0.14f),
+                            border = BorderStroke(0.75.dp, primary.copy(alpha = 0.26f)),
+                            modifier = Modifier.size(64.dp),
+                        ) {
+                            Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                                Icon(Icons.Outlined.Terminal, null, tint = primary, modifier = Modifier.size(28.dp))
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(16.dp))
+                    Text("工作台还是空的", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.height(6.dp))
                     Text(
                         "在这里放常用的应用窗口、终端和 SSH 服务器，随时一键打开。",
@@ -385,14 +464,10 @@ private fun WorkspaceContent(
                         textAlign = TextAlign.Center,
                     )
                     Spacer(Modifier.height(20.dp))
-                    if (snap != null) {
-                        Row {
-                            Button(onClick = onPickApps) { Text("添加应用") }
-                            Spacer(Modifier.width(10.dp))
-                            OutlinedButton(onClick = onNewTerminal) { Text("新建终端") }
-                        }
-                    } else {
-                        OutlinedButton(onClick = onAddSsh) { Text("添加 SSH 服务器") }
+                    Row {
+                        Button(onClick = onPickApps, shape = RoundedCornerShape(50)) { Text("添加应用") }
+                        Spacer(Modifier.width(10.dp))
+                        OutlinedButton(onClick = onNewTerminal, shape = RoundedCornerShape(50)) { Text("新建终端") }
                     }
                 }
             }

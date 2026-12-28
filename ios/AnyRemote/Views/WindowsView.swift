@@ -1002,47 +1002,60 @@ struct NotConnectedView: View {
     }
 
     var body: some View {
-        let ready = Array(onlineComputers.prefix(3))
-        ContentUnavailableView {
-            if model.connection.isConnecting {
-                ProgressView().controlSize(.large).accessibilityLabel("正在连接")
-            } else {
-                Label("还没连接电脑", systemImage: "laptopcomputer")
-            }
-        } description: {
-            if !model.connection.isConnecting, !ready.isEmpty {
-                Text("点一下直接连接在线电脑")
-            }
-        } actions: {
-            if !model.connection.isConnecting, let first = ready.first {
-                VStack(spacing: 10) {
-                    Button {
-                        model.connect(first)
-                    } label: {
-                        Label("连接 \(first.name)", systemImage: "bolt.fill")
-                    }
-                    .glassProminentButtonStyle()
-
-                    if ready.count > 1 {
-                        HStack(spacing: 8) {
-                            ForEach(ready.dropFirst()) { c in
-                                Button(c.name) { model.connect(c) }
-                                    .buttonStyle(.bordered)
-                                    .controlSize(.small)
-                            }
-                        }
-                    }
-
-                    Button("查看全部电脑") { model.showComputers = true }
-                        .font(.footnote)
-                        .foregroundStyle(Color.secondary)
-                        .padding(.top, 2)
+        VStack(spacing: 18) {
+            ZStack {
+                Circle()
+                    .fill(Color.accentColor.opacity(0.08))
+                    .frame(width: 96, height: 96)
+                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            colors: [Color.accentColor.opacity(0.20), Color.accentColor.opacity(0.08)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+                    .frame(width: 68, height: 68)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 22, style: .continuous)
+                            .strokeBorder(Color.accentColor.opacity(0.28), lineWidth: 0.75)
+                    )
+                if model.connection.isConnecting {
+                    ProgressView()
+                        .controlSize(.regular)
+                        .tint(Color.accentColor)
+                        .accessibilityLabel("正在连接")
+                } else {
+                    Image(systemName: "laptopcomputer")
+                        .font(.system(size: 28, weight: .medium))
+                        .foregroundStyle(Color.accentColor)
                 }
-            } else {
-                Button("选择电脑") { model.showComputers = true }
-                    .glassProminentButtonStyle()
             }
+
+            VStack(spacing: 6) {
+                Text(model.connection.isConnecting ? "正在连接电脑…" : "还没连接电脑")
+                    .font(.title3.weight(.semibold))
+                    .foregroundStyle(.primary)
+                Text("连接电脑后，常用的应用和终端会出现在这里")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 260)
+            }
+
+            Button {
+                model.showComputers = true
+            } label: {
+                Text("选择电脑")
+                    .font(.subheadline.weight(.semibold))
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 4)
+            }
+            .glassProminentButtonStyle()
+            .padding(.top, 4)
         }
+        .padding(.horizontal, 32)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
