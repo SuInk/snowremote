@@ -7,8 +7,13 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Checklist
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Laptop
 import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.NotificationsActive
@@ -18,6 +23,9 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import org.json.JSONArray
+import org.json.JSONObject
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -84,9 +92,13 @@ internal object WorkspaceUiPrefs {
     const val PREFS = "anyremote_ui"
     const val SHOW_URGENT = "workspaceShowUrgent"
     const val GROUP_BY = "workspaceGroupBy"
+    const val CUSTOM_GROUPS = "workspaceCustomGroups"
+    const val GROUP_OF = "workspaceGroupOf"
+    const val FOLDED_GROUPS = "workspaceFoldedGroups"
 }
 
 enum class WorkspaceGroupBy(val raw: String, val title: String) {
+    CUSTOM("custom", "我的分组"),
     BY_TYPE("type", "按类型分组"),
     BY_COMPUTER("computer", "按电脑分组"),
     NONE("none", "不分组");
@@ -95,6 +107,26 @@ enum class WorkspaceGroupBy(val raw: String, val title: String) {
         fun of(raw: String?) = entries.firstOrNull { it.raw == raw } ?: BY_TYPE
     }
 }
+
+private fun decodeStringList(raw: String?): List<String> = runCatching {
+    val arr = JSONArray(raw ?: "[]")
+    List(arr.length()) { arr.optString(it) }.filter { it.isNotEmpty() }
+}.getOrDefault(emptyList())
+
+private fun encodeStringList(list: Collection<String>): String = JSONArray().apply { list.forEach { put(it) } }.toString()
+
+private fun decodeStringMap(raw: String?): Map<String, String> = runCatching {
+    val obj = JSONObject(raw ?: "{}")
+    buildMap {
+        val it = obj.keys()
+        while (it.hasNext()) {
+            val k = it.next()
+            put(k, obj.optString(k))
+        }
+    }
+}.getOrDefault(emptyMap())
+
+private fun encodeStringMap(map: Map<String, String>): String = JSONObject().apply { map.forEach { (k, v) -> put(k, v) } }.toString()
 
 /// 工作台: unified workspace combining apps/windows, terminals, and SSH servers, with grouping modes,
 /// multi-select management, and an optional waiting-for-reply reminder toggle.
@@ -105,6 +137,14 @@ fun WorkspaceScreen(model: AppModel, onShowUrgentChanged: (Boolean) -> Unit = {}
     val prefs = remember(ctx) { ctx.getSharedPreferences(WorkspaceUiPrefs.PREFS, Context.MODE_PRIVATE) }
     var showUrgent by remember { mutableStateOf(prefs.getBoolean(WorkspaceUiPrefs.SHOW_URGENT, true)) }
     var groupBy by remember { mutableStateOf(WorkspaceGroupBy.of(prefs.getString(WorkspaceUiPrefs.GROUP_BY, null))) }
+    var customGroups by remember { mutableStateOf(decodeStringList(prefs.getString(WorkspaceUiPrefs.CUSTOM_GROUPS, null))) }
+    var groupOf by remember { mutableStateOf(decodeStringMap(prefs.getString(WorkspaceUiPrefs.GROUP_OF, null))) }
+    var foldedGroups by remember { mutableStateOf(decodeStringList(prefs.getString(WorkspaceUiPrefs.FOLDED_GROUPS, null)).toSet()) }
+    var groupDialogRename by remember { mutableStateOf<String?>(null) }
+    var groupDialogItems by remember { mutableStateOf<List<String>>(emptyList()) }
+    var showGroupDialog by remember { mutableStateOf(false) }
+    var deletingGroup by remember { mutableStateOf<String?>(null) }
+    var assigningKeys by remember { mutableStateOf<List<String>?>(null) }
     fun setShowUrgent(on: Boolean) {
         showUrgent = on
         prefs.edit().putBoolean(WorkspaceUiPrefs.SHOW_URGENT, on).apply()
@@ -113,6 +153,56 @@ fun WorkspaceScreen(model: AppModel, onShowUrgentChanged: (Boolean) -> Unit = {}
     fun setGroupBy(mode: WorkspaceGroupBy) {
         groupBy = mode
         prefs.edit().putString(WorkspaceUiPrefs.GROUP_BY, mode.raw).apply()
+    }
+    fun saveGroups(next: List<String>) {
+        customGroups = next
+        prefs.edit().putString(WorkspaceUiPrefs.CUSTOM_GROUPS, encodeStringList(next)).apply()
+    }
+    fun saveGroupOf(next: Map<String, String>) {
+        groupOf = next
+        prefs.edit().putString(WorkspaceUiPrefs.GROUP_OF, encodeStringMap(next)).apply()
+    }
+    fun toggleFold(key: String) {
+        val next = if (key in foldedGroups) foldedGroups - key else foldedGroups + key
+        foldedGroups = next
+        prefs.edit().putString(WorkspaceUiPrefs.FOLDED_GROUPS, encodeStringList(next)).apply()
+    }
+    fun assignToGroup(keys: Collection<String>, group: String?) {
+        val next = groupOf.toMutableMap()
+        keys.forEach { k -> if (group != null) next[k] = group else next.remove(k) }
+        saveGroupOf(next)
+        if (group != null) setGroupBy(WorkspaceGroupBy.CUSTOM)
+    }
+    fun commitGroup(rawName: String) {
+        val name = rawName.trim()
+        if (name.isEmpty()) return
+        val old = groupDialogRename
+        if (old != null) {
+            if (old != name) {
+                val next = customGroups.mapNotNull { if (it == old) (if (name in customGroups) null else name) else it }
+                saveGroups(next)
+                saveGroupOf(groupOf.mapValues { (_, v) -> if (v == old) name else v })
+                if (old in foldedGroups) {
+                    foldedGroups = (foldedGroups - old) + name
+                    prefs.edit().putString(WorkspaceUiPrefs.FOLDED_GROUPS, encodeStringList(foldedGroups)).apply()
+                }
+            }
+        } else {
+            if (name !in customGroups) saveGroups(customGroups + name)
+            if (groupDialogItems.isNotEmpty()) assignToGroup(groupDialogItems, name)
+            else setGroupBy(WorkspaceGroupBy.CUSTOM)
+        }
+        showGroupDialog = false
+        groupDialogRename = null
+        groupDialogItems = emptyList()
+    }
+    fun deleteGroup(name: String) {
+        saveGroups(customGroups.filter { it != name })
+        saveGroupOf(groupOf.filterValues { it != name })
+        if (name in foldedGroups) {
+            foldedGroups = foldedGroups - name
+            prefs.edit().putString(WorkspaceUiPrefs.FOLDED_GROUPS, encodeStringList(foldedGroups)).apply()
+        }
     }
 
     val snap = model.snapshot?.takeIf { model.connection.connected }
@@ -256,6 +346,17 @@ fun WorkspaceScreen(model: AppModel, onShowUrgentChanged: (Boolean) -> Unit = {}
                                         addingSsh = true
                                     },
                                 )
+                                HorizontalDivider()
+                                DropdownMenuItem(
+                                    text = { Text("新建分组") },
+                                    leadingIcon = { Icon(Icons.Outlined.Folder, null) },
+                                    onClick = {
+                                        addMenu = false
+                                        groupDialogRename = null
+                                        groupDialogItems = emptyList()
+                                        showGroupDialog = true
+                                    },
+                                )
                             }
                         }
                     }
@@ -269,10 +370,17 @@ fun WorkspaceScreen(model: AppModel, onShowUrgentChanged: (Boolean) -> Unit = {}
                     ) {
                         FilledTonalButton(
                             enabled = selectedIds.isNotEmpty(),
-                            onClick = { removeSelected() },
-                            modifier = Modifier.fillMaxWidth().height(50.dp),
+                            onClick = { assigningKeys = selectedIds.toList() },
+                            modifier = Modifier.weight(1f).height(50.dp),
                         ) {
-                            Text("移除 / 关闭已选", color = if (selectedIds.isNotEmpty()) MaterialTheme.colorScheme.error else Color.Unspecified)
+                            Text("移到分组")
+                        }
+                        FilledTonalButton(
+                            enabled = selectedIds.isNotEmpty(),
+                            onClick = { removeSelected() },
+                            modifier = Modifier.weight(1f).height(50.dp),
+                        ) {
+                            Text("移除 / 关闭", color = if (selectedIds.isNotEmpty()) MaterialTheme.colorScheme.error else Color.Unspecified)
                         }
                     }
                 }
@@ -291,6 +399,13 @@ fun WorkspaceScreen(model: AppModel, onShowUrgentChanged: (Boolean) -> Unit = {}
                     q = q,
                     showUrgent = showUrgent,
                     groupBy = groupBy,
+                    customGroups = customGroups,
+                    groupOf = groupOf,
+                    foldedGroups = foldedGroups,
+                    onToggleFold = ::toggleFold,
+                    onRenameGroup = { g -> groupDialogRename = g; groupDialogItems = emptyList(); showGroupDialog = true },
+                    onDeleteGroup = { g -> deletingGroup = g },
+                    onAssignKey = { k -> assigningKeys = listOf(k) },
                     selecting = selecting,
                     selectedIds = selectedIds,
                     onToggleSelect = ::toggleKey,
@@ -313,6 +428,100 @@ fun WorkspaceScreen(model: AppModel, onShowUrgentChanged: (Boolean) -> Unit = {}
     if (model.newTerminalSheet && snap != null) NewTerminalSheet(model) { model.newTerminalSheet = false }
     pickingApps?.let { PickAppsSheet(model, it) { pickingApps = null } }
     if (addingSsh) SshHostSheet(model, null) { addingSsh = false }
+    if (showGroupDialog) {
+        var input by remember(groupDialogRename) { mutableStateOf(groupDialogRename.orEmpty()) }
+        AlertDialog(
+            onDismissRequest = { showGroupDialog = false; groupDialogRename = null; groupDialogItems = emptyList() },
+            title = { Text(if (groupDialogRename == null) "新建分组" else "重命名分组") },
+            text = {
+                OutlinedTextField(
+                    value = input,
+                    onValueChange = { input = it },
+                    placeholder = { Text("分组名称") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            },
+            confirmButton = {
+                TextButton(enabled = input.trim().isNotEmpty(), onClick = { commitGroup(input) }) {
+                    Text(if (groupDialogRename == null) "创建" else "保存")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showGroupDialog = false; groupDialogRename = null; groupDialogItems = emptyList() }) {
+                    Text("取消")
+                }
+            },
+        )
+    }
+    deletingGroup?.let { g ->
+        AlertDialog(
+            onDismissRequest = { deletingGroup = null },
+            title = { Text("删除分组「$g」？") },
+            text = { Text("分组内的应用和终端不会被删除，会移回未分组。") },
+            confirmButton = {
+                TextButton(onClick = { deleteGroup(g); deletingGroup = null }) {
+                    Text("删除", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = { TextButton(onClick = { deletingGroup = null }) { Text("取消") } },
+        )
+    }
+    assigningKeys?.let { keys ->
+        val current = if (keys.size == 1) groupOf[keys.first()] else null
+        AlertDialog(
+            onDismissRequest = { assigningKeys = null },
+            title = { Text("移到分组") },
+            text = {
+                Column {
+                    customGroups.forEach { g ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth().clickable {
+                                assignToGroup(keys, if (current == g) null else g)
+                                assigningKeys = null
+                                if (selecting) exitSelect()
+                            }.padding(vertical = 10.dp),
+                        ) {
+                            Icon(Icons.Outlined.Folder, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
+                            Spacer(Modifier.width(12.dp))
+                            Text(g, modifier = Modifier.weight(1f))
+                            if (current == g) Icon(Icons.Filled.Check, null, tint = MaterialTheme.colorScheme.primary)
+                        }
+                    }
+                    if (keys.any { groupOf[it] != null }) {
+                        HorizontalDivider(Modifier.padding(vertical = 4.dp))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth().clickable {
+                                assignToGroup(keys, null)
+                                assigningKeys = null
+                                if (selecting) exitSelect()
+                            }.padding(vertical = 10.dp),
+                        ) {
+                            Text("移出分组", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                    HorizontalDivider(Modifier.padding(vertical = 4.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth().clickable {
+                            assigningKeys = null
+                            groupDialogRename = null
+                            groupDialogItems = keys
+                            showGroupDialog = true
+                            if (selecting) exitSelect()
+                        }.padding(vertical = 10.dp),
+                    ) {
+                        Icon(Icons.Filled.Add, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.width(12.dp))
+                        Text("新建分组…", color = MaterialTheme.colorScheme.primary)
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { assigningKeys = null }) { Text("关闭") } },
+        )
+    }
 }
 
 @Composable
@@ -343,6 +552,13 @@ private fun WorkspaceContent(
     q: String,
     showUrgent: Boolean,
     groupBy: WorkspaceGroupBy,
+    customGroups: List<String>,
+    groupOf: Map<String, String>,
+    foldedGroups: Set<String>,
+    onToggleFold: (String) -> Unit,
+    onRenameGroup: (String) -> Unit,
+    onDeleteGroup: (String) -> Unit,
+    onAssignKey: (String) -> Unit,
     selecting: Boolean,
     selectedIds: Set<String>,
     onToggleSelect: (String) -> Unit,
@@ -365,7 +581,8 @@ private fun WorkspaceContent(
     val calmApps = if (showUrgent) liveApps.filter { app -> app.windows.any { it.windowId !in urgentWinIds } } else liveApps
 
     val isEmptyAll = urgentSessions.isEmpty() && urgentWins.isEmpty() && calmApps.isEmpty() &&
-        otherSeenApps.isEmpty() && calmSessions.isEmpty() && otherSavedTerms.isEmpty() && servers.isEmpty()
+        otherSeenApps.isEmpty() && calmSessions.isEmpty() && otherSavedTerms.isEmpty() && servers.isEmpty() &&
+        !(groupBy == WorkspaceGroupBy.CUSTOM && customGroups.isNotEmpty() && q.isEmpty())
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
         if (isEmptyAll) {
@@ -473,6 +690,142 @@ private fun WorkspaceContent(
         }
 
         when (groupBy) {
+            WorkspaceGroupBy.CUSTOM -> {
+                @Composable
+                fun renderBucket(
+                    gApps: List<com.anyremote.app.core.AppEntry>,
+                    gOtherApps: List<Pair<Computer, com.anyremote.app.core.SeenApp>>,
+                    gSessions: List<TermSession>,
+                    gSavedTerms: List<Pair<Computer, SavedTerminal>>,
+                ) {
+                    if (gApps.isNotEmpty()) {
+                        TerminalCard(gApps) { app ->
+                            val w = app.windows.firstOrNull { it.windowId !in urgentWinIds } ?: app.windows.first()
+                            val st = if (showUrgent) model.status(w) else null
+                            val key = "app:${snap?.host?.hostId.orEmpty()}:${app.id}"
+                            SelectableItem(selecting, key in selectedIds, { onToggleSelect(key) }) {
+                                AppRow(
+                                    model = model, app = app, w = w,
+                                    subtitle = st?.doing() ?: w.title,
+                                    status = st, query = q, hostName = hereName,
+                                    onClick = { if (selecting) onToggleSelect(key) else model.open(w) },
+                                    onLongClick = { if (!selecting) onAssignKey(key) },
+                                )
+                            }
+                        }
+                    }
+                    if (gApps.isNotEmpty() && gOtherApps.isNotEmpty()) Spacer(Modifier.height(8.dp))
+                    if (gOtherApps.isNotEmpty()) {
+                        TerminalCard(gOtherApps) { (c, app) ->
+                            val key = "app:${c.id}:${app.id}"
+                            SelectableItem(selecting, key in selectedIds, { onToggleSelect(key) }) {
+                                SeenAppRow(model, c, app, q) { lists.togglePicked(c.id, app.id) }
+                            }
+                        }
+                    }
+                    if ((gApps.isNotEmpty() || gOtherApps.isNotEmpty()) && (gSessions.isNotEmpty() || gSavedTerms.isNotEmpty())) Spacer(Modifier.height(8.dp))
+                    if (gSessions.isNotEmpty()) {
+                        TerminalCard(gSessions) { s ->
+                            val key = "term:${s.sessionId}"
+                            SelectableItem(selecting, key in selectedIds, { onToggleSelect(key) }) {
+                                SessionRow(model, s, q, hostName = hereName)
+                            }
+                        }
+                    }
+                    if (gSessions.isNotEmpty() && gSavedTerms.isNotEmpty()) Spacer(Modifier.height(8.dp))
+                    if (gSavedTerms.isNotEmpty()) {
+                        TerminalCard(gSavedTerms) { (c, t) ->
+                            val key = "saved:${c.id}:${t.id}"
+                            SelectableItem(selecting, key in selectedIds, { onToggleSelect(key) }) {
+                                SwipeRow(t.id, "删除", action = { model.removeSaved(t.id, c.id) }) { SavedTerminalRow(model, c, t, q) }
+                            }
+                        }
+                    }
+                }
+
+                customGroups.forEach { g ->
+                    val gApps = calmApps.filter { groupOf["app:${snap?.host?.hostId.orEmpty()}:${it.id}"] == g }
+                    val gOtherApps = otherSeenApps.filter { (c, app) -> groupOf["app:${c.id}:${app.id}"] == g }
+                    val gSessions = calmSessions.filter { groupOf["term:${it.sessionId}"] == g }
+                    val gSavedTerms = otherSavedTerms.filter { (c, t) -> groupOf["saved:${c.id}:${t.id}"] == g }
+                    val count = gApps.size + gOtherApps.size + gSessions.size + gSavedTerms.size
+                    if (q.isEmpty() || count > 0) {
+                        val open = g !in foldedGroups || q.isNotEmpty()
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth().padding(start = 24.dp, end = 8.dp, top = 12.dp, bottom = 4.dp),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.weight(1f).clickable { onToggleFold(g) }.padding(vertical = 4.dp),
+                            ) {
+                                Text("$g $count", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Spacer(Modifier.width(4.dp))
+                                Icon(
+                                    if (open) Icons.Filled.KeyboardArrowDown else Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                    null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                            Box {
+                                var gMenu by remember { mutableStateOf(false) }
+                                IconButton(onClick = { gMenu = true }, modifier = Modifier.size(32.dp)) {
+                                    Icon(Icons.Outlined.MoreHoriz, "分组选项", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                                }
+                                DropdownMenu(expanded = gMenu, onDismissRequest = { gMenu = false }) {
+                                    DropdownMenuItem(text = { Text("重命名") }, leadingIcon = { Icon(Icons.Outlined.Edit, null) }, onClick = { gMenu = false; onRenameGroup(g) })
+                                    DropdownMenuItem(
+                                        text = { Text("删除分组", color = MaterialTheme.colorScheme.error) },
+                                        leadingIcon = { Icon(Icons.Outlined.Delete, null, tint = MaterialTheme.colorScheme.error) },
+                                        onClick = { gMenu = false; onDeleteGroup(g) },
+                                    )
+                                }
+                            }
+                        }
+                        if (open) {
+                            if (count == 0) {
+                                Text(
+                                    "暂无项目，长按应用或点顶部「选择和排序」可移入此分组",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
+                                )
+                            } else {
+                                renderBucket(gApps, gOtherApps, gSessions, gSavedTerms)
+                            }
+                        }
+                    }
+                }
+
+                val valid = customGroups.toSet()
+                val uApps = calmApps.filter { groupOf["app:${snap?.host?.hostId.orEmpty()}:${it.id}"] !in valid }
+                val uOtherApps = otherSeenApps.filter { (c, app) -> groupOf["app:${c.id}:${app.id}"] !in valid }
+                val uSessions = calmSessions.filter { groupOf["term:${it.sessionId}"] !in valid }
+                val uSavedTerms = otherSavedTerms.filter { (c, t) -> groupOf["saved:${c.id}:${t.id}"] !in valid }
+                val uCount = uApps.size + uOtherApps.size + uSessions.size + uSavedTerms.size
+                if (uCount > 0) {
+                    val uOpen = "__ungrouped__" !in foldedGroups || q.isNotEmpty()
+                    if (customGroups.isNotEmpty()) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth().clickable { onToggleFold("__ungrouped__") }.padding(start = 24.dp, end = 16.dp, top = 12.dp, bottom = 6.dp),
+                        ) {
+                            Text("未分组 $uCount", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Spacer(Modifier.width(4.dp))
+                            Icon(
+                                if (uOpen) Icons.Filled.KeyboardArrowDown else Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    } else {
+                        Spacer(Modifier.height(8.dp))
+                    }
+                    if (uOpen) renderBucket(uApps, uOtherApps, uSessions, uSavedTerms)
+                }
+            }
             WorkspaceGroupBy.BY_TYPE -> {
                 if (calmApps.isNotEmpty() || otherSeenApps.isNotEmpty()) {
                     GroupTitle("应用")

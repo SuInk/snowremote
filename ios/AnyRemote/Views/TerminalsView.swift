@@ -7,15 +7,20 @@ enum WorkspacePrefs {
     /// Whether waiting-for-reply reminders (等你处理 & badge) are shown in 工作台.
     static let showUrgentKey = "workspaceShowUrgent"
     static let groupByKey = "workspaceGroupBy"
+    static let customGroupsKey = "workspaceCustomGroups"
+    static let groupOfKey = "workspaceGroupOf"
+    static let foldedGroupsKey = "workspaceFoldedGroups"
 }
 
 enum WorkspaceGroupBy: String, CaseIterable {
+    case custom = "custom"
     case byType = "type"
     case byComputer = "computer"
     case none = "none"
 
     var title: String {
         switch self {
+        case .custom: return "我的分组"
         case .byType: return "按类型分组"
         case .byComputer: return "按电脑分组"
         case .none: return "不分组"
@@ -72,7 +77,97 @@ struct WorkspaceView: View {
     @AppStorage(WorkspacePrefs.showWindowsKey) private var showWindows = true
     @AppStorage(WorkspacePrefs.showUrgentKey) private var showUrgent = true
     @AppStorage(WorkspacePrefs.groupByKey) private var groupByRaw = WorkspaceGroupBy.byType.rawValue
+    @AppStorage(WorkspacePrefs.customGroupsKey) private var customGroupsRaw = "[]"
+    @AppStorage(WorkspacePrefs.groupOfKey) private var groupOfRaw = "{}"
+    @AppStorage(WorkspacePrefs.foldedGroupsKey) private var foldedRaw = "[]"
+    @State private var groupNameInput = ""
+    @State private var groupDialogOpen = false
+    @State private var renamingGroup: String?
+    @State private var pendingGroupItems: [String] = []
+    @State private var deletingGroup: String?
     private var groupBy: WorkspaceGroupBy { WorkspaceGroupBy(rawValue: groupByRaw) ?? .byType }
+
+    private var customGroups: [String] {
+        (try? JSONDecoder().decode([String].self, from: Data(customGroupsRaw.utf8))) ?? []
+    }
+
+    private var groupOf: [String: String] {
+        (try? JSONDecoder().decode([String: String].self, from: Data(groupOfRaw.utf8))) ?? [:]
+    }
+
+    private var foldedGroups: Set<String> {
+        Set((try? JSONDecoder().decode([String].self, from: Data(foldedRaw.utf8))) ?? [])
+    }
+
+    private func saveCustomGroups(_ groups: [String]) {
+        if let d = try? JSONEncoder().encode(groups), let s = String(data: d, encoding: .utf8) { customGroupsRaw = s }
+    }
+
+    private func saveGroupOf(_ map: [String: String]) {
+        if let d = try? JSONEncoder().encode(map), let s = String(data: d, encoding: .utf8) { groupOfRaw = s }
+    }
+
+    private func saveFolded(_ set: Set<String>) {
+        if let d = try? JSONEncoder().encode(Array(set)), let s = String(data: d, encoding: .utf8) { foldedRaw = s }
+    }
+
+    private func toggleFold(_ key: String) {
+        var f = foldedGroups
+        if f.contains(key) { f.remove(key) } else { f.insert(key) }
+        saveFolded(f)
+    }
+
+    private func assign(_ ids: [String], to group: String?) {
+        var map = groupOf
+        for id in ids {
+            if let group { map[id] = group } else { map.removeValue(forKey: id) }
+        }
+        saveGroupOf(map)
+        if group != nil { groupByRaw = WorkspaceGroupBy.custom.rawValue }
+    }
+
+    private func commitGroupDialog() {
+        let name = groupNameInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return }
+        var groups = customGroups
+        if let old = renamingGroup {
+            if old != name, let idx = groups.firstIndex(of: old) {
+                if groups.contains(name) {
+                    groups.remove(at: idx)
+                } else {
+                    groups[idx] = name
+                }
+                saveCustomGroups(groups)
+                var map = groupOf
+                for (k, v) in map where v == old { map[k] = name }
+                saveGroupOf(map)
+                var f = foldedGroups
+                if f.remove(old) != nil { f.insert(name); saveFolded(f) }
+            }
+        } else {
+            if !groups.contains(name) {
+                groups.append(name)
+                saveCustomGroups(groups)
+            }
+            if !pendingGroupItems.isEmpty {
+                assign(pendingGroupItems, to: name)
+            } else {
+                groupByRaw = WorkspaceGroupBy.custom.rawValue
+            }
+        }
+        renamingGroup = nil
+        pendingGroupItems = []
+        groupNameInput = ""
+    }
+
+    private func deleteCustomGroup(_ name: String) {
+        saveCustomGroups(customGroups.filter { $0 != name })
+        var map = groupOf
+        for (k, v) in map where v == name { map.removeValue(forKey: k) }
+        saveGroupOf(map)
+        var f = foldedGroups
+        if f.remove(name) != nil { saveFolded(f) }
+    }
 
     private var nothing: Bool {
         connected == nil && model.computers.mine.isEmpty && model.terminalPath.isEmpty
@@ -158,13 +253,39 @@ struct WorkspaceView: View {
                                             }
                                         }
                                     }
+                                    Section {
+                                        Button {
+                                            renamingGroup = nil
+                                            pendingGroupItems = []
+                                            groupNameInput = ""
+                                            groupDialogOpen = true
+                                        } label: {
+                                            Label("新建分组", systemImage: "folder.badge.plus")
+                                        }
+                                    }
                                 } label: {
                                     Image(systemName: "plus")
                                 }
-                                .accessibilityLabel("添加应用或新建终端")
+                                .accessibilityLabel("添加应用、终端或分组")
                             }
                         }
                     }
+                }
+                .alert(renamingGroup == nil ? "新建分组" : "重命名分组", isPresented: $groupDialogOpen) {
+                    TextField("分组名称", text: $groupNameInput)
+                    Button("取消", role: .cancel) {
+                        renamingGroup = nil
+                        pendingGroupItems = []
+                    }
+                    Button(renamingGroup == nil ? "创建" : "保存") { commitGroupDialog() }
+                }
+                .alert("删除分组「\(deletingGroup ?? "")」？", isPresented: Binding(get: { deletingGroup != nil }, set: { if !$0 { deletingGroup = nil } })) {
+                    Button("取消", role: .cancel) {}
+                    Button("删除", role: .destructive) {
+                        if let g = deletingGroup { deleteCustomGroup(g) }
+                    }
+                } message: {
+                    Text("分组内的应用和终端不会被删除，会移回未分组。")
                 }
                 .pageSearch($query, $searching, prompt: "搜索工作台")
                 .navigationDestination(for: TermSession.self) { s in
@@ -322,7 +443,7 @@ struct WorkspaceView: View {
                 }
             }
 
-            if !items.isEmpty {
+            if !items.isEmpty || (groupBy == .custom && !customGroups.isEmpty && q.isEmpty) {
                 if groupBy == .none || editing {
                     Section {
                         ForEach(items) { item in
@@ -335,6 +456,91 @@ struct WorkspaceView: View {
                         }
                         .onDelete { offsets in
                             for i in offsets { remove(items[i]) }
+                        }
+                    }
+                } else if groupBy == .custom {
+                    let groups = customGroups
+                    let map = groupOf
+                    let folded = foldedGroups
+                    ForEach(groups, id: \.self) { g in
+                        let gItems = items.filter { map[$0.id] == g }
+                        if q.isEmpty || !gItems.isEmpty {
+                            let open = !folded.contains(g) || !q.isEmpty
+                            Section {
+                                if open {
+                                    if gItems.isEmpty {
+                                        Text("暂无项目，长按应用或终端可移入此分组")
+                                            .font(.footnote)
+                                            .foregroundStyle(.secondary)
+                                    } else {
+                                        ForEach(gItems) { item in row(for: item, query: q, showHost: true) }
+                                    }
+                                }
+                            } header: {
+                                HStack(spacing: 6) {
+                                    Button {
+                                        withAnimation(.snappy) { toggleFold(g) }
+                                    } label: {
+                                        HStack(spacing: 4) {
+                                            Text("\(g) \(gItems.count)")
+                                            Image(systemName: open ? "chevron.down" : "chevron.right")
+                                                .font(.caption2.weight(.semibold))
+                                        }
+                                        .foregroundStyle(.secondary)
+                                    }
+                                    .buttonStyle(.plain)
+                                    Spacer()
+                                    Menu {
+                                        Button {
+                                            renamingGroup = g
+                                            pendingGroupItems = []
+                                            groupNameInput = g
+                                            groupDialogOpen = true
+                                        } label: {
+                                            Label("重命名", systemImage: "pencil")
+                                        }
+                                        Button(role: .destructive) {
+                                            deletingGroup = g
+                                        } label: {
+                                            Label("删除分组", systemImage: "trash")
+                                        }
+                                    } label: {
+                                        Image(systemName: "ellipsis")
+                                            .font(.subheadline)
+                                            .foregroundStyle(.secondary)
+                                            .frame(width: 28, height: 24)
+                                            .contentShape(Rectangle())
+                                    }
+                                }
+                                .textCase(nil)
+                            }
+                        }
+                    }
+                    let ungrouped = items.filter {
+                        guard let g = map[$0.id] else { return true }
+                        return !groups.contains(g)
+                    }
+                    if !ungrouped.isEmpty {
+                        let ungroupedOpen = !folded.contains("") || !q.isEmpty
+                        Section {
+                            if ungroupedOpen {
+                                ForEach(ungrouped) { item in row(for: item, query: q, showHost: true) }
+                            }
+                        } header: {
+                            if !groups.isEmpty {
+                                Button {
+                                    withAnimation(.snappy) { toggleFold("") }
+                                } label: {
+                                    HStack(spacing: 4) {
+                                        Text("未分组 \(ungrouped.count)")
+                                        Image(systemName: ungroupedOpen ? "chevron.down" : "chevron.right")
+                                            .font(.caption2.weight(.semibold))
+                                    }
+                                    .foregroundStyle(.secondary)
+                                }
+                                .buttonStyle(.plain)
+                                .textCase(nil)
+                            }
                         }
                     }
                 } else if groupBy == .byType {
@@ -396,63 +602,105 @@ struct WorkspaceView: View {
     }
 
     @ViewBuilder
-    private func row(for item: WorkspaceItem, query q: String, showHost: Bool) -> some View {
-        switch item {
-        case .liveApp(let app, _, let hostName, let pinned):
-            VStack(spacing: 0) {
-                AppRow(app: app, window: app.windows[0], showStatus: showUrgent, query: q, hostName: showHost ? hostName : "")
-                ForEach(app.windows.dropFirst()) { w in
-                    Divider().padding(.leading, 46).padding(.top, 10)
-                    SubWindowRow(app: app, window: w, index: app.windows.firstIndex(where: { $0.windowID == w.windowID }) ?? 0)
-                        .padding(.top, 10)
-                }
-            }
-            .swipeActions(allowsFullSwipe: false) {
-                if pinned, let snap = connected {
-                    Button("移除") { PinnedApps.toggle(&pinnedRaw, host: snap.host, app: app) }.tint(.red)
-                }
-            }
-        case .pinnedApp(let link, let computer):
-            let offline = computer != nil && computer?.reach == .offline && !model.canWake(computer!)
-            let host = computer?.name ?? link.hostName
-            Button { model.open(app: link) } label: {
-                HStack(spacing: 12) {
-                    if connected?.host.hostID == link.hostID {
-                        AppIconView(app: AppEntry(id: link.appID, name: link.appName), size: 32)
-                            .opacity(0.6)
+    private func groupContextItems(for item: WorkspaceItem) -> some View {
+        let current = groupOf[item.id]
+        Menu {
+            ForEach(customGroups, id: \.self) { g in
+                Button {
+                    assign([item.id], to: current == g ? nil : g)
+                } label: {
+                    if current == g {
+                        Label(g, systemImage: "checkmark")
                     } else {
-                        SavedAppIcon(link: link)
-                            .frame(width: 32, height: 32)
-                            .opacity(offline ? 0.45 : 0.75)
+                        Text(g)
                     }
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(link.appName)
-                            .font(.body.weight(.medium))
-                            .foregroundStyle(offline ? Color.secondary : Color.primary)
-                        if showHost {
-                            if !host.isEmpty {
-                                Text(host)
+                }
+            }
+            if current != nil {
+                Divider()
+                Button {
+                    assign([item.id], to: nil)
+                } label: {
+                    Label("移出分组", systemImage: "folder.badge.minus")
+                }
+            }
+            Divider()
+            Button {
+                renamingGroup = nil
+                pendingGroupItems = [item.id]
+                groupNameInput = ""
+                groupDialogOpen = true
+            } label: {
+                Label("新建分组…", systemImage: "folder.badge.plus")
+            }
+        } label: {
+            Label("移到分组", systemImage: "folder")
+        }
+    }
+
+    @ViewBuilder
+    private func row(for item: WorkspaceItem, query q: String, showHost: Bool) -> some View {
+        Group {
+            switch item {
+            case .liveApp(let app, _, let hostName, let pinned):
+                VStack(spacing: 0) {
+                    AppRow(app: app, window: app.windows[0], showStatus: showUrgent, query: q, hostName: showHost ? hostName : "")
+                    ForEach(app.windows.dropFirst()) { w in
+                        Divider().padding(.leading, 46).padding(.top, 10)
+                        SubWindowRow(app: app, window: w, index: app.windows.firstIndex(where: { $0.windowID == w.windowID }) ?? 0)
+                            .padding(.top, 10)
+                    }
+                }
+                .swipeActions(allowsFullSwipe: false) {
+                    if pinned, let snap = connected {
+                        Button("移除") { PinnedApps.toggle(&pinnedRaw, host: snap.host, app: app) }.tint(.red)
+                    }
+                }
+            case .pinnedApp(let link, let computer):
+                let offline = computer != nil && computer?.reach == .offline && !model.canWake(computer!)
+                let host = computer?.name ?? link.hostName
+                Button { model.open(app: link) } label: {
+                    HStack(spacing: 12) {
+                        if connected?.host.hostID == link.hostID {
+                            AppIconView(app: AppEntry(id: link.appID, name: link.appName), size: 32)
+                                .opacity(0.6)
+                        } else {
+                            SavedAppIcon(link: link)
+                                .frame(width: 32, height: 32)
+                                .opacity(offline ? 0.45 : 0.75)
+                        }
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(link.appName)
+                                .font(.body.weight(.medium))
+                                .foregroundStyle(offline ? Color.secondary : Color.primary)
+                            if showHost {
+                                if !host.isEmpty {
+                                    Text(host)
+                                        .font(.subheadline)
+                                        .foregroundStyle(Color.secondary)
+                                }
+                            } else {
+                                Text(offline ? "已离线" : "未打开")
                                     .font(.subheadline)
                                     .foregroundStyle(Color.secondary)
                             }
-                        } else {
-                            Text(offline ? "已离线" : "未打开")
-                                .font(.subheadline)
-                                .foregroundStyle(Color.secondary)
                         }
+                        Spacer(minLength: 0)
                     }
-                    Spacer(minLength: 0)
                 }
+                .disabled(offline)
+                .onAppear { if connected?.host.hostID == link.hostID { model.needIcon(link.appID) } }
+                .swipeActions(allowsFullSwipe: false) {
+                    Button("移除") { PinnedApps.remove(&pinnedRaw, link) }.tint(.red)
+                }
+            case .liveTerminal(let s, _, let hostName):
+                SessionRow(session: s, hostName: showHost ? hostName : "")
+            case .savedTerminal(let t, let c):
+                SavedTerminalRow(terminal: t, computer: c, showHost: showHost)
             }
-            .disabled(offline)
-            .onAppear { if connected?.host.hostID == link.hostID { model.needIcon(link.appID) } }
-            .swipeActions(allowsFullSwipe: false) {
-                Button("移除") { PinnedApps.remove(&pinnedRaw, link) }.tint(.red)
-            }
-        case .liveTerminal(let s, _, let hostName):
-            SessionRow(session: s, hostName: showHost ? hostName : "")
-        case .savedTerminal(let t, let c):
-            SavedTerminalRow(terminal: t, computer: c, showHost: showHost)
+        }
+        .contextMenu {
+            groupContextItems(for: item)
         }
     }
 
