@@ -437,6 +437,7 @@ struct AppPicking: Identifiable {
 struct AddWindowsSheet: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.dismiss) private var dismiss
+    @AppStorage(WorkspaceRemovedApps.key) private var removedRaw = "[]"
     @AppStorage(PinnedApps.key) private var pinnedRaw = "[]"
     let host: AppPicking
     /// As they were when it opened: one that is unticked stays, to tick again.
@@ -473,7 +474,7 @@ struct AddWindowsSheet: View {
                             Text("正在运行")
                         } footer: {
                             if installed.isEmpty {
-                                Text("一个都不选，就显示所有打开的窗口")
+                                Text("未选择应用时，工作台显示所有打开的应用，左滑删除的除外。")
                             }
                         }
                     }
@@ -488,7 +489,7 @@ struct AddWindowsSheet: View {
                         } header: {
                             Text("已安装")
                         } footer: {
-                            Text("一个都不选，就显示所有打开的窗口")
+                            Text("未选择应用时，工作台显示所有打开的应用，左滑删除的除外。")
                         }
                     }
                 } else {
@@ -539,6 +540,7 @@ struct AddWindowsSheet: View {
         let on = PinnedApps.ids(pinnedRaw, host: host.id).contains(link.appID)
         return Button {
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            if !on { WorkspaceRemovedApps.set(false, link, in: &removedRaw) }
             PinnedApps.toggle(&pinnedRaw, link)
         } label: {
             HStack(spacing: 12) {

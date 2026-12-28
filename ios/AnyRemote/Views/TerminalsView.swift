@@ -12,6 +12,24 @@ enum WorkspacePrefs {
     static let foldedGroupsKey = "workspaceFoldedGroups"
 }
 
+/// Exclude deleted apps from the automatic list even after removing the last pin.
+/// RemoteAppLink.id scopes each removal to a single computer.
+enum WorkspaceRemovedApps {
+    static let key = "workspaceRemovedApps"
+
+    static func ids(_ raw: String) -> Set<String> {
+        (try? JSONDecoder().decode(Set<String>.self, from: Data(raw.utf8))) ?? []
+    }
+
+    static func set(_ removed: Bool, _ link: RemoteAppLink, in raw: inout String) {
+        var all = ids(raw)
+        if removed { all.insert(link.id) } else { all.remove(link.id) }
+        if let data = try? JSONEncoder().encode(all.sorted()) {
+            raw = String(decoding: data, as: UTF8.self)
+        }
+    }
+}
+
 enum WorkspaceGroupBy: String, CaseIterable {
     case custom = "custom"
     case byType = "type"
@@ -30,14 +48,14 @@ enum WorkspaceGroupBy: String, CaseIterable {
 
 /// One item in the user-curated 工作台 list (across any computer).
 private enum WorkspaceItem: Identifiable {
-    case liveApp(AppEntry, hostID: String, hostName: String, pinned: Bool)
+    case liveApp(AppEntry, hostID: String, hostName: String)
     case pinnedApp(RemoteAppLink, computer: Computer?)
     case liveTerminal(TermSession, hostID: String, hostName: String)
     case savedTerminal(SavedTerminal, computer: Computer)
 
     var id: String {
         switch self {
-        case .liveApp(let app, let hostID, _, _): "app:\(hostID):\(app.id)"
+        case .liveApp(let app, let hostID, _): "app:\(hostID):\(app.id)"
         case .pinnedApp(let link, _): "app:\(link.hostID):\(link.appID)"
         case .liveTerminal(let s, _, _): "term:\(s.sessionID)"
         case .savedTerminal(let t, let c): "saved:\(c.id):\(t.id)"
@@ -46,7 +64,7 @@ private enum WorkspaceItem: Identifiable {
 
     var hostID: String {
         switch self {
-        case .liveApp(_, let hostID, _, _): hostID
+        case .liveApp(_, let hostID, _): hostID
         case .pinnedApp(let link, _): link.hostID
         case .liveTerminal(_, let hostID, _): hostID
         case .savedTerminal(_, let c): c.id
@@ -55,7 +73,7 @@ private enum WorkspaceItem: Identifiable {
 
     var hostName: String {
         switch self {
-        case .liveApp(_, _, let hostName, _): hostName
+        case .liveApp(_, _, let hostName): hostName
         case .pinnedApp(let link, let c): c?.name ?? link.hostName
         case .liveTerminal(_, _, let hostName): hostName
         case .savedTerminal(_, let c): c.name
@@ -72,6 +90,7 @@ struct WorkspaceView: View {
     @State private var addingWindows: AppPicking?
     @State private var launchingApps: AppPicking?
     @AppStorage(SavedTerminals.key) private var savedRaw = ""
+    @AppStorage(WorkspaceRemovedApps.key) private var removedRaw = "[]"
     @AppStorage(PinnedApps.key) private var pinnedRaw = "[]"
     @AppStorage("workspaceFlatOrder") private var flatOrderRaw = "[]"
     @AppStorage(WorkspacePrefs.showWindowsKey) private var showWindows = true
@@ -337,12 +356,19 @@ struct WorkspaceView: View {
         }
     }
 
+    private var workspaceApps: [AppEntry] {
+        guard showWindows, let snap = connected, snap.host.hasGUI else { return [] }
+        let removed = WorkspaceRemovedApps.ids(removedRaw)
+        return snap.apps.filter {
+            $0.category != "terminal" && !removed.contains(snap.host.hostID + "/" + $0.id)
+        }
+    }
+
     private var flatItems: [WorkspaceItem] {
         let snap = connected
         let here = snap?.host.hostID ?? ""
         let hereName = snap.map(name(of:)) ?? ""
-        let windowsEnabled = showWindows && (snap?.host.hasGUI ?? false)
-        let openApps = windowsEnabled ? (snap?.apps ?? []).filter { $0.category != "terminal" && !$0.windows.isEmpty } : []
+        let openApps = workspaceApps.filter { !$0.windows.isEmpty }
         let openByID = Dictionary(uniqueKeysWithValues: openApps.map { ($0.id, $0) })
 
         let urgentWinIDs = Set(openApps.flatMap { app in
@@ -364,7 +390,7 @@ struct WorkspaceView: View {
                     if !calmWins.isEmpty {
                         var copy = live
                         copy.windows = calmWins
-                        items.append(.liveApp(copy, hostID: here, hostName: hereName, pinned: true))
+                        items.append(.liveApp(copy, hostID: here, hostName: hereName))
                         continue
                     }
                 }
@@ -377,7 +403,7 @@ struct WorkspaceView: View {
                 if !calmWins.isEmpty {
                     var copy = app
                     copy.windows = calmWins
-                    items.append(.liveApp(copy, hostID: here, hostName: hereName, pinned: false))
+                    items.append(.liveApp(copy, hostID: here, hostName: hereName))
                 }
             }
         }
@@ -413,7 +439,7 @@ struct WorkspaceView: View {
         let snap = connected
         let q = query.trimmingCharacters(in: .whitespaces)
         let windowsEnabled = showWindows && (snap?.host.hasGUI ?? false)
-        let apps = windowsEnabled ? (snap?.apps ?? []).filter { $0.category != "terminal" } : []
+        let apps = workspaceApps
         let urgentSessions = (snap?.sessions ?? []).filter { $0.running && model.status(of: $0)?.needsYou == true && match(Self.title($0)) }
         let urgentWins: [(AppEntry, WindowInfo)] = apps.flatMap { app in
             app.windows.filter { model.status(of: $0)?.needsYou == true }.map { (app, $0) }
@@ -433,8 +459,11 @@ struct WorkspaceView: View {
                 let hereName = snap.map(name(of:)) ?? ""
                 Section("等你处理") {
                     ForEach(urgentSessions) { SessionRow(session: $0, hostName: hereName) }
-                    ForEach(urgentWins, id: \.1.windowID) { app, w in
-                        AppRow(app: app, window: w, showStatus: true, query: q, hostName: hereName)
+                    if let snap {
+                        ForEach(urgentWins, id: \.1.windowID) { app, w in
+                            AppRow(app: app, window: w, showStatus: true, query: q, hostName: hereName)
+                                .swipeActions { deleteButton(.liveApp(app, hostID: snap.host.hostID, hostName: hereName)) }
+                        }
                     }
                 }
             }
@@ -638,7 +667,7 @@ struct WorkspaceView: View {
     private func row(for item: WorkspaceItem, query q: String, showHost: Bool) -> some View {
         Group {
             switch item {
-            case .liveApp(let app, _, let hostName, let pinned):
+            case .liveApp(let app, _, let hostName):
                 VStack(spacing: 0) {
                     AppRow(app: app, window: app.windows[0], showStatus: showUrgent, query: q, hostName: showHost ? hostName : "")
                     ForEach(app.windows.dropFirst()) { w in
@@ -647,11 +676,7 @@ struct WorkspaceView: View {
                             .padding(.top, 10)
                     }
                 }
-                .swipeActions(allowsFullSwipe: false) {
-                    if pinned, let snap = connected {
-                        Button("移除") { PinnedApps.toggle(&pinnedRaw, host: snap.host, app: app) }.tint(.red)
-                    }
-                }
+                .swipeActions { deleteButton(item) }
             case .pinnedApp(let link, let computer):
                 let offline = computer != nil && computer?.reach == .offline && !model.canWake(computer!)
                 let host = computer?.name ?? link.hostName
@@ -686,9 +711,7 @@ struct WorkspaceView: View {
                 }
                 .disabled(offline)
                 .onAppear { if connected?.host.hostID == link.hostID { model.needIcon(link.appID) } }
-                .swipeActions(allowsFullSwipe: false) {
-                    Button("移除") { PinnedApps.remove(&pinnedRaw, link) }.tint(.red)
-                }
+                .swipeActions { deleteButton(item) }
             case .liveTerminal(let s, _, let hostName):
                 SessionRow(session: s, hostName: showHost ? hostName : "")
             case .savedTerminal(let t, let c):
@@ -700,14 +723,22 @@ struct WorkspaceView: View {
         }
     }
 
+    private func deleteButton(_ item: WorkspaceItem) -> some View {
+        Button("删除", role: .destructive) { remove(item) }
+            .accessibilityHint("从工作台移除，不会关闭电脑上的应用")
+    }
+
+    private func removeApp(_ link: RemoteAppLink) {
+        WorkspaceRemovedApps.set(true, link, in: &removedRaw)
+        PinnedApps.remove(&pinnedRaw, link)
+    }
+
     private func remove(_ item: WorkspaceItem) {
         switch item {
-        case .liveApp(let app, _, _, let pinned):
-            if pinned, let snap = connected {
-                PinnedApps.toggle(&pinnedRaw, host: snap.host, app: app)
-            }
+        case .liveApp(let app, let hostID, let hostName):
+            removeApp(RemoteAppLink(hostID: hostID, hostName: hostName, appID: app.id, appName: app.name))
         case .pinnedApp(let link, _):
-            PinnedApps.remove(&pinnedRaw, link)
+            removeApp(link)
         case .liveTerminal(let s, _, _):
             model.killTerminal(s)
         case .savedTerminal(let t, let c):

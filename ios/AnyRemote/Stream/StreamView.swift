@@ -1054,7 +1054,7 @@ private struct StreamControls<Back: View>: ToolbarStyling {
         case .quality: qualityPanel
         case .size: sizePanel
         case .split: splitPanel
-        case .files: filesPanel
+        case .files: StreamFilesMenu(pick: openPicker)
         case .choices(.apps): appsPanel
         case .choices(.display): displayPanel
         default: EmptyView()
@@ -1113,7 +1113,7 @@ private struct StreamControls<Back: View>: ToolbarStyling {
         if let app = model.snapshot?.apps.first(where: { $0.id == id }) {
             let list = app.windows
             VStack(spacing: 0) {
-                heading("\(app.name) · \(list.count) 个窗口", left: ("应用", { over = nil }), done: close)
+                panelBack("应用") { over = nil }
                 if list.count > 6 { ScrollView { windowRows(app, list) }.frame(height: listHeight) } else { windowRows(app, list) }
             }
         }
@@ -1232,7 +1232,6 @@ private struct StreamControls<Back: View>: ToolbarStyling {
         let apps = (model.snapshot?.apps ?? []).filter { !$0.windows.isEmpty }
         let total = apps.count + 1
         return VStack(spacing: 6) {
-            heading("应用", left: nil, done: close)
             scrolled(rows: (total + 3) / 4, LazyVGrid(columns: columns, spacing: 10) {
                 ForEach(apps) { app in
                     let on = !current.isDesktop && app.id == current.app.id
@@ -1326,7 +1325,6 @@ private struct StreamControls<Back: View>: ToolbarStyling {
         let hostOS = model.snapshot?.host.os
         let resizable = desktop && (hostOS == "darwin" || hostOS == "windows" || hostOS == "linux")
         return VStack(spacing: 0) {
-            heading("屏幕", left: nil, done: close)
             segments("显示方式", resizable ? PortraitMode.allCases : PortraitMode.general, $session.mode) { $0.title }.padding(.vertical, 8)
             if resizable, session.mode == .custom {
                 detailRow("分辨率", session.size.title) { over = .size }
@@ -1369,7 +1367,7 @@ private struct StreamControls<Back: View>: ToolbarStyling {
     private var sizePanel: some View {
         let own = !ScreenSize.common.contains(session.size)
         return VStack(spacing: 0) {
-            heading("分辨率", left: ("屏幕", { over = nil }), done: close)
+            panelBack("屏幕") { over = nil }
             ForEach(ScreenSize.common) { s in
                 screenRow(s.title, here: session.size == s) { session.size = s }
                 Divider()
@@ -1404,7 +1402,6 @@ private struct StreamControls<Back: View>: ToolbarStyling {
 
     private var qualityPanel: some View {
         VStack(spacing: 10) {
-            heading("画质", left: nil, done: close)
             segments("画质", StreamQuality.allCases, $session.quality) { $0.title }
             Text(session.quality.detail).font(.footnote).foregroundStyle(Color.white.opacity(0.65))
         }
@@ -1417,15 +1414,6 @@ private struct StreamControls<Back: View>: ToolbarStyling {
         typing = false
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         if photos { pickingPhotos = true } else { pickingFiles = true }
-    }
-
-    private var filesPanel: some View {
-        VStack(spacing: 6) {
-            heading("传文件", left: nil, done: close)
-            panelRow("photo.on.rectangle", "照片或视频") { openPicker(photos: true) }
-            Divider().padding(.leading, 40)
-            panelRow("doc", "文件") { openPicker(photos: false) }
-        }
     }
 
     // 分屏: which window goes in the lower half.
@@ -1453,13 +1441,60 @@ private struct StreamControls<Back: View>: ToolbarStyling {
             }
         }
         return VStack(spacing: 0) {
-            heading(below == nil ? "分屏：下半屏显示" : "下半屏换成", left: below == nil ? nil : ("关闭分屏", { close(); onSplit(nil) }), done: close)
+            if below != nil {
+                Button("关闭分屏") { close(); onSplit(nil) }.panelButtonStyle()
+            }
             if list.isEmpty {
                 Text("没有别的窗口").font(.footnote).foregroundStyle(Color.white.opacity(0.65)).frame(minHeight: 52)
             } else if list.count > 6 { ScrollView { rows }.frame(height: listHeight) } else { rows }
         }
     }
 
+}
+
+/// Anchor the menu to the paperclip even when the user has reordered the toolbar.
+private struct FileButtonAnchor: PreferenceKey {
+    static var defaultValue: Anchor<CGPoint>? { nil }
+    static func reduce(value: inout Anchor<CGPoint>?, nextValue: () -> Anchor<CGPoint>?) {
+        value = nextValue() ?? value
+    }
+}
+
+private struct StreamFilesMenu: View {
+    let pick: (Bool) -> Void
+
+    var body: some View {
+        VStack(spacing: 0) {
+            option("photo.artframe", "照片或视频", photos: true)
+            option("paperclip", "文件", photos: false)
+        }
+        .padding(.vertical, 12)
+        .padding(.horizontal, 24)
+        .foregroundStyle(.white)
+        .barGlass(RoundedRectangle(cornerRadius: 46, style: .continuous))
+        .contentShape(Rectangle())
+        .onTapGesture {} // Keep taps in the margins out of the remote desktop.
+    }
+
+    private func option(_ symbol: String, _ title: String, photos: Bool) -> some View {
+        Button {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            pick(photos)
+        } label: {
+            HStack(spacing: 16) {
+                Image(systemName: symbol)
+                    .font(.system(size: 20, weight: .semibold))
+                    .rotationEffect(.degrees(photos ? 0 : -45))
+                    .frame(width: 44, height: 44)
+                    .background(.white.opacity(0.10), in: Circle())
+                    .accessibilityHidden(true)
+                Text(title).font(.title3).lineLimit(1).minimumScaleFactor(0.75)
+            }
+            .frame(maxWidth: .infinity, minHeight: 68, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.bouncyCard)
+    }
 }
 
 /// RDP and VNC have no AnyRemote host. Only local display controls and input are available.
@@ -1494,7 +1529,6 @@ struct DesktopControls: ToolbarStyling {
 
     private var displayPanel: some View {
         VStack(spacing: 0) {
-            heading("屏幕", left: nil) { panel = nil }
             settingRow("方向", last: true) {
                 segments("方向", [false, true], $session.turned) { $0 ? "横" : "竖" }
             }
@@ -1507,23 +1541,10 @@ private protocol ToolbarStyling: View {}
 private extension ToolbarStyling {
     var columns: [GridItem] { Array(repeating: GridItem(.flexible(), spacing: 8), count: 4) }
 
-    /// A panel's title between the system's own buttons: what is on its left, and the way out.
-    func heading(_ title: String, left: (String, () -> Void)?, saves: Bool = false, done: @escaping () -> Void) -> some View {
-        HStack(spacing: 8) {
-            HStack {
-                if let left { Button(left.0, action: left.1).lineLimit(1).fixedSize().panelButtonStyle() }
-                Spacer(minLength: 0)
-            }
-            .frame(maxWidth: .infinity)
-            Text(title).font(.headline).lineLimit(1).minimumScaleFactor(0.8).layoutPriority(1).accessibilityAddTraits(.isHeader)
-            HStack {
-                Spacer(minLength: 0)
-                Button("完成", action: done).fontWeight(.semibold).lineLimit(1).fixedSize().panelButtonStyle()
-            }
-            .frame(maxWidth: .infinity)
-        }
-        .frame(minHeight: 44)
-        .padding(.top, 6)
+    func panelBack(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) { Label(title, systemImage: "chevron.left") }
+            .panelButtonStyle()
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
     }
 
     func panelRow(_ symbol: String, _ name: String, _ f: @escaping () -> Void) -> some View {
@@ -1676,7 +1697,40 @@ private struct StreamToolbar<Back: View, Face: View, ExtraButton: View, ExtraRow
             }
         }
         .overlay(alignment: .bottom) {
-            if let open { above(open).padding(.bottom, streamRowHeight + 12) } // over the row and its margins
+            // Swallow the dismissing tap before it reaches the remote picture. Shortcuts
+            // stay open so they can be used in combination with clicks on the computer.
+            if let open, open != .choices(.keys), open != .customize {
+                Color.clear
+                    .containerRelativeFrame([.horizontal, .vertical])
+                    .contentShape(Rectangle())
+                    .onTapGesture { close() }
+                    .accessibilityHidden(true)
+                    .padding(.bottom, streamRowHeight + 12)
+            }
+        }
+        .overlayPreferenceValue(FileButtonAnchor.self) { anchor in
+            if open == .files {
+                GeometryReader { proxy in
+                    let width = min(280, max(0, proxy.size.width - 24))
+                    let center = anchor.map { proxy[$0].x } ?? 0 // from 更多 at the leading edge
+                    let limit = max(0, (proxy.size.width - width) / 2 - 12)
+                    extraPanel(.files)
+                        .frame(width: width)
+                        .quarterTurned(turned)
+                        .offset(x: turned ? 0 : min(limit, max(-limit, center - proxy.size.width / 2)))
+                        .padding(.bottom, streamRowHeight + 14)
+                        .frame(width: proxy.size.width, height: proxy.size.height, alignment: .bottom)
+                        .accessibilityAction(.escape, close)
+                }
+                .transition(.panel)
+            }
+        }
+        .overlay(alignment: .bottom) {
+            if let open, open != .files {
+                above(open)
+                    .accessibilityAction(.escape, close)
+                    .padding(.bottom, streamRowHeight + 12)
+            }
         }
         }
         .environment(\.barTurned, turned)
@@ -1703,7 +1757,8 @@ private struct StreamToolbar<Back: View, Face: View, ExtraButton: View, ExtraRow
     @ViewBuilder
     private func rowButton(_ item: StreamBarItem) -> some View {
         switch item {
-        case .share, .files: button(item)
+        case .files: button(item).anchorPreference(key: FileButtonAnchor.self, value: .center) { $0 }
+        case .share: button(item)
         default: button(item).simultaneousGesture(LongPressGesture(minimumDuration: 0.45).onEnded { _ in customize() })
         }
     }
@@ -1765,8 +1820,7 @@ private struct StreamToolbar<Back: View, Face: View, ExtraButton: View, ExtraRow
         .environment(\.inGlassBar, true)
         .environment(\.barTurned, false) // turned as a whole
         .padding(.horizontal, 14)
-        .padding(.top, 4)
-        .padding(.bottom, 14)
+        .padding(.vertical, what == .choices(.keys) ? 9 : 14)
         Group {
             if turned { // as tall as the phone is wide
                 ViewThatFits(in: .vertical) {
@@ -1799,21 +1853,12 @@ private struct StreamToolbar<Back: View, Face: View, ExtraButton: View, ExtraRow
                 moreRow(item)
             }
             Button(action: customize) {
-                VStack(spacing: 6) {
-                    Image(systemName: "slider.horizontal.3").font(.system(size: 20, weight: .semibold)).frame(height: 26)
-                    Text("定制工具栏").font(.system(size: 12, weight: .medium)).lineLimit(1).minimumScaleFactor(0.8)
-                }
-                .foregroundStyle(Color.accentColor)
-                .padding(.horizontal, 4)
-                .frame(maxWidth: .infinity)
-                .frame(height: 62)
-                .contentShape(Rectangle())
+                PanelTile(symbol: "slider.horizontal.3", name: "定制工具栏")
             }
             .modifier(NativeTileButtonStyle(on: false))
         }
         let rows = CGFloat((items.count + 1 + 3) / 4)
         return VStack(spacing: 8) {
-            heading("更多", left: nil) { over = nil }
             if turned || rows <= 4 {
                 grid
             } else {
@@ -1873,7 +1918,11 @@ private struct StreamToolbar<Back: View, Face: View, ExtraButton: View, ExtraRow
     private var customPanel: some View {
         let shown = shownItems
         return VStack(spacing: 6) {
-            heading("定制工具栏", left: ("恢复默认", { picked = nil; change { $0 = .standard } }), saves: true) { over = nil }
+            HStack {
+                Button("恢复默认") { picked = nil; change { $0 = .standard } }.panelButtonStyle()
+                Spacer()
+                Button("完成") { over = nil }.fontWeight(.semibold).panelButtonStyle()
+            }
             Text(otherItems.isEmpty ? "所有功能都在工具栏上了" : "点一下，加到工具栏")
                 .font(.footnote).foregroundStyle(Color.white.opacity(0.65)).frame(maxWidth: .infinity, alignment: .leading)
             LazyVGrid(columns: columns, spacing: 8) {
@@ -2064,7 +2113,6 @@ private struct StreamToolbar<Back: View, Face: View, ExtraButton: View, ExtraRow
     // clicks a single tap can't give.
     private var mousePanel: some View {
         VStack(spacing: 6) {
-            heading("鼠标", left: nil, done: close)
             segments("手指怎么用", [true, false], $pointer) { $0 ? "鼠标" : "触摸" }
             panelRow("contextualmenu.and.cursorarrow", "右键") { rightClick() }
             Divider().padding(.leading, 40)
@@ -2104,7 +2152,9 @@ private struct StreamToolbar<Back: View, Face: View, ExtraButton: View, ExtraRow
                     }
                 }
                 .padding(.vertical, 2)
+                .scrollTargetLayout()
             }
+            .scrollTargetBehavior(.viewAligned)
             PanelCloseButton(action: close)
         }
     }

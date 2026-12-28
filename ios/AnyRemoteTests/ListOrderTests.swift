@@ -3,6 +3,20 @@ import XCTest
 
 // The same cases as the Android app's ListOrderTest.kt.
 final class ListOrderTests: XCTestCase {
+    func testSwipeRemovalSurvivesLastPinAndIsScopedToComputer() {
+        var removed = "[]", pins = "[]"
+        let a = RemoteAppLink(hostID: "a", hostName: "Mac", appID: "notes", appName: "Notes")
+        let b = RemoteAppLink(hostID: "b", hostName: "PC", appID: "notes", appName: "Notes")
+        PinnedApps.toggle(&pins, a)
+        WorkspaceRemovedApps.set(true, a, in: &removed)
+        PinnedApps.remove(&pins, a)
+        XCTAssertTrue(PinnedApps.decode(pins).isEmpty)
+        XCTAssertEqual(WorkspaceRemovedApps.ids(removed), [a.id])
+        WorkspaceRemovedApps.set(true, b, in: &removed)
+        WorkspaceRemovedApps.set(false, a, in: &removed)
+        XCTAssertEqual(WorkspaceRemovedApps.ids(removed), [b.id])
+    }
+
     func testDraggedOnesComeFirstAndTheRestAsTheyCame() {
         XCTAssertEqual(ManualOrder.apply(["a", "b", "c", "d"], ["d", "gone", "b"], id: { $0 }), ["d", "b", "a", "c"])
         XCTAssertEqual(ManualOrder.apply(["a", "b"], [], id: { $0 }), ["a", "b"])
