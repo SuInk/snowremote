@@ -1369,7 +1369,7 @@ func (c *Core) IconPath(appID string) string {
 	if p == "" {
 		return ""
 	}
-	if _, err := os.Stat(p); err != nil {
+	if fi, err := os.Stat(p); err != nil || fi.Size() == 0 {
 		return ""
 	}
 	return p
@@ -1399,7 +1399,7 @@ func (c *Core) SavedIconPath(hostID, appID string) string {
 	if p == "" {
 		return ""
 	}
-	if _, err := os.Stat(p); err != nil {
+	if fi, err := os.Stat(p); err != nil || fi.Size() == 0 {
 		return ""
 	}
 	return p
@@ -1433,7 +1433,12 @@ func (c *Core) saveIcon(ic protocol.AppIcon) {
 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 		return
 	}
-	if err := os.WriteFile(p, ic.PNG, 0o644); err != nil {
+	// Written aside and moved in, so a reader never sees half an icon.
+	tmp := p + ".tmp"
+	if err := os.WriteFile(tmp, ic.PNG, 0o644); err != nil {
+		return
+	}
+	if err := os.Rename(tmp, p); err != nil {
 		return
 	}
 	c.emit(EventAppIcon, map[string]string{"app_id": ic.AppID, "path": p})

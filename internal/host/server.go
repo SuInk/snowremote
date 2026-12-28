@@ -245,12 +245,12 @@ func (s *Server) trustedNow(deviceID, pub string) bool {
 		return true
 	}
 	if s.isAccountOnly() {
-		return account && (s.auth.IsAccountPeer(deviceID, pub) || s.isTailnetPeer(deviceID, pub) && s.auth.IsPairedPeer(deviceID, pub))
+		return account && (s.auth.IsAccountPeer(deviceID, pub) || s.auth.IsChainPeer(deviceID, pub) || s.isTailnetPeer(deviceID, pub) && s.auth.IsPairedPeer(deviceID, pub))
 	}
 	if !account {
 		return s.auth.IsPairedPeer(deviceID, pub)
 	}
-	return s.auth.IsTrusted(deviceID, pub)
+	return s.auth.IsTrusted(deviceID, pub) || s.auth.IsChainPeer(deviceID, pub)
 }
 
 // mayStay reports whether a connected device is still let in.
@@ -1583,6 +1583,12 @@ func (c *clientConn) performHandshake() bool {
 		if firstTime && !onAccount {
 			c.srv.noteTailnetPeer(hello.DeviceID, hello.PublicKey)
 		}
+	} else if trusted && !c.srv.auth.IsAccountPeer(hello.DeviceID, hello.PublicKey) && c.srv.auth.IsChainPeer(hello.DeviceID, hello.PublicKey) {
+		if err := auth.VerifyDeviceSignature(hello.DeviceID, hello.PublicKey, tr.HashBase64(), authMsg.Signature); err != nil {
+			c.sendSyncError(authEnv.RequestID, "auth_failed", err.Error())
+			return false
+		}
+		_ = c.srv.auth.TrustAllowed(hello.DeviceID, hello.DeviceName, hello.PublicKey)
 	} else if err := c.srv.auth.VerifyAndAuthenticate(hello.DeviceID, hello.DeviceName, hello.PublicKey, tr.HashBase64(), authMsg.Signature, authMsg.PIN); err != nil {
 		c.sendSyncError(authEnv.RequestID, "auth_failed", err.Error())
 		return false
@@ -2111,20 +2117,29 @@ func (c *clientConn) sendAppIcons(req protocol.GetAppIconsRequest, reqID string)
 		return
 	}
 	size := min(max(req.Size, 32), 256)
+	ids := req.AppIDs
+	if len(ids) > 200 {
+		ids = ids[:200]
+	}
 	paths := map[string]string{}
 	for _, a := range c.srv.installedApps() {
 		if id := c.srv.appID(a); paths[id] == "" {
 			paths[id] = a.Path // the first of an ID, as in sendAppList
 		}
 	}
-	for _, app := range c.srv.Snapshot().Apps {
-		if app.AppPath != "" {
-			paths[app.ID] = app.AppPath
+	needSnap := false
+	for _, id := range ids {
+		if paths[id] == "" {
+			needSnap = true
+			break
 		}
 	}
-	ids := req.AppIDs
-	if len(ids) > 200 {
-		ids = ids[:200]
+	if needSnap {
+		for _, app := range c.srv.Snapshot().Apps {
+			if app.AppPath != "" {
+				paths[app.ID] = app.AppPath
+			}
+		}
 	}
 	for _, id := range ids {
 		path := paths[id]
@@ -2140,12 +2155,14 @@ func (c *clientConn) sendAppIcons(req protocol.GetAppIconsRequest, reqID string)
 			if data, err = ip.AppIcon(path, size); err != nil {
 				data = nil
 			}
-			c.srv.iconMu.Lock()
-			if c.srv.icons == nil {
-				c.srv.icons = map[string][]byte{}
+			if len(data) > 0 {
+				c.srv.iconMu.Lock()
+				if c.srv.icons == nil {
+					c.srv.icons = map[string][]byte{}
+				}
+				c.srv.icons[key] = data
+				c.srv.iconMu.Unlock()
 			}
-			c.srv.icons[key] = data
-			c.srv.iconMu.Unlock()
 		}
 		if len(data) == 0 {
 			continue

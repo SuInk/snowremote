@@ -406,9 +406,8 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                 cell, item.icon, "应用，正在看${if (isDesktop) "整个桌面" + (model.snapshot?.frontApp?.let { "，最前面是 ${it.name}" } ?: "") else target.title}", label = item.title, on = over == Over.APPS,
                 face = { on -> BarFace(model, target, on) },
             ) {
-                // Everything in one sheet. The picture turned, a sheet would come up sideways to who
-                // holds the phone: the open apps show above the row instead, turned with it.
-                if (barTurned) toggle(Over.APPS) else { over = null; switching = true }
+                // Compact 4-column icon-only grid above the bar so the keyboard stays open.
+                toggle(Over.APPS)
             }
             StreamBarItem.DISPLAY -> RowButton(cell, item.icon, "屏幕：${mode.title}", label = item.title, on = over == Over.DISPLAY) { toggle(Over.DISPLAY) }
             // 鼠标 or 触摸, and the clicks a single tap can't give.
@@ -770,8 +769,8 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
             }
         }
         if (over == Over.APPS && appAsked == null && quiet) Panel(overPanel, panelMax) {
-            PanelTitle("应用", "全部" to { switching = true }, "完成", close)
-            AppTiles(model, target, onApp = { appAsked = it }, close)
+            PanelTitle("应用", null, "完成", close)
+            AppTiles(model, target, onApp = { appAsked = it }, onAll = { close(); switching = true }, close = close)
         }
         // A list as in the system's settings. What 屏幕 has isn't here again.
         if (over == Over.MORE && quiet) AnyRemoteTheme(dark = true) { Panel(overPanel, panelMax) {
@@ -940,24 +939,44 @@ private fun BarFace(model: AppModel, target: StreamTarget, on: Boolean = false) 
     } else AppIcon(model, target.appId, model.snapshot?.apps?.firstOrNull { it.id == target.appId }?.name ?: target.title, 22.dp)
 }
 
-/// 应用 while the picture is turned: the computer's open apps, by their icons; 全部 has the rest. One with
-/// several windows is asked which (onApp).
+/// 应用: compact 4-column icon-only grid of open apps above the bar (keeps the keyboard open),
+/// plus a trailing tile for 全部应用. One with several windows asks which (onApp).
 @Composable
-private fun AppTiles(model: AppModel, target: StreamTarget, onApp: (String) -> Unit, close: () -> Unit) {
+private fun AppTiles(model: AppModel, target: StreamTarget, onApp: (String) -> Unit, onAll: () -> Unit, close: () -> Unit) {
     val isDesktop = target.appId.isEmpty()
     val apps = model.snapshot?.apps?.filter { it.windows.isNotEmpty() } ?: emptyList()
-    apps.chunked(4).forEach { row ->
+    // Append a null sentinel for the trailing 全部应用 tile so it flows cleanly in the 4-column grid.
+    val entries: List<com.anyremote.app.core.AppEntry?> = apps + listOf(null)
+    entries.chunked(4).forEach { row ->
         PanelRow {
             row.forEach { x ->
-                AppTile(
-                    x.name, !isDesktop && x.id == target.appId, { AppIcon(model, x.id, x.name, 40.dp) },
-                    if (x.windows.size > 1) "${x.name}，${x.windows.size} 个窗口" else x.name,
-                ) {
-                    val w = x.windows.first()
-                    if (x.windows.size > 1) onApp(x.id)
-                    else {
-                        close()
-                        if (isDesktop) model.focus(w) else if (w.windowId != target.windowId) model.open(w)
+                if (x == null) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.weight(1f).height(58.dp).clip(RoundedCornerShape(14.dp))
+                            .tapped("全部应用", false, onClick = onAll),
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.size(44.dp).background(Color.White.copy(alpha = 0.12f), RoundedCornerShape(11.dp)),
+                        ) {
+                            Icon(Icons.Outlined.GridView, null, tint = Color.White.copy(alpha = 0.85f), modifier = Modifier.size(22.dp))
+                        }
+                    }
+                } else {
+                    LaunchedEffect(x.id) { model.needIcon(x.id) }
+                    AppIconTile(
+                        here = !isDesktop && x.id == target.appId,
+                        count = x.windows.size,
+                        face = { AppIcon(model, x.id, x.name, 44.dp) },
+                        description = if (x.windows.size > 1) "${x.name}，${x.windows.size} 个窗口" else x.name,
+                    ) {
+                        val w = x.windows.first()
+                        if (x.windows.size > 1) onApp(x.id)
+                        else {
+                            close()
+                            if (isDesktop) model.focus(w) else if (w.windowId != target.windowId) model.open(w)
+                        }
                     }
                 }
             }
@@ -967,14 +986,24 @@ private fun AppTiles(model: AppModel, target: StreamTarget, onApp: (String) -> U
 }
 
 @Composable
-private fun RowScope.AppTile(name: String, here: Boolean, face: @Composable () -> Unit, description: String = name, onClick: () -> Unit) = Column(
-    horizontalAlignment = Alignment.CenterHorizontally,
-    verticalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterVertically),
-    modifier = Modifier.weight(1f).height(74.dp).clip(RoundedCornerShape(16.dp))
-        .background(if (here) Color.White.copy(alpha = 0.22f) else Color.Transparent).tapped(description, here, onClick = onClick),
-) {
-    face()
-    Text(name, color = Color.White, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 4.dp))
+private fun RowScope.AppIconTile(here: Boolean, count: Int, face: @Composable () -> Unit, description: String, onClick: () -> Unit) {
+    val accent = MaterialTheme.colorScheme.primary
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier.weight(1f).height(58.dp).clip(RoundedCornerShape(14.dp))
+            .background(if (here) accent.copy(alpha = 0.28f) else Color.Transparent)
+            .then(if (here) Modifier.border(1.5.dp, accent.copy(alpha = 0.75f), RoundedCornerShape(14.dp)) else Modifier)
+            .tapped(description, here, onClick = onClick),
+    ) {
+        Box {
+            face()
+            if (count > 1) Text(
+                "$count", color = Color.White, style = MaterialTheme.typography.labelSmall, textAlign = TextAlign.Center,
+                modifier = Modifier.align(Alignment.TopEnd).offset(6.dp, (-6).dp).background(Color(0xFF595959), CircleShape)
+                    .widthIn(min = 18.dp).padding(horizontal = 5.dp, vertical = 1.dp),
+            )
+        }
+    }
 }
 
 /// The row while it is changed: 返回 and 更多 stay, the others are tapped, dragged or taken away.

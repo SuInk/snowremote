@@ -49,7 +49,13 @@ final class StreamPip: NSObject {
     private var format: CMVideoFormatDescription?
     private var watches: [NSObjectProtocol] = []
 
-    override init() {
+    static func make(mode: PipMode, alongside: Bool) -> StreamPip? {
+        guard mode != .off, !alongside, supported else { return nil }
+        return StreamPip(automatic: mode == .automatic)
+    }
+
+    init(automatic: Bool = true) {
+        self.autoStart = automatic
         super.init()
         layer.videoGravity = .resizeAspect
         for (name, lock) in [(UIApplication.protectedDataWillBecomeUnavailableNotification, true), (UIApplication.protectedDataDidBecomeAvailableNotification, false)] {

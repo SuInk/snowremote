@@ -169,11 +169,7 @@ func TestChainBroughtByConnectingDevice(t *testing.T) {
 	}
 	srv.SetAccess(true, false)
 	srv.SetAccountOnly(true)
-	srv.SetPairingApprover(func(context.Context, host.PairingRequest) bool { return true })
-	if err := plain(endpoint, phone); err == nil {
-		t.Fatal("in on another device's word")
-	}
-	cli, _, err := clientconn.Connect(clientconn.ConnectOptions{Endpoint: endpoint, Store: phone, ForceTCP: true, AskApproval: true})
+	cli, _, err := clientconn.Connect(clientconn.ConnectOptions{Endpoint: endpoint, Store: phone, ForceTCP: true})
 	if err != nil {
 		t.Fatalf("the phone should bring the computer up to date and be allowed: %v", err)
 	}

@@ -309,6 +309,8 @@ final class AppModel: ObservableObject {
     /// The watched windows that were closed on the computer: no more pictures come of them.
     @Published private(set) var goneWindows: Set<UInt32> = []
     private var iconsAsked: Set<String> = []
+    private var iconsPending: [String] = []
+    private var iconBatchTask: Task<Void, Never>?
     /// The last still of each computer's whole screen, by host ID: shown for one that sends no desktop picture.
     @Published private(set) var screenStills: [String: UIImage] = [:]
     /// Each computer's desktop picture, kept from when it was last connected: the computers list's pictures.
@@ -1307,6 +1309,9 @@ final class AppModel: ObservableObject {
         icons = [:]
         installedApps = []
         iconsAsked = []
+        iconsPending = []
+        iconBatchTask?.cancel()
+        iconBatchTask = nil
         thumbnails = [:]
         pointerPicture = nil
     }
@@ -1327,18 +1332,40 @@ final class AppModel: ObservableObject {
         streaming = StreamTarget(app: app, window: w)
     }
 
-    /// An installed app's icon came into view: from this phone, else from the computer.
+    /// An app's icon came into view: coalesced into one batch, from this phone else from the computer.
     func needIcon(_ id: String) {
-        guard icons[id] == nil, iconsAsked.insert(id).inserted, let core else { return }
-        let hostID = connection.host.hostID
-        Self.imageQueue.async { [weak self] in
-            guard let img = Self.decodeImage(at: core.iconPath(id)) else {
-                core.requestAppIcons(id)
-                return
-            }
-            DispatchQueue.main.async {
-                guard let self, self.connection.host.hostID == hostID else { return }
-                self.icons[id] = img
+        guard !id.isEmpty, connection.phase == .connected, icons[id] == nil,
+              iconsAsked.insert(id).inserted, core != nil else { return }
+        iconsPending.append(id)
+        guard iconBatchTask == nil else { return }
+        iconBatchTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(35))
+            guard let self else { return }
+            self.iconBatchTask = nil
+            let batch = self.iconsPending
+            self.iconsPending = []
+            guard !batch.isEmpty, self.connection.phase == .connected, let core = self.core else { return }
+            let hostID = self.connection.host.hostID
+            Self.imageQueue.async { [weak self] in
+                var loaded: [String: UIImage] = [:]
+                var missing: [String] = []
+                for appID in batch {
+                    if let img = Self.decodeImage(at: core.iconPath(appID)) {
+                        loaded[appID] = img
+                    } else {
+                        missing.append(appID)
+                    }
+                }
+                if !missing.isEmpty {
+                    core.requestAppIcons(missing.joined(separator: ","))
+                }
+                guard !loaded.isEmpty else { return }
+                DispatchQueue.main.async {
+                    guard let self, self.connection.host.hostID == hostID else { return }
+                    for (appID, img) in loaded where self.icons[appID] == nil {
+                        self.icons[appID] = img
+                    }
+                }
             }
         }
     }

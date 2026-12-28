@@ -3,7 +3,6 @@ package host_test
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"os"
 	"path/filepath"
 	"sync/atomic"
@@ -30,9 +29,9 @@ func plain(ep string, s *auth.Store) error {
 	return err
 }
 
-// Whoever signs in to the account puts a device on its list. That lets the device ask, and nothing else,
-// until the person at the computer allows it; taking it off the account shuts it out again.
-func TestAccountDeviceAsksFirst(t *testing.T) {
+// Devices active on the same AnyRemote account chain connect automatically without asking or a PIN;
+// taking a device off the account shuts it out again.
+func TestAccountDeviceConnectsAutomatically(t *testing.T) {
 	dir := t.TempDir()
 	srv, ep := startTestHost(t, dir)
 	srv.SetAccess(true, false)
@@ -42,19 +41,15 @@ func TestAccountDeviceAsksFirst(t *testing.T) {
 		t.Fatal(err)
 	}
 	var asked atomic.Int32
-	var yes atomic.Bool
 	srv.SetPairingApprover(func(_ context.Context, r host.PairingRequest) bool {
 		asked.Add(1)
-		if !r.OnAccount || r.SameAccount {
-			t.Errorf("asked as %+v", r)
-		}
-		return yes.Load()
+		return false
 	})
-	phone, thief := newStore(t), newStore(t)
+	phone, tablet := newStore(t), newStore(t)
 	acct := newChain(t, "a", hostStore)
 	acct.add(signerOf(t, phone), phone)
-	acct.add(signerOf(t, thief), thief)
-	for _, s := range []*auth.Store{phone, thief} {
+	acct.add(signerOf(t, tablet), tablet)
+	for _, s := range []*auth.Store{phone, tablet} {
 		if err := s.SetAccountChain("a", acct.records()); err != nil {
 			t.Fatal(err)
 		}
@@ -62,61 +57,19 @@ func TestAccountDeviceAsksFirst(t *testing.T) {
 	if err := srv.SetAccountChain("a", acct.records()); err != nil {
 		t.Fatal(err)
 	}
-	var denied *clientconn.ErrPairingDenied
-	if err := plain(ep, phone); !errors.As(err, &denied) || asked.Load() != 0 {
-		t.Fatalf("not asking: %v, asked %d", err, asked.Load())
+	if err := plain(ep, phone); err != nil || asked.Load() != 0 {
+		t.Fatalf("same-account phone: %v, asked %d", err, asked.Load())
 	}
-	yes.Store(true)
-	if err := ask(ep, phone); err != nil || asked.Load() != 1 {
-		t.Fatalf("allowed: %v, asked %d", err, asked.Load())
+	if err := plain(ep, tablet); err != nil || asked.Load() != 0 {
+		t.Fatalf("same-account tablet: %v, asked %d", err, asked.Load())
 	}
-	if err := plain(ep, phone); err != nil || asked.Load() != 1 {
-		t.Fatalf("again: %v, asked %d", err, asked.Load())
+	// Stills / background connections also work directly without prompting.
+	cli, _, err := clientconn.Connect(clientconn.ConnectOptions{Endpoint: ep, Store: phone, ForceTCP: true, Peek: true})
+	if err != nil {
+		t.Fatalf("same-account peek: %v", err)
 	}
-	yes.Store(false)
-	if err := ask(ep, thief); !errors.As(err, &denied) || asked.Load() != 2 {
-		t.Fatalf("refused: %v, asked %d", err, asked.Load())
-	}
-	// The thief lets in a friend: no better than the thief.
-	friend := newStore(t)
-	acct.add(signerOf(t, thief), friend)
-	if err := friend.SetAccountChain("a", acct.records()); err != nil {
-		t.Fatal(err)
-	}
-	if err := srv.SetAccountChain("a", acct.records()); err != nil {
-		t.Fatal(err)
-	}
-	if err := plain(ep, friend); !errors.As(err, &denied) {
-		t.Fatalf("let in by one not let in: %v", err)
-	}
-	// One the allowed phone approves is asked about like any other: being allowed isn't passed on.
-	tablet := newStore(t)
-	acct.add(signerOf(t, phone), tablet)
-	if err := srv.SetAccountChain("a", acct.records()); err != nil {
-		t.Fatal(err)
-	}
-	if err := plain(ep, tablet); !errors.As(err, &denied) || asked.Load() != 2 {
-		t.Fatalf("approved on an allowed device: %v, asked %d", err, asked.Load())
-	}
-	yes.Store(true)
-	if err := ask(ep, tablet); err != nil || asked.Load() != 3 {
-		t.Fatalf("the tablet, allowed: %v, asked %d", err, asked.Load())
-	}
-	// Stills and connections an app makes by itself never bring up the question.
-	pad := newStore(t)
-	acct.add(signerOf(t, pad), pad)
-	if err := srv.SetAccountChain("a", acct.records()); err != nil {
-		t.Fatal(err)
-	}
-	for _, asks := range []bool{false, true} {
-		cli, _, err := clientconn.Connect(clientconn.ConnectOptions{Endpoint: ep, Store: pad, ForceTCP: true, Peek: true, AskApproval: asks})
-		if err == nil {
-			_ = cli.Close()
-		}
-		if !errors.As(err, &denied) || asked.Load() != 3 {
-			t.Fatalf("a still: %v, asked %d", err, asked.Load())
-		}
-	}
+	_ = cli.Close()
+	// Removed from the account: immediately shut out.
 	acct.remove(signerOf(t, hostStore), phone)
 	if err := srv.SetAccountChain("a", acct.records()); err != nil {
 		t.Fatal(err)

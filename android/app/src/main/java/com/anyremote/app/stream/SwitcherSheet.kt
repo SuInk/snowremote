@@ -97,6 +97,7 @@ fun SwitcherSheet(model: AppModel, target: StreamTarget, onDismiss: () -> Unit) 
             horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             items(running, key = { "o${it.first.id}" }) { (app, windows) ->
+                LaunchedEffect(app.id) { model.needIcon(app.id) }
                 var asked by remember { mutableStateOf(false) }
                 val one = windows.singleOrNull()
                 // Found by its window's title: that is what to show.

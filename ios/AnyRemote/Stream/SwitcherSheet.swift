@@ -70,6 +70,7 @@ struct SwitcherSheet: View {
         if windows.count == 1 {
             Button { pick(app, windows[0]) } label: { tile(name, on: on) { AppIconView(app: app, size: 52) } }
                 .buttonStyle(.bouncy)
+                .onAppear { model.needIcon(app.id) }
                 .accessibilityAddTraits(on ? .isSelected : [])
         } else {
             Menu {
@@ -85,6 +86,7 @@ struct SwitcherSheet: View {
             } label: {
                 tile(name, on: on, count: windows.count) { AppIconView(app: app, size: 52) }
             }
+            .onAppear { model.needIcon(app.id) }
             .accessibilityLabel("\(app.name)，\(windows.count) 个窗口")
             .accessibilityAddTraits(on ? .isSelected : [])
         }

@@ -1159,13 +1159,15 @@ private struct StreamControls<Back: View>: ToolbarStyling {
     private func button(_ item: StreamBarItem) -> some View {
         switch item {
         case .apps:
-            let a11y = "应用，正在看\(session.target.isDesktop ? "整个桌面" + (faceApp.map { "，最前面是 \($0.name)" } ?? "") : session.target.app.name)"
-            barFace(on: panel == .apps)
-                .allowsHitTesting(false)
-                .named(item.title)
-                .overlay {
-                    NativeMenuButton(makeMenu: { makeAppsMenu() }, accessibilityLabel: a11y)
-                }
+            Button {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                switchApps()
+            } label: {
+                barFace(on: panel == .apps)
+            }
+            .glassButtonStyle()
+            .accessibilityLabel("应用，正在看\(session.target.isDesktop ? "整个桌面" + (faceApp.map { "，最前面是 \($0.name)" } ?? "") : session.target.app.name)")
+            .named(item.title)
         case .split: opens(.split, below == nil ? "rectangle.split.1x2" : "rectangle.split.1x2.fill", "分屏")
         case .files:
             BarIcon(symbol: "paperclip")
@@ -1204,36 +1206,6 @@ private struct StreamControls<Back: View>: ToolbarStyling {
         }
     }
 
-    /// Builds the native UIMenu for 应用 on demand so an open menu is never reloaded while streaming.
-    private func makeAppsMenu() -> UIMenu {
-        let current = session.target
-        let running = (model.snapshot?.apps ?? []).filter { !$0.windows.isEmpty }
-        var sections: [UIMenuElement] = []
-        if !running.isEmpty {
-            let items: [UIMenuElement] = running.compactMap { app in
-                if app.windows.count > 1 {
-                    let children = app.windows.map { w in
-                        let title = w.title.isEmpty ? app.name : w.title
-                        let selected = !current.isDesktop && w.windowID == current.window.windowID
-                        return UIAction(title: title, state: selected ? .on : .off) { _ in go(app, w) }
-                    }
-                    return UIMenu(title: app.name, children: children)
-                } else if let w = app.windows.first {
-                    let selected = !current.isDesktop && w.windowID == current.window.windowID
-                    return UIAction(title: app.name, state: selected ? .on : .off) { _ in go(app, w) }
-                }
-                return nil
-            }
-            sections.append(UIMenu(title: "正在运行", options: .displayInline, children: items))
-        }
-        let allApps = UIAction(title: "全部应用…", image: UIImage(systemName: "square.grid.2x2")) { _ in
-            close()
-            switching = true
-        }
-        sections.append(UIMenu(title: "", options: .displayInline, children: [allApps]))
-        return UIMenu(title: "", children: sections)
-    }
-
     /// Builds the native UIMenu for 传文件 on demand.
     private func makeFilesMenu() -> UIMenu {
         let photos = UIAction(title: "照片或视频", image: UIImage(systemName: "photo.on.rectangle")) { _ in
@@ -1245,14 +1217,8 @@ private struct StreamControls<Back: View>: ToolbarStyling {
         return UIMenu(title: "", children: [photos, files])
     }
 
-    /// 应用: everything in one sheet (SwitcherSheet). The picture turned, a sheet would come up sideways to
-    /// who holds the phone: the open apps show above the row instead, turned with it.
+    /// 应用: compact icon-only 4-column grid above the bar so the keyboard stays open.
     private func switchApps() {
-        guard turned else {
-            close()
-            switching = true
-            return
-        }
         let shown = panel == .apps
         over = nil
         panel = shown ? nil : .apps
@@ -1277,39 +1243,65 @@ private struct StreamControls<Back: View>: ToolbarStyling {
         Group { if rows > 4 { ScrollView { content }.frame(height: listHeight) } else { content } }
     }
 
-    // 应用 while the picture is turned: the computer's open apps, by their icons. On the desktop an app
-    // comes to the front; on a window, the picture switches to the app's. With several windows, which.
+    // 应用: compact 4-column icon-only grid of open apps above the bar (keeps the keyboard open).
+    // On the desktop an app comes to the front; on a window, the picture switches to the app's.
     private var appsPanel: some View {
         let current = session.target
         let apps = (model.snapshot?.apps ?? []).filter { !$0.windows.isEmpty }
+        let total = apps.count + 1
         return VStack(spacing: 6) {
-            // Everything, with a search: windows not on screen, apps not open.
-            heading("应用", left: ("全部", { switching = true }), done: close)
-            scrolled(rows: (apps.count + 3) / 4, LazyVGrid(columns: columns, spacing: 8) {
+            heading("应用", left: nil, done: close)
+            scrolled(rows: (total + 3) / 4, LazyVGrid(columns: columns, spacing: 10) {
                 ForEach(apps) { app in
-                    appTile(appIcon(app, size: 40), app.name, on: !current.isDesktop && app.id == current.app.id) {
+                    let on = !current.isDesktop && app.id == current.app.id
+                    appIconTile(appIcon(app, size: 44), on: on, count: app.windows.count) {
                         if app.windows.count > 1 { over = .windows(app.id) } else if let w = app.windows.first { go(app, w) }
                     }
+                    .onAppear { model.needIcon(app.id) }
                     .accessibilityLabel(app.windows.count > 1 ? "\(app.name)，\(app.windows.count) 个窗口" : app.name)
                 }
+                Button {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    close()
+                    switching = true
+                } label: {
+                    Image(systemName: "square.grid.2x2")
+                        .font(.system(size: 20, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.85))
+                        .frame(width: 44, height: 44)
+                        .background(Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 58)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.bouncy)
+                .accessibilityLabel("全部应用")
             })
         }
     }
 
-    private func appTile(_ icon: some View, _ name: String, on: Bool, _ f: @escaping () -> Void) -> some View {
+    private func appIconTile(_ icon: some View, on: Bool, count: Int = 1, _ f: @escaping () -> Void) -> some View {
         Button {
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
             f()
         } label: {
-            VStack(spacing: 5) {
-                icon
-                Text(name).font(.system(size: 12, weight: .medium)).foregroundStyle(.white).lineLimit(1)
-            }
-            .padding(.horizontal, 4)
-            .frame(maxWidth: .infinity)
-            .frame(height: 74)
-            .background(on ? Color.white.opacity(0.22) : .clear, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .contentShape(Rectangle())
+            icon
+                .overlay(alignment: .topTrailing) {
+                    if count > 1 {
+                        Text("\(count)")
+                            .font(.caption2.weight(.semibold).monospacedDigit())
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 5)
+                            .frame(minWidth: 18, minHeight: 18)
+                            .background(Color(white: 0.35), in: Capsule())
+                            .offset(x: 6, y: -6)
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .frame(height: 58)
+                .background(on ? Color.accentColor.opacity(0.28) : .clear, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(on ? Color.accentColor.opacity(0.75) : .clear, lineWidth: 1.5))
+                .contentShape(Rectangle())
         }
         .buttonStyle(.bouncy)
         .accessibilityAddTraits(on ? .isSelected : [])
@@ -1737,7 +1729,7 @@ private struct StreamToolbar<Back: View, Face: View, ExtraButton: View, ExtraRow
     @ViewBuilder
     private func rowButton(_ item: StreamBarItem) -> some View {
         switch item {
-        case .share, .files, .apps: button(item)
+        case .share, .files: button(item)
         default: button(item).simultaneousGesture(LongPressGesture(minimumDuration: 0.45).onEnded { _ in customize() })
         }
     }
