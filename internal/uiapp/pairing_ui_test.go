@@ -270,7 +270,7 @@ func TestPreferencesAreFew(t *testing.T) {
 			}
 		}
 	}
-	gone("通用", "连接记录", "本机地址", "局域网里的陌生设备可以请求连接", "服务器", "网络", "高级", "反馈问题或建议", "检查更新…", "有公告时通知", "播放电脑的声音", "有设备连上、收到文件时通知", "合盖也保持唤醒",
+	gone("通用", "连接记录", "本机地址", "局域网里的陌生设备可以请求连接", "服务器", "网络", "高级", "反馈问题或建议", "检查更新…", "有公告时通知", "播放电脑的声音", "有设备连上、收到消息或文件时通知", "合盖也保持唤醒",
 		"Tailscale 账号", "WireGuard", "画质", "网关", "Connect 网关", "滚轮速度倍率", "恢复出厂默认偏好设置", srv.PIN())
 	if n := strings.Count(strings.Join(tt.Texts(), "\n"), "去授权…"); n > 0 {
 		t.Errorf("the permission banner doubles the status card; texts: %v", tt.Texts())
@@ -293,7 +293,7 @@ func TestPreferencesAreFew(t *testing.T) {
 		}
 	}
 	// What opens from a page has a link back to it.
-	click("设备连接", "局域网里的陌生设备可以请求连接", "有设备连上、收到文件时通知", "本机地址", "连接记录", "还没有设备连过这台 Mac")
+	click("设备连接", "局域网里的陌生设备可以请求连接", "有设备连上、收到消息或文件时通知", "本机地址", "连接记录", "还没有设备连过这台 Mac")
 	gone("设备连接", "共享剪贴板", "让路由器帮忙直连")
 	flip := func(label string) { // its switch, in the column of 复制 or at the row's end
 		t.Helper()
@@ -311,11 +311,11 @@ func TestPreferencesAreFew(t *testing.T) {
 		}
 		t.Fatalf("%s has no switch", label)
 	}
-	flip("有设备连上、收到文件时通知") // one for both
+	flip("有设备连上、收到消息或文件时通知") // one for both
 	if !a.settings.ConnectNotifyOff || !a.settings.FileNotifyOff {
 		t.Error("the notifications are still on")
 	}
-	flip("有设备连上、收到文件时通知")
+	flip("有设备连上、收到消息或文件时通知")
 	a.settings.ClipboardShareOff, a.settings.PortMappingOff = true, true // by an earlier version: it can be undone
 	click("设备连接", "共享剪贴板", "让路由器帮忙直连")
 	flip("共享剪贴板")

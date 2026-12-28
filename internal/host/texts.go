@@ -16,7 +16,7 @@ type sentText struct {
 }
 
 // OnTextReceived is told of text a device put on this computer's clipboard; not of this computer's own app's.
-func (s *Server) OnTextReceived(fn func(deviceID, deviceName, text string)) {
+func (s *Server) OnTextReceived(fn func(deviceID, deviceName, text string, chat bool)) {
 	s.receivedMu.Lock()
 	s.onText = fn
 	s.receivedMu.Unlock()
@@ -29,12 +29,12 @@ func (s *Server) OnDeviceOnline(fn func(deviceID, deviceName string)) {
 	s.receivedMu.Unlock()
 }
 
-func (s *Server) textReceived(c *clientConn, text string) {
+func (s *Server) textReceived(c *clientConn, text string, chat bool) {
 	s.receivedMu.Lock()
 	fn := s.onText
 	s.receivedMu.Unlock()
 	if fn != nil && c.deviceID != s.HostID() {
-		fn(c.deviceID, c.deviceName, text)
+		fn(c.deviceID, c.deviceName, text, chat)
 	}
 }
 
@@ -63,7 +63,7 @@ func (s *Server) SendText(deviceID, text string) error {
 	if best == nil {
 		return ErrDeviceAway
 	}
-	env, err := protocol.NewEnvelope(protocol.MsgClipboardSync, "", protocol.ClipboardPayload{Text: text})
+	env, err := protocol.NewEnvelope(protocol.MsgClipboardSync, "", protocol.ClipboardPayload{Text: text, Chat: true})
 	if err != nil {
 		return err
 	}

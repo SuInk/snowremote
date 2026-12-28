@@ -416,9 +416,9 @@ func (a *App) lidRow(c *ui.Context) {
 
 // notifyRow is one switch for a device that connects and a file that arrives.
 func (a *App) notifyRow(c *ui.Context) {
-	macSettingRow(c, tr("有设备连上、收到文件时通知"), "", func() {
+	macSettingRow(c, tr("有设备连上、收到消息或文件时通知"), "", func() {
 		on := !a.settings.ConnectNotifyOff || !a.settings.FileNotifyOff
-		if macSwitch(c.Key("gen-notify"), &on).Label(tr("有设备连上、收到文件时通知")).Changed() {
+		if macSwitch(c.Key("gen-notify"), &on).Label(tr("有设备连上、收到消息或文件时通知")).Changed() {
 			a.settings.ConnectNotifyOff, a.settings.FileNotifyOff = !on, !on
 			a.saveSettings()
 		}

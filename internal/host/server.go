@@ -100,7 +100,7 @@ type Server struct {
 
 	receivedMu sync.Mutex
 	onReceived func(ReceivedFile) // OnFileReceived
-	onText     func(deviceID, deviceName, text string)
+	onText     func(deviceID, deviceName, text string, chat bool)
 	onOnline   func(deviceID, deviceName string)
 	sentTexts  map[string]sentText // by device (texts.go)
 
@@ -1898,7 +1898,7 @@ func (c *clientConn) dispatch(env protocol.Envelope) {
 			switch {
 			case cp.Text != "" && len(cp.Text) <= protocol.MaxClipboardText:
 				if c.srv.plat.WriteClipboard(cp.Text) == nil {
-					c.srv.textReceived(c, cp.Text)
+					c.srv.textReceived(c, cp.Text, cp.Chat)
 				}
 			case len(cp.ImagePNG) > 0 && len(cp.ImagePNG) <= protocol.MaxClipboardImage:
 				if ic, ok := c.srv.plat.(platform.ImageClipboard); ok {

@@ -82,6 +82,22 @@ final class ChatLogTests: XCTestCase {
         XCTAssertTrue(AppModel.takesClip("c", sync: true, d))
     }
 
+    @MainActor func testExplicitMessagesBypassClipboardSuppressionAndKeepIntentionalRepeats() {
+        let chat = ChatModel()
+        chat.connected("a")
+        chat.suppressClipboardPull()
+        XCTAssertTrue(chat.receivedMessage("hi", from: "a", foreground: true))
+        XCTAssertTrue(chat.unread)
+        chat.opened()
+        chat.isOpen = true
+        XCTAssertFalse(chat.receivedMessage("hi", from: "a", foreground: true))
+        XCTAssertFalse(chat.unread)
+        XCTAssertTrue(chat.receivedMessage("hi", from: "a", foreground: false))
+        chat.arrived("hi", from: "a")
+        XCTAssertFalse(chat.receivedMessage("  ", from: "a", foreground: false))
+        XCTAssertEqual(chat.log.of("a").map(\.text), ["hi", "hi", "hi"])
+    }
+
     @MainActor func testBackgroundClipboardPullDoesNotInjectIntoChat() {
         let chat = ChatModel()
         chat.suppressClipboardPull()

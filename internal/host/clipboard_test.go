@@ -87,7 +87,12 @@ func TestClipboardBothWays(t *testing.T) {
 	phone, _ := auth.LoadOrCreateStore(t.TempDir(), "")
 	cli, _, err := clientconn.Connect(clientconn.ConnectOptions{
 		Endpoint: "127.0.0.1:" + itoa(srv.Port()), PIN: "246810", Store: phone,
-		Callbacks: clientconn.Callbacks{OnClipboard: func(s string) { got <- s }},
+		Callbacks: clientconn.Callbacks{OnClipboard: func(s string, chat bool) {
+			if chat {
+				s = "chat:" + s
+			}
+			got <- s
+		}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -104,6 +109,38 @@ func TestClipboardBothWays(t *testing.T) {
 		t.Fatal("no clipboard from the computer")
 	}
 
+	messages := make(chan bool, 2)
+	srv.OnTextReceived(func(_, _, _ string, chat bool) { messages <- chat })
+	for _, send := range []func(string) error{cli.SyncClipboard, cli.SendChatText} {
+		if err := send("同一段文字"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, want := range []bool{false, true} {
+		select {
+		case chat := <-messages:
+			if chat != want {
+				t.Fatalf("chat = %v, want %v", chat, want)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatal("no text from phone")
+		}
+	}
+	srv.OnTextReceived(nil)
+	if err := srv.SendText(phone.Identity().DeviceID, "回信"); err != nil {
+		t.Fatal(err)
+	}
+	_ = cli.RequestClipboard()
+	for _, want := range []string{"chat:回信", "回信"} {
+		select {
+		case s := <-got:
+			if s != want {
+				t.Fatalf("got %q, want %q", s, want)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatal("no reply from computer")
+		}
+	}
 	_ = cli.SyncClipboard("从手机复制")
 	waitFor(t, func() bool { return plat.get() == "从手机复制" })
 

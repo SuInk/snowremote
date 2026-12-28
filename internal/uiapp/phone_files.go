@@ -144,15 +144,30 @@ func (a *App) renderPhoneChat(c *ui.Context, p myPhone) {
 
 // noteTextReceived is told by the host of text a device put on this Mac's clipboard. A computer's is
 // what it pastes into a window here: that one isn't shown.
-func (a *App) noteTextReceived(id, _, text string) {
+func (a *App) noteTextReceived(id, name, text string, chat bool) {
 	a.runUI(func() {
 		if strings.TrimSpace(text) == "" || a.isOnlineComputer(id) {
 			return
 		}
-		if items := a.chatOf(id); len(items) > 0 && items[len(items)-1].kind == chatClip && items[len(items)-1].text == text {
+		if items := a.chatOf(id); !chat && len(items) > 0 && items[len(items)-1].kind == chatClip && items[len(items)-1].text == text {
 			return // pasted again
 		}
 		a.addChat(chatItem{hostID: id, kind: chatClip, text: text, state: chatDone})
+		if chat && a.win != nil && !a.settings.FileNotifyOff {
+			if a.deviceSel == "phone:"+id && a.win.IsFocused() {
+				return
+			}
+			n := mygo.NewNotification(mygo.NotificationOptions{
+				ID: "chat-" + id, Group: "chat", Title: firstNonEmpty(name, tr("未命名设备")), Body: tr("收到一条新消息"),
+			})
+			n.OnClick(func() {
+				a.runUI(func() {
+					a.bringForward()
+					a.openPhoneChat(id)
+				})
+			})
+			go func() { _ = n.Show() }()
+		}
 	})
 }
 

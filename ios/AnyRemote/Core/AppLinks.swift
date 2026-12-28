@@ -1,6 +1,7 @@
 import AppIntents
 import SwiftUI
 import UIKit
+import UserNotifications
 
 /// One app on one computer, opened on its own — straight into its window, the way you'd open an
 /// app on the phone. Reached from a home-screen quick action (long-press AnyRemote's icon), an
@@ -82,12 +83,24 @@ enum RecentApps {
 final class AppLinkInbox: ObservableObject {
     static let shared = AppLinkInbox()
     @Published var link: RemoteAppLink?
+    @Published var chatHost: String?
 }
 
 // MARK: - Quick actions
 
 /// Catches home-screen quick actions, both when they launch the app and when it's running.
-final class AppDelegate: NSObject, UIApplicationDelegate {
+final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
+    func application(_ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        UNUserNotificationCenter.current().delegate = self
+        return true
+    }
+
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+        guard response.actionIdentifier == UNNotificationDefaultActionIdentifier,
+              let host = response.notification.request.content.userInfo[ChatNotifications.hostKey] as? String else { return }
+        await MainActor.run { AppLinkInbox.shared.chatHost = host }
+    }
+
     func application(_ application: UIApplication, configurationForConnecting connectingSceneSession: UISceneSession,
                      options: UIScene.ConnectionOptions) -> UISceneConfiguration {
         if let item = options.shortcutItem { Self.take(item) }

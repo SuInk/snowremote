@@ -57,7 +57,7 @@ type Callbacks struct {
 	OnWindowGone     func(protocol.WindowGone)
 	OnStreamStats    func(protocol.StreamStats)
 	OnFileProgress   func(uploadID string, sent, total int64)
-	OnClipboard      func(text string)
+	OnClipboard      func(text string, chat bool)
 	OnClipboardImage func(pngData []byte)
 	OnFileOffer      func(protocol.FileOffer) // the computer sends a file: DownloadFile its Path, then AnswerOffer
 	OnRTT            func(rttMs int64)
@@ -951,13 +951,22 @@ func (c *Client) RequestKeyframe(windowID uint32) error {
 }
 
 func (c *Client) SyncClipboard(text string) error {
+	return c.sendText(text, false)
+}
+
+// SendChatText marks an explicit send so the recipient can notify without exposing clipboard sync.
+func (c *Client) SendChatText(text string) error {
+	return c.sendText(text, true)
+}
+
+func (c *Client) sendText(text string, chat bool) error {
 	if text == "" {
 		return nil
 	}
 	if len(text) > protocol.MaxClipboardText {
 		return errors.New("复制的内容太大")
 	}
-	return c.sendControl(protocol.MsgClipboardSync, protocol.ClipboardPayload{Text: text})
+	return c.sendControl(protocol.MsgClipboardSync, protocol.ClipboardPayload{Text: text, Chat: chat})
 }
 
 func (c *Client) SyncClipboardImage(pngData []byte) error {
@@ -1462,7 +1471,7 @@ func (c *Client) readLoop() {
 			if json.Unmarshal(env.Payload, &cp) == nil {
 				switch {
 				case cp.Text != "" && len(cp.Text) <= protocol.MaxClipboardText && c.cb.OnClipboard != nil:
-					c.cb.OnClipboard(cp.Text)
+					c.cb.OnClipboard(cp.Text, cp.Chat)
 				case len(cp.ImagePNG) > 0 && len(cp.ImagePNG) <= protocol.MaxClipboardImage && c.cb.OnClipboardImage != nil:
 					c.cb.OnClipboardImage(cp.ImagePNG)
 				}

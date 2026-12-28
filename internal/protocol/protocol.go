@@ -659,6 +659,7 @@ type PingPayload struct {
 // ClipboardPayload is text or an image (PNG) copied on one side, for the other's clipboard.
 // In the computer's answer to MsgClipboardGet, Off says the computer doesn't share its clipboard (its setting).
 type ClipboardPayload struct {
+	Chat     bool   `json:"chat,omitempty"` // explicit message, never set for a clipboard read or automatic sync
 	Text     string `json:"text,omitempty"`
 	ImagePNG []byte `json:"image_png,omitempty"`
 	Off      bool   `json:"off,omitempty"`

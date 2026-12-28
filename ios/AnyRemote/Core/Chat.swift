@@ -3,6 +3,7 @@ import ImageIO
 import Mobilecore
 import SwiftUI
 import UIKit
+import UserNotifications
 
 // 会话: everything that goes between this phone and the connected computer, as a conversation: text
 // typed here lands on the computer's clipboard; photos and files are saved in its 下载/AnyRemote;
@@ -124,6 +125,17 @@ final class ChatModel: ObservableObject {
         suppressPullUntil = Date().addingTimeInterval(2.5)
     }
 
+    /// An explicit send is not a clipboard refresh, even right after connecting or
+    /// when the sender deliberately repeats the same text.
+    func receivedMessage(_ text: String, from id: String, foreground: Bool) -> Bool {
+        guard !id.isEmpty, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+        log.sent(id, text)
+        _ = log.add(ChatItem(hostID: id, kind: .clip, text: text, status: .done))
+        guard !isOpen || !foreground else { return false }
+        unread = true
+        return true
+    }
+
     func arrived(_ text: String, from id: String) {
         guard Date() > suppressPullUntil else {
             log.sent(id, text)
@@ -140,7 +152,7 @@ final class ChatModel: ObservableObject {
         log.sent(host, text)
         let item = log.add(ChatItem(hostID: host, kind: .text, text: text))
         do {
-            try core.sendClipboard(text)
+            try core.sendChatText(text)
             AppModel.noteOwnClip(text)
             log.update(item) { $0.status = .done }
         } catch {
@@ -244,10 +256,15 @@ final class ChatModel: ObservableObject {
                     $0.status = .failed(e.localizedDescription)
                 }
             }
-            guard !self.isOpen else { return } // it is there to see
+            let foreground = UIApplication.shared.applicationState == .active
+            guard !self.isOpen || !foreground else { return }
             self.unread = true
             switch result {
             case .success(let (url, _)):
+                if !foreground {
+                    ChatNotifications.post(host: host, name: from, file: true)
+                    return
+                }
                 self.gotLately = (Date().timeIntervalSince(self.gotLately.last) < 60 ? self.gotLately.count + 1 : 1, Date())
                 model?.gotNotice = Self.gotLine(from: from, name: url.lastPathComponent, count: self.gotLately.count)
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
@@ -292,6 +309,33 @@ final class ChatModel: ObservableObject {
                   kCGImageSourceThumbnailMaxPixelSize: 1024,
               ] as CFDictionary) else { return nil }
         return UIImage(cgImage: img)
+    }
+}
+
+/// Keep conversation contents, filenames and clipboard text out of notification history.
+enum ChatNotifications {
+    static let hostKey = "chatHost"
+
+    static func requestAccess() async {
+        let center = UNUserNotificationCenter.current()
+        guard await center.notificationSettings().authorizationStatus == .notDetermined else { return }
+        _ = try? await center.requestAuthorization(options: [.alert, .sound])
+    }
+
+    static func post(host: String, name: String, file: Bool) {
+        guard !host.isEmpty else { return }
+        let content = UNMutableNotificationContent()
+        content.title = name.isEmpty ? "AnyRemote" : name
+        content.body = file ? "收到一个新文件" : "收到一条新消息"
+        content.sound = .default
+        content.threadIdentifier = "chat-" + host
+        content.userInfo = [hostKey: host]
+        let request = UNNotificationRequest(identifier: content.threadIdentifier, content: content, trigger: nil)
+        UNUserNotificationCenter.current().add(request, withCompletionHandler: nil)
+    }
+
+    static func clear(_ host: String) {
+        UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: ["chat-" + host])
     }
 }
 

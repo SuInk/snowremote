@@ -57,7 +57,7 @@ func (p *testPhone) connect(t *testing.T, port int) *clientconn.Client {
 	cli, _, err := clientconn.Connect(clientconn.ConnectOptions{
 		Endpoint: fmt.Sprintf("127.0.0.1:%d", port), PIN: "246810", Store: p.store, ForceTCP: true,
 		Callbacks: clientconn.Callbacks{
-			OnClipboard: func(s string) { p.texts <- s },
+			OnClipboard: func(s string, _ bool) { p.texts <- s },
 			OnFileOffer: func(o protocol.FileOffer) { p.files <- o },
 		},
 	})
@@ -287,5 +287,27 @@ func TestBrokenOffPhoneFile(t *testing.T) {
 	}
 	if left, _ := os.ReadDir(dir); len(left) != 0 || len(a.phoneNews) != 0 {
 		t.Fatalf("left %v, news %v", left, a.phoneNews)
+	}
+}
+
+func TestExplicitPhoneMessagesAndClipboardEcho(t *testing.T) {
+	a, srv, _, until := phoneApp(t)
+	phone := newTestPhone(t)
+	cli := phone.connect(t, srv.Port())
+	defer cli.Close()
+	for _, send := range []func(string) error{cli.SendChatText, cli.SendChatText, cli.SyncClipboard} {
+		if err := send("hello"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := cli.SendChatText("end"); err != nil {
+		t.Fatal(err)
+	}
+	until("no final message", func() bool {
+		items := a.chatOf(phone.id)
+		return len(items) > 0 && items[len(items)-1].text == "end"
+	})
+	if items := a.chatOf(phone.id); len(items) != 3 || items[0].text != "hello" || items[1].text != "hello" {
+		t.Fatalf("expected two intentional sends, no clipboard echo, and the final message, got %d items", len(items))
 	}
 }

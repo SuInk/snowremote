@@ -22,6 +22,7 @@ struct ChatView: View {
     @EnvironmentObject private var model: AppModel
     @ObservedObject var chat: ChatModel
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var phase
     @State private var draft = ""
     @State private var clearing = false
     @State private var selecting = false
@@ -100,9 +101,17 @@ struct ChatView: View {
         .modelPrompts(when: true)
         .onAppear { chat.isOpen = true }
         .onDisappear { chat.isOpen = false }
-        .task(id: connected) {
+        .task(id: connected ? model.connection.host.hostID : "") {
             guard connected else { return }
             chat.opened()
+            ChatNotifications.clear(model.connection.host.hostID)
+            await ChatNotifications.requestAccess()
+        }
+        .onChange(of: phase) { _, phase in
+            if phase == .active, connected {
+                chat.opened()
+                ChatNotifications.clear(model.connection.host.hostID)
+            }
         }
     }
 

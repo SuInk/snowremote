@@ -32,6 +32,16 @@ struct AnyRemoteApp: App {
                     inbox.link = nil
                     model.open(app: link)
                 }
+                .onReceive(inbox.$chatHost.compactMap { $0 }) { host in
+                    inbox.chatHost = nil
+                    if model.connection.host.hostID == host {
+                        model.streaming = nil
+                        model.go(to: .chat)
+                    } else if let computer = model.computers.mine.first(where: { $0.id == host }) {
+                        model.streaming = nil
+                        model.open(.chat, on: computer)
+                    }
+                }
                 .onAppear { RecentApps.publishQuickActions(model.recentApps) }
                 .onChange(of: scenePhase) { _, phase in
                     switch phase {

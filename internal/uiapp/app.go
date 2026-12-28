@@ -1485,7 +1485,7 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 						a.popupCandidate = &cp
 					})
 				},
-				OnClipboard: func(text string) {
+				OnClipboard: func(text string, _ bool) {
 					a.runUI(func() {
 						// Sync system clipboard silently without injecting into the transfer/chat feed.
 						if a.noteRemoteClipboard(text) && a.settings.AutoClipboardSync && a.hasSvc {

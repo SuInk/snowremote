@@ -542,9 +542,9 @@ func (c *Core) dial(ctx context.Context, seq uint64, endpoint string, cands []st
 					c.emit(EventPointerShape, p)
 				}
 			},
-			OnClipboard: func(text string) {
+			OnClipboard: func(text string, chat bool) {
 				if c.current(seq) {
-					c.emit(EventClipboard, map[string]string{"text": text})
+					c.emit(EventClipboard, protocol.ClipboardPayload{Text: text, Chat: chat})
 				}
 			},
 			OnFileOffer: func(o protocol.FileOffer) {
@@ -1545,7 +1545,15 @@ func (c *Core) saveThumbnail(th protocol.WindowThumbnail) {
 	c.emit(EventThumbnail, map[string]any{"window_id": th.WindowID, "path": p})
 }
 
-// LaunchApp starts an app on the computer.
+// SendChatText sends a conversation message, as distinct from a clipboard sync.
+func (c *Core) SendChatText(text string) error {
+	cli := c.client()
+	if cli == nil {
+		return errors.New("没有连接电脑")
+	}
+	return cli.SendChatText(text)
+}
+
 // SendClipboard puts text copied on this device on the computer's clipboard.
 func (c *Core) SendClipboard(text string) error {
 	cli := c.client()

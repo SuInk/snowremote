@@ -28,12 +28,27 @@ extension AppModel {
     }
 
     func computerClipboard(_ data: Data) {
-        guard let r = try? JSONDecoder().decode([String: String].self, from: data),
-              let text = r["text"], !text.isEmpty else { return }
-        chat.arrived(text, from: connection.host.hostID)
+        struct Incoming: Decodable { let text: String; let chat: Bool? }
+        guard let r = try? JSONDecoder().decode(Incoming.self, from: data), !r.text.isEmpty else { return }
+        let text = r.text
+        let host = connection.host.hostID
+        if r.chat == true {
+            let foreground = UIApplication.shared.applicationState == .active
+            if chat.receivedMessage(text, from: host, foreground: foreground) {
+                let name = computerNames[host] ?? connection.host.hostname
+                if foreground {
+                    gotNotice = name.isEmpty ? "收到一条新消息" : "\(name) 发来一条消息"
+                    UINotificationFeedbackGenerator().notificationOccurred(.success)
+                } else {
+                    ChatNotifications.post(host: host, name: name, file: false)
+                }
+            }
+        } else {
+            chat.arrived(text, from: host)
+        }
         guard Self.takesClip(text, sync: clipSync(of: connection.host.hostID)) else { return }
         UIPasteboard.general.string = text
-        clipNotice = "已拿到电脑上复制的文字"
+        if r.chat != true { clipNotice = "已拿到电脑上复制的文字" }
     }
 
     /// Sends text handed over by a system PasteButton directly to the connected computer's clipboard.
