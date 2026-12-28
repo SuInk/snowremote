@@ -997,62 +997,39 @@ struct AppMonogram: View {
 struct NotConnectedView: View {
     @EnvironmentObject private var model: AppModel
 
-    private var onlineComputers: [Computer] {
-        model.computers.mine.filter { $0.reach != .offline }
-    }
-
     var body: some View {
-        VStack(spacing: 18) {
-            ZStack {
-                Circle()
-                    .fill(Color.accentColor.opacity(0.08))
-                    .frame(width: 96, height: 96)
-                RoundedRectangle(cornerRadius: 22, style: .continuous)
-                    .fill(
-                        LinearGradient(
-                            colors: [Color.accentColor.opacity(0.20), Color.accentColor.opacity(0.08)],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                    )
-                    .frame(width: 68, height: 68)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 22, style: .continuous)
-                            .strokeBorder(Color.accentColor.opacity(0.28), lineWidth: 0.75)
-                    )
-                if model.connection.isConnecting {
-                    ProgressView()
-                        .controlSize(.regular)
-                        .tint(Color.accentColor)
-                        .accessibilityLabel("正在连接")
-                } else {
-                    Image(systemName: "laptopcomputer")
-                        .font(.system(size: 28, weight: .medium))
-                        .foregroundStyle(Color.accentColor)
-                }
+        VStack(spacing: 14) {
+            if model.connection.isConnecting {
+                ProgressView()
+                    .controlSize(.regular)
+                    .accessibilityLabel("正在连接")
+            } else {
+                Image(systemName: "laptopcomputer")
+                    .font(.system(size: 38, weight: .light))
+                    .foregroundStyle(.secondary.opacity(0.65))
             }
 
-            VStack(spacing: 6) {
+            VStack(spacing: 4) {
                 Text(model.connection.isConnecting ? "正在连接电脑…" : "还没连接电脑")
-                    .font(.title3.weight(.semibold))
+                    .font(.headline)
                     .foregroundStyle(.primary)
-                Text("连接电脑后，常用的应用和终端会出现在这里")
-                    .font(.subheadline)
+                Text("连接电脑后，常用应用和终端会出现在这里")
+                    .font(.footnote)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
-                    .frame(maxWidth: 260)
+                    .frame(maxWidth: 240)
             }
 
             Button {
                 model.showComputers = true
             } label: {
                 Text("选择电脑")
-                    .font(.subheadline.weight(.semibold))
-                    .padding(.horizontal, 18)
-                    .padding(.vertical, 4)
+                    .font(.subheadline.weight(.medium))
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 2)
             }
             .glassProminentButtonStyle()
-            .padding(.top, 4)
+            .padding(.top, 2)
         }
         .padding(.horizontal, 32)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
