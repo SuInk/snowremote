@@ -471,7 +471,7 @@ struct WorkspaceView: View {
                     if let snap {
                         ForEach(urgentWins, id: \.1.windowID) { app, w in
                             AppRow(app: app, window: w, showStatus: true, query: q, hostName: hereName)
-                                .swipeActions(allowsFullSwipe: false) { deleteButton(.liveApp(app, hostID: snap.host.hostID, hostName: hereName)) }
+                                .swipeActions { deleteButton(.liveApp(app, hostID: snap.host.hostID, hostName: hereName)) }
                         }
                     }
                 }
@@ -685,7 +685,7 @@ struct WorkspaceView: View {
                             .padding(.top, 10)
                     }
                 }
-                .swipeActions(allowsFullSwipe: false) { deleteButton(item) }
+                .swipeActions { deleteButton(item) }
             case .pinnedApp(let link, let computer):
                 let offline = computer != nil && computer?.reach == .offline && !model.canWake(computer!)
                 let host = computer?.name ?? link.hostName
@@ -720,7 +720,7 @@ struct WorkspaceView: View {
                 }
                 .disabled(offline)
                 .onAppear { if connected?.host.hostID == link.hostID { model.needIcon(link.appID) } }
-                .swipeActions(allowsFullSwipe: false) { deleteButton(item) }
+                .swipeActions { deleteButton(item) }
             case .liveTerminal(let s, _, let hostName):
                 SessionRow(session: s, hostName: showHost ? hostName : "")
             case .savedTerminal(let t, let c):
