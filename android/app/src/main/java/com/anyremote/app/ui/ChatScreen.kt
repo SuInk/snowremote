@@ -33,14 +33,20 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -49,6 +55,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.ui.graphics.Color
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -92,22 +99,59 @@ fun ChatScreen(model: AppModel) {
     val connected = model.connection.connected
     val list = rememberLazyListState()
     var clearing by remember { mutableStateOf(false) }
+    var selecting by remember { mutableStateOf(false) }
+    var selected by remember { mutableStateOf(emptySet<Long>()) }
+    var deletingSelected by remember { mutableStateOf(false) }
+    val selectable = items.filter { it.state != ChatItem.State.SENDING }
     LaunchedEffect(connected) {
         if (connected) chat.opened()
     }
-    LaunchedEffect(items.lastOrNull()?.id) { if (items.isNotEmpty()) list.animateScrollToItem(items.size - 1) }
+    LaunchedEffect(items.lastOrNull()?.id) { if (items.isNotEmpty() && !selecting) list.animateScrollToItem(items.size - 1) }
     Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         PageStatusBar()
         if (clearing) AlertDialog(
             onDismissRequest = { clearing = false },
             title = { Text("清空会话记录？") },
             text = { Text("存到电脑的文件还在。") },
-            confirmButton = { TextButton(onClick = { clearing = false; chat.clear() }) { Text("清空", color = MaterialTheme.colorScheme.error) } },
+            confirmButton = {
+                TextButton(onClick = { clearing = false; chat.clear(); selecting = false; selected = emptySet() }) {
+                    Text("清空", color = MaterialTheme.colorScheme.error)
+                }
+            },
             dismissButton = { TextButton(onClick = { clearing = false }) { Text("取消") } },
         )
+        if (deletingSelected) AlertDialog(
+            onDismissRequest = { deletingSelected = false },
+            title = { Text("删除选中的 ${selected.size} 条消息？") },
+            text = { Text("存到电脑的文件还在。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    deletingSelected = false
+                    items.filter { it.id in selected && it.state != ChatItem.State.SENDING }.forEach { chat.delete(it) }
+                    selecting = false
+                    selected = emptySet()
+                }) { Text("删除", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = { deletingSelected = false }) { Text("取消") } },
+        )
         Scaffold(topBar = {
-            ComputerPageBar("会话", model.connection.host.hostname + if (connected) " · 已连接" else " · 未连接", close) {
-                if (items.isNotEmpty()) TextButton(onClick = { clearing = true }) { Text("清空") }
+            if (selecting) CenterAlignedTopAppBar(
+                title = { Text(if (selected.isEmpty()) "管理消息" else "已选 ${selected.size} 条") },
+                navigationIcon = {
+                    val every = selectable.isNotEmpty() && selectable.all { it.id in selected }
+                    TextButton(
+                        enabled = selectable.isNotEmpty(),
+                        onClick = { selected = if (every) emptySet() else selectable.map { it.id }.toSet() },
+                    ) { Text(if (every) "全不选" else "全选") }
+                },
+                actions = {
+                    TextButton(onClick = { selecting = false; selected = emptySet() }) { Text("完成", fontWeight = FontWeight.SemiBold) }
+                },
+            ) else ComputerPageBar("会话", model.connection.host.hostname + if (connected) " · 已连接" else " · 未连接", close) {
+                if (items.isNotEmpty()) {
+                    IconButton(onClick = { selecting = true; selected = emptySet() }) { Icon(Icons.Filled.Checklist, "多选") }
+                    TextButton(onClick = { clearing = true }) { Text("清空") }
+                }
             }
         }) { inner ->
             Column(Modifier.padding(inner).consumeWindowInsets(inner).imePadding().fillMaxSize()) {
@@ -135,22 +179,78 @@ fun ChatScreen(model: AppModel) {
                                 style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
                             )
-                            ChatRow(model, it)
+                            ChatRow(
+                                model = model,
+                                it = it,
+                                selecting = selecting,
+                                isSelected = it.id in selected,
+                                onToggle = {
+                                    if (it.state != ChatItem.State.SENDING) {
+                                        selected = if (it.id in selected) selected - it.id else selected + it.id
+                                    }
+                                },
+                            )
                         }
                     }
                 }
-                Composer(model, connected)
+                if (selecting) {
+                    HorizontalDivider()
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        FilledTonalButton(
+                            enabled = items.isNotEmpty(),
+                            onClick = { clearing = true },
+                            modifier = Modifier.weight(1f),
+                        ) { Text("清空全部", color = if (items.isNotEmpty()) MaterialTheme.colorScheme.error else Color.Unspecified) }
+                        FilledTonalButton(
+                            enabled = selected.isNotEmpty(),
+                            onClick = { deletingSelected = true },
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text(
+                                if (selected.isEmpty()) "删除" else "删除 (${selected.size})",
+                                color = if (selected.isNotEmpty()) MaterialTheme.colorScheme.error else Color.Unspecified,
+                            )
+                        }
+                    }
+                } else {
+                    Composer(model, connected)
+                }
             }
         }
     }
 }
 
 @Composable
-private fun ChatRow(model: AppModel, it: ChatItem) {
+private fun ChatRow(
+    model: AppModel,
+    it: ChatItem,
+    selecting: Boolean = false,
+    isSelected: Boolean = false,
+    onToggle: () -> Unit = {},
+) {
     val quiet = MaterialTheme.colorScheme.onSurfaceVariant
     val small = MaterialTheme.typography.labelSmall
     val shape = RoundedCornerShape(16.dp)
-    Column(Modifier.fillMaxWidth(), horizontalAlignment = if (it.mine) Alignment.End else Alignment.Start) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth().then(if (selecting) Modifier.clickable { onToggle() } else Modifier),
+    ) {
+        if (selecting) {
+            Icon(
+                imageVector = if (isSelected) Icons.Filled.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
+                contentDescription = if (isSelected) "已选" else "未选",
+                tint = when {
+                    it.state == ChatItem.State.SENDING -> MaterialTheme.colorScheme.outlineVariant
+                    isSelected -> MaterialTheme.colorScheme.primary
+                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                modifier = Modifier.padding(end = 10.dp).size(22.dp),
+            )
+        }
+        Column(Modifier.weight(1f), horizontalAlignment = if (it.mine) Alignment.End else Alignment.Start) {
         when (it.kind) {
             ChatItem.Kind.CLIP -> {
                 Box(Modifier.widthIn(max = 300.dp).background(MaterialTheme.colorScheme.surfaceContainerHighest, shape).padding(horizontal = 14.dp, vertical = 10.dp)) {
@@ -199,6 +299,7 @@ private fun ChatRow(model: AppModel, it: ChatItem) {
                 if (it.kind == ChatItem.Kind.GOT) GotStatus(model, it)
                 else Status(model, it, if (it.savedAs.isNotEmpty()) "已存到电脑：" + shortHomePath(it.savedAs) else "已存到电脑的 下载/AnyRemote")
             }
+        }
         }
     }
 }

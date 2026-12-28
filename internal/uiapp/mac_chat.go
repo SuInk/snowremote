@@ -577,7 +577,7 @@ func (a *App) renderChat(c *ui.Context, to chatTo) {
 			})
 		}
 		if a.chatSelecting {
-			a.renderChatSelectBar(c, items)
+			a.renderChatSelectBar(c, to, items)
 		} else {
 			a.renderChatComposer(c, to)
 		}
@@ -595,7 +595,7 @@ func (a *App) toggleChatSelect(id int) {
 	}
 }
 
-func (a *App) renderChatSelectBar(c *ui.Context, items []chatItem) {
+func (a *App) renderChatSelectBar(c *ui.Context, to chatTo, items []chatItem) {
 	t := c.Theme()
 	ui.Box(c).FillWidth().Height(0.5).Shrink(0).Background(t.Text.Alpha(0.1))
 	selectable := 0
@@ -631,6 +631,9 @@ func (a *App) renderChatSelectBar(c *ui.Context, items []chatItem) {
 			ui.Textf(c, tr("已选 %d 条"), picked).FontSize(12).TextColor(t.TextMuted).SingleLine()
 		}
 		ui.Spacer(c)
+		if macButton(c.Key("chat-sel-clear"), tr("清空"), false).Disabled(len(items) == 0).Clicked() {
+			a.askClearChat(to.ids)
+		}
 		if macButton(c.Key("chat-sel-cancel"), tr("取消"), false).Clicked() {
 			a.chatSelecting = false
 			a.chatSelected = nil
@@ -859,7 +862,7 @@ func (a *App) renderChatDeleteSheet(c *ui.Context) {
 				a.deleteChat(func(it chatItem) bool {
 					return it.id == ask.id || ask.ids[it.id] || slices.Contains(ask.hosts, it.hostID)
 				})
-				if len(ask.ids) > 0 {
+				if len(ask.ids) > 0 || len(ask.hosts) > 0 {
 					a.chatSelecting = false
 					a.chatSelected = nil
 				}

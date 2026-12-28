@@ -24,9 +24,13 @@ struct ChatView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var draft = ""
     @State private var clearing = false
+    @State private var selecting = false
+    @State private var selected: Set<UUID> = []
+    @State private var deletingSelected = false
 
     private var connected: Bool { model.connection.phase == .connected }
     private var items: [ChatItem] { chat.log.of(model.connection.host.hostID) }
+    private var selectableItems: [ChatItem] { items.filter { $0.status != .sending } }
 
     var body: some View {
         NavigationStack {
@@ -34,22 +38,63 @@ struct ChatView: View {
                 if items.isEmpty { empty } else { list }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .safeAreaInset(edge: .bottom) { composer }
-            .navigationTitle("会话")
+            .safeAreaInset(edge: .bottom) {
+                if selecting { selectBar } else { composer }
+            }
+            .navigationTitle(selecting ? (selected.isEmpty ? "管理消息" : "已选 \(selected.count) 条") : "会话")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ComputerPageBar(title: "会话", computer: model.connection.host.hostname + (connected ? " · 已连接" : " · 未连接")) { dismiss() }
-                if !items.isEmpty {
-                    ToolbarItem(placement: .primaryAction) {
-                        Button("清空") { clearing = true }
-                            .alert("清空会话记录？", isPresented: $clearing) {
-                                Button("取消", role: .cancel) {}
-                                Button("清空", role: .destructive) { chat.clear(model.connection.host.hostID) }
-                            } message: {
-                                Text("存到电脑的文件还在。")
+                if selecting {
+                    ToolbarItem(placement: .topBarLeading) {
+                        let every = !selectableItems.isEmpty && selectableItems.allSatisfy { selected.contains($0.id) }
+                        Button(every ? "全不选" : "全选") {
+                            selected = every ? [] : Set(selectableItems.map(\.id))
+                        }
+                        .disabled(selectableItems.isEmpty)
+                    }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("完成") {
+                            withAnimation { selecting = false; selected = [] }
+                        }
+                        .fontWeight(.semibold)
+                    }
+                } else {
+                    ComputerPageBar(title: "会话", computer: model.connection.host.hostname + (connected ? " · 已连接" : " · 未连接")) { dismiss() }
+                    if !items.isEmpty {
+                        ToolbarItemGroup(placement: .topBarTrailing) {
+                            Button {
+                                withAnimation { selecting = true; selected = [] }
+                            } label: {
+                                Image(systemName: "checklist")
                             }
+                            .accessibilityLabel("多选")
+                            Button("清空") { clearing = true }
+                        }
                     }
                 }
+            }
+            .alert("清空会话记录？", isPresented: $clearing) {
+                Button("取消", role: .cancel) {}
+                Button("清空", role: .destructive) {
+                    chat.clear(model.connection.host.hostID)
+                    selecting = false
+                    selected = []
+                }
+            } message: {
+                Text("存到电脑的文件还在。")
+            }
+            .alert("删除选中的 \(selected.count) 条消息？", isPresented: $deletingSelected) {
+                Button("取消", role: .cancel) {}
+                Button("删除", role: .destructive) {
+                    let targets = items.filter { selected.contains($0.id) && $0.status != .sending }
+                    withAnimation {
+                        targets.forEach { chat.delete($0) }
+                        selecting = false
+                        selected = []
+                    }
+                }
+            } message: {
+                Text("存到电脑的文件还在。")
             }
         }
         .modelPrompts(when: true)
@@ -80,7 +125,21 @@ struct ChatView: View {
                             if i == 0 || item.at.timeIntervalSince(items[i - 1].at) > 600 {
                                 Text(item.at, style: .time).font(.caption2).foregroundStyle(Color.secondary)
                             }
-                            ChatRow(item: item, copy: { chat.copy(item) }, delete: { withAnimation { chat.delete(item) } })
+                            ChatRow(
+                                item: item,
+                                selecting: selecting,
+                                isSelected: selected.contains(item.id),
+                                toggleSelect: {
+                                    guard item.status != .sending else { return }
+                                    if selected.remove(item.id) == nil { selected.insert(item.id) }
+                                },
+                                startSelect: {
+                                    guard item.status != .sending else { return }
+                                    withAnimation { selecting = true; selected = [item.id] }
+                                },
+                                copy: { chat.copy(item) },
+                                delete: { withAnimation { chat.delete(item) } }
+                            )
                         }
                         .id(item.id)
                     }
@@ -93,6 +152,28 @@ struct ChatView: View {
                 if let last { withAnimation { scroller.scrollTo(last, anchor: .bottom) } }
             }
         }
+    }
+
+    private var selectBar: some View {
+        HStack(spacing: 12) {
+            Button(role: .destructive) { clearing = true } label: {
+                Label("清空全部", systemImage: "trash.slash")
+                    .frame(maxWidth: .infinity, minHeight: 44)
+            }
+            .buttonStyle(.bordered)
+            .disabled(items.isEmpty)
+
+            Button(role: .destructive) { deletingSelected = true } label: {
+                Label(selected.isEmpty ? "删除" : "删除 (\(selected.count))", systemImage: "trash")
+                    .frame(maxWidth: .infinity, minHeight: 44)
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(.red)
+            .disabled(selected.isEmpty)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .background(.bar)
     }
 
     /// The box at the bottom: attach, type, send.
@@ -149,50 +230,69 @@ struct ChatView: View {
 
 private struct ChatRow: View {
     let item: ChatItem
+    let selecting: Bool
+    let isSelected: Bool
+    let toggleSelect: () -> Void
+    let startSelect: () -> Void
     let copy: () -> Void
     let delete: () -> Void
 
     var body: some View {
-        VStack(alignment: item.mine ? .trailing : .leading, spacing: 4) {
-            switch item.kind {
-            case .clip:
-                Text(item.text)
-                    .padding(.horizontal, 14).padding(.vertical, 10)
-                    .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 18))
-                    .contextMenu { textMenu }
-            case .text:
-                HStack(alignment: .center, spacing: 6) {
-                    if item.status == .sending {
-                        ProgressView().controlSize(.mini)
-                    }
-                    Text(item.text)
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 14).padding(.vertical, 10)
-                        .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 18))
-                        .contextMenu { textMenu }
-                }
-                if case .failed(let why) = item.status {
-                    note("发送失败：" + why).foregroundStyle(.red)
-                }
-            case .file, .got:
-                if item.kind == .got, item.status == .done, let url = item.local {
-                    ShareLink(item: url) { mediaContent }
-                        .buttonStyle(.plain)
-                        .contextMenu {
-                            ShareLink(item: url) { Label("存储或分享", systemImage: "square.and.arrow.up") }
-                            deleteMenuItem
-                        }
-                } else {
-                    mediaContent
-                        .contextMenu {
-                            if item.status != .sending { deleteMenuItem }
-                        }
-                }
-                mediaStatus
+        HStack(alignment: .center, spacing: 10) {
+            if selecting {
+                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                    .font(.title3)
+                    .foregroundStyle(item.status == .sending ? Color(.quaternaryLabel) : (isSelected ? Color.accentColor : Color(.tertiaryLabel)))
             }
+            VStack(alignment: item.mine ? .trailing : .leading, spacing: 4) {
+                switch item.kind {
+                case .clip:
+                    Text(item.text)
+                        .padding(.horizontal, 14).padding(.vertical, 10)
+                        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 18))
+                        .contextMenu { if !selecting { textMenu } }
+                case .text:
+                    HStack(alignment: .center, spacing: 6) {
+                        if item.status == .sending {
+                            ProgressView().controlSize(.mini)
+                        }
+                        Text(item.text)
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 14).padding(.vertical, 10)
+                            .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 18))
+                            .contextMenu { if !selecting { textMenu } }
+                    }
+                    if case .failed(let why) = item.status {
+                        note("发送失败：" + why).foregroundStyle(.red)
+                    }
+                case .file, .got:
+                    if !selecting, item.kind == .got, item.status == .done, let url = item.local {
+                        ShareLink(item: url) { mediaContent }
+                            .buttonStyle(.plain)
+                            .contextMenu {
+                                ShareLink(item: url) { Label("存储或分享", systemImage: "square.and.arrow.up") }
+                                selectMenuItem
+                                deleteMenuItem
+                            }
+                    } else {
+                        mediaContent
+                            .contextMenu {
+                                if !selecting, item.status != .sending {
+                                    selectMenuItem
+                                    deleteMenuItem
+                                }
+                            }
+                    }
+                    mediaStatus
+                }
+            }
+            .frame(maxWidth: 300, alignment: item.mine ? .trailing : .leading)
+            .frame(maxWidth: .infinity, alignment: item.mine ? .trailing : .leading)
         }
-        .frame(maxWidth: 300, alignment: item.mine ? .trailing : .leading)
-        .frame(maxWidth: .infinity, alignment: item.mine ? .trailing : .leading)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            if selecting { toggleSelect() }
+        }
     }
 
     private static func imageSize(for img: UIImage) -> CGSize {
@@ -260,7 +360,14 @@ private struct ChatRow: View {
             Label("拷贝", systemImage: "doc.on.doc")
         }
         if item.status != .sending {
+            selectMenuItem
             deleteMenuItem
+        }
+    }
+
+    private var selectMenuItem: some View {
+        Button(action: startSelect) {
+            Label("多选", systemImage: "checklist")
         }
     }
 
