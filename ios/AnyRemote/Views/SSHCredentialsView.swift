@@ -84,6 +84,16 @@ final class SSHCredentials: ObservableObject {
         load()
     }
 
+    func updatePassword(_ p: SSHSavedPassword, to password: String) {
+        if let core, let hosts: [SSHHost] = decode(core.sshHostsJSON()),
+           let host = hosts.first(where: { $0.id == p.id && $0.isDesktop }) {
+            Keychain.set(host.desktopPasswordKey, password.isEmpty ? nil : password)
+        } else {
+            core?.setSSHPassword(p.id, password: password)
+        }
+        load()
+    }
+
     func forget(_ p: SSHSavedPassword) {
         if let core, let hosts: [SSHHost] = decode(core.sshHostsJSON()),
            let host = hosts.first(where: { $0.id == p.id && $0.isDesktop }) {
@@ -139,9 +149,21 @@ struct SSHCredentialsView: View {
                     Text("没有记住的密码").foregroundStyle(Color.secondary)
                 }
                 ForEach(creds.passwords) { p in
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(p.label)
-                        Text(p.target).font(.footnote).foregroundStyle(Color.secondary)
+                    NavigationLink {
+                        ServerPasswordDetail(creds: creds, entry: p)
+                    } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(p.label)
+                            Text(p.target).font(.footnote).foregroundStyle(Color.secondary)
+                        }
+                    }
+                    .contextMenu {
+                        Button { UIPasteboard.general.string = p.target } label: {
+                            Label("复制地址", systemImage: "doc.on.doc")
+                        }
+                        Button(role: .destructive) { forgetting = p } label: {
+                            Label("删除", systemImage: "trash")
+                        }
                     }
                     .swipeActions(allowsFullSwipe: false) {
                         Button("删除") { forgetting = p }.tint(.red)
@@ -150,7 +172,7 @@ struct SSHCredentialsView: View {
             } header: {
                 Text("服务器的密码")
             } footer: {
-                if !creds.passwords.isEmpty { Text("只存在这台手机上，左滑可以删除。") }
+                if !creds.passwords.isEmpty { Text("只存在这台手机上；点击可修改密码，左滑可以删除。") }
             }
 
             Section {
@@ -254,6 +276,112 @@ struct SSHCredentialsView: View {
                 }
                 .buttonStyle(.borderless)
             }
+        }
+    }
+}
+
+/// 服务器的密码详情：查看地址、更新密码或删除。
+private struct ServerPasswordDetail: View {
+    @Environment(\.dismiss) private var dismiss
+    @ObservedObject var creds: SSHCredentials
+    let entry: SSHSavedPassword
+    @State private var password = ""
+    @State private var reveal = false
+    @State private var saved = false
+    @State private var copied = false
+    @State private var confirmDelete = false
+
+    var body: some View {
+        Form {
+            Section {
+                LabeledContent("名称", value: entry.label)
+                Button {
+                    UIPasteboard.general.string = entry.target
+                    copied = true
+                    Task {
+                        try? await Task.sleep(for: .seconds(1.5))
+                        copied = false
+                    }
+                } label: {
+                    LabeledContent("地址") {
+                        HStack(spacing: 6) {
+                            Text(entry.target)
+                                .font(.callout.monospaced())
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                            if copied {
+                                Image(systemName: "checkmark").font(.caption.weight(.semibold)).foregroundStyle(.green)
+                            }
+                        }
+                    }
+                }
+                .buttonStyle(.plain)
+                .contextMenu {
+                    Button { UIPasteboard.general.string = entry.target } label: {
+                        Label("复制 \(entry.target)", systemImage: "doc.on.doc")
+                    }
+                }
+            }
+
+            Section {
+                HStack(spacing: 8) {
+                    Group {
+                        if reveal {
+                            TextField("输入新密码", text: $password)
+                        } else {
+                            SecureField("输入新密码", text: $password)
+                        }
+                    }
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    Button {
+                        reveal.toggle()
+                    } label: {
+                        Image(systemName: reveal ? "eye.slash" : "eye")
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel(reveal ? "隐藏密码" : "显示密码")
+                }
+                Button {
+                    creds.updatePassword(entry, to: password)
+                    password = ""
+                    saved = true
+                    Task {
+                        try? await Task.sleep(for: .seconds(1.5))
+                        saved = false
+                    }
+                } label: {
+                    HStack {
+                        Text(saved ? "已更新密码" : "保存新密码")
+                        if saved {
+                            Spacer()
+                            Image(systemName: "checkmark").foregroundStyle(.green)
+                        }
+                    }
+                }
+                .disabled(password.isEmpty)
+            } header: {
+                Text("修改密码")
+            } footer: {
+                Text("密码仅保存在本机钥匙串中，不上传云端。")
+            }
+
+            Section {
+                Button("删除密码", role: .destructive) { confirmDelete = true }
+            }
+        }
+        .navigationTitle(entry.label)
+        .navigationBarTitleDisplayMode(.inline)
+        .alert("删除「\(entry.label)」的密码？", isPresented: $confirmDelete) {
+            Button("取消", role: .cancel) {}
+            Button("删除", role: .destructive) {
+                creds.forget(entry)
+                dismiss()
+            }
+        } message: {
+            Text("下次连接要重新输入。")
         }
     }
 }
