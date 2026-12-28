@@ -11,11 +11,24 @@ import UIKit
 @MainActor
 final class StreamPip: NSObject {
     static let supported = AVPictureInPictureController.isPictureInPictureSupported()
+    /// UserDefaults key for automatically starting PiP when leaving the app.
+    static let autoKey = "streamAutoPip"
     /// As many pixels across as the small window needs.
     nonisolated static let maxWidth = 1280
 
+    static var autoEnabled: Bool {
+        get { UserDefaults.standard.object(forKey: autoKey) as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: autoKey) }
+    }
+
     let layer = AVSampleBufferDisplayLayer()
     private(set) var on = false
+    /// Whether leaving the app automatically starts picture-in-picture.
+    var autoStart: Bool = StreamPip.autoEnabled {
+        didSet {
+            controller?.canStartPictureInPictureAutomaticallyFromInline = autoStart
+        }
+    }
     /// The app is in the background, or hasn't come back from it yet.
     private(set) var away = false
     /// The small window opened or closed.
@@ -53,17 +66,19 @@ final class StreamPip: NSObject {
 
     // MARK: - Opening and closing
 
-    /// From the first picture on, leaving the app opens the small window too.
+    /// From the first picture on, leaving the app opens the small window too (unless turned off).
     private func prepare() {
         if let controller {
-            if !controller.canStartPictureInPictureAutomaticallyFromInline { controller.canStartPictureInPictureAutomaticallyFromInline = true }
+            if controller.canStartPictureInPictureAutomaticallyFromInline != autoStart {
+                controller.canStartPictureInPictureAutomaticallyFromInline = autoStart
+            }
             return
         }
         useAudio()
         let c = AVPictureInPictureController(contentSource: .init(sampleBufferDisplayLayer: layer, playbackDelegate: self))
         c.delegate = self
         c.requiresLinearPlayback = true // live: nothing to skip to
-        c.canStartPictureInPictureAutomaticallyFromInline = true
+        c.canStartPictureInPictureAutomaticallyFromInline = autoStart
         controller = c
     }
 
@@ -98,7 +113,7 @@ final class StreamPip: NSObject {
         away = true
         returning = false // 恢复 was tapped, then the app left while the window was still closing
         if on || opening != nil { return true }
-        guard let controller, controller.isPictureInPicturePossible else { return false }
+        guard autoStart, let controller, controller.isPictureInPicturePossible else { return false }
         wait(1.5)
         return true
     }

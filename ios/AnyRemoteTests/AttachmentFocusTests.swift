@@ -65,6 +65,32 @@ final class AttachmentFocusTests: XCTestCase {
         field.setTyping(false)
     }
 
+    @MainActor func testStaleKeyboardHideDoesNotCancelPendingRefocus() async throws {
+        let field = KeyCatcher(frame: CGRect(x: 0, y: 0, width: 200, height: 40))
+        var resigned = 0
+        field.onResign = { resigned += 1 }
+        field.setTyping(true)
+        // Simulate a late keyboardDidHide from a dismissing system picker before field becomes first responder.
+        NotificationCenter.default.post(name: UIResponder.keyboardDidHideNotification, object: nil)
+        XCTAssertTrue(field.allowsFocus)
+        XCTAssertEqual(resigned, 0)
+        field.setTyping(false)
+    }
+
+    @MainActor func testLazyMenuButtonBuildsMenuOnDemand() throws {
+        let button = LazyMenuUIButton(type: .custom)
+        var calls = 0
+        button.menuBuilder = {
+            calls += 1
+            return UIMenu(title: "", children: [UIAction(title: "Item \(calls)") { _ in }])
+        }
+        XCTAssertEqual(calls, 0)
+        let interaction = UIContextMenuInteraction(delegate: button)
+        let config = button.contextMenuInteraction(interaction, configurationForMenuAtLocation: .zero)
+        XCTAssertNotNil(config)
+        XCTAssertEqual(calls, 0)
+    }
+
     @MainActor private func nextMainTurn() async {
         await withCheckedContinuation { continuation in
             DispatchQueue.main.async { continuation.resume() }

@@ -97,7 +97,7 @@ struct StreamView: View {
                 if skydive {
                     SkydiveBar(mic: mic, askMic: $askMic) { skydive = false }
                 } else {
-                    StreamControls(session: session, active: active, voice: voice, voiceCardOpen: $voiceCardOpen, mic: mic, askMic: $askMic, skydive: $skydive, typing: $typing, panel: $panel,
+                    StreamControls(session: session, active: active, voice: voice, voiceCardOpen: $voiceCardOpen, mic: mic, askMic: $askMic, skydive: $skydive, typing: $typing, typingBump: $typingBump, panel: $panel,
                                    status: connectionText, appLink: appLink, homeScreenHelp: $homeScreenHelp,
                                    below: split?.target.window.windowID, floating: false) { t in
                         if let t { openSplit(t) } else { closeSplit() }
@@ -528,6 +528,10 @@ final class KeyCatcher: UITextField, UITextFieldDelegate {
     /// Only allow becoming first responder while DirectTyping wants the keyboard up.
     /// Prevents UIKit from auto-restoring a ghost keyboard when a modal picker (photos/files) dismisses.
     var allowsFocus = true
+    /// Tracks whether this field actually became first responder during the current typing session,
+    /// so a stale keyboardDidHide from a dismissing system picker cannot cancel a pending refocus.
+    private var hasAcquiredFocus = false
+    private var focusRetryWork: DispatchWorkItem?
     /// Keeps an invisible zero-width-space buffer centered around the caret so third-party iOS
     /// keyboards (e.g. WeType / Sogou / Baidu / Gboard) that use `adjustTextPosition(byCharacterOffset:)`
     /// can slide the remote computer's cursor left and right.
@@ -587,13 +591,18 @@ final class KeyCatcher: UITextField, UITextFieldDelegate {
     }
 
     deinit {
+        focusRetryWork?.cancel()
         NotificationCenter.default.removeObserver(self)
     }
 
     @objc private func keyboardDidHide() {
-        // Keep SwiftUI's `typing` state synced if the system/third-party keyboard hid itself.
-        if allowsFocus, !isFirstResponder {
+        // Keep SwiftUI's `typing` state synced if the system/third-party keyboard hid itself
+        // after this field had actually acquired focus.
+        if allowsFocus, hasAcquiredFocus, !isFirstResponder {
             allowsFocus = false
+            hasAcquiredFocus = false
+            focusRetryWork?.cancel()
+            focusRetryWork = nil
             onResign?()
         }
     }
@@ -679,6 +688,9 @@ final class KeyCatcher: UITextField, UITextFieldDelegate {
     }
 
     func textFieldDidBeginEditing(_ textField: UITextField) {
+        hasAcquiredFocus = true
+        focusRetryWork?.cancel()
+        focusRetryWork = nil
         if useCaretSentinel, markedTextRange == nil {
             resetSentinel()
         }
@@ -691,16 +703,16 @@ final class KeyCatcher: UITextField, UITextFieldDelegate {
 
     /// SwiftUI can update this field while a photo is uploading, even mid-composition.
     /// Acquire a missing responder without restarting a live input session; when explicitly bumped
-    /// by a fresh text-box tap, ensure the keyboard actually comes up if it had been dismissed.
+    /// by a fresh text-box tap or picker dismissal, retry briefly if UIKit is still finishing a modal dismiss.
     func setTyping(_ active: Bool, forceAcquire: Bool = false) {
         allowsFocus = active
         if !active {
+            focusRetryWork?.cancel()
+            focusRetryWork = nil
+            hasAcquiredFocus = false
             if isFirstResponder { resignFirstResponder() }
         } else if !isFirstResponder {
-            DispatchQueue.main.async { [weak self] in
-                guard let self, allowsFocus, !isFirstResponder else { return }
-                _ = becomeFirstResponder()
-            }
+            scheduleAcquireFocus(remaining: 8)
         } else if forceAcquire {
             DispatchQueue.main.async { [weak self] in
                 guard let self, allowsFocus else { return }
@@ -709,8 +721,75 @@ final class KeyCatcher: UITextField, UITextFieldDelegate {
         }
     }
 
+    private func scheduleAcquireFocus(remaining: Int) {
+        focusRetryWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, allowsFocus, !isFirstResponder else { return }
+            if becomeFirstResponder() {
+                hasAcquiredFocus = true
+                focusRetryWork = nil
+            } else if remaining > 0 {
+                scheduleAcquireFocusAfterDelay(remaining: remaining - 1)
+            }
+        }
+        focusRetryWork = work
+        DispatchQueue.main.async(execute: work)
+    }
+
+    private func scheduleAcquireFocusAfterDelay(remaining: Int) {
+        focusRetryWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, allowsFocus, !isFirstResponder else { return }
+            if becomeFirstResponder() {
+                hasAcquiredFocus = true
+                focusRetryWork = nil
+            } else if remaining > 0 {
+                scheduleAcquireFocusAfterDelay(remaining: remaining - 1)
+            }
+        }
+        focusRetryWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: work)
+    }
+
     func textFieldDidEndEditing(_ textField: UITextField) {
+        hasAcquiredFocus = false
         if allowsFocus { onResign?() }
+    }
+}
+
+/// A UIKit UIButton that builds its UIMenu on demand right when tapped and never replaces
+/// `button.menu` during SwiftUI updates. This prevents iOS from reloading an open UIMenu
+/// (which causes flickering and resets scroll position) while the stream view re-renders.
+struct NativeMenuButton: UIViewRepresentable {
+    let makeMenu: () -> UIMenu
+    var accessibilityLabel: String? = nil
+
+    func makeUIView(context: Context) -> LazyMenuUIButton {
+        let b = LazyMenuUIButton(type: .custom)
+        b.backgroundColor = .clear
+        b.showsMenuAsPrimaryAction = true
+        b.menu = UIMenu(children: [])
+        b.menuBuilder = makeMenu
+        b.accessibilityLabel = accessibilityLabel
+        return b
+    }
+
+    func updateUIView(_ b: LazyMenuUIButton, context: Context) {
+        b.menuBuilder = makeMenu
+        if b.accessibilityLabel != accessibilityLabel {
+            b.accessibilityLabel = accessibilityLabel
+        }
+    }
+}
+
+final class LazyMenuUIButton: UIButton {
+    var menuBuilder: (() -> UIMenu)?
+
+    override func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
+                                         configurationForMenuAtLocation location: CGPoint) -> UIContextMenuConfiguration? {
+        UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
+            self?.menuBuilder?() ?? UIMenu(children: [])
+        }
     }
 }
 
@@ -867,6 +946,7 @@ private struct StreamControls<Back: View>: ToolbarStyling {
     @Binding var askMic: Bool
     @Binding var skydive: Bool
     @Binding var typing: Bool
+    @Binding var typingBump: Int
     @Binding var panel: StreamPanel?
     let status: String
     let appLink: RemoteAppLink
@@ -874,6 +954,7 @@ private struct StreamControls<Back: View>: ToolbarStyling {
     @State private var switching = false
     @State private var networkShown = false
     @AppStorage(NetworkStatus.pinnedKey) private var networkPinned = false
+    @AppStorage(StreamPip.autoKey) private var autoPip = true
     /// What is open above the row.
     @State private var over: StreamOverlay?
     /// 分屏: the window in the lower half, and what puts one there (nil: closes it).
@@ -941,7 +1022,10 @@ private struct StreamControls<Back: View>: ToolbarStyling {
         .onChange(of: pickerFocus.ready) { _, window in
             guard let window else { return }
             pickerFocus = AttachmentFocus()
-            if window == active.target.id { typing = true }
+            if window == active.target.id {
+                typing = true
+                typingBump &+= 1
+            }
         }
     }
 
@@ -1075,59 +1159,21 @@ private struct StreamControls<Back: View>: ToolbarStyling {
     private func button(_ item: StreamBarItem) -> some View {
         switch item {
         case .apps:
-            let current = session.target
-            let running = (model.snapshot?.apps ?? []).filter { !$0.windows.isEmpty }
-            Menu {
-                if !running.isEmpty {
-                    Section("正在运行") {
-                        ForEach(running) { app in
-                            if app.windows.count > 1 {
-                                Menu(app.name) {
-                                    ForEach(app.windows) { w in
-                                        Button { go(app, w) } label: {
-                                            let label = w.title.isEmpty ? app.name : w.title
-                                            if !current.isDesktop, w.windowID == current.window.windowID {
-                                                Label(label, systemImage: "checkmark")
-                                            } else {
-                                                Text(label)
-                                            }
-                                        }
-                                    }
-                                }
-                            } else if let w = app.windows.first {
-                                Button { go(app, w) } label: {
-                                    if !current.isDesktop, w.windowID == current.window.windowID {
-                                        Label(app.name, systemImage: "checkmark")
-                                    } else {
-                                        Text(app.name)
-                                    }
-                                }
-                            }
-                        }
-                    }
+            let a11y = "应用，正在看\(session.target.isDesktop ? "整个桌面" + (faceApp.map { "，最前面是 \($0.name)" } ?? "") : session.target.app.name)"
+            barFace(on: panel == .apps)
+                .allowsHitTesting(false)
+                .named(item.title)
+                .overlay {
+                    NativeMenuButton(makeMenu: { makeAppsMenu() }, accessibilityLabel: a11y)
                 }
-                Section {
-                    Button { close(); switching = true } label: {
-                        Label("全部应用…", systemImage: "square.grid.2x2")
-                    }
-                }
-            } label: {
-                barFace(on: panel == .apps)
-            }
-            .glassButtonStyle()
-            .accessibilityLabel("应用，正在看\(session.target.isDesktop ? "整个桌面" + (faceApp.map { "，最前面是 \($0.name)" } ?? "") : session.target.app.name)")
-            .named(item.title)
         case .split: opens(.split, below == nil ? "rectangle.split.1x2" : "rectangle.split.1x2.fill", "分屏")
         case .files:
-            Menu {
-                Button { openPicker(photos: true) } label: { Label("照片或视频", systemImage: "photo.on.rectangle") }
-                Button { openPicker(photos: false) } label: { Label("文件", systemImage: "doc") }
-            } label: {
-                BarIcon(symbol: "paperclip")
-            }
-            .glassButtonStyle()
-            .accessibilityLabel("传文件")
-            .named("传文件")
+            BarIcon(symbol: "paperclip")
+                .allowsHitTesting(false)
+                .named("传文件")
+                .overlay {
+                    NativeMenuButton(makeMenu: { makeFilesMenu() }, accessibilityLabel: "传文件")
+                }
         case .skydive: action(item.symbol, item.title) {
             skydive = true
         }
@@ -1156,6 +1202,47 @@ private struct StreamControls<Back: View>: ToolbarStyling {
                 .named("分享")
         case .display, .mouse, .keys, .keyboard, .enter, .rightClick: EmptyView() // shared controls
         }
+    }
+
+    /// Builds the native UIMenu for 应用 on demand so an open menu is never reloaded while streaming.
+    private func makeAppsMenu() -> UIMenu {
+        let current = session.target
+        let running = (model.snapshot?.apps ?? []).filter { !$0.windows.isEmpty }
+        var sections: [UIMenuElement] = []
+        if !running.isEmpty {
+            let items: [UIMenuElement] = running.compactMap { app in
+                if app.windows.count > 1 {
+                    let children = app.windows.map { w in
+                        let title = w.title.isEmpty ? app.name : w.title
+                        let selected = !current.isDesktop && w.windowID == current.window.windowID
+                        return UIAction(title: title, state: selected ? .on : .off) { _ in go(app, w) }
+                    }
+                    return UIMenu(title: app.name, children: children)
+                } else if let w = app.windows.first {
+                    let selected = !current.isDesktop && w.windowID == current.window.windowID
+                    return UIAction(title: app.name, state: selected ? .on : .off) { _ in go(app, w) }
+                }
+                return nil
+            }
+            sections.append(UIMenu(title: "正在运行", options: .displayInline, children: items))
+        }
+        let allApps = UIAction(title: "全部应用…", image: UIImage(systemName: "square.grid.2x2")) { _ in
+            close()
+            switching = true
+        }
+        sections.append(UIMenu(title: "", options: .displayInline, children: [allApps]))
+        return UIMenu(title: "", children: sections)
+    }
+
+    /// Builds the native UIMenu for 传文件 on demand.
+    private func makeFilesMenu() -> UIMenu {
+        let photos = UIAction(title: "照片或视频", image: UIImage(systemName: "photo.on.rectangle")) { _ in
+            openPicker(photos: true)
+        }
+        let files = UIAction(title: "文件", image: UIImage(systemName: "doc")) { _ in
+            openPicker(photos: false)
+        }
+        return UIMenu(title: "", children: [photos, files])
     }
 
     /// 应用: everything in one sheet (SwitcherSheet). The picture turned, a sheet would come up sideways to
@@ -1262,22 +1349,31 @@ private struct StreamControls<Back: View>: ToolbarStyling {
         let desktop = session.target.isDesktop
         let displays = model.screens(model.snapshot?.displays ?? [])
         let spaces = desktop && model.snapshot?.host.spaces == true
-        let mac = desktop && model.snapshot?.host.os == "darwin" // it can make a screen of any size
+        let hostOS = model.snapshot?.host.os
+        let resizable = desktop && (hostOS == "darwin" || hostOS == "windows" || hostOS == "linux")
         return VStack(spacing: 0) {
             heading("屏幕", left: nil, done: close)
-            segments("显示方式", mac ? PortraitMode.allCases : PortraitMode.general, $session.mode) { $0.title }.padding(.vertical, 8)
-            if mac, session.mode == .custom {
+            segments("显示方式", resizable ? PortraitMode.allCases : PortraitMode.general, $session.mode) { $0.title }.padding(.vertical, 8)
+            if resizable, session.mode == .custom {
                 detailRow("分辨率", session.size.title) { over = .size }
                 Divider()
             }
-            if mac, session.mode == .reflow {
+            if resizable, session.mode == .reflow {
                 settingRow("大小") { segments("大小", ScreenRoom.allCases, $session.room) { $0.title } }
             }
             settingRow("方向") {
                 segments("方向", [false, true], Binding(get: { session.turned }, set: { session.turn($0) })) { $0 ? "横" : "竖" }
             }
-            settingRow("画质", last: !spaces && displays.count < 2 && (desktop || displays.isEmpty)) {
+            settingRow("画质", last: session.pip == nil && !spaces && displays.count < 2 && (desktop || displays.isEmpty)) {
                 segments("画质", StreamQuality.allCases, $session.quality) { $0.title }
+            }
+            if let pip = session.pip {
+                settingRow("后台画中画", last: !spaces && displays.count < 2 && (desktop || displays.isEmpty)) {
+                    segments("后台画中画", [false, true], Binding(get: { autoPip }, set: { on in
+                        autoPip = on
+                        pip.autoStart = on
+                    })) { $0 ? "开" : "关" }
+                }
             }
             if spaces {
                 settingRow("桌面", last: displays.count < 2) {
