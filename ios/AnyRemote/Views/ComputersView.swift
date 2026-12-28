@@ -1766,7 +1766,7 @@ extension EnvironmentValues {
 }
 
 /// The room beside a card for its tick in 编辑.
-private let tickWidth: CGFloat = 40
+let tickWidth: CGFloat = 40
 
 /// Both lists use a stationary selection target. Workspace uses the List's own reorder handle.
 struct ArrangeCard: ViewModifier {

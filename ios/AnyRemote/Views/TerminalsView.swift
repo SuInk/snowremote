@@ -603,20 +603,23 @@ struct WorkspaceView: View {
 
             if showUrgent, editing ? !reminders.isEmpty : (!urgentSessions.isEmpty || !urgentWins.isEmpty) {
                 Section("等你处理") {
-                    ForEach(urgentSessions) { session in
-                        SessionRow(session: session, hostName: hereName)
-                            .modifier(selection(for: .liveTerminal(session, hostID: here, hostName: hereName)))
-                    }
                     // Keep each window's identity across the transition, with just one selectable row per app.
                     let shown = editing ? reminders.compactMap { item -> (AppEntry, WindowInfo)? in
                         guard case .liveApp(let app, _, _) = item, let window = app.windows.first else { return nil }
                         return (app, window)
                     } : urgentWins
+                    ForEach(urgentSessions) { session in
+                        SessionRow(session: session, hostName: hereName)
+                            .modifier(selection(for: .liveTerminal(session, hostID: here, hostName: hereName),
+                                                first: session.id == urgentSessions.first?.id,
+                                                last: shown.isEmpty && session.id == urgentSessions.last?.id))
+                    }
                     ForEach(shown, id: \.1.windowID) { app, w in
                         let item = WorkspaceItem.liveApp(app, hostID: here, hostName: hereName)
                         AppRow(app: app, window: w, showStatus: true, query: q, hostName: hereName)
                             .swipeActions { deleteButton(item) }
-                            .modifier(selection(for: item))
+                            .modifier(selection(for: item, first: urgentSessions.isEmpty && w.windowID == shown.first?.1.windowID,
+                                                last: w.windowID == shown.last?.1.windowID))
                     }
                 }
             }
@@ -840,7 +843,7 @@ struct WorkspaceView: View {
     private func rows(_ items: [WorkspaceItem], query: String, showHost: Bool = true) -> some View {
         ForEach(items) { item in
             row(for: item, query: query, showHost: showHost)
-                .modifier(selection(for: item, showHost: showHost))
+                .modifier(selection(for: item, showHost: showHost, first: item.id == items.first?.id, last: item.id == items.last?.id))
         }
         .onMove { from, to in
             let saved = savedOrder()
@@ -851,11 +854,11 @@ struct WorkspaceView: View {
     }
 
     /// Leave the original row mounted so icons, badges and previews move together with the tick.
-    private func selection(for item: WorkspaceItem, showHost: Bool = true) -> some ViewModifier {
+    private func selection(for item: WorkspaceItem, showHost: Bool = true, first: Bool, last: Bool) -> some ViewModifier {
         let label = [item.name, showHost ? item.hostName : "", item.detail].filter { !$0.isEmpty }.joined(separator: ", ")
-        return ArrangeCard(
+        return WorkspaceCard(first: first, last: last, selection: ArrangeCard(
             on: editing, name: label, picked: picked.contains(item.id), draggable: false,
-            toggle: { if picked.remove(item.id) == nil { picked.insert(item.id) } })
+            toggle: { if picked.remove(item.id) == nil { picked.insert(item.id) } }))
     }
 
     @ViewBuilder
@@ -929,6 +932,26 @@ struct WorkspaceView: View {
     private func removeApp(_ link: RemoteAppLink) {
         WorkspaceRemovedApps.set(true, link, in: &removedRaw)
         PinnedApps.remove(&pinnedRaw, link)
+    }
+}
+
+/// The list owns the reorder handle. Inset its background too, leaving the tick outside the group.
+private struct WorkspaceCard: ViewModifier {
+    let first: Bool
+    let last: Bool
+    let selection: ArrangeCard
+
+    func body(content: Content) -> some View {
+        content
+            .padding(.leading, 16)
+            .modifier(selection)
+            .listRowInsets(EdgeInsets(top: 12, leading: 0, bottom: 12, trailing: 16))
+            .listRowBackground(
+                UnevenRoundedRectangle(topLeadingRadius: first ? 24 : 0, bottomLeadingRadius: last ? 24 : 0)
+                    .fill(Color(uiColor: .secondarySystemGroupedBackground))
+                    .padding(.leading, selection.on ? tickWidth : 0)
+                    .animation(.default, value: selection.on)
+            )
     }
 }
 
