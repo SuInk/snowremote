@@ -251,6 +251,9 @@ type winIconInfo struct {
 
 // PointerShape is what the mouse pointer looks like.
 func (p *winProvider) PointerShape() (protocol.PointerShape, bool) {
+	if currentSession().attachment == winConsoleLogin {
+		return protocol.PointerShape{}, false
+	}
 	var ci winCursorInfo
 	ci.CbSize = uint32(unsafe.Sizeof(ci))
 	if ok, _, _ := pGetCursorInfo.Call(uintptr(unsafe.Pointer(&ci))); ok == 0 || ci.Flags&1 == 0 || ci.HCursor == 0 {
@@ -271,7 +274,7 @@ func wakePointer() {
 	}
 	for _, dx := range []int32{1, -1} {
 		in := mouseINPUT{Mi: mouseInput{Dx: dx, Flags: 0x1}} // MOVE
-		playInput(unsafe.Pointer(&in), 1, unsafe.Sizeof(in))
+		adminInput.playInput(unsafe.Pointer(&in), 1, unsafe.Sizeof(in))
 	}
 }
 
@@ -425,6 +428,11 @@ func winLockStatus() ScreenLockStatus {
 	if session.attachment == winDisconnected {
 		// Older viewers already pause and restart on a lock transition.
 		status.SessionDisconnected, status.ScreenLocked = true, true
+		return status
+	}
+	if session.attachment == winConsoleLogin {
+		// Like a local lock screen that the helper can already display.
+		status.Secure = true
 		return status
 	}
 	status.Secure = secureDesktop()

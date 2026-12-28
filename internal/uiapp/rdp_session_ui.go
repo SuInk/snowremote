@@ -65,7 +65,7 @@ func (a *App) renderRDPConfirm(c *ui.Context) {
 }
 
 func sessionHelp() string {
-	return tr("请用同一账号在本机登录或重新连接 RDP。要结束 RDP 并继续控制，请在 Windows 端 AnyRemote 的「设置 › 通用」中选择「交回本机」。")
+	return tr("请稍候。若未显示登录界面，请用同一账号登录本机或重新连接 RDP，在 Windows 端 AnyRemote「设置 › 通用」中开启或更新「控制管理员窗口和锁屏」。")
 }
 
 func sessionOverlay(c *ui.Context) {

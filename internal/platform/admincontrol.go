@@ -10,7 +10,8 @@ const (
 	AdminUnsupported AdminState = iota // not Windows, or a run that isn't the installed app
 	AdminOff
 	AdminOn
-	AdminBroken // turned on, but its service doesn't run or is from an older version: turn it on again
+	AdminBroken // turned on, but its service is not running or the app moved
+	AdminUpdate // the installed service still supports same-session control
 )
 
 // ErrAdminDeclined is Windows' own prompt answered with no.

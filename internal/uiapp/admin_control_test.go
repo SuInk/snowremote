@@ -101,3 +101,23 @@ func TestAdminSetting(t *testing.T) {
 		t.Error("a switch on a system without it")
 	}
 }
+
+func TestAdminServiceUpdateForConsoleLogin(t *testing.T) {
+	f := &fakeAdmin{}
+	f.state.Store(int32(platform.AdminUpdate))
+	f.install(t)
+	app, tt := adminApp(t)
+	app.OpenPreferences()
+	app.prefsSub = "host"
+	const update = "更新服务"
+	if !pump(t, tt, 3*time.Second, func() bool { return tt.HasText(update) }) || f.calls.Load() != 0 {
+		t.Fatal("upgrade must be visible and wait for authorization")
+	}
+	snap(t, tt, "console-upgrade.png")
+	if err := tt.Click(update); err != nil {
+		t.Fatal(err)
+	}
+	if !pump(t, tt, 3*time.Second, func() bool { return app.admin.state == platform.AdminOn && !tt.HasText(update) }) || f.calls.Load() != 1 {
+		t.Fatalf("update: %+v", app.admin)
+	}
+}

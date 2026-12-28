@@ -16,12 +16,16 @@ var (
 	desktopSession              winSessionCache
 )
 
-// WTS_CURRENT_SERVER_HANDLE and WTS_CURRENT_SESSION always refer to this
-// process's session, even when a different user is at the physical console.
-func wtsValue[T uint16 | uint32](class uintptr) (T, bool) {
+const (
+	wtsCurrent            = ^uint32(0)
+	wtsConnectState       = 8
+	wtsClientProtocolType = 16
+)
+
+func wtsValue[T uint16 | uint32](session uint32, class uintptr) (T, bool) {
 	var data *T
 	var size uint32
-	ok, _, _ := pWTSQuerySessionInformation.Call(0, 0xffffffff, class,
+	ok, _, _ := pWTSQuerySessionInformation.Call(0, uintptr(session), class,
 		uintptr(unsafe.Pointer(&data)), uintptr(unsafe.Pointer(&size)))
 	if ok == 0 || data == nil {
 		return 0, false
@@ -34,8 +38,7 @@ func wtsValue[T uint16 | uint32](class uintptr) (T, bool) {
 }
 
 func queryAttachment() winAttachment {
-	const wtsConnectState, wtsClientProtocolType = 8, 16
-	state, ok := wtsValue[uint32](wtsConnectState)
+	state, ok := wtsValue[uint32](wtsCurrent, wtsConnectState)
 	if !ok {
 		return winUnknown
 	}
@@ -43,7 +46,7 @@ func queryAttachment() winAttachment {
 	case windows.WTSDisconnected:
 		return winDisconnected
 	case windows.WTSActive:
-		if protocol, ok := wtsValue[uint16](wtsClientProtocolType); ok && protocol == 2 {
+		if protocol, ok := wtsValue[uint16](wtsCurrent, wtsClientProtocolType); ok && protocol == 2 {
 			return winRDP
 		}
 		// WTSActive alone is enough to resume capture. The handoff button
@@ -54,7 +57,7 @@ func queryAttachment() winAttachment {
 }
 
 func currentSession() winSession {
-	return desktopSession.current(time.Now(), queryAttachment)
+	return desktopSession.current(time.Now(), queryAttachment, probeConsoleLogin)
 }
 
 func ActiveRDP() bool { return currentSession().attachment == winRDP }

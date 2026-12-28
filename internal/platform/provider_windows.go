@@ -136,6 +136,9 @@ type winGUIThreadInfo struct {
 // returns TypingUnknown for Chromium/GPUI surfaces or background windows whose focus isn't visible
 // to Win32 until focused.
 func (p *winProvider) TypingTarget(windowID uint32) TypingTarget {
+	if currentSession().attachment == winConsoleLogin {
+		return TypingPassword
+	}
 	fg, _, _ := pGetForegroundWindow.Call()
 	hwnd := uintptr(windowID)
 	if protocol.IsDisplayStream(windowID) {
@@ -208,7 +211,7 @@ func (p *winProvider) TextInputAt(windowID uint32, rx, ry float64) (editable, kn
 }
 
 func (p *winProvider) UnlockScreen(password string, verifyOnly bool) (bool, error) {
-	return false, errors.New("Windows 主机暂不支持远程解锁屏幕")
+	return false, errors.New("请在远程画面中的 Windows 登录界面解锁")
 }
 
 var systemAwake struct {
@@ -307,6 +310,10 @@ func processPath(pid uint32) string {
 		return ""
 	}
 	defer windows.CloseHandle(h)
+	return processImagePath(h)
+}
+
+func processImagePath(h windows.Handle) string {
 	buf := make([]uint16, 1024)
 	n := uint32(len(buf))
 	if windows.QueryFullProcessImageName(h, 0, &buf[0], &n) != nil {
@@ -394,6 +401,10 @@ func (p *winProvider) ListWindows() ([]protocol.WindowInfo, error) {
 }
 
 func (p *winProvider) ListDisplays() ([]protocol.DisplayInfo, error) {
+	if s := currentSession(); s.attachment == winConsoleLogin {
+		return []protocol.DisplayInfo{{DisplayID: winDisplayID, Name: "Windows 登录", Main: true,
+			Bounds: protocol.Rect{Width: float64(s.login.w), Height: float64(s.login.h)}}}, nil
+	}
 	return enumWinDisplays(), nil
 }
 
@@ -545,7 +556,7 @@ func shot(id uint32, showCursor, secure bool) (pix []byte, w, h int, sum uint64,
 		return nil, 0, 0, 0, err
 	}
 	if secure {
-		pix, err = grabSecure(x, y, w, h, showCursor)
+		pix, err = adminPicture.grabSecure(x, y, w, h, showCursor)
 	} else {
 		pix, err = grab(id, x, y, w, h, showCursor)
 	}
@@ -574,7 +585,7 @@ func (p *winProvider) WindowThumbnail(windowID uint32, maxWidth int) ([]byte, in
 	if windowID == protocol.WallpaperStillID {
 		return p.wallpaper(maxWidth)
 	}
-	if currentSession().attachment == winDisconnected {
+	if a := currentSession().attachment; a == winDisconnected || a == winConsoleLogin {
 		return nil, 0, 0, errSessionDisconnected
 	}
 	pix, w, h, _, err := shot(windowID, false, false)
@@ -675,10 +686,12 @@ func (p *winProvider) StartWindowStream(ctx context.Context, opts StreamOptions,
 			}
 			o := ctrl.get()
 			o.MaxFPS = s.pace(o)
-			if display {
+			if session.attachment == winConsoleLogin {
+				o.MaxFPS = min(o.MaxFPS, 10)
+			} else if display {
 				s.fitDisplay(o)
 			}
-			sent, err := s.next(ctx, o)
+			sent, err := s.next(ctx, o, session.login)
 			switch {
 			case err != nil:
 				if msg := err.Error(); msg != lastErr {
@@ -790,13 +803,13 @@ func (s *winStream) pace(o StreamOptions) int {
 }
 
 // next sends the picture there is now, if it is new.
-func (s *winStream) next(ctx context.Context, o StreamOptions) (sent bool, err error) {
+func (s *winStream) next(ctx context.Context, o StreamOptions, login loginDisplay) (sent bool, err error) {
 	failed := s.video && s.line != nil && s.line.failed.Load()
 	if failed {
 		s.video = false
 		s.close()
 	}
-	secure := secureShown()
+	secure := login.valid() || secureShown()
 	var pic nv12Picture
 	var sum uint64
 	if s.video && !secure {
@@ -815,7 +828,19 @@ func (s *winStream) next(ctx context.Context, o StreamOptions) (sent bool, err e
 	var pix []byte
 	var w, h int
 	if !fromCard {
-		if pix, w, h, sum, err = shot(o.WindowID, o.ShowCursor, secure); err != nil {
+		if login.valid() {
+			w, h = login.w, login.h
+			pix, err = loginPicture.grabSecure(login.x, login.y, w, h, o.ShowCursor)
+			if err != nil {
+				// A working pipe alone doesn't mean GDI can read this console.
+				loginRetryAfter.Store(time.Now().Add(5 * time.Second).UnixMilli())
+			} else {
+				sum = maphash.Bytes(pictureSeed, pix)
+			}
+		} else {
+			pix, w, h, sum, err = shot(o.WindowID, o.ShowCursor, secure)
+		}
+		if err != nil {
 			return false, err
 		}
 		pic.w, pic.h = evenSize(w, h, o.MaxWidth, encMaxW, encMaxH)
@@ -981,7 +1006,7 @@ type winKey struct {
 	up      bool
 }
 
-func sendKeys(keys []winKey) {
+func (input *adminLink) sendKeys(keys []winKey) {
 	if len(keys) == 0 {
 		return
 	}
@@ -1000,7 +1025,7 @@ func sendKeys(keys []winKey) {
 			in[i].Ki.Flags |= 0x1
 		}
 	}
-	playInput(unsafe.Pointer(&in[0]), len(in), unsafe.Sizeof(in[0]))
+	input.playInput(unsafe.Pointer(&in[0]), len(in), unsafe.Sizeof(in[0]))
 }
 
 func isExtendedVK(vk uint16) bool {
@@ -1011,9 +1036,9 @@ func isExtendedVK(vk uint16) bool {
 	return false
 }
 
-func sendMouse(flags, data uint32) {
+func (input *adminLink) sendMouse(flags, data uint32) {
 	in := mouseINPUT{Type: 0, Mi: mouseInput{Flags: flags, MouseData: data}}
-	playInput(unsafe.Pointer(&in), 1, unsafe.Sizeof(in))
+	input.playInput(unsafe.Pointer(&in), 1, unsafe.Sizeof(in))
 }
 
 func mouseButtonFlags(b int, down bool) uint32 {
@@ -1035,29 +1060,41 @@ func mouseButtonFlags(b int, down bool) uint32 {
 	return 0x4
 }
 
-func withMods(mods []uint16, f func()) {
+func (input *adminLink) withMods(mods []uint16, f func()) {
 	var down, up []winKey
 	for _, m := range mods {
 		down = append(down, winKey{vk: m})
 		up = append([]winKey{{vk: m, up: true}}, up...)
 	}
-	sendKeys(down)
+	input.sendKeys(down)
 	f()
-	sendKeys(up)
+	input.sendKeys(up)
 }
 
 // InjectInput plays the clients' mouse and keys through SendInput. RX, RY (0–1) are of the window's
 // rectangle, or of the whole desktop for a display ID.
 func (p *winProvider) InjectInput(ev protocol.InputEvent) error {
-	if currentSession().attachment == winDisconnected {
-		return errSessionDisconnected
-	}
 	p.inputMu.Lock()
 	defer p.inputMu.Unlock()
-	secure := secureShown()
-	wx, wy, ww, wh, err := shownRect(ev.WindowID, secure)
-	if err != nil {
-		return err
+	// Bind the entire event to one pipe. If sign-in finishes halfway
+	// through a key sequence, its tail cannot land on the user's desktop.
+	session := currentSession()
+	if session.attachment == winDisconnected {
+		return errSessionDisconnected
+	}
+	input := &adminInput
+	secure := session.attachment == winConsoleLogin || secureShown()
+	var wx, wy, ww, wh int
+	if session.attachment == winConsoleLogin {
+		input = &loginInput
+		d := session.login
+		wx, wy, ww, wh = d.x, d.y, d.w, d.h
+	} else {
+		var err error
+		wx, wy, ww, wh, err = shownRect(ev.WindowID, secure)
+		if err != nil {
+			return err
+		}
 	}
 	rx, ry := math.Min(1, math.Max(0, ev.RX)), math.Min(1, math.Max(0, ev.RY))
 	px := wx + min(ww-1, int(rx*float64(ww)))
@@ -1069,34 +1106,36 @@ func (p *winProvider) InjectInput(ev protocol.InputEvent) error {
 		}
 	}
 	move := func() {
-		wakePointer()
-		setCursor(px, py)
+		if !input.loginOnly {
+			wakePointer()
+		}
+		input.setCursor(px, py)
 	}
 	mods := winModifierVKs(ev.Modifiers)
 
 	switch ev.Kind {
 	case protocol.InputMouseMove, protocol.InputMouseDrag:
 		move()
-		sendMouse(0x1, 0) // MOVE (0, 0): lets apps see the move
+		input.sendMouse(0x1, 0) // MOVE (0, 0): lets apps see the move
 	case protocol.InputMouseDown:
 		focus()
 		move()
-		withMods(mods, func() { sendMouse(mouseButtonFlags(ev.Button, true), 0) })
+		input.withMods(mods, func() { input.sendMouse(mouseButtonFlags(ev.Button, true), 0) })
 	case protocol.InputMouseUp:
 		move()
-		withMods(mods, func() { sendMouse(mouseButtonFlags(ev.Button, false), 0) })
+		input.withMods(mods, func() { input.sendMouse(mouseButtonFlags(ev.Button, false), 0) })
 	case protocol.InputMouseScroll:
 		move()
 		// The clients send pixels; Windows takes WHEEL_DELTA (120) a notch.
 		var ny, nx int
 		ny, p.scrollCarryY = x11WheelClicks(ev.DeltaY, p.scrollCarryY)
 		nx, p.scrollCarryX = x11WheelClicks(ev.DeltaX, p.scrollCarryX)
-		withMods(mods, func() {
+		input.withMods(mods, func() {
 			if ny != 0 {
-				sendMouse(0x800, uint32(int32(ny*120))) // WHEEL, positive: up
+				input.sendMouse(0x800, uint32(int32(ny*120))) // WHEEL, positive: up
 			}
 			if nx != 0 {
-				sendMouse(0x1000, uint32(int32(-nx*120))) // HWHEEL, positive: right
+				input.sendMouse(0x1000, uint32(int32(-nx*120))) // HWHEEL, positive: right
 			}
 		})
 	case protocol.InputKeyDown, protocol.InputKeyUp, protocol.InputKeyShortcut:
@@ -1112,7 +1151,7 @@ func (p *winProvider) InjectInput(ev protocol.InputEvent) error {
 		vk, ok := winVKForName(name)
 		if !ok {
 			if rs := []rune(name); len(rs) == 1 && len(mods) == 0 {
-				typeText(name)
+				input.typeText(name)
 				return nil
 			}
 			return fmt.Errorf("不认识的按键 %q", name)
@@ -1120,29 +1159,29 @@ func (p *winProvider) InjectInput(ev protocol.InputEvent) error {
 		switch ev.Kind {
 		case protocol.InputKeyDown:
 			for _, m := range mods {
-				sendKeys([]winKey{{vk: m}})
+				input.sendKeys([]winKey{{vk: m}})
 			}
-			sendKeys([]winKey{{vk: vk}})
+			input.sendKeys([]winKey{{vk: vk}})
 		case protocol.InputKeyUp:
-			sendKeys([]winKey{{vk: vk, up: true}})
+			input.sendKeys([]winKey{{vk: vk, up: true}})
 			for i := len(mods) - 1; i >= 0; i-- {
-				sendKeys([]winKey{{vk: mods[i], up: true}})
+				input.sendKeys([]winKey{{vk: mods[i], up: true}})
 			}
 		default:
-			withMods(mods, func() { sendKeys([]winKey{{vk: vk}, {vk: vk, up: true}}) })
+			input.withMods(mods, func() { input.sendKeys([]winKey{{vk: vk}, {vk: vk, up: true}}) })
 		}
 	case protocol.InputIMEText:
 		focus()
 		if ev.Text != "" {
-			typeText(ev.Text)
+			input.typeText(ev.Text)
 		}
 		switch ev.Submit {
 		case protocol.SubmitEnter:
 			time.Sleep(15 * time.Millisecond)
-			sendKeys([]winKey{{vk: vkReturn}, {vk: vkReturn, up: true}})
+			input.sendKeys([]winKey{{vk: vkReturn}, {vk: vkReturn, up: true}})
 		case protocol.SubmitCmdEnter:
 			time.Sleep(15 * time.Millisecond)
-			withMods([]uint16{vkControl}, func() { sendKeys([]winKey{{vk: vkReturn}, {vk: vkReturn, up: true}}) })
+			input.withMods([]uint16{vkControl}, func() { input.sendKeys([]winKey{{vk: vkReturn}, {vk: vkReturn, up: true}}) })
 		}
 	default:
 		return fmt.Errorf("不支持的输入类型 %q", ev.Kind)
@@ -1151,7 +1190,7 @@ func (p *winProvider) InjectInput(ev protocol.InputEvent) error {
 }
 
 // typeText types any text as Unicode key events, whatever the keyboard layout; new lines are Enter.
-func typeText(text string) {
+func (input *adminLink) typeText(text string) {
 	var keys []winKey
 	for _, r := range strings.ReplaceAll(text, "\r\n", "\n") {
 		switch r {
@@ -1168,7 +1207,7 @@ func typeText(text string) {
 	}
 	for len(keys) > 0 { // in pieces, so a long text doesn't overrun the input queue
 		n := min(len(keys), 64)
-		sendKeys(keys[:n])
+		input.sendKeys(keys[:n])
 		keys = keys[n:]
 		if len(keys) > 0 {
 			time.Sleep(5 * time.Millisecond)

@@ -29,14 +29,15 @@ import (
 const adminProtocol = 1
 
 const (
-	adminHello     = iota + 1
-	adminCursor    // x, y int32
-	adminSend      // INPUTs
-	adminGrab      // x, y, w, h, cursor int32; the answer is BGRX
-	adminFront     // a window
-	adminPlace     // a window, x, y, w, h, how int32
-	adminShow      // a window, a command int32
-	adminPlacement // a window, a winPlacement
+	adminHello        = iota + 1
+	adminCursor       // x, y int32
+	adminSend         // INPUTs
+	adminGrab         // x, y, w, h, cursor int32; the answer is BGRX
+	adminFront        // a window
+	adminPlace        // a window, x, y, w, h, how int32
+	adminShow         // a window, a command int32
+	adminPlacement    // a window, a winPlacement
+	adminLoginDisplay // console helper only: primary monitor x, y, w, h
 )
 
 const (
@@ -117,14 +118,21 @@ func adminWindow(h uintptr) []byte { return binary.LittleEndian.AppendUint64(nil
 
 // ---- the helper ----
 
-func runAdminHelper(sid, app string) error {
+func runAdminHelper(sid, app string, source uint32) error {
 	if pSetProcessDpiAwarenessContext.Find() == nil {
 		pSetProcessDpiAwarenessContext.Call(^uintptr(3)) // as NewProvider: both ends count pixels alike
 	}
 	if _, err := windows.StringToSid(sid); err != nil {
 		return err
 	}
-	l, err := winio.ListenPipe(adminPipe(ownSession()), &winio.PipeConfig{
+	session := ownSession()
+	pipe, clientSession := adminPipe(session), session
+	var login *loginRoute
+	if source != 0 {
+		pipe, clientSession = loginPipe(source), source
+		login = &loginRoute{source, session, sid, app}
+	}
+	l, err := winio.ListenPipe(pipe, &winio.PipeConfig{
 		// Only the system and this user, and no program below the ordinary rights (a browser's page).
 		SecurityDescriptor: fmt.Sprintf("O:SYD:P(A;;GA;;;SY)(A;;0x%x;;;%s)S:(ML;;NW;;;ME)", adminPipeUse, sid),
 		InputBufferSize:    1 << 16, OutputBufferSize: 1 << 20,
@@ -137,29 +145,42 @@ func runAdminHelper(sid, app string) error {
 		if err != nil {
 			return err
 		}
-		if !adminClient(conn, app) {
+		if !adminClient(conn, sid, app, clientSession) {
 			conn.Close()
 			continue
 		}
-		go serveAdmin(conn)
+		go serveAdmin(conn, login)
 	}
 }
 
-// adminClient is whether the other end of a pipe is the app it was turned on for, in this session.
-func adminClient(conn net.Conn, app string) bool {
+// adminClient is whether the other end of a pipe is the registered app in the authorized source session.
+func adminClient(conn net.Conn, sid, app string, source uint32) bool {
 	f, ok := conn.(interface{ Fd() uintptr })
 	if !ok {
 		return false
 	}
 	var pid, session uint32
 	if windows.GetNamedPipeClientProcessId(windows.Handle(f.Fd()), &pid) != nil ||
-		windows.ProcessIdToSessionId(pid, &session) != nil || session != ownSession() {
+		windows.ProcessIdToSessionId(pid, &session) != nil || session != source {
 		return false
 	}
-	return strings.EqualFold(processPath(pid), app)
+	// Check the process owner too. The pipe ACL by itself only checks the
+	// credentials used to open the pipe, which can be impersonated.
+	process, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
+	if err != nil {
+		return false
+	}
+	defer windows.CloseHandle(process)
+	var token windows.Token
+	if windows.OpenProcessToken(process, windows.TOKEN_QUERY, &token) != nil {
+		return false
+	}
+	defer token.Close()
+	user, err := token.GetTokenUser()
+	return err == nil && user.User.Sid.String() == sid && strings.EqualFold(processImagePath(process), app)
 }
 
-func serveAdmin(conn net.Conn) {
+func serveAdmin(conn net.Conn, login *loginRoute) {
 	defer conn.Close()
 	runtime.LockOSThread() // for good: a desktop belongs to a thread, which ends with this
 	var desk adminDesk
@@ -169,8 +190,14 @@ func serveAdmin(conn net.Conn) {
 		if err != nil {
 			return
 		}
-		desk.follow()
-		out, ok := doAdmin(op, ask)
+		var out []byte
+		var ok bool
+		if login != nil {
+			out, ok = login.request(op, ask)
+		} else {
+			desk.follow()
+			out, ok = doAdmin(op, ask)
+		}
 		tag := byte(0)
 		if !ok {
 			tag = 1
@@ -298,10 +325,11 @@ func desktopName(h uintptr) string {
 
 // adminLink is a connection to the helper, made when it is first needed and again when it broke.
 type adminLink struct {
-	mu   sync.Mutex
-	conn net.Conn
-	next time.Time // not tried again before
-	last time.Time // the helper answered
+	loginOnly bool // dedicated Winlogon pipe, never fall back to local input
+	mu        sync.Mutex
+	conn      net.Conn
+	next      time.Time // not tried again before
+	last      time.Time // the helper answered
 }
 
 // Two, so that a picture under way doesn't hold up the pointer.
@@ -332,7 +360,11 @@ func (l *adminLink) dial() bool {
 	l.next = time.Now().Add(adminRetry)
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 	defer cancel()
-	conn, err := winio.DialPipeAccess(ctx, adminPipe(ownSession()), adminPipeUse)
+	pipe := adminPipe(ownSession())
+	if l.loginOnly {
+		pipe = loginPipe(ownSession())
+	}
+	conn, err := winio.DialPipeAccess(ctx, pipe, adminPipeUse)
 	if err != nil {
 		return false
 	}
@@ -404,14 +436,14 @@ func (l *adminLink) do(op byte, parts ...[]byte) (out []byte, ok, there bool) {
 // ---- what the rest of the package calls ----
 
 // playInput sends INPUTs, n of size bytes at p.
-func playInput(p unsafe.Pointer, n int, size uintptr) {
-	if _, _, there := adminInput.do(adminSend, unsafe.Slice((*byte)(p), n*int(size))); !there {
+func (l *adminLink) playInput(p unsafe.Pointer, n int, size uintptr) {
+	if _, _, there := l.do(adminSend, unsafe.Slice((*byte)(p), n*int(size))); !there && !l.loginOnly {
 		pSendInput.Call(uintptr(n), uintptr(p), size)
 	}
 }
 
-func setCursor(x, y int) {
-	if _, _, there := adminInput.do(adminCursor, adminInts(x, y)); !there {
+func (l *adminLink) setCursor(x, y int) {
+	if _, _, there := l.do(adminCursor, adminInts(x, y)); !there && !l.loginOnly {
 		pSetCursorPos.Call(uintptr(x), uintptr(y))
 	}
 }
@@ -462,12 +494,12 @@ func setPlacement(h uintptr, p *winPlacement) bool {
 }
 
 // grabSecure is grab of the secure desktop, which only the helper sees.
-func grabSecure(x, y, w, h int, showCursor bool) ([]byte, error) {
+func (l *adminLink) grabSecure(x, y, w, h int, showCursor bool) ([]byte, error) {
 	cur := 0
 	if showCursor {
 		cur = 1
 	}
-	pix, ok, _ := adminPicture.do(adminGrab, adminInts(x, y, w, h, cur))
+	pix, ok, _ := l.do(adminGrab, adminInts(x, y, w, h, cur))
 	if !ok || len(pix) != w*h*4 {
 		return nil, errors.New("截不到 Windows 的确认框或锁屏")
 	}

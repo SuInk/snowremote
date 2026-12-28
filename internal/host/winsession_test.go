@@ -22,6 +22,14 @@ type sessionProvider struct {
 func (p *sessionProvider) LockStatus() platform.ScreenLockStatus { return *p.status.Load() }
 func (*sessionProvider) InputBlockedBy() string                  { return "" }
 
+func (p *sessionProvider) ListDisplays() ([]protocol.DisplayInfo, error) {
+	displays, err := p.fitProvider.ListDisplays()
+	if p.LockStatus().Secure {
+		displays[0].Name = "Windows 登录"
+	}
+	return displays, err
+}
+
 func TestWindowsSessionSnapshots(t *testing.T) {
 	p := &sessionProvider{}
 	p.status.Store(&platform.ScreenLockStatus{SessionDisconnected: true, ScreenLocked: true})
@@ -39,12 +47,12 @@ func TestWindowsSessionSnapshots(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	updates := make(chan protocol.HostInfo, 16)
+	updates := make(chan protocol.StateSnapshot, 16)
 	cli, snap, err := clientconn.Connect(clientconn.ConnectOptions{
 		Endpoint: fmt.Sprintf("127.0.0.1:%d", srv.Port()), PIN: "246810", Store: store, ForceTCP: true,
 		Callbacks: clientconn.Callbacks{OnSnapshot: func(s protocol.StateSnapshot) {
 			select {
-			case updates <- s.Host:
+			case updates <- s:
 			default:
 			}
 		}},
@@ -58,14 +66,23 @@ func TestWindowsSessionSnapshots(t *testing.T) {
 	}
 	// Returning to the console can land on a lock screen. The old lock
 	// bit alone didn't change, but the reason and the instructions did.
-	for _, state := range []platform.ScreenLockStatus{{ScreenLocked: true}, {}, {ScreenLocked: true, SessionDisconnected: true}, {}} {
+	for _, state := range []platform.ScreenLockStatus{
+		{ScreenLocked: true}, {}, {ScreenLocked: true, SessionDisconnected: true},
+		{Secure: true, SessionGeneration: 1}, // the user can interact with Winlogon
+		{SessionGeneration: 2},               // same lock flags, different display after sign-in
+	} {
 		p.status.Store(&state)
 		deadline := time.After(5 * time.Second)
 	wait:
 		for {
 			select {
-			case h := <-updates:
-				if h.ScreenLocked == state.ScreenLocked && h.SessionDisconnected == state.SessionDisconnected {
+			case update := <-updates:
+				h := update.Host
+				if h.ScreenLocked == state.ScreenLocked && h.SessionDisconnected == state.SessionDisconnected &&
+					len(update.Displays) == 1 && (update.Displays[0].Name == "Windows 登录") == state.Secure {
+					if h.CanUnlock {
+						t.Fatal("interactive sign-in must not enable the password RPC")
+					}
 					break wait
 				}
 			case <-deadline:
