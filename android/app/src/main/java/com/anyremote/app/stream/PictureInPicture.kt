@@ -1,6 +1,8 @@
 package com.anyremote.app.stream
 
 import android.app.PictureInPictureParams
+import android.content.Context
+import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.graphics.Rect
 import android.os.Build
@@ -21,13 +23,38 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.anyremote.app.core.AppModel
 import kotlinx.coroutines.delay
 
+/// How 画中画 behaves for remote screens. Matches iOS `PipMode` (StreamPip.swift).
+enum class PipMode(val id: String, val title: String, val detail: String) {
+    AUTOMATIC("automatic", "自动开启", "离开应用时自动进入画中画，需系统允许。"),
+    MANUAL("manual", "仅手动", "只在远程画面里点「画中画」时开启。"),
+    OFF("off", "关闭", "不显示画中画按钮，切到后台时暂停画面。");
+
+    companion object {
+        const val KEY = "streamPipMode"
+
+        fun of(raw: String?): PipMode = entries.firstOrNull { it.id == raw } ?: AUTOMATIC
+        fun read(prefs: SharedPreferences): PipMode = of(prefs.getString(KEY, null))
+        fun save(prefs: SharedPreferences, mode: PipMode) {
+            prefs.edit().putString(KEY, mode.id).apply()
+        }
+    }
+}
+
 /// 画中画: the computer's picture in the system's small window, over other apps: from its button, or on
 /// leaving the app while it shows. The iPhone app has the same (StreamPip.swift). Here it is the app's
 /// own page made small, so the page shows only the picture then.
-class PictureInPicture(private val activity: ComponentActivity) {
+class PictureInPicture(private val activity: ComponentActivity, mode: PipMode = PipMode.AUTOMATIC) {
     /// The page is in the small window.
     var on by mutableStateOf(activity.isInPictureInPictureMode)
         internal set
+
+    /// Current user preference for PiP behavior.
+    var mode: PipMode = mode
+        set(value) {
+            if (field == value) return
+            field = value
+            tell()
+        }
 
     /// In the small window, or just out of it: the picture's area is no size to shape the computer's
     /// screen or window like, and its zoom is kept for coming back to.
@@ -46,9 +73,11 @@ class PictureInPicture(private val activity: ComponentActivity) {
         tell()
     }
 
+    internal fun shouldAutoEnter(): Boolean = mode == PipMode.AUTOMATIC && picture != IntSize.Zero && !away
+
     /// Tells the system how to go there: by itself on leaving the app, from Android 12.
     internal fun tell() {
-        runCatching { activity.setPictureInPictureParams(params(picture != IntSize.Zero && !away)) }
+        runCatching { activity.setPictureInPictureParams(params(shouldAutoEnter())) }
     }
 
     private fun params(auto: Boolean): PictureInPictureParams = PictureInPictureParams.Builder().apply {
@@ -57,12 +86,13 @@ class PictureInPicture(private val activity: ComponentActivity) {
         if (Build.VERSION.SDK_INT >= 31) setAutoEnterEnabled(auto)
     }.build()
 
-    /// Whether it opened: not before the first picture, nor where the system's settings forbid it.
-    fun enter(): Boolean = picture != IntSize.Zero && runCatching { activity.enterPictureInPictureMode(params(true)) }.getOrDefault(false)
+    /// Whether it opened: not before the first picture, nor when disabled or forbidden by the system.
+    fun enter(): Boolean = mode != PipMode.OFF && picture != IntSize.Zero &&
+        runCatching { activity.enterPictureInPictureMode(params(mode == PipMode.AUTOMATIC)) }.getOrDefault(false)
 
-    /// The person leaves the app: before Android 12 the app goes there itself.
+    /// The person leaves the app: before Android 12 the app goes there itself when automatic.
     internal fun leaving() {
-        if (Build.VERSION.SDK_INT < 31 && !away) enter()
+        if (Build.VERSION.SDK_INT < 31 && shouldAutoEnter()) enter()
     }
 
     /// The remote screen is gone: nothing to show small.
@@ -96,11 +126,14 @@ class PictureInPicture(private val activity: ComponentActivity) {
 
 /// The page's 画中画; null where the phone has none.
 @Composable
-fun rememberPictureInPicture(model: AppModel): PictureInPicture? {
+fun rememberPictureInPicture(model: AppModel, mode: PipMode = PipMode.AUTOMATIC): PictureInPicture? {
     val activity = LocalActivity.current as? ComponentActivity ?: return null
     val pip = remember(activity) {
-        if (activity.packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) PictureInPicture(activity) else null
+        if (activity.packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) PictureInPicture(activity, mode) else null
     } ?: return null
+    LaunchedEffect(pip, mode) {
+        pip.mode = mode
+    }
     DisposableEffect(pip) {
         val changed = Consumer<PictureInPictureModeChangedInfo> {
             pip.on = it.isInPictureInPictureMode

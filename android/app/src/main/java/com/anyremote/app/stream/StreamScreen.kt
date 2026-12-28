@@ -259,8 +259,10 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
     val activeWindow = activeTarget.windowId
     var skydive by remember(target.windowId) { mutableStateOf(false) }
     var askMic by remember { mutableStateOf(false) }
-    val pip = rememberPictureInPicture(model)
+    var pipMode by remember { mutableStateOf(PipMode.read(prefs)) }
+    val pip = rememberPictureInPicture(model, pipMode)
     val small = pip?.on == true // only the picture shows then
+    var resumeTypingAfterFiles by remember { mutableStateOf(false) }
     val voice = rememberVoiceController()
     var voiceToggleTick by remember { mutableIntStateOf(0) }
     val activeApp = remember(model.snapshot, activeTarget.appId) {
@@ -289,7 +291,15 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
 
     val pickFiles = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
         // 发送文件: pasted into the window shown (a picture lands in a chat box); the whole desktop only saves.
-        if (uris.isNotEmpty()) model.files.send(uris, if (isDesktop && !splitActive) null else activeWindow)
+        val pickedAny = uris.isNotEmpty()
+        if (pickedAny) model.files.send(uris, if (isDesktop && !splitActive) null else activeWindow)
+        if (pickedAny || resumeTypingAfterFiles) typing = true
+        resumeTypingAfterFiles = false
+    }
+    fun launchFilePicker() {
+        resumeTypingAfterFiles = typing
+        PictureInPicture.goingTo()
+        pickFiles.launch("*/*")
     }
 
     val link = remember(target, model.snapshot) { model.appLinks.linkFor(target) }
@@ -310,7 +320,7 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
     fun useful(item: StreamBarItem) = when (item) {
             StreamBarItem.MOUSE, StreamBarItem.RIGHT_CLICK, StreamBarItem.PRIVACY -> isDesktop
         StreamBarItem.HOME, StreamBarItem.SHARE -> link != null
-        StreamBarItem.PIP -> pip != null
+        StreamBarItem.PIP -> pip != null && pipMode != PipMode.OFF
         StreamBarItem.SKYDIVE -> false
         StreamBarItem.MICROPHONE -> false
         // One use of the microphone at a time.
@@ -409,7 +419,7 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
             // 分屏: another window of the computer below this one, both live.
             StreamBarItem.SPLIT -> RowButton(cell, item.icon, item.title, on = split != null || over == Over.SPLIT) { toggle(Over.SPLIT) }
             // Pasted into the window shown; the whole desktop only saves.
-            StreamBarItem.FILES -> RowButton(cell, item.icon, item.title) { pickFiles.launch("*/*") }
+            StreamBarItem.FILES -> RowButton(cell, item.icon, item.title) { launchFilePicker() }
             StreamBarItem.SKYDIVE -> RowButton(cell, item.icon, item.title) {
                 over = null
                 skydive = true
@@ -678,15 +688,24 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
         } }
         if (over == Over.DISPLAY && quiet) AnyRemoteTheme(dark = true) { Panel(overPanel, panelMax) {
             PanelTitle("屏幕", null, "收起", close)
-            val mac = isDesktop && model.snapshot?.host?.os == "darwin" // it can make a screen of any size
-            Segments(if (mac) PortraitMode.entries else PortraitMode.GENERAL, mode, { it.title }) { showAs(it) }
+            val hostOs = model.snapshot?.host?.os
+            val resizable = isDesktop && (hostOs == "darwin" || hostOs == "windows" || hostOs == "linux") // supports custom display sizes
+            Segments(if (resizable) PortraitMode.entries else PortraitMode.GENERAL, mode, { it.title }) { showAs(it) }
             Column {
-                if (mac && mode == PortraitMode.CUSTOM) DetailRow("分辨率", size.title) { over = Over.SIZE }
-                if (mac && mode == PortraitMode.REFLOW) {
+                if (resizable && mode == PortraitMode.CUSTOM) DetailRow("分辨率", size.title) { over = Over.SIZE }
+                if (resizable && mode == PortraitMode.REFLOW) {
                     SettingRow("大小") { Segments(ScreenRoom.entries, room, { it.title }) { pick(it) } }
                 }
                 SettingRow("方向") { Segments(listOf(false, true), turned, { if (it) "横" else "竖" }) { if (it != turned) turn() } }
                 SettingRow("画质") { Segments(StreamQuality.entries, quality, { it.title }) { pick(it) } }
+                if (pip != null) {
+                    SettingRow("画中画") {
+                        Segments(PipMode.entries, pipMode, { it.title }) { pickedMode ->
+                            pipMode = pickedMode
+                            PipMode.save(prefs, pickedMode)
+                        }
+                    }
+                }
                 if (isDesktop && model.snapshot?.host?.spaces == true) SettingRow("桌面") {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         IconButton({ model.switchSpace(-1L) }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "切到左边的桌面") }
@@ -1118,7 +1137,7 @@ private fun DetailRow(name: String, value: String, icon: ImageVector? = null, on
 
 /// 分辨率 of one's own.
 @Composable
-private fun SizeDialog(now: ScreenSize, onDismiss: () -> Unit, onPick: (ScreenSize) -> Unit) {
+internal fun SizeDialog(now: ScreenSize, onDismiss: () -> Unit, onPick: (ScreenSize) -> Unit) {
     var width by remember { mutableStateOf(now.width.toString()) }
     var height by remember { mutableStateOf(now.height.toString()) }
     val typed = ScreenSize.typed(width, height)

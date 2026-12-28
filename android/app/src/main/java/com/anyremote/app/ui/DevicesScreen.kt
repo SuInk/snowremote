@@ -132,6 +132,8 @@ import com.anyremote.app.core.cardsPlaced
 import com.anyremote.app.core.chat
 import com.anyremote.app.core.tools
 import com.anyremote.app.stream.PortraitMode
+import com.anyremote.app.stream.ScreenSize
+import com.anyremote.app.stream.SizeDialog
 import com.anyremote.app.stream.QualityMenu
 import com.anyremote.app.stream.StreamQuality
 import com.anyremote.app.stream.sound
@@ -822,7 +824,7 @@ internal fun ComputerEditPage(model: AppModel, c: Computer, close: () -> Unit) {
     val own = remember { model.prefsOf(c.id) }
     val was = remember {
         ComputerEdit(
-            name = c.name, mode = PortraitMode.desktop(own.mode),
+            name = c.name, mode = PortraitMode.desktop(own.mode), size = ScreenSize.of(own.size),
             quality = StreamQuality.of(own.quality ?: prefs.getString(StreamQuality.KEY, null)),
             sound = model.sound.of(c.id), privacy = own.privacy ?: prefs.getBoolean("desktopPrivacy", true), turned = own.turned == true,
             way = ConnectWay.of(own.way), clipboard = model.clipboard.syncOf(c.id),
@@ -873,7 +875,8 @@ internal fun ComputerEditPage(model: AppModel, c: Computer, close: () -> Unit) {
         }
         item {
             Group("看它的画面时") {
-                IconRow(Icons.Outlined.StayCurrentPortrait, "显示方式", value = e.mode.title) { showing = true }
+                val modeSummary = if (e.mode == PortraitMode.CUSTOM) "${e.mode.title} · ${e.size.title}" else e.mode.title
+                IconRow(Icons.Outlined.StayCurrentPortrait, "显示方式", value = modeSummary) { showing = true }
                 Divider(56.dp)
                 Box {
                     IconRow(Icons.Outlined.HighQuality, "画质", value = e.quality.title) { qualities = true }
@@ -902,6 +905,7 @@ internal data class ComputerEdit(
     val name: String, val mode: PortraitMode,
     val quality: StreamQuality, val sound: Boolean, val privacy: Boolean, val turned: Boolean = false,
     val way: ConnectWay = ConnectWay.AUTO, val clipboard: Boolean = true,
+    val size: ScreenSize = ScreenSize.STANDARD,
 ) {
     /// The computer's settings with what was changed since was.
     fun applied(to: ComputerPrefs, was: ComputerEdit): ComputerPrefs {
@@ -909,6 +913,7 @@ internal data class ComputerEdit(
         if (name.trim() != was.name) p = p.copy(name = name.trim().ifEmpty { null })
         if (way != was.way) p = p.copy(way = way.id.ifEmpty { null })
         if (mode != was.mode) p = p.copy(mode = mode.name, windowMode = mode.name) // for its desktop and its windows
+        if (size != was.size) p = p.copy(size = size.saved)
         if (turned != was.turned) p = p.copy(turned = turned)
         if (quality != was.quality) p = p.copy(quality = quality.id)
         if (sound != was.sound) p = p.copy(sound = sound)
@@ -921,20 +926,33 @@ internal data class ComputerEdit(
 /// 编辑 › 显示方式: how the computer fits the phone, each way with what it does; and 显示方向.
 @Composable
 private fun DisplayModePage(e: ComputerEdit, name: String, change: (ComputerEdit) -> Unit, close: () -> Unit) {
+    var typingSize by remember { mutableStateOf(false) }
     SubPage("显示方式", close) {
         item {
             Group("") {
-                PortraitMode.GENERAL.forEachIndexed { i, m ->
+                PortraitMode.entries.forEachIndexed { i, m ->
                     if (i > 0) Divider()
-                    PickRow(m.title, m.detail, e.mode == m, { ModePicture(m) }) { change(e.copy(mode = m)) }
+                    PickRow(m.title, m.detail(true), e.mode == m, { ModePicture(m) }) { change(e.copy(mode = m)) }
                 }
             }
-            Note("只对「$name」有效。")
+            Note("只对「$name」有效。自定义分辨率在 macOS、Windows 与 Linux 整屏模式下生效。")
+        }
+        if (e.mode == PortraitMode.CUSTOM) item {
+            val other = e.size !in ScreenSize.COMMON
+            Group("分辨率") {
+                ScreenSize.COMMON.forEachIndexed { i, s ->
+                    if (i > 0) Divider()
+                    PickRow(s.title, null, e.size == s, null) { change(e.copy(size = s)) }
+                }
+                Divider()
+                PickRow(if (other) "其他（${e.size.title}）" else "其他…", null, other, null) { typingSize = true }
+            }
         }
         item {
             Group("显示方向") { SwitchRow("横着看", "画面转 90°", e.turned, Icons.Outlined.ScreenRotation) { change(e.copy(turned = it)) } }
         }
     }
+    if (typingSize) SizeDialog(e.size, { typingSize = false }) { typingSize = false; change(e.copy(size = it)) }
 }
 
 /// A way for the picture to lie, drawn: a small phone, and what of the computer is on it.
