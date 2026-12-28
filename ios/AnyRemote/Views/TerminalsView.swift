@@ -239,9 +239,7 @@ struct WorkspaceView: View {
     }
 
     private func setEditing(_ active: Bool) {
-        var transaction = Transaction(animation: nil)
-        transaction.disablesAnimations = true
-        withTransaction(transaction) {
+        withAnimation {
             picked.removeAll()
             editing = active
         }
@@ -849,35 +847,28 @@ struct WorkspaceView: View {
     }
 
     private func selectionRow(_ item: WorkspaceItem, showHost: Bool) -> some View {
-        let selected = picked.contains(item.id)
-        return Button {
-            if !picked.insert(item.id).inserted { picked.remove(item.id) }
-        } label: {
-            HStack(spacing: 12) {
-                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                    .font(.title2)
-                    .foregroundStyle(selected ? Color.accentColor : Color(uiColor: .tertiaryLabel))
-                    .accessibilityHidden(true)
-                switch item {
-                case .liveApp(let app, _, _):
-                    AppIconView(app: app, size: 34)
-                case .pinnedApp(let link, _):
-                    SavedAppIcon(link: link).frame(width: 34, height: 34)
-                case .liveTerminal, .savedTerminal:
-                    Image(systemName: "apple.terminal").font(.title3).frame(width: 34)
-                }
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(item.name).font(.body.weight(.medium)).lineLimit(1)
-                    Text([showHost ? item.hostName : "", item.detail].filter { !$0.isEmpty }.joined(separator: " · "))
-                        .font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
-                }
-                Spacer(minLength: 0)
+        let subtitle = [showHost ? item.hostName : "", item.detail].filter { !$0.isEmpty }.joined(separator: " · ")
+        return HStack(spacing: 12) {
+            switch item {
+            case .liveApp(let app, _, _):
+                AppIconView(app: app, size: 34)
+            case .pinnedApp(let link, _):
+                SavedAppIcon(link: link).frame(width: 34, height: 34)
+            case .liveTerminal, .savedTerminal:
+                Image(systemName: "apple.terminal").font(.title3).frame(width: 34)
             }
-            .frame(minHeight: 44)
-            .contentShape(Rectangle())
+            VStack(alignment: .leading, spacing: 2) {
+                Text(item.name).font(.body.weight(.medium)).lineLimit(1)
+                Text(subtitle)
+                    .font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Spacer(minLength: 0)
         }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(selected ? .isSelected : [])
+        .frame(minHeight: 44)
+        .modifier(ArrangeCard(
+            on: true, name: [item.name, subtitle].filter { !$0.isEmpty }.joined(separator: ", "),
+            picked: picked.contains(item.id), draggable: false,
+            toggle: { if picked.remove(item.id) == nil { picked.insert(item.id) } }))
     }
 
     @ViewBuilder

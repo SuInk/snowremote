@@ -59,21 +59,6 @@ struct ComputerList: View {
     /// The group whose title's menu asked to delete it.
     @State private var deletingGroup: String?
 
-    private func setArranging(_ active: Bool) {
-        var transaction = Transaction(animation: nil)
-        transaction.disablesAnimations = true
-        withTransaction(transaction) {
-            if active {
-                CardSwipes.shared.open = nil
-                groupByRaw = DeviceGroupBy.custom.rawValue
-            }
-            arranging = active
-            picked.removeAll()
-            pickedServers.removeAll()
-            drag = nil
-        }
-    }
-
     /// Where the dragged card would go: under a title or another card, and where that shows.
     private func target(_ all: [Computer], _ groups: [String?]) -> (group: String?, after: String?, line: CGFloat)? {
         guard let drag, let from = frames["c:" + drag.id] else { return nil }
@@ -426,7 +411,7 @@ struct ComputerList: View {
                         }
                     }
                     ToolbarItem(placement: .confirmationAction) {
-                        Button("完成") { setArranging(false) }.fontWeight(.semibold)
+                        Button("完成") { withAnimation { arranging = false; picked = []; pickedServers = []; drag = nil } }.fontWeight(.semibold)
                     }
                 } else {
                     ToolbarItemGroup(placement: .topBarTrailing) {
@@ -441,7 +426,13 @@ struct ComputerList: View {
                                 }
                                 if !all.isEmpty || !allServers.isEmpty || !model.computerGroups.isEmpty {
                                     Divider()
-                                    Button { setArranging(true) } label: {
+                                    Button {
+                                        withAnimation {
+                                            CardSwipes.shared.open = nil
+                                            groupByRaw = DeviceGroupBy.custom.rawValue
+                                            arranging = true
+                                        }
+                                    } label: {
                                         Label("排序和多选", systemImage: "checklist")
                                     }
                                 }
@@ -1776,9 +1767,8 @@ extension EnvironmentValues {
 /// The room beside a card for its tick in 编辑.
 private let tickWidth: CGFloat = 40
 
-/// A computer's card in 编辑: a circle to tick beside it, not over its picture (the whole card ticks it), and
-/// a handle to drag it by where ⋯ was. The rest of the card stays where it is.
-private struct ArrangeCard: ViewModifier {
+/// Both lists use a stationary selection target. Workspace uses the List's own reorder handle.
+struct ArrangeCard: ViewModifier {
     let on: Bool
     let name: String
     let picked: Bool
