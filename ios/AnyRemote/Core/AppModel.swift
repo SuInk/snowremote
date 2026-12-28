@@ -960,10 +960,6 @@ final class AppModel: ObservableObject {
         return FoundService.strangers(foundServices, computers: comps, servers: sshHosts.map(\.addr))
     }
 
-    func add(_ service: FoundService) {
-        serverDraft = Self.draft(service.way, name: service.name, addr: service.host.isEmpty ? (service.addrs.first ?? "") : service.host, port: service.port)
-    }
-
     /// Over the computer's own screen sharing or SSH: at once when it was added, else who signs in is asked first.
     private func open(_ c: Computer, by way: ConnectWay) {
         let eps = endpoints(for: c).split(separator: ",").map(String.init)

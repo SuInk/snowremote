@@ -553,8 +553,10 @@ func (s *Store) TrustAllowed(deviceID, deviceName, pubKeyB64 string) error {
 	p := s.peers[deviceID]
 	p.Allowed = true
 	s.peers[deviceID] = p
+	delete(s.removed, deviceID)
 	if s.access != nil && s.isChainPeerLocked(deviceID, pubKeyB64) {
 		s.access.Devices[deviceID] = accountDevice{Name: deviceName, Key: pubKeyB64}
+		delete(s.access.Removed, deviceID)
 		s.saveAccessLocked()
 	}
 	return s.savePeersLocked()

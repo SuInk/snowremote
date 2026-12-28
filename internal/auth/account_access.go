@@ -27,6 +27,7 @@ type accountAccess struct {
 	// stranger's.
 	RecoveryOK bool                     `json:"recovery_ok"`
 	Devices    map[string]accountDevice `json:"devices"`
+	Removed    map[string]bool          `json:"removed,omitempty"`
 }
 
 type accountDevice struct {
@@ -192,6 +193,10 @@ func (s *Store) settleLocked() {
 	}
 	for id := range j.gone {
 		s.removed[id] = true
+		if a.Removed == nil {
+			a.Removed = map[string]bool{}
+		}
+		a.Removed[id] = true
 		s.forgetPeerLocked(id)
 	}
 	if len(j.gone) > 0 {
@@ -202,6 +207,8 @@ func (s *Store) settleLocked() {
 		for id, d := range s.chain.Active {
 			if p, ok := s.peers[id]; ok && p.Allowed && p.PublicKey == d.Keys.Ed25519 {
 				a.Devices[id] = accountDevice{Name: d.Name, Key: d.Keys.Ed25519}
+				delete(a.Removed, id)
+				delete(s.removed, id)
 			}
 		}
 	}
@@ -231,11 +238,14 @@ func (s *Store) isAcceptedLocked(deviceID, pubKeyB64 string) bool {
 	return ok && d.Key == pubKeyB64
 }
 
-// RemovedFromAccount reports whether a removal that counts here took the device off since this started.
+// RemovedFromAccount reports whether a removal that counts here took the device off.
 func (s *Store) RemovedFromAccount(deviceID string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.removed[deviceID]
+	if s.removed[deviceID] {
+		return true
+	}
+	return s.access != nil && s.access.Removed[deviceID]
 }
 
 // LoseAccountChain forgets the account chain because the account service no longer knows this sign-in.

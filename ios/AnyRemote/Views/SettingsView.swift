@@ -309,9 +309,9 @@ private struct MyDevicesView: View {
         }
         .navigationTitle("我的设备")
         .navigationBarTitleDisplayMode(.inline)
-        .onAppear { localIPs = DeviceIPList.systemIPs() }
+        .onAppear { localIPs = Self.systemIPs() }
         .refreshable {
-            localIPs = DeviceIPList.systemIPs()
+            localIPs = Self.systemIPs()
             if model.signedIn { await model.refreshAccount(showError: true) }
         }
         .sheet(item: $editingComputer) { c in
@@ -328,6 +328,25 @@ private struct MyDevicesView: View {
         } message: {
             Text("它会退出账号。没允许过这台手机的电脑，还要在那台电脑上移除它。")
         }
+    }
+
+    private static func systemIPs() -> [String] {
+        var head: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&head) == 0, let first = head else { return [] }
+        defer { freeifaddrs(first) }
+        var ips: Set<String> = []
+        for item in sequence(first: first, next: { $0.pointee.ifa_next }) {
+            let iface = item.pointee
+            let name = String(cString: iface.ifa_name)
+            guard name.hasPrefix("en") || name.hasPrefix("utun"),
+                  iface.ifa_flags & UInt32(IFF_UP) != 0,
+                  let addr = iface.ifa_addr, addr.pointee.sa_family == AF_INET else { continue }
+            var buf = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+            guard getnameinfo(addr, socklen_t(addr.pointee.sa_len), &buf, socklen_t(buf.count), nil, 0, NI_NUMERICHOST) == 0 else { continue }
+            let ip = String(cString: buf)
+            if name.hasPrefix("en") || ServerRoute.of(ip) == .tailscale { ips.insert(ip) }
+        }
+        return ips.sorted()
     }
 
     private func ipRow(_ label: String, _ ip: String) -> some View {

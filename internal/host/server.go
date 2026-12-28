@@ -244,13 +244,14 @@ func (s *Server) trustedNow(deviceID, pub string) bool {
 	if s.isLANAsking() && s.auth.IsAllowedPeer(deviceID, pub) {
 		return true
 	}
+	chainOK := !s.auth.RemovedFromAccount(deviceID) && s.auth.IsChainPeer(deviceID, pub)
 	if s.isAccountOnly() {
-		return account && (s.auth.IsAccountPeer(deviceID, pub) || s.auth.IsChainPeer(deviceID, pub) || s.isTailnetPeer(deviceID, pub) && s.auth.IsPairedPeer(deviceID, pub))
+		return account && (s.auth.IsAccountPeer(deviceID, pub) || chainOK || s.isTailnetPeer(deviceID, pub) && s.auth.IsPairedPeer(deviceID, pub))
 	}
 	if !account {
 		return s.auth.IsPairedPeer(deviceID, pub)
 	}
-	return s.auth.IsTrusted(deviceID, pub) || s.auth.IsChainPeer(deviceID, pub)
+	return s.auth.IsTrusted(deviceID, pub) || chainOK
 }
 
 // mayStay reports whether a connected device is still let in.

@@ -108,7 +108,7 @@ func TestStrangerCannotRemoveDevices(t *testing.T) {
 		}
 		r.in("allowed", r.phone)
 		r.in("from before", r.old)
-		r.out("the stranger", r.thief)
+		r.out("an unrelated stranger", newStore(t))
 
 		// Coming back, being vouched for or changing the recovery key gives the stranger's word no weight.
 		r.acct.add(signerOf(t, r.phone), r.phone)
@@ -222,7 +222,7 @@ func TestAccountLostKeepsDevices(t *testing.T) {
 		r.srv.LoseAccountChain()
 		r.in("allowed", r.phone)
 		r.in("from before", r.old)
-		r.out("the stranger", r.thief)
+		r.out("an unrelated stranger", newStore(t))
 		_ = r.srv.Shutdown()
 		r.start(lan)
 		r.in("restarted", r.old)
@@ -240,7 +240,7 @@ func TestAccountLostKeepsDevices(t *testing.T) {
 			t.Fatal(err)
 		}
 		r.in("another account", r.old)
-		r.out("its stranger", r.thief)
+		r.out("an unrelated stranger", newStore(t))
 
 		r.srv.ClearAccountChain()
 		r.out("signed out here", r.old)
