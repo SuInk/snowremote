@@ -108,6 +108,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     private val prefs = app.getSharedPreferences("anyremote", Context.MODE_PRIVATE)
     /// 公告, shown atop the computers (Announcements.kt).
     val announcements = AnnouncementsModel(prefs, viewModelScope)
+    /// 应用内自动检查更新与 APK 下载安装 (AppUpdater.kt).
+    val updater = AppUpdater(app, viewModelScope)
     private var pendingEndpoints = ""
     /// What ran on each computer when it was last connected, by host ID.
     var savedTerminals by mutableStateOf<Map<String, List<SavedTerminal>>>(emptyMap())

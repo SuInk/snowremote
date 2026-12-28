@@ -134,7 +134,11 @@ fun SettingsScreen(model: AppModel) {
                 Group("") {
                     IconRow(Icons.Outlined.ChatBubbleOutline, "反馈") { page = "feedback" }
                     Divider(56.dp)
-                    IconRow(Icons.Outlined.Info, "关于 AnyRemote", value = appVersion()) { page = "about" }
+                    IconRow(
+                        Icons.Outlined.Info,
+                        "关于 AnyRemote",
+                        value = model.updater.available?.let { "有新版 v${it.version}" } ?: appVersion(),
+                    ) { page = "about" }
                 }
             }
         }
@@ -151,11 +155,27 @@ fun SettingsScreen(model: AppModel) {
         "keys" -> Dialog(onDismissRequest = back, properties = DialogProperties(usePlatformDefaultWidth = false)) { SshCredentialsScreen(model, back) }
         "about" -> SubPage("关于", back) {
             item {
+                val up = model.updater
                 Group("") {
-                    Row2("版本", "${appVersion()}（安卓预览版）")
+                    Row2("版本", "${appVersion()}（安卓版）")
+                    Divider()
+                    Row2(
+                        "检查更新",
+                        when {
+                            up.checking -> "正在检查…"
+                            up.downloading -> "正在下载…"
+                            up.available != null -> "发现新版本 v${up.available!!.version}"
+                            else -> "立即检查"
+                        },
+                        color = if (up.available != null) MaterialTheme.colorScheme.primary else Color.Unspecified,
+                        onClick = {
+                            if (up.available != null) up.openDialog() else up.check(manual = true)
+                        },
+                    )
                     Divider()
                     Row2("本机 ID", model.deviceId.take(12))
                 }
+                up.statusMessage?.let { Note(it) }
                 Note("全程端到端加密")
             }
         }

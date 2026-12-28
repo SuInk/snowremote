@@ -2,6 +2,8 @@
 <paths>
     <!-- Files taken from the computer (电脑文件), shared to another app. -->
     <cache-path name="incoming" path="incoming/" />
+    <!-- Downloaded APK updates for in-app upgrade (AppUpdater.kt). -->
+    <cache-path name="updates" path="updates/" />
     <!-- Files the computer sent, on Android 9 and older (KeptFile.kt). -->
     <external-files-path name="got" path="Download/" />
 </paths>

@@ -4,13 +4,18 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.Devices
@@ -27,12 +32,14 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.runtime.Composable
@@ -50,12 +57,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.anyremote.app.core.AppModel
+import com.anyremote.app.core.AppUpdater
 import com.anyremote.app.core.HostInfo
 import com.anyremote.app.core.say
 import com.anyremote.app.stream.StreamScreen
 
 @Composable
 fun Root(model: AppModel) {
+    LaunchedEffect(Unit) { model.updater.check(manual = false) }
     val target = model.streaming
     val ssh = model.ssh.session
     val desk = model.ssh.desktop
@@ -80,7 +89,7 @@ fun Root(model: AppModel) {
                         model.windowsNeedingYou + model.terminalsNeedingYou,
                         selected = model.tab == AppModel.Tab.TERMINALS || model.tab == AppModel.Tab.WINDOWS,
                     )
-                    TabItem(model, AppModel.Tab.SETTINGS, say("设置", "Settings"), Icons.Outlined.Settings, if (model.account.approvals.isNotEmpty() || model.tailnet.status.state == "error") -1 else 0)
+                    TabItem(model, AppModel.Tab.SETTINGS, say("设置", "Settings"), Icons.Outlined.Settings, if (model.account.approvals.isNotEmpty() || model.tailnet.status.state == "error" || model.updater.available != null) -1 else 0)
                 }
             },
         ) { inner ->
@@ -104,6 +113,7 @@ fun Root(model: AppModel) {
     if (model.account.recoveryToShow == null) model.account.approvals.firstOrNull()?.let { ApprovalDialog(model.account, it) }
     UnlockHost(model)
     PortForwardHost(model)
+    AppUpdateHost(model.updater)
 
     model.serverDraft?.let { d -> SshHostSheet(model, d, saved = { model.ssh.open(it) }) { model.serverDraft = null } }
     AskingSheet(model)
@@ -165,5 +175,72 @@ private fun androidx.compose.foundation.layout.RowScope.TabItem(
             BadgedBox(badge = { if (badge > 0) Badge { Text("$badge") } else if (badge < 0) Badge() }) { Icon(icon, contentDescription = null) }
         },
         label = { Text(label) },
+    )
+}
+
+@Composable
+private fun AppUpdateHost(updater: AppUpdater) {
+    val rel = updater.available ?: return
+    if (!updater.dialogShown) return
+    val sizeText = rel.sizeLabel?.let { " · $it" }.orEmpty()
+    AlertDialog(
+        onDismissRequest = { updater.dismissDialog() },
+        title = { Text("发现新版本 v${rel.version}") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text("当前版本 v${updater.currentVersion}$sizeText", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (rel.notes.isNotEmpty()) {
+                    Spacer(Modifier.height(10.dp))
+                    rel.notes.take(6).forEach { note ->
+                        Text("• $note", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(bottom = 4.dp))
+                    }
+                }
+                if (updater.downloading) {
+                    Spacer(Modifier.height(12.dp))
+                    val p = updater.progress
+                    if (p != null) {
+                        LinearProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth())
+                        val mb = updater.downloadedBytes / (1024.0 * 1024.0)
+                        val tot = updater.totalBytes / (1024.0 * 1024.0)
+                        Text(
+                            String.format("正在下载 %.1f / %.1f MB (%.0f%%)", mb, tot, p * 100f),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 6.dp),
+                        )
+                    } else {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        Text("正在下载安装包…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))
+                    }
+                }
+                if (updater.needsInstallPermission) {
+                    Spacer(Modifier.height(10.dp))
+                    Text("请先在系统设置中允许 AnyRemote「安装未知应用」，授权后返回点「继续安装」。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                }
+                updater.statusMessage?.let { msg ->
+                    Spacer(Modifier.height(8.dp))
+                    Text(msg, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                }
+            }
+        },
+        confirmButton = {
+            when {
+                updater.downloading -> TextButton(onClick = { updater.cancelDownload() }) { Text("取消下载") }
+                updater.needsInstallPermission -> Row {
+                    TextButton(onClick = { updater.openInstallPermissionSettings() }) { Text("去授权") }
+                    TextButton(onClick = { updater.retryInstall() }) { Text("继续安装") }
+                }
+                updater.readyApk != null -> TextButton(onClick = { updater.retryInstall() }) { Text("立即安装") }
+                else -> TextButton(onClick = { updater.startDownload() }) { Text("立即更新") }
+            }
+        },
+        dismissButton = {
+            if (!updater.downloading) {
+                Row {
+                    TextButton(onClick = { updater.skipCurrent() }) { Text("跳过此版本") }
+                    TextButton(onClick = { updater.dismissDialog() }) { Text("稍后") }
+                }
+            }
+        },
     )
 }
