@@ -174,7 +174,7 @@ internal fun FoundServersSection(model: AppModel) {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ServerRow(h: SshHost, onOpen: () -> Unit, onEdit: () -> Unit, onDelete: () -> Unit) {
+internal fun ServerRow(h: SshHost, onOpen: () -> Unit, onEdit: () -> Unit, onDelete: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
     Box {
         Row(
@@ -281,6 +281,48 @@ internal fun SshHostSheet(model: AppModel, editing: SshHost?, saved: (SshHost) -
                 if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
                 else TextButton(onClick = { submit() }, enabled = addr.isNotBlank() && (user.isNotBlank() || kind == "vnc")) {
                     Text(if (isNew) "添加" else "保存", fontWeight = FontWeight.SemiBold)
+                }
+            }
+            if (isNew) {
+                val nearbyComputers = model.computers.second
+                val foundServers = model.foundServers
+                if (nearbyComputers.isNotEmpty() || foundServers.isNotEmpty()) {
+                    Text("局域网发现", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp, bottom = 6.dp))
+                    Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.5f), modifier = Modifier.fillMaxWidth().padding(bottom = 14.dp)) {
+                        Column {
+                            nearbyComputers.forEachIndexed { i, c ->
+                                if (i > 0) HorizontalDivider(Modifier.padding(start = 56.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.fillMaxWidth().clickable { close(); model.switchTo(c) }.padding(horizontal = 14.dp, vertical = 10.dp),
+                                ) {
+                                    Icon(Icons.Outlined.DesktopWindows, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(24.dp))
+                                    Spacer(Modifier.width(12.dp))
+                                    Column(Modifier.weight(1f)) {
+                                        Text(c.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text("AnyRemote · ${c.reachText}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    Text("连接", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                                }
+                            }
+                            foundServers.forEachIndexed { i, s ->
+                                if (nearbyComputers.isNotEmpty() || i > 0) HorizontalDivider(Modifier.padding(start = 56.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                                val screen = s.way == ConnectWay.VNC
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.fillMaxWidth().clickable { close(); model.add(s) }.padding(horizontal = 14.dp, vertical = 10.dp),
+                                ) {
+                                    Icon(if (screen) Icons.Outlined.DesktopWindows else Icons.Outlined.Terminal, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(24.dp))
+                                    Spacer(Modifier.width(12.dp))
+                                    Column(Modifier.weight(1f)) {
+                                        Text(s.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(if (screen) "屏幕共享 · VNC" else "SSH", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    Text("添加", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                                }
+                            }
+                        }
+                    }
                 }
             }
             Text(

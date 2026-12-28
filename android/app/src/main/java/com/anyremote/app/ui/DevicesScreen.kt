@@ -140,18 +140,45 @@ import com.anyremote.app.stream.sound
 import com.anyremote.app.stream.streamEvents
 import com.anyremote.app.core.say
 
-/// Every computer: the one connected, the account's, others found nearby, and the rest remembered. Its own
-/// tab, so switching computers is one tap from anywhere.
+enum class DeviceGroupBy(val raw: String, val title: String) {
+    CUSTOM("custom", "我的分组"),
+    PROTO("proto", "按连接方式"),
+    NETWORK("network", "按网络");
+
+    companion object {
+        fun of(raw: String?) = entries.firstOrNull { it.raw == raw } ?: CUSTOM
+    }
+}
+
+private fun serverNetworkBucket(addr: String): String {
+    val host = addr.substringBefore(":").trim().lowercase()
+    return when {
+        host.startsWith("100.") || host.endsWith(".ts.net") -> "Tailscale"
+        host.startsWith("192.168.") || host.startsWith("10.") || host.startsWith("172.") ||
+            host.endsWith(".local") || host == "localhost" || host == "127.0.0.1" -> "局域网"
+        else -> "远程"
+    }
+}
+
+/// Every computer: the one connected, the account's, and the rest remembered, plus added SSH/RDP/VNC
+/// servers — grouped by custom groups, connection protocol, or network, matching iOS ComputersView.
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DevicesScreen(model: AppModel, arranging: Boolean, arrange: (Boolean) -> Unit) {
+    val ctx = LocalContext.current
+    val prefs = remember(ctx) { ctx.getSharedPreferences("anyremote_ui", android.content.Context.MODE_PRIVATE) }
+    var groupBy by remember { mutableStateOf(DeviceGroupBy.of(prefs.getString("computersGroupBy", null))) }
+    fun setGroupBy(mode: DeviceGroupBy) {
+        groupBy = mode
+        prefs.edit().putString("computersGroupBy", mode.raw).apply()
+    }
     var adding by remember { mutableStateOf(false) }
     var newGroup by remember { mutableStateOf(false) }
     // 编辑: computers are dragged by their handles to another place or group, and ticked to be moved or
     // deleted together; 完成 puts the cards back.
     var ticked by remember { mutableStateOf(emptySet<String>()) }
-    val (mine, nearbyOnly) = model.computers
-    val all = mine + nearbyOnly
+    val (mine, _) = model.computers
+    val all = mine
     val picked = if (arranging) all.filter { it.id in ticked } else emptyList()
     val done = { arrange(false); ticked = emptySet() }
     BackHandler(arranging) { done() }
@@ -161,9 +188,29 @@ fun DevicesScreen(model: AppModel, arranging: Boolean, arrange: (Boolean) -> Uni
         Scaffold(
             topBar = {
                 if (!arranging) TabTopBar(say("电脑", "Computers"), bar, "搜索电脑或服务器", sorts = false) {
-                    // Of the whole list, so here and not in a card's ⋯.
+                    // Grouping mode & multi-select/reorder in one clean menu, matching iOS.
                     if (all.isNotEmpty() || model.ssh.hosts.isNotEmpty() || model.computerGroups.isNotEmpty()) {
-                        IconButton(onClick = { arrange(true) }) { Icon(Icons.Filled.Checklist, "排序和多选") }
+                        Box {
+                            var menu by remember { mutableStateOf(false) }
+                            IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreHoriz, "分组和排序") }
+                            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                                DeviceGroupBy.entries.forEach { mode ->
+                                    DropdownMenuItem(
+                                        text = { Text(mode.title) },
+                                        trailingIcon = { if (groupBy == mode) Icon(Icons.Filled.Check, null, tint = MaterialTheme.colorScheme.primary) },
+                                        onClick = { menu = false; setGroupBy(mode) },
+                                    )
+                                }
+                                if (all.isNotEmpty() || model.computerGroups.isNotEmpty()) {
+                                    HorizontalDivider()
+                                    DropdownMenuItem(
+                                        text = { Text("排序和多选") },
+                                        leadingIcon = { Icon(Icons.Filled.Checklist, null) },
+                                        onClick = { menu = false; arrange(true) },
+                                    )
+                                }
+                            }
+                        }
                     }
                     Box {
                         var plus by remember { mutableStateOf(false) }
@@ -189,7 +236,7 @@ fun DevicesScreen(model: AppModel, arranging: Boolean, arrange: (Boolean) -> Uni
             // Computers are looked for all along; pulling the list down looks afresh.
             // The bottom one only for 编辑's bar: the tabs have made room for themselves.
             Box(Modifier.padding(top = inner.calculateTopPadding(), bottom = if (arranging) inner.calculateBottomPadding() else 0.dp).fillMaxSize()) {
-                ComputerList(model, query = bar.q, servers = true, arranging = arranging, ticked = ticked) { ticked = if (it in ticked) ticked - it else ticked + it }
+                ComputerList(model, query = bar.q, servers = true, arranging = arranging, ticked = ticked, groupBy = groupBy) { ticked = if (it in ticked) ticked - it else ticked + it }
             }
         }
     }
@@ -235,7 +282,12 @@ private fun ArrangeBar(model: AppModel, picked: List<Computer>, clear: () -> Uni
 
 /// The computers to pick from: the 设备 tab, and 窗口 while no computer is picked.
 @Composable
-fun ComputerList(model: AppModel, modifier: Modifier = Modifier, query: String = "", servers: Boolean = false, arranging: Boolean = false, ticked: Set<String> = emptySet(), tick: (String) -> Unit = {}) {
+fun ComputerList(
+    model: AppModel, modifier: Modifier = Modifier, query: String = "", servers: Boolean = false,
+    arranging: Boolean = false, ticked: Set<String> = emptySet(),
+    groupBy: DeviceGroupBy = DeviceGroupBy.CUSTOM,
+    tick: (String) -> Unit = {},
+) {
     var prompt by remember { mutableStateOf<GroupPrompt?>(null) }
     prompt?.let { p ->
         GroupNameDialog(p, { prompt = null }) { name ->
@@ -243,7 +295,7 @@ fun ComputerList(model: AppModel, modifier: Modifier = Modifier, query: String =
         }
     }
     val ask = { p: GroupPrompt -> prompt = p }
-    val (mine, nearbyOnly) = model.computers
+    val (mine, _) = model.computers
     val c = model.connection
     val currentId = currentComputer(model)
     var failure by remember { mutableStateOf<ConnectFailure?>(null) }
@@ -253,6 +305,18 @@ fun ComputerList(model: AppModel, modifier: Modifier = Modifier, query: String =
         val close = { model.account.error = null; signingIn = false }
         Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) { SignInScreen(model, close) }
     }
+    var editingServer by remember { mutableStateOf<com.anyremote.app.core.SshHost?>(null) }
+    var deletingServer by remember { mutableStateOf<com.anyremote.app.core.SshHost?>(null) }
+    editingServer?.let { h -> SshHostSheet(model, h) { editingServer = null } }
+    deletingServer?.let { h ->
+        AlertDialog(
+            onDismissRequest = { deletingServer = null },
+            title = { Text("删除「${h.label}」？") },
+            text = { Text("服务器本身不受影响。") },
+            confirmButton = { TextButton(onClick = { model.ssh.remove(h); deletingServer = null }) { Text("删除", color = MaterialTheme.colorScheme.error) } },
+            dismissButton = { TextButton(onClick = { deletingServer = null }) { Text("取消") } },
+        )
+    }
     Column(
         modifier
             .fillMaxSize()
@@ -261,33 +325,34 @@ fun ComputerList(model: AppModel, modifier: Modifier = Modifier, query: String =
     ) {
             if (query.isEmpty()) AnnouncementCard(model.announcements)
             // The one connected but not found nearby right now still gets a row, after the ones online.
-            val current = if (currentId.isNotEmpty() && (mine + nearbyOnly).none { it.id == currentId }) {
+            val current = if (currentId.isNotEmpty() && mine.none { it.id == currentId }) {
                 listOf(Computer(currentId, c.host.hostname, Computer.Reach.LAN))
             } else emptyList()
             // Each group, then the ones in none (我的设备). In each, the ones online first, then the offline
             // ones, each in the place the user put it (编辑).
             @Suppress("UNUSED_VARIABLE") val v = model.orderVersion
-            val placed = model.inOrder(mine + nearbyOnly)
+            val placed = model.inOrder(mine)
             val (up, down) = placed.partition { it.id in model.onTop || it.id == currentId }
-            val all = (up + current + down).filter { c ->
-                query.isEmpty() || c.name.contains(query, true)
+            val all = (up + current + down).filter { comp ->
+                query.isEmpty() || comp.name.contains(query, true)
             }
+            val allServers = if (servers) orderedServers(model, ListSort.MANUAL, query) else emptyList()
             // The same list in 编辑: a tick and a handle come onto the cards, and nothing moves.
             val arrange = remember(arranging) { ArrangeState() }
             val shownNow by rememberUpdatedState(all)
             val haptic = LocalHapticFeedback.current
-            val edit = { c: Computer ->
+            val edit = { comp: Computer ->
                 // One dialed by address, not in the list yet, has nothing to arrange.
-                if (!arranging || c in current) null else RowEdit(
-                    c.id in ticked, { tick(c.id) },
-                    Modifier.pointerInput(c.id, arrange) {
+                if (!arranging || comp in current) null else RowEdit(
+                    comp.id in ticked, { tick(comp.id) },
+                    Modifier.pointerInput(comp.id, arrange) {
                         detectDragGestures(
-                            onDragStart = { arrange.by = 0f; arrange.id = c.id; haptic.performHapticFeedback(HapticFeedbackType.LongPress) },
+                            onDragStart = { arrange.by = 0f; arrange.id = comp.id; haptic.performHapticFeedback(HapticFeedbackType.LongPress) },
                             onDragEnd = {
                                 arrange.target(model, shownNow)?.let { (g, after, _) ->
                                     val rows = (model.computerGroups.map<String, String?> { it } + listOf(null))
                                         .map { k -> k to shownNow.filter { model.groupOf[it.id] == k }.map { it.id } }
-                                    model.arrange(cardsPlaced(rows, c.id, g, after))
+                                    model.arrange(cardsPlaced(rows, comp.id, g, after))
                                     model.setGroupOpen(g, true) // dropped into a folded one, it would be gone from sight
                                 }
                                 arrange.id = null
@@ -300,34 +365,81 @@ fun ComputerList(model: AppModel, modifier: Modifier = Modifier, query: String =
                     },
                 )
             }
-            val row = @Composable { c: Computer ->
-                if (c in nearbyOnly) NewComputerRow(model, c, edit(c)) else ComputerRow(model, c, currentId, ask, edit(c), all.count { it.name == c.name } > 1)
+            val row = @Composable { comp: Computer ->
+                DeviceCard { ComputerRow(model, comp, currentId, ask, edit(comp), all.count { it.name == comp.name } > 1) }
             }
-            Box(Modifier.onGloballyPositioned { arrange.base = it }) {
-                Column {
-                    for (g in model.computerGroups.map<String, String?> { it } + listOf(null)) {
-                        val rows = all.filter { model.groupOf[it.id] == g }
-                        // The ungrouped one is left out when every computer is in a group; in 编辑 it is there to
-                        // drag to, last, so no card moves for it.
-                        if (rows.isEmpty() && (query.isNotEmpty() || g == null && !arranging && model.computerGroups.isNotEmpty())) continue
-                        GroupSection(model, g, rows, ask, if (arranging) arrange.place("g:" + g.orEmpty()) else Modifier) {
-                            Box(if (arranging) arrange.place("c:" + it.id).alpha(if (arrange.id == it.id) 0.3f else 1f) else Modifier) { row(it) }
+            val serverCard = @Composable { h: com.anyremote.app.core.SshHost ->
+                Box(if (!arranging) Modifier else Modifier.alpha(0.4f).pointerInput(Unit) {
+                    awaitPointerEventScope { while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { if (it.changedToUp()) it.consume() } }
+                }) {
+                    DeviceCard { ServerRow(h, onOpen = { model.ssh.open(h) }, onEdit = { editingServer = h }, onDelete = { deletingServer = h }) }
+                }
+            }
+            if (groupBy == DeviceGroupBy.CUSTOM || arranging) {
+                Box(Modifier.onGloballyPositioned { arrange.base = it }) {
+                    Column {
+                        for (g in model.computerGroups.map<String, String?> { it } + listOf(null)) {
+                            val rows = all.filter { model.groupOf[it.id] == g }
+                            val srvs = allServers.filter { model.groupOf[it.id] == g }
+                            val count = rows.size + srvs.size
+                            // The ungrouped one is left out when every computer is in a group; in 编辑 it is there to
+                            // drag to, last, so no card moves for it.
+                            if (count == 0 && (query.isNotEmpty() || g == null && !arranging && model.computerGroups.isNotEmpty())) continue
+                            GroupSection(
+                                model, g, rows, srvs, ask,
+                                if (arranging) arrange.place("g:" + g.orEmpty()) else Modifier,
+                                row = { Box(if (arranging) arrange.place("c:" + it.id).alpha(if (arrange.id == it.id) 0.3f else 1f) else Modifier) { row(it) } },
+                                serverRow = serverCard,
+                            )
                         }
                     }
-                }
-                val lifted = all.firstOrNull { it.id == arrange.id }
-                val from = arrange.frames["c:" + arrange.id]
-                if (lifted != null && from != null) {
-                    arrange.target(model, all)?.let { (_, _, y) ->
-                        Box(Modifier.offset { IntOffset(0, y.toInt() - 2.dp.roundToPx()) }.fillMaxWidth().height(4.dp).background(MaterialTheme.colorScheme.primary, CircleShape))
+                    val lifted = all.firstOrNull { it.id == arrange.id }
+                    val from = arrange.frames["c:" + arrange.id]
+                    if (lifted != null && from != null) {
+                        arrange.target(model, all)?.let { (_, _, y) ->
+                            Box(Modifier.offset { IntOffset(0, y.toInt() - 2.dp.roundToPx()) }.fillMaxWidth().height(4.dp).background(MaterialTheme.colorScheme.primary, CircleShape))
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(16.dp), shadowElevation = 8.dp, color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            modifier = Modifier.offset { IntOffset(0, (from.top + arrange.by).toInt()) }.fillMaxWidth(),
+                        ) { ComputerRow(model, lifted, currentId, ask, edit(lifted), all.count { it.name == lifted.name } > 1) }
                     }
-                    Surface(
-                        shape = RoundedCornerShape(14.dp), shadowElevation = 8.dp, color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        modifier = Modifier.offset { IntOffset(0, (from.top + arrange.by).toInt()) }.fillMaxWidth(),
-                    ) { row(lifted) }
+                }
+            } else if (groupBy == DeviceGroupBy.PROTO) {
+                if (all.isNotEmpty()) {
+                    SectionHeading("AnyRemote ${all.size}")
+                    all.forEach { androidx.compose.runtime.key(it.id) { row(it) } }
+                }
+                for ((kind, label) in listOf("rdp" to "RDP", "vnc" to "VNC", "ssh" to "SSH")) {
+                    val srvs = allServers.filter { it.kind == kind }
+                    if (srvs.isNotEmpty()) {
+                        SectionHeading("$label ${srvs.size}")
+                        srvs.forEach { androidx.compose.runtime.key(it.id) { serverCard(it) } }
+                    }
+                }
+            } else {
+                val lanComps = all.filter { it.reach == Computer.Reach.LAN }
+                val tsComps = all.filter { it.reach == Computer.Reach.TAILSCALE }
+                val offComps = all.filter { it.reach == Computer.Reach.OFFLINE || it.reach == Computer.Reach.LOOKING }
+                val lanSrvs = allServers.filter { serverNetworkBucket(it.addr) == "局域网" }
+                val tsSrvs = allServers.filter { serverNetworkBucket(it.addr) == "Tailscale" }
+                val remoteSrvs = allServers.filter { serverNetworkBucket(it.addr) == "远程" }
+                val netGroups = listOf(
+                    Triple("局域网", lanComps, lanSrvs),
+                    Triple("Tailscale", tsComps, tsSrvs),
+                    Triple("远程", emptyList(), remoteSrvs),
+                    Triple("离线", offComps, emptyList()),
+                )
+                for ((label, comps, srvs) in netGroups) {
+                    val cnt = comps.size + srvs.size
+                    if (cnt > 0) {
+                        SectionHeading("$label $cnt")
+                        comps.forEach { androidx.compose.runtime.key(it.id) { row(it) } }
+                        srvs.forEach { androidx.compose.runtime.key(it.id) { serverCard(it) } }
+                    }
                 }
             }
-            if (query.isNotEmpty() && all.isEmpty() && (!servers || orderedServers(model, ListSort.MANUAL, query).isEmpty())) Text(
+            if (query.isNotEmpty() && all.isEmpty() && allServers.isEmpty()) Text(
                 "没有找到「$query」", color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
                 modifier = Modifier.fillMaxWidth().padding(vertical = 48.dp),
             )
@@ -336,18 +448,30 @@ fun ComputerList(model: AppModel, modifier: Modifier = Modifier, query: String =
                 Box(Modifier.clip(RoundedCornerShape(8.dp)).clickable { failure = f }.padding(horizontal = 8.dp, vertical = 12.dp)) { FailureLabel(f.label) }
             }
             if (model.offAccounts && query.isEmpty()) TextButton(enabled = !arranging, onClick = { signingIn = true }, modifier = Modifier.align(Alignment.CenterHorizontally)) { Text(say("登录，在外面也能连", "Sign in to connect from anywhere")) }
-            // Servers without AnyRemote, over SSH: only on 设备.
-            // In 编辑 they stay, but a stray tap doesn't open one.
-            if (servers) Box(
-                if (!arranging) Modifier else Modifier.alpha(0.4f).pointerInput(Unit) {
-                    awaitPointerEventScope { while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { if (it.changedToUp()) it.consume() } }
-                },
-            ) { Column {
-                ServersSection(model, query)
-                if (query.isEmpty()) FoundServersSection(model)
-            } }
             Spacer(Modifier.height(16.dp))
     }
+}
+
+@Composable
+private fun DeviceCard(content: @Composable () -> Unit) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(bottom = 10.dp)
+            .border(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f), RoundedCornerShape(16.dp)),
+    ) { content() }
+}
+
+@Composable
+private fun SectionHeading(title: String) {
+    Text(
+        title,
+        style = MaterialTheme.typography.labelLarge,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(start = 8.dp, top = 12.dp, bottom = 8.dp),
+    )
 }
 
 @Composable
@@ -614,7 +738,12 @@ private fun GroupMenu(model: AppModel, ids: List<String>, open: Boolean, close: 
 /// group (我的设备: to make a new one).
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun GroupSection(model: AppModel, g: String?, rows: List<Computer>, ask: (GroupPrompt) -> Unit, place: Modifier, row: @Composable (Computer) -> Unit) {
+private fun GroupSection(
+    model: AppModel, g: String?, rows: List<Computer>, servers: List<com.anyremote.app.core.SshHost>,
+    ask: (GroupPrompt) -> Unit, place: Modifier,
+    row: @Composable (Computer) -> Unit,
+    serverRow: @Composable (com.anyremote.app.core.SshHost) -> Unit,
+) {
     var menu by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
     if (deleting && g != null) AlertDialog(
@@ -625,6 +754,7 @@ private fun GroupSection(model: AppModel, g: String?, rows: List<Computer>, ask:
         dismissButton = { TextButton(onClick = { deleting = false }) { Text("取消") } },
     )
     val open = model.groupOpen(g)
+    val total = rows.size + servers.size
     Box(place) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -634,9 +764,9 @@ private fun GroupSection(model: AppModel, g: String?, rows: List<Computer>, ask:
                 .tapOrHold(onTap = { model.setGroupOpen(g, !open) }, onMenu = { menu = true })
                 .padding(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 6.dp),
         ) {
-            Text("${g ?: say("我的设备", "My computers")} ${rows.size}", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+            Text("${g ?: say("我的设备", "My computers")} $total", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
             // No computer yet: still looking, as the iPhone app shows it.
-            if (g == null && rows.isEmpty() && model.computers.run { first.isEmpty() && second.isEmpty() }) CircularProgressIndicator(Modifier.padding(3.dp).size(18.dp), strokeWidth = 2.dp)
+            if (g == null && total == 0 && model.computers.first.isEmpty()) CircularProgressIndicator(Modifier.padding(3.dp).size(18.dp), strokeWidth = 2.dp)
             else Icon(
                 if (open) Icons.Filled.KeyboardArrowDown else Icons.AutoMirrored.Filled.KeyboardArrowRight,
                 if (open) "收起" else "展开", tint = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -651,16 +781,10 @@ private fun GroupSection(model: AppModel, g: String?, rows: List<Computer>, ask:
             }
         }
     }
-    if (!open || rows.isEmpty()) return
-    Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.5f), modifier = Modifier.padding(bottom = 12.dp)) {
-        Column {
-            rows.forEachIndexed { i, it ->
-                androidx.compose.runtime.key(it.id) {
-                    if (i > 0) HorizontalDivider(Modifier.padding(start = 60.dp), color = MaterialTheme.colorScheme.outlineVariant)
-                    row(it)
-                }
-            }
-        }
+    if (!open || total == 0) return
+    Column(Modifier.padding(bottom = 4.dp)) {
+        rows.forEach { androidx.compose.runtime.key(it.id) { row(it) } }
+        servers.forEach { androidx.compose.runtime.key(it.id) { serverRow(it) } }
     }
 }
 
