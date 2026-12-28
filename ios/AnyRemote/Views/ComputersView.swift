@@ -532,7 +532,12 @@ private struct CurrentConnectionRow: View {
             model.requestScreenStill()
             model.measureLatency()
         }
-        .cardSwipe([CardAction("断开", "xmark", .red) { model.disconnect() }])
+        .cardSwipe(
+            (s.host.hostID.isEmpty ? [] : [CardAction("编辑", "pencil", .gray) {
+                editing = EditedComputer(id: s.host.hostID, name: shownName(s))
+            }])
+                + [CardAction("断开", "xmark", .red) { model.disconnect() }]
+        )
         // Holding it: straight to what the computer is used for, without going through its desktop.
         .powerConfirmation($confirmingPower, host: s.host.hostname, model: model)
     }
@@ -827,9 +832,9 @@ private struct ComputerRow: View {
         .buttonStyle(.bouncyCard)
         .cardMenu(name: computer.name) { menu }
         .onAppear { model.loadScreenStill(computer.id) }
-        // 左滑: 删除 (asked again first), and 唤醒 when it sleeps. 编辑 is in ⋯.
         .cardSwipe(
             (model.canWake(computer) ? [CardAction("唤醒", "power", .orange) { model.wake(computer) }] : [])
+                + [CardAction("编辑", "pencil", .gray) { editing = EditedComputer(id: computer.id, name: computer.name) }]
                 + (computer.saved != nil ? [CardAction("删除", "trash", .red) { deleting = true }] : [])
         )
         .accessibilityHint(model.failure(computer) == nil ? "" : "查看连不上的原因")
