@@ -137,7 +137,7 @@ fun SearchTopBar(state: PageBarState, hint: String) {
     )
 }
 
-/// A tab's bar: its name large at the left, the icons at the right.
+/// A tab's bar: its name large at the left, the icons grouped in a pill at the right (matching iOS).
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TabTopBar(title: String, state: PageBarState, hint: String, sorts: Boolean = true, actions: @Composable RowScope.() -> Unit) {
@@ -152,9 +152,17 @@ fun TabTopBar(title: String, state: PageBarState, hint: String, sorts: Boolean =
                 TextButton(onClick = { state.sorting = false }) { Text("完成", fontWeight = FontWeight.SemiBold) }
                 return@TopAppBar
             }
-            IconButton(onClick = { state.searching = true }) { Icon(Icons.Outlined.Search, hint) }
-            if (sorts) IconButton(onClick = { state.sorting = true }) { Icon(Icons.Filled.Checklist, "排序") }
-            actions()
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                modifier = Modifier.padding(end = 12.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 2.dp)) {
+                    IconButton(onClick = { state.searching = true }) { Icon(Icons.Outlined.Search, hint) }
+                    if (sorts) IconButton(onClick = { state.sorting = true }) { Icon(Icons.Filled.Checklist, "排序和管理") }
+                    actions()
+                }
+            }
         },
     )
 }

@@ -76,10 +76,10 @@ fun WorkspaceScreen(model: AppModel) {
     val others = model.computers.first.filter { it.id != snap?.host?.hostId }
     val q = bar.q
 
-    PullToRefresh(model, enabled = true) {
+    PullToRefresh(model, enabled = !bar.sorting) {
         Scaffold(
             topBar = {
-                TabTopBar(say("工作台", "Workspace"), bar, "搜索应用、终端或服务器", sorts = false) {
+                TabTopBar(say("工作台", "Workspace"), bar, "搜索应用、终端或服务器", sorts = snap != null || others.isNotEmpty()) {
                     Box {
                         IconButton(onClick = { addMenu = true }) { Icon(Icons.Filled.Add, "添加") }
                         DropdownMenu(expanded = addMenu, onDismissRequest = { addMenu = false }) {
@@ -115,7 +115,9 @@ fun WorkspaceScreen(model: AppModel) {
             },
         ) { inner ->
             Box(Modifier.padding(top = inner.calculateTopPadding()).fillMaxSize()) {
-                WorkspaceContent(
+                if (bar.sorting) {
+                    SortPage(model, model.lists.terminalSort, { model.lists.terminalSort = it }, sortGroups(model, snap, others))
+                } else WorkspaceContent(
                     model = model,
                     snap = snap,
                     others = others,

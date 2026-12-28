@@ -162,7 +162,7 @@ fun DevicesScreen(model: AppModel, arranging: Boolean, arrange: (Boolean) -> Uni
             topBar = {
                 if (!arranging) TabTopBar(say("电脑", "Computers"), bar, "搜索电脑或服务器", sorts = false) {
                     // Of the whole list, so here and not in a card's ⋯.
-                    if (all.isNotEmpty() || model.computerGroups.isNotEmpty()) {
+                    if (all.isNotEmpty() || model.ssh.hosts.isNotEmpty() || model.computerGroups.isNotEmpty()) {
                         IconButton(onClick = { arrange(true) }) { Icon(Icons.Filled.Checklist, "排序和多选") }
                     }
                     Box {
@@ -174,7 +174,7 @@ fun DevicesScreen(model: AppModel, arranging: Boolean, arrange: (Boolean) -> Uni
                         }
                     }
                 } else CenterAlignedTopAppBar(
-                    title = { Text(if (picked.isEmpty()) "选择电脑" else "已选 ${picked.size} 台") },
+                    title = { Text(if (picked.isEmpty()) "管理电脑" else "已选 ${picked.size} 台") },
                     navigationIcon = {
                         val every = all.isNotEmpty() && picked.size == all.size
                         TextButton(onClick = { ticked = if (every) emptySet() else all.map { it.id }.toSet() }) { Text(if (every) "全不选" else "全选") }
