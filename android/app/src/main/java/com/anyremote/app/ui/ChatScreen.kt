@@ -170,10 +170,21 @@ private fun ChatRow(model: AppModel, it: ChatItem) {
             }
             ChatItem.Kind.FILE, ChatItem.Kind.GOT -> {
                 val picture = it.picture
-                if (picture != null) Image(
-                    remember(picture) { picture.asImageBitmap() }, it.name, contentScale = ContentScale.Crop,
-                    modifier = Modifier.size(240.dp, 160.dp).clip(RoundedCornerShape(12.dp)),
-                ) else Row(
+                if (picture != null) {
+                    val ratio = (picture.width.coerceAtLeast(1).toFloat() / picture.height.coerceAtLeast(1).toFloat()).coerceIn(0.45f, 2.2f)
+                    val maxW = 240f
+                    val maxH = 300f
+                    val (wDp, hDp) = if (ratio >= 1f) {
+                        maxW to minOf(maxH, maxW / ratio)
+                    } else {
+                        val h = minOf(maxH, maxW / ratio)
+                        minOf(maxW, h * ratio) to h
+                    }
+                    Image(
+                        remember(picture) { picture.asImageBitmap() }, it.name, contentScale = ContentScale.Crop,
+                        modifier = Modifier.size(wDp.dp, hDp.dp).clip(RoundedCornerShape(14.dp)),
+                    )
+                } else Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.width(280.dp).background(MaterialTheme.colorScheme.surfaceContainerHighest, shape).padding(12.dp),
                 ) {

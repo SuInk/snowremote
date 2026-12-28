@@ -99,18 +99,29 @@ struct ChatView: View {
     private var composer: some View {
         let empty = draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         return HStack(alignment: .bottom, spacing: 8) {
-            AttachMenu(tile: AnyView(Self.round("plus", Color(.systemGray)))) { chat.send(files: $0, model) }
-                .environment(\.inGlassBar, true) // the circle is the button: no other one around it
+            AttachMenu(tile: AnyView(Self.circleButton("plus", foreground: .primary, background: Color(.tertiarySystemFill)))) {
+                chat.send(files: $0, model)
+            }
+            .environment(\.inGlassBar, true)
             TextField("输入消息", text: $draft, axis: .vertical)
                 .lineLimit(1...4)
-                .padding(.horizontal, 14).padding(.vertical, 8)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
                 .frame(minHeight: Self.side)
-                .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 20))
+                .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
+                )
             Button {
                 chat.send(text: draft, model)
                 draft = ""
             } label: {
-                Self.round("arrow.up", empty ? Color(.systemGray3) : .accentColor)
+                Self.circleButton(
+                    "arrow.up",
+                    foreground: empty ? Color(.tertiaryLabel) : .white,
+                    background: empty ? Color(.tertiarySystemFill) : .accentColor
+                )
             }
             .buttonStyle(.bouncyIcon)
             .disabled(empty)
@@ -118,16 +129,21 @@ struct ChatView: View {
         }
         .disabled(!connected)
         .opacity(connected ? 1 : 0.5)
-        .padding(.horizontal, 12).padding(.vertical, 8)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
         .background(.bar)
     }
 
     /// Its buttons are the same circle, as tall as the box with one line.
-    private static let side: CGFloat = 40
+    private static let side: CGFloat = 36
 
-    private static func round(_ symbol: String, _ color: Color) -> some View {
-        Image(systemName: symbol).font(.system(size: 18, weight: .semibold)).foregroundStyle(.white)
-            .frame(width: side, height: side).background(color, in: Circle()).contentShape(Circle())
+    private static func circleButton(_ symbol: String, foreground: Color, background: Color) -> some View {
+        Image(systemName: symbol)
+            .font(.system(size: 16, weight: .semibold))
+            .foregroundStyle(foreground)
+            .frame(width: side, height: side)
+            .background(background, in: Circle())
+            .contentShape(Circle())
     }
 }
 
@@ -179,11 +195,32 @@ private struct ChatRow: View {
         .frame(maxWidth: .infinity, alignment: item.mine ? .trailing : .leading)
     }
 
+    private static func imageSize(for img: UIImage) -> CGSize {
+        let w = max(img.size.width, 1)
+        let h = max(img.size.height, 1)
+        let ratio = min(max(w / h, 0.45), 2.2)
+        let maxW: CGFloat = 240
+        let maxH: CGFloat = 300
+        if ratio >= 1 {
+            return CGSize(width: maxW, height: min(maxH, maxW / ratio))
+        } else {
+            let height = min(maxH, maxW / ratio)
+            return CGSize(width: min(maxW, height * ratio), height: height)
+        }
+    }
+
     @ViewBuilder private var mediaContent: some View {
         if let picture = item.picture {
-            Image(uiImage: picture).resizable().scaledToFill()
-                .frame(width: 240, height: 160)
-                .clipShape(RoundedRectangle(cornerRadius: 14))
+            let sz = Self.imageSize(for: picture)
+            Image(uiImage: picture)
+                .resizable()
+                .scaledToFill()
+                .frame(width: sz.width, height: sz.height)
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
+                )
                 .accessibilityLabel(item.name)
         } else {
             HStack(spacing: 12) {
