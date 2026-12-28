@@ -1,6 +1,7 @@
 package com.anyremote.app.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -97,6 +98,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -114,8 +116,10 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.anyremote.app.core.AppModel
@@ -457,11 +461,78 @@ private fun DeviceCard(content: @Composable () -> Unit) {
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
         modifier = Modifier
             .fillMaxWidth()
-            .padding(bottom = 10.dp)
-            .border(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f), RoundedCornerShape(16.dp)),
+            .padding(bottom = 10.dp),
     ) { content() }
+}
+
+@Composable
+private fun ScreenThumb(
+    image: android.graphics.Bitmap?,
+    badgeText: String?,
+    badgeColor: Color,
+    dim: Boolean,
+    width: Dp = 136.dp,
+    server: Boolean = false,
+) {
+    Box(
+        modifier = Modifier
+            .width(width)
+            .height(86.dp),
+    ) {
+        if (image != null) {
+            Image(
+                bitmap = image.asImageBitmap(),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .alpha(if (dim) 0.55f else 1f),
+            )
+        } else {
+            val colors = if (server) {
+                listOf(Color(0xFF1F2B3D), Color(0xFF2B4162))
+            } else {
+                listOf(Color(0xFF4073D9), Color(0xFF734DCC))
+            }
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Brush.linearGradient(colors))
+                    .alpha(if (dim) 0.55f else 1f),
+            ) {
+                Icon(
+                    imageVector = if (server) Icons.Outlined.Terminal else Icons.Outlined.Laptop,
+                    contentDescription = null,
+                    tint = Color.White.copy(alpha = 0.85f),
+                    modifier = Modifier.size(24.dp),
+                )
+            }
+        }
+        if (!badgeText.isNullOrEmpty()) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(6.dp)
+                    .background(Color.Black.copy(alpha = 0.58f), RoundedCornerShape(50))
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
+            ) {
+                Box(Modifier.size(6.dp).background(badgeColor, CircleShape))
+                Text(
+                    badgeText,
+                    color = Color.White,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
 }
 
 @Composable
@@ -516,71 +587,50 @@ private fun ComputerRow(model: AppModel, c: Computer, currentId: String, ask: (G
     }
     Box {
       val haptic = LocalHapticFeedback.current
+      val isOffline = c.reach == Computer.Reach.OFFLINE && !isCurrent
+      val badge: Pair<String, Color>? = when {
+          shown != null -> shown.label to Color(0xFFFF9F0A)
+          isCurrent && conn.connecting -> say("连接中", "Connecting") to Color(0xFFFF9F0A)
+          isCurrent && conn.connected -> say("已连接", "Connected") to Color(0xFF30D158)
+          c.found -> say("在线", "Online") to Color(0xFF30D158)
+          else -> null
+      }
       Column(Modifier.fillMaxWidth().then(if (edit != null) Modifier.toggleable(edit.ticked, role = Role.Checkbox) { edit.toggle() } else Modifier.tapOrHold(onTap = { tap() }, onMenu = { menu = true }) { haptic.performHapticFeedback(HapticFeedbackType.LongPress) })) {
-        if (still != null) {
-            // Its desktop picture: tap to go back into it.
-            Box {
-                Image(
-                    still.asImageBitmap(), "${c.name} 的屏幕", contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .padding(start = 12.dp, end = 12.dp, top = 12.dp)
-                        .fillMaxWidth()
-                        .height(170.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f), RoundedCornerShape(12.dp))
-                        .alpha(if (c.reach == Computer.Reach.OFFLINE && !isCurrent) 0.5f else 1f),
-                )
-                if (shown != null) {
-                    Box(Modifier.padding(start = 20.dp, top = 20.dp).background(Color.Black.copy(alpha = 0.55f), CircleShape).padding(horizontal = 8.dp, vertical = 3.dp)) {
-                        FailureLabel(shown.label, Color.White)
-                    }
-                } else if (isCurrent && conn.connecting) {
-                    Box(Modifier.padding(start = 20.dp, top = 20.dp).background(Color.Black.copy(alpha = 0.55f), CircleShape).padding(horizontal = 8.dp, vertical = 3.dp)) {
-                        FailureLabel(say("连接中", "Connecting"), Color.White)
-                    }
-                }
-            }
-        }
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+            modifier = Modifier.fillMaxWidth(),
         ) {
-            if (edit != null) RowTick(edit) else Icon(
-                Icons.Outlined.Laptop, null, modifier = Modifier.size(28.dp),
-                tint = if (c.reach == Computer.Reach.OFFLINE && !isCurrent) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary,
+            if (edit != null) {
+                Box(Modifier.padding(start = 8.dp)) { RowTick(edit) }
+            }
+            ScreenThumb(
+                image = still,
+                badgeText = badge?.first,
+                badgeColor = badge?.second ?: Color.Transparent,
+                dim = isOffline,
+                width = if (edit != null) 112.dp else 136.dp,
             )
-            Spacer(Modifier.width(16.dp))
-            Column(Modifier.weight(1f)) {
-                if (shown != null && still == null) FailureLabel(shown.label)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(c.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                    // The same name more than once: a short ID tells which one is ticked.
+                    Text(c.name, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                     if (edit != null && sameName) Text("  " + c.id.take(4).uppercase(), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
+                Spacer(Modifier.height(3.dp))
                 val sub = when {
                     isCurrent && conn.approvalCode.isNotEmpty() -> "在电脑上点允许，核对数字 ${conn.approvalCode}"
                     isCurrent && conn.connecting -> model.connectingText
                     c.id in model.tools.waking && !isCurrent -> "正在唤醒…"
-                    isCurrent -> "已连接 · " + model.route()
+                    isCurrent -> model.route()
                     else -> c.reachText
                 }
-                if (shown == null) Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (isCurrent && conn.connected) {
-                        Box(Modifier.size(7.dp).background(Color(0xFF30D158), CircleShape))
-                        Spacer(Modifier.width(5.dp))
-                    } else if (isCurrent && conn.connecting && conn.approvalCode.isEmpty()) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (isCurrent && conn.connecting && conn.approvalCode.isEmpty()) {
                         CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 1.5.dp)
                         Spacer(Modifier.width(6.dp))
                     }
                     Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-            }
-            when {
-                edit != null -> {}
-                isCurrent && conn.connecting -> CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                isCurrent -> Icon(Icons.Filled.Check, "已连接", tint = MaterialTheme.colorScheme.primary)
             }
             // What holding the card opens, in plain sight.
             if (edit != null) RowHandle(edit, c.name) else Box {
@@ -591,7 +641,7 @@ private fun ComputerRow(model: AppModel, c: Computer, currentId: String, ask: (G
                 GroupMenu(model, listOf(c.id), groups, { groups = false }, ask)
             }
         }
-        if (isCurrent && model.stuck && !conn.connected && edit == null) StuckFeedback(model, "比平时慢，还在试。反馈给我们", Modifier.padding(start = 48.dp, bottom = 4.dp))
+        if (isCurrent && model.stuck && !conn.connected && edit == null) StuckFeedback(model, "比平时慢，还在试。反馈给我们", Modifier.padding(start = 16.dp, bottom = 6.dp))
       }
     }
 }
