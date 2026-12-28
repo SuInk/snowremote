@@ -50,6 +50,17 @@ final class StreamPipTests: XCTestCase {
         }
     }
 
+    /// Turning off autoStart stops backgrounding from keeping PiP alive unless manually opened.
+    @MainActor func testAutoStartOffDisablesBackgroundPipUnlessManual() {
+        let pip = StreamPip()
+        pip.autoStart = false
+        XCTAssertFalse(pip.goesOn())
+        pip.cameBack()
+        pip.opens()
+        XCTAssertTrue(pip.goesOn())
+        pip.close()
+    }
+
     /// An older computer's JPEG pictures go in as video frames, the right way up.
     func testAnImageBecomesAVideoFrame() throws {
         let c = try XCTUnwrap(CGContext(data: nil, width: 4, height: 2, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
