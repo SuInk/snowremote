@@ -147,6 +147,7 @@ struct SSHServersSection: View {
 final class ServerScreens: ObservableObject {
     @Published var opened: SSHHost?
     @Published var editing: SSHHost?
+    @Published var deleting: SSHHost?
 }
 
 /// For the page an SSHServersSection is on, outside its List.
@@ -157,6 +158,16 @@ private struct ServerPresenter: ViewModifier {
     func body(content: Content) -> some View {
         content
             .environmentObject(screens)
+            // Keep the confirmation alive even if the swiped row is recycled or changes section.
+            .alert("删除「\(screens.deleting?.displayTitle ?? "")」？", isPresented: Binding(
+                get: { screens.deleting != nil },
+                set: { if !$0, screens.deleting != nil { screens.deleting = nil } }
+            ), presenting: screens.deleting) { host in
+                Button("取消", role: .cancel) {}
+                Button("删除", role: .destructive) { model.removeSSHHost(host) }
+            } message: { _ in
+                Text("服务器本身不受影响。")
+            }
             .sheet(item: $screens.editing) { SSHHostEditor(host: $0) }
             .fullScreenCover(item: $screens.opened) { host in
                 if host.isDesktop {
@@ -230,10 +241,9 @@ struct ServerRow: View {
     let host: SSHHost
     let dots: Bool
     var reach: ServerReach = .unknown
-    @State private var deleting = false
 
     private var menu: some View {
-        ServerMenu(host: host, open: { screens.opened = host }, edit: { screens.editing = host }, delete: { deleting = true })
+        ServerMenu(host: host, open: { screens.opened = host }, edit: { screens.editing = host }, delete: { screens.deleting = host })
     }
 
     private var route: ServerRoute { ServerRoute.of(host.addr) }
@@ -275,14 +285,9 @@ struct ServerRow: View {
         .cardRow()
         .onAppear { if host.isDesktop { model.loadScreenStill(host.id) } }
         .swipeActions {
-            Button("删除", role: .destructive) { deleting = true }
+            // A destructive swipe animates the row away before the user confirms.
+            Button("删除") { screens.deleting = host }.tint(.red)
             Button("编辑") { screens.editing = host }.tint(.gray)
-        }
-        .alert("删除「\(host.displayTitle)」？", isPresented: $deleting) {
-            Button("取消", role: .cancel) {}
-            Button("删除", role: .destructive) { model.removeSSHHost(host) }
-        } message: {
-            Text("服务器本身不受影响。")
         }
     }
 }

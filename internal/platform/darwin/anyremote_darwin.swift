@@ -2517,6 +2517,10 @@ private func postUnicodeText(_ text: String, pid: pid_t, toPIDOnly: Bool) {
         var slice = Array(utf16[idx..<end])
         if let down = CGEvent(keyboardEventSource: src, virtualKey: 0, keyDown: true),
            let up = CGEvent(keyboardEventSource: src, virtualKey: 0, keyDown: false) {
+            // Committed text is literal. Inheriting Command from a file paste turns
+            // virtual key 0 into ⌘A until another event (such as a click) clears it.
+            down.flags = []
+            up.flags = []
             down.keyboardSetUnicodeString(stringLength: slice.count, unicodeString: &slice)
             up.keyboardSetUnicodeString(stringLength: slice.count, unicodeString: &slice)
             if toPIDOnly && pid > 0 {
@@ -3472,7 +3476,8 @@ public func ar_inject_input_json(_ cJson: UnsafePointer<CChar>?) -> Int32 {
         let isRep = ev.repeat ?? false
         if ev.kind == "key_shortcut" {
             postKeyEvent(pid: winInfo.pid, toPIDOnly: localSelfActive, code: keyCode, down: true, isRepeat: false, flags: flags)
-            postKeyEvent(pid: winInfo.pid, toPIDOnly: localSelfActive, code: keyCode, down: false, isRepeat: false, flags: flags)
+            // A one-shot shortcut has no separate modifier release from the client.
+            postKeyEvent(pid: winInfo.pid, toPIDOnly: localSelfActive, code: keyCode, down: false, isRepeat: false, flags: [])
         } else {
             postKeyEvent(pid: winInfo.pid, toPIDOnly: localSelfActive, code: keyCode, down: ev.kind == "key_down", isRepeat: isRep, flags: flags)
         }
