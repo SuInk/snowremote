@@ -1,6 +1,20 @@
 package com.anyremote.app.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.pm.PackageManager
+import android.widget.Toast
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material.icons.outlined.Lan
+import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.Visibility
+import com.anyremote.app.stream.NetworkStatus
+import com.anyremote.app.stream.PipMode
+import com.anyremote.app.stream.StreamQuality
+import java.net.Inet4Address
+import java.net.NetworkInterface
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.consumeWindowInsets
@@ -109,6 +123,10 @@ fun SettingsScreen(model: AppModel) {
                         IconRow(Icons.Outlined.Hub, "自己的网络", "Headscale、WireGuard 等") { page = "own" }
                         Divider(56.dp)
                     }
+                    IconRow(Icons.Outlined.Lan, "查看 IP") { page = "ips" }
+                    Divider(56.dp)
+                    IconRow(Icons.Outlined.Tune, "画面与操作") { page = "display" }
+                    Divider(56.dp)
                     IconRow(Icons.Outlined.Key, "凭证") { page = "keys" }
                 }
             }
@@ -125,6 +143,8 @@ fun SettingsScreen(model: AppModel) {
     when (page) {
         "network" -> NetworkAccountsPage(model, back)
         "devices" -> MyDevicesPage(model, back)
+        "ips" -> DeviceIpPage(model, back)
+        "display" -> DisplayPreferencesPage(back)
         "feedback" -> FeedbackPage(model, close = back)
         "own" -> OwnNetworksPage(model, back)
         "signin" -> SignInPage(model, back)
@@ -235,6 +255,146 @@ private fun MyDevicesPage(model: AppModel, close: () -> Unit) {
             confirmButton = { TextButton(onClick = { removing = null; acct.removeDevice(d) }) { Text("移除", color = MaterialTheme.colorScheme.error) } },
             dismissButton = { TextButton(onClick = { removing = null }) { Text("取消") } },
         )
+    }
+}
+
+/// 设置 › 查看 IP: lists this phone's LAN, Tailscale, and WireGuard addresses with tap-to-copy.
+@Composable
+private fun DeviceIpPage(model: AppModel, close: () -> Unit) {
+    val ctx = LocalContext.current
+    val lanIps = remember {
+        runCatching {
+            NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
+                .filter { it.isUp && !it.isLoopback }
+                .flatMap { iface ->
+                    iface.inetAddresses.toList()
+                        .filterIsInstance<Inet4Address>()
+                        .filter { !it.isLoopbackAddress && !it.isLinkLocalAddress }
+                        .mapNotNull { addr -> addr.hostAddress?.let { iface.name to it } }
+                }
+        }.getOrDefault(emptyList())
+    }
+    val tailnetIps = model.tailnet.status.ips.orEmpty()
+    val wgIps = model.wireguard.status.addresses.orEmpty()
+
+    fun copyIp(ip: String) {
+        val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        cm?.setPrimaryClip(ClipData.newPlainText("IP", ip))
+        Toast.makeText(ctx, "已复制 $ip", Toast.LENGTH_SHORT).show()
+    }
+
+    SubPage("查看 IP", close) {
+        item {
+            Group("局域网") {
+                if (lanIps.isEmpty()) {
+                    Row2("本机地址", "未连接局域网")
+                } else {
+                    lanIps.forEachIndexed { i, (iface, ip) ->
+                        if (i > 0) Divider()
+                        Row2(iface, ip, onClick = { copyIp(ip) })
+                    }
+                }
+            }
+        }
+        if (tailnetIps.isNotEmpty()) {
+            item {
+                Group(model.tailnet.status.shown?.service ?: "Tailscale") {
+                    tailnetIps.forEachIndexed { i, ip ->
+                        if (i > 0) Divider()
+                        Row2("IP ${if (tailnetIps.size > 1) i + 1 else ""}".trim(), ip, onClick = { copyIp(ip) })
+                    }
+                }
+            }
+        }
+        if (wgIps.isNotEmpty()) {
+            item {
+                Group("WireGuard") {
+                    wgIps.forEachIndexed { i, ip ->
+                        if (i > 0) Divider()
+                        Row2("地址 ${if (wgIps.size > 1) i + 1 else ""}".trim(), ip, onClick = { copyIp(ip) })
+                    }
+                }
+            }
+        }
+        item { Note("轻点任意 IP 地址即可复制。") }
+    }
+}
+
+/// 设置 › 画面与操作: global defaults for PiP, stream quality, and pinned network HUD.
+@Composable
+private fun DisplayPreferencesPage(close: () -> Unit) {
+    val ctx = LocalContext.current
+    val prefs = remember { ctx.getSharedPreferences("anyremote", Context.MODE_PRIVATE) }
+    val pipSupported = remember { ctx.packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE) }
+    var pipMode by remember { mutableStateOf(PipMode.read(prefs)) }
+    var quality by remember { mutableStateOf(StreamQuality.of(prefs.getString(StreamQuality.KEY, null))) }
+    var pinned by remember { mutableStateOf(prefs.getBoolean(NetworkStatus.PINNED, false)) }
+
+    SubPage("画面与操作", close) {
+        item {
+            Group("AnyRemote 远程画面") {
+                PipMode.entries.forEachIndexed { i, m ->
+                    if (i > 0) Divider()
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .let {
+                                if (pipSupported) it.clickable {
+                                    pipMode = m
+                                    PipMode.save(prefs, m)
+                                } else it
+                            }
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(m.title, color = if (pipSupported) Color.Unspecified else MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(m.detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        if (pipSupported && m == pipMode) {
+                            Spacer(Modifier.width(12.dp))
+                            Icon(Icons.Filled.Check, null, tint = MaterialTheme.colorScheme.primary)
+                        }
+                    }
+                }
+            }
+            if (!pipSupported) Note("这台设备不支持画中画。")
+        }
+        item {
+            Group("默认画质") {
+                StreamQuality.entries.forEachIndexed { i, q ->
+                    if (i > 0) Divider()
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                quality = q
+                                prefs.edit().putString(StreamQuality.KEY, q.id).apply()
+                            }
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(q.title)
+                            Text(q.detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        if (q == quality) {
+                            Spacer(Modifier.width(12.dp))
+                            Icon(Icons.Filled.Check, null, tint = MaterialTheme.colorScheme.primary)
+                        }
+                    }
+                }
+            }
+            Note("单独设置过画质的电脑会沿用自己的设置。")
+        }
+        item {
+            Group("") {
+                SwitchRow("始终显示网络状态", "远程画面顶部常驻帧率与延迟胶囊", pinned, Icons.Outlined.Visibility) { on ->
+                    pinned = on
+                    prefs.edit().putBoolean(NetworkStatus.PINNED, on).apply()
+                }
+            }
+        }
     }
 }
 

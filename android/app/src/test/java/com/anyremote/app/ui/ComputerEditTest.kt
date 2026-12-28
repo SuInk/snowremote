@@ -2,6 +2,7 @@ package com.anyremote.app.ui
 
 import com.anyremote.app.core.ComputerPrefs
 import com.anyremote.app.stream.PortraitMode
+import com.anyremote.app.stream.ScreenSize
 import com.anyremote.app.stream.StreamQuality
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -22,5 +23,10 @@ class ComputerEditTest {
     @Test fun theModeIsForDesktopAndWindows() {
         val picked = was.copy(mode = PortraitMode.FIT_WIDTH).applied(ComputerPrefs(), was)
         assertEquals(ComputerPrefs(mode = "FIT_WIDTH", windowMode = "FIT_WIDTH"), picked)
+    }
+
+    @Test fun customResolutionIsSavedWhenChanged() {
+        val picked = was.copy(mode = PortraitMode.CUSTOM, size = ScreenSize(1920, 1080)).applied(ComputerPrefs(), was)
+        assertEquals(ComputerPrefs(mode = "CUSTOM", windowMode = "CUSTOM", size = "1920x1080"), picked)
     }
 }
