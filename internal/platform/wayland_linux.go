@@ -44,6 +44,8 @@ type waylandSession struct {
 	clipMu      sync.Mutex
 	lastClip    string
 	ownClip     string
+	lastImgHash uint64
+	ownImgHash  uint64
 	clipChanges atomic.Int64
 }
 
@@ -247,6 +249,42 @@ func (ws *waylandSession) writeClipboardMime(mime string, data []byte) error {
 	cmd := exec.Command(ws.wlCopy, "--type", mime)
 	cmd.Stdin = bytes.NewReader(data)
 	return cmd.Run()
+}
+
+func (ws *waylandSession) readClipboardImage(lastChange int64) ([]byte, int64, bool) {
+	if ws.wlPaste == "" {
+		return nil, lastChange, false
+	}
+	typesOut, err := exec.Command(ws.wlPaste, "--list-types").Output()
+	if err != nil || !strings.Contains(string(typesOut), "image/png") {
+		return nil, ws.clipChanges.Load(), false
+	}
+	out, err := exec.Command(ws.wlPaste, "--type", "image/png").Output()
+	if err != nil || !isPNGBytes(out) {
+		return nil, ws.clipChanges.Load(), false
+	}
+	h := hashBytes(out)
+	ws.clipMu.Lock()
+	same := h == ws.lastImgHash || h == ws.ownImgHash
+	if !same {
+		ws.lastImgHash = h
+	}
+	ws.clipMu.Unlock()
+	if same {
+		return nil, ws.clipChanges.Load(), false
+	}
+	return out, ws.clipChanges.Add(1), true
+}
+
+func (ws *waylandSession) writeClipboardImage(pngData []byte) error {
+	if ws.wlCopy == "" {
+		return errors.New("Wayland 剪贴板需要安装 wl-clipboard")
+	}
+	h := hashBytes(pngData)
+	ws.clipMu.Lock()
+	ws.ownImgHash, ws.lastImgHash = h, h
+	ws.clipMu.Unlock()
+	return ws.writeClipboardMime("image/png", pngData)
 }
 
 func (ws *waylandSession) injectInput(ev protocol.InputEvent) error {

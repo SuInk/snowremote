@@ -54,6 +54,9 @@ type linuxProvider struct {
 	lockMu     sync.Mutex
 	lockCached ScreenLockStatus
 	lockAt     time.Time
+
+	privacy linuxPrivacy
+	fit     linuxDisplayFit
 }
 
 // RunHelper returns at once: there are no helpers here.
@@ -149,6 +152,8 @@ func (p *linuxProvider) UnlockScreen(password string, verifyOnly bool) (bool, er
 func (p *linuxProvider) SetPreventSleep(enable bool) error { return p.setInhibitSleep(enable) }
 
 func (p *linuxProvider) Close() error {
+	p.SetPrivacyCurtain(false)
+	p.restoreDisplayFit()
 	p.CloseMicrophone()
 	_ = p.setInhibitSleep(false)
 	p.mu.Lock()
