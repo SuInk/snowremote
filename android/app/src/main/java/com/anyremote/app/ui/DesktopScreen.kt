@@ -1,8 +1,11 @@
 package com.anyremote.app.ui
 
+import android.content.Context
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
@@ -26,11 +29,18 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Keyboard
+import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
@@ -59,7 +69,9 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import kotlinx.coroutines.delay
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -80,10 +92,46 @@ import kotlinx.serialization.json.putJsonArray
 fun DesktopScreen(model: AppModel, s: DesktopSession) {
     BackHandler { model.ssh.close() }
     val h = s.host
+    val ctx = LocalContext.current
+    val prefs = remember(ctx) { ctx.getSharedPreferences("anyremote_ui", Context.MODE_PRIVATE) }
+    val autoUnlockKey = "desktopAutoUnlock:${h.id}"
+    var autoUnlock by remember(h.id) { mutableStateOf(prefs.getBoolean(autoUnlockKey, false)) }
+    var showUnlockPrompt by remember { mutableStateOf(false) }
+    var keyMenu by remember { mutableStateOf(false) }
+    var passwordNotice by remember { mutableStateOf<String?>(null) }
     var typing by remember { mutableStateOf(false) }
     var text by remember { mutableStateOf("") }
     val focus = remember { FocusRequester() }
     var box by remember { mutableStateOf(IntSize.Zero) }
+
+    fun fillPassword(submit: Boolean) {
+        if (s.typePassword(submit)) {
+            showUnlockPrompt = false
+            passwordNotice = if (submit) "已输入密码并回车" else "已填入密码"
+        }
+    }
+
+    LaunchedEffect(passwordNotice) {
+        if (passwordNotice != null) {
+            delay(2000)
+            passwordNotice = null
+        }
+    }
+
+    LaunchedEffect(s.phase, s.hasPassword) {
+        if (s.phase != DesktopSession.Phase.CONNECTED) {
+            showUnlockPrompt = false
+        } else if (h.kind == "vnc" && s.hasPassword) {
+            if (autoUnlock) {
+                delay(500)
+                if (s.phase == DesktopSession.Phase.CONNECTED) fillPassword(true)
+            } else {
+                showUnlockPrompt = true
+                delay(10_000)
+                showUnlockPrompt = false
+            }
+        }
+    }
 
     fun send(kind: String, at: Offset? = null, button: Int = 0, key: String = "", mods: List<String> = emptyList(), txt: String = "", dy: Double = 0.0) {
         val bmp = s.frame
@@ -124,6 +172,36 @@ fun DesktopScreen(model: AppModel, s: DesktopSession) {
                     Text(sub, style = MaterialTheme.typography.bodySmall, color = Color(0xFFAAAAAA), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 if (s.phase == DesktopSession.Phase.CONNECTED) {
+                    if (s.hasPassword) {
+                        Box {
+                            IconButton(onClick = { keyMenu = true }) { Icon(Icons.Outlined.Key, "自动输入密码") }
+                            DropdownMenu(expanded = keyMenu, onDismissRequest = { keyMenu = false }) {
+                                DropdownMenuItem(
+                                    text = { Text("填入密码并回车") },
+                                    leadingIcon = { Icon(Icons.Outlined.Key, null) },
+                                    onClick = { keyMenu = false; fillPassword(true) },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("仅填入密码") },
+                                    leadingIcon = { Icon(Icons.Outlined.Key, null) },
+                                    onClick = { keyMenu = false; fillPassword(false) },
+                                )
+                                if (h.kind == "vnc") {
+                                    HorizontalDivider()
+                                    DropdownMenuItem(
+                                        text = { Text("连接时自动解锁") },
+                                        leadingIcon = { Icon(Icons.Outlined.LockOpen, null) },
+                                        trailingIcon = { if (autoUnlock) Icon(Icons.Filled.Check, null, tint = MaterialTheme.colorScheme.primary) },
+                                        onClick = {
+                                            keyMenu = false
+                                            autoUnlock = !autoUnlock
+                                            prefs.edit().putBoolean(autoUnlockKey, autoUnlock).apply()
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
                     IconButton(onClick = { typing = !typing }) { Icon(Icons.Outlined.Keyboard, "键盘") }
                 }
             }
@@ -165,7 +243,49 @@ fun DesktopScreen(model: AppModel, s: DesktopSession) {
                     DesktopSession.Phase.FAILED -> if (s.askPassword == null) DeskNotice(Modifier.align(Alignment.Center), "没有连上 ${h.displayTitle}", s.failure) {
                         Button(onClick = { s.connect() }) { Text("重试") }
                     }
-                    DesktopSession.Phase.CONNECTED -> Unit
+                    DesktopSession.Phase.CONNECTED -> {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.align(Alignment.TopCenter).padding(top = 10.dp),
+                        ) {
+                            if (showUnlockPrompt && s.hasPassword) {
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = Color(0xCC1C1C1E),
+                                    border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.2f)),
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier.clickable { fillPassword(true) },
+                                        ) {
+                                            Icon(Icons.Outlined.Key, null, tint = Color.White, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text("点击输入密码解锁", style = MaterialTheme.typography.labelLarge, color = Color.White)
+                                        }
+                                        Spacer(Modifier.width(6.dp))
+                                        IconButton(onClick = { showUnlockPrompt = false }, modifier = Modifier.size(24.dp)) {
+                                            Icon(Icons.Filled.Close, "关闭解锁提示", tint = Color.White.copy(alpha = 0.75f), modifier = Modifier.size(15.dp))
+                                        }
+                                    }
+                                }
+                            }
+                            passwordNotice?.let { notice ->
+                                Surface(shape = RoundedCornerShape(50), color = Color(0xCC1C1C1E)) {
+                                    Text(
+                                        notice,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = Color.White,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
 

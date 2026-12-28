@@ -1515,10 +1515,35 @@ struct DesktopControls: ToolbarStyling {
                       wheel: { session.send(["kind": "mouse_scroll", "delta_y": $0]) },
                       extraKeys: [StreamKey(label: "Ctrl+Alt+Del", name: "delete", modifiers: ["ctrl", "alt"])],
                       back: {
-                          Button(action: back) { BarIcon(symbol: "chevron.left") }
-                              .glassButtonStyle()
-                              .buttonBorderShape(.circle)
-                              .accessibilityLabel("返回")
+                          HStack(spacing: 8) {
+                              Button(action: back) { BarIcon(symbol: "chevron.left") }
+                                  .glassButtonStyle()
+                                  .buttonBorderShape(.circle)
+                                  .accessibilityLabel("返回")
+                              if session.hasPassword {
+                                  Menu {
+                                      Button { session.typePassword(submit: true) } label: {
+                                          Label("填入密码并回车", systemImage: "key.fill")
+                                      }
+                                      Button { session.typePassword(submit: false) } label: {
+                                          Label("仅填入密码", systemImage: "key")
+                                      }
+                                      if session.host.kind == "vnc" {
+                                          Divider()
+                                          Toggle(isOn: Binding(get: { session.autoUnlock }, set: { session.setAutoUnlock($0) })) {
+                                              Label("连接时自动解锁", systemImage: "lock.open")
+                                          }
+                                      }
+                                  } label: {
+                                      BarIcon(symbol: "key.fill")
+                                  } primaryAction: {
+                                      session.typePassword(submit: true)
+                                  }
+                                  .glassButtonStyle()
+                                  .buttonBorderShape(.circle)
+                                  .accessibilityLabel("自动输入密码")
+                              }
+                          }
                       }, appFace: { EmptyView() }, extraButton: { _ in EmptyView() },
                       extraRow: { _ in EmptyView() }, extraPanel: { what in
                           if what == .choices(.display) { displayPanel }
