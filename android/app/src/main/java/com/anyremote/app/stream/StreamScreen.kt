@@ -33,10 +33,8 @@ import android.os.SystemClock
 import android.speech.RecognizerIntent
 import android.view.Choreographer
 import android.view.InputDevice
-import android.view.SurfaceHolder
 import android.graphics.SurfaceTexture
 import android.view.Surface
-import android.view.SurfaceView
 import android.view.TextureView
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.text.TextRange
@@ -499,7 +497,7 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
             }
             // The bar stays under the picture (except in PiP/small mode) so top and bottom keep breathing room.
             PictureAndBar(over = small, Modifier.weight(1f).fillMaxWidth(), picture = {
-            Column(Modifier.fillMaxSize().statusBarsPadding()) {
+            Column(Modifier.fillMaxSize().then(if (small) Modifier else Modifier.statusBarsPadding())) {
                 StreamPane(
                     model, target, alongside = false, mode = mode, turned = turned, room = room, size = size, fill = false, quality = quality, privacy = privacy, typing = typing,
                     active = split != null && !splitActive,
@@ -1965,8 +1963,9 @@ private fun ColumnScope.StreamPane(
                 }
                 .onGloballyPositioned { at -> pip?.shows(shownSize, at.boundsInWindow().run { android.graphics.Rect(left.roundToInt(), top.roundToInt(), right.roundToInt(), bottom.roundToInt()) }) },
         ) {
-            // A SurfaceView shows sooner but can't be turned.
-            if (turned && !small) AndroidView(
+            // TextureView renders in HWUI so Compose graphicsLayer, rotation, and PiP enter/exit
+            // always scale the whole picture smoothly without SurfaceView SurfaceControl desync.
+            AndroidView(
                 factory = { ctx ->
                     TextureView(ctx).apply {
                         surfaceTextureListener = object : TextureView.SurfaceTextureListener {
@@ -1982,17 +1981,6 @@ private fun ColumnScope.StreamPane(
                             }
                             override fun onSurfaceTextureUpdated(t: SurfaceTexture) {}
                         }
-                    }
-                },
-                modifier = Modifier.fillMaxSize(),
-            ) else AndroidView(
-                factory = { ctx ->
-                    SurfaceView(ctx).apply {
-                        holder.addCallback(object : SurfaceHolder.Callback {
-                            override fun surfaceCreated(h: SurfaceHolder) = screen.up(h.surface)
-                            override fun surfaceChanged(h: SurfaceHolder, f: Int, w: Int, hh: Int) {}
-                            override fun surfaceDestroyed(h: SurfaceHolder) = screen.down(h.surface)
-                        })
                     }
                 },
                 modifier = Modifier.fillMaxSize(),

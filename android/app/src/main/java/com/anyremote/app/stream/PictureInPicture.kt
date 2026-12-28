@@ -83,7 +83,10 @@ class PictureInPicture(private val activity: ComponentActivity, mode: PipMode = 
     private fun params(auto: Boolean): PictureInPictureParams = PictureInPictureParams.Builder().apply {
         aspect(picture.width, picture.height)?.let { (w, h) -> setAspectRatio(Rational(w, h)) }
         setSourceRectHint(place)
-        if (Build.VERSION.SDK_INT >= 31) setAutoEnterEnabled(auto)
+        if (Build.VERSION.SDK_INT >= 31) {
+            setAutoEnterEnabled(auto)
+            setSeamlessResizeEnabled(false)
+        }
     }.build()
 
     /// Whether it opened: not before the first picture, nor when disabled or forbidden by the system.
