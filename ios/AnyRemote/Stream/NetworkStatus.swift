@@ -150,9 +150,9 @@ struct NetworkStatusCorner: View {
         }
         .font(.system(size: 11, weight: .medium).monospacedDigit())
         .lineLimit(1)
-        .padding(.horizontal, 7)
-        .padding(.vertical, 5)
-        .background(Color.black.opacity(0.5), in: RoundedRectangle(cornerRadius: 7))
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .barGlass(RoundedRectangle(cornerRadius: 10, style: .continuous))
         .padding(6)
         .allowsHitTesting(false)
         .accessibilityElement(children: .combine)

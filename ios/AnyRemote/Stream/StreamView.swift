@@ -1168,13 +1168,7 @@ private struct StreamControls<Back: View>: ToolbarStyling {
             .accessibilityLabel("应用，正在看\(session.target.isDesktop ? "整个桌面" + (faceApp.map { "，最前面是 \($0.name)" } ?? "") : session.target.app.name)")
             .named(item.title)
         case .split: opens(.split, below == nil ? "rectangle.split.1x2" : "rectangle.split.1x2.fill", "分屏")
-        case .files:
-            BarIcon(symbol: "paperclip")
-                .allowsHitTesting(false)
-                .named("传文件")
-                .overlay {
-                    NativeMenuButton(makeMenu: { makeFilesMenu() }, accessibilityLabel: "传文件")
-                }
+        case .files: opens(.files, "paperclip", "传文件")
         case .skydive: action(item.symbol, item.title) {
             skydive = true
         }
@@ -1203,17 +1197,6 @@ private struct StreamControls<Back: View>: ToolbarStyling {
                 .named("分享")
         case .display, .mouse, .keys, .keyboard, .enter, .rightClick: EmptyView() // shared controls
         }
-    }
-
-    /// Builds the native UIMenu for 传文件 on demand.
-    private func makeFilesMenu() -> UIMenu {
-        let photos = UIAction(title: "照片或视频", image: UIImage(systemName: "photo.on.rectangle")) { _ in
-            openPicker(photos: true)
-        }
-        let files = UIAction(title: "文件", image: UIImage(systemName: "doc")) { _ in
-            openPicker(photos: false)
-        }
-        return UIMenu(title: "", children: [photos, files])
     }
 
     /// 应用: compact icon-only 4-column grid above the bar so the keyboard stays open.
@@ -1731,7 +1714,7 @@ private struct StreamToolbar<Back: View, Face: View, ExtraButton: View, ExtraRow
             panel = nil
             over = over == .more ? nil : .more
         } label: {
-            BarIcon(symbol: "square.grid.2x2", on: over == .more)
+            BarIcon(symbol: "ellipsis", on: over == .more)
         }
         .glassButtonStyle()
         .accessibilityLabel("更多")
@@ -1797,7 +1780,7 @@ private struct StreamToolbar<Back: View, Face: View, ExtraButton: View, ExtraRow
             }
         }
         .frame(maxWidth: 560)
-        .background(Color(white: 0.11), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .barGlass(RoundedRectangle(cornerRadius: 24, style: .continuous))
         .contentShape(Rectangle())
         .onTapGesture {} // between the buttons: not the picture's
         .quarterTurned(turned, room: turned ? CGSize(width: min(520, (typing ? 0.5 : 1) * viewport.height - 16), height: viewport.width - 16) : nil)
