@@ -200,11 +200,8 @@ fun WorkspaceScreen(model: AppModel, onShowUrgentChanged: (Boolean) -> Unit = {}
                     )
                 } else {
                     TabTopBar(say("工作台", "Workspace"), bar, "搜索应用、终端或服务器", sorts = false) {
-                        if (allSelectableKeys.isNotEmpty()) {
-                            IconButton(onClick = { selecting = true }) { Icon(Icons.Filled.Checklist, "选择") }
-                        }
                         Box {
-                            IconButton(onClick = { optionsMenu = true }) { Icon(Icons.Outlined.MoreHoriz, "分组和提醒") }
+                            IconButton(onClick = { optionsMenu = true }) { Icon(Icons.Filled.Checklist, "分组、提醒与选择") }
                             DropdownMenu(expanded = optionsMenu, onDismissRequest = { optionsMenu = false }) {
                                 WorkspaceGroupBy.entries.forEach { mode ->
                                     DropdownMenuItem(
@@ -220,6 +217,14 @@ fun WorkspaceScreen(model: AppModel, onShowUrgentChanged: (Boolean) -> Unit = {}
                                     trailingIcon = { if (showUrgent) Icon(Icons.Filled.Check, null, tint = MaterialTheme.colorScheme.primary) },
                                     onClick = { optionsMenu = false; setShowUrgent(!showUrgent) },
                                 )
+                                if (allSelectableKeys.isNotEmpty()) {
+                                    HorizontalDivider()
+                                    DropdownMenuItem(
+                                        text = { Text("选择和排序") },
+                                        leadingIcon = { Icon(Icons.Filled.Checklist, null) },
+                                        onClick = { optionsMenu = false; selecting = true },
+                                    )
+                                }
                             }
                         }
                         Box {

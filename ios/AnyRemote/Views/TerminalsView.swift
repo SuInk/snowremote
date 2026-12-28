@@ -101,10 +101,6 @@ struct WorkspaceView: View {
                     } else {
                         ToolbarItemGroup(placement: .topBarTrailing) {
                             SearchButton(label: "搜索工作台", searching: $searching)
-                            if !flatItems.isEmpty {
-                                Button { withAnimation { editing = true } } label: { Image(systemName: "checklist") }
-                                    .accessibilityLabel("选择和排序")
-                            }
                             Menu {
                                 Picker("分组方式", selection: $groupByRaw) {
                                     ForEach(WorkspaceGroupBy.allCases, id: \.rawValue) { mode in
@@ -115,10 +111,16 @@ struct WorkspaceView: View {
                                 Toggle(isOn: $showUrgent) {
                                     Label("待回复提醒", systemImage: showUrgent ? "bell.badge" : "bell.slash")
                                 }
+                                if !flatItems.isEmpty {
+                                    Divider()
+                                    Button { withAnimation { editing = true } } label: {
+                                        Label("选择和排序", systemImage: "checklist")
+                                    }
+                                }
                             } label: {
-                                Image(systemName: "ellipsis.circle")
+                                Image(systemName: "checklist")
                             }
-                            .accessibilityLabel("分组和提醒")
+                            .accessibilityLabel("分组、提醒与选择")
                             if connected != nil || !model.computers.mine.isEmpty {
                                 Menu {
                                     if let snap = connected {
