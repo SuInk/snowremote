@@ -982,20 +982,6 @@ final class AppModel: ObservableObject {
         return h
     }
 
-    /// Offered when AnyRemote on it can't be reached.
-    struct Instead {
-        let title: String
-        let open: () -> Void
-    }
-
-    func instead(of c: Computer) -> Instead? {
-        guard let way = ConnectWay.other(services(of: c).map(\.way)) else { return nil }
-        return Instead(title: way == .vnc ? "改用屏幕共享" : "改用 SSH 终端") { [weak self] in
-            // Once the panel it was tapped on is gone: a view presents one thing at a time.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self?.open(c, by: way) }
-        }
-    }
-
     func connect(_ c: Computer, ask: Bool = false) {
         connect(endpoints: endpoints(for: c), name: c.name, hostID: c.id, ask: ask)
     }
@@ -1076,9 +1062,7 @@ final class AppModel: ObservableObject {
     }
 
     private func promptFailure(_ s: ConnectionState, name: String, note: String, retry: @escaping () -> Void) {
-        let c = computer(s.host.hostID.isEmpty ? dialing.id : s.host.hostID)
-        connectPrompt = ConnectPrompt(name: name, failure: ConnectFailure(s, signedOut: !signedIn, onTailscale: onTailscale), note: note,
-                                      instead: c.flatMap(instead), retry: retry)
+        connectPrompt = ConnectPrompt(name: name, failure: ConnectFailure(s, signedOut: !signedIn, onTailscale: onTailscale), note: note, retry: retry)
     }
 
     /// Tries the address of unlistedFailure again.

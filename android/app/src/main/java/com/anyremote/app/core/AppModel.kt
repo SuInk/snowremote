@@ -596,10 +596,6 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     private fun draft(way: ConnectWay, name: String, addr: String, port: Int?) =
         SshHost(name = name, addr = addr, port = port ?: if (way == ConnectWay.VNC) 5900 else 22, auth = "password", kind = way.id)
 
-    /// Offered when AnyRemote on it can't be reached: what it is called, and opening it.
-    fun instead(c: Computer): Pair<String, () -> Unit>? =
-        ConnectWay.other(servicesOf(c).map { it.way })?.let { way -> (if (way == ConnectWay.VNC) "改用屏幕共享" else "改用 SSH 终端") to { open(c, way) } }
-
     /// Nobody asked for the try that failed, or it is being tried again right now: nothing to report.
     /// Tapping the computer tries again, and says why if it fails.
     /// A computer that answered and refused otherwise says why: trying again won't change it.

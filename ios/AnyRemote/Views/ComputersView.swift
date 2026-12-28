@@ -834,7 +834,7 @@ private struct ComputerRow: View {
         )
         .accessibilityHint(model.failure(computer) == nil ? "" : "查看连不上的原因")
         .modifier(DeleteComputer(computer: computer, asking: $deleting))
-        .sheet(item: $failure) { f in FailureSheet(name: computer.name, failure: f, instead: model.instead(of: computer)) { model.switchTo(computer) } }
+        .sheet(item: $failure) { f in FailureSheet(name: computer.name, failure: f) { model.switchTo(computer) } }
     }
     @State private var failure: ConnectFailure?
     @State private var deleting = false

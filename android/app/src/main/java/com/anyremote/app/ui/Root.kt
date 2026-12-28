@@ -163,7 +163,7 @@ fun Root(model: AppModel) {
     }
 
     model.alert?.let { NoticeSheet("", it) { model.alert = null } }
-    model.connectPrompt?.let { p -> FailureSheet(model, p.computer.name, p.failure, { model.connectPrompt = null }, model.instead(p.computer)) { model.switchTo(p.computer) } }
+    model.connectPrompt?.let { p -> FailureSheet(model, p.computer.name, p.failure, { model.connectPrompt = null }) { model.switchTo(p.computer) } }
 }
 
 @Composable

@@ -597,7 +597,7 @@ private fun ComputerRow(model: AppModel, c: Computer, currentId: String, ask: (G
     // One found offline stays so when nothing answered there.
     val shown = failed?.takeIf { it.answered || c.reach != Computer.Reach.OFFLINE }
     var why by remember { mutableStateOf<ConnectFailure?>(null) }
-    why?.let { f -> FailureSheet(model, c.name, f, { why = null }, model.instead(c)) { model.switchTo(c) } }
+    why?.let { f -> FailureSheet(model, c.name, f, { why = null }) { model.switchTo(c) } }
     val tap = {
         val main = model.snapshot?.displays?.let { d -> d.firstOrNull { it.main } ?: d.firstOrNull() }
         when {
@@ -905,7 +905,7 @@ private fun RowHandle(edit: RowEdit, name: String) {
 private fun NewComputerRow(model: AppModel, c: Computer, edit: RowEdit? = null) {
     val failed = model.failure(c)
     var why by remember { mutableStateOf<ConnectFailure?>(null) }
-    why?.let { f -> FailureSheet(model, c.name, f, { why = null }, model.instead(c)) { model.switchTo(c) } }
+    why?.let { f -> FailureSheet(model, c.name, f, { why = null }) { model.switchTo(c) } }
     val dialing = model.dialing(c)
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -971,7 +971,7 @@ internal fun AskingSheet(model: AppModel) {
 /// Why a computer couldn't be connected to, what to do about it, and 重新连接.
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun FailureSheet(model: AppModel, name: String, f: ConnectFailure, close: () -> Unit, instead: Pair<String, () -> Unit>? = null, retry: () -> Unit) {
+internal fun FailureSheet(model: AppModel, name: String, f: ConnectFailure, close: () -> Unit, retry: () -> Unit) {
     var signingIn by remember { mutableStateOf(false) }
     if (signingIn) {
         SignInPage(model) { signingIn = false }
@@ -996,10 +996,6 @@ internal fun FailureSheet(model: AppModel, name: String, f: ConnectFailure, clos
                 FilledTonalButton(onClick = { close(); retry() }, modifier = Modifier.fillMaxWidth().height(48.dp)) { Text(say("重新连接", "Reconnect")) }
             } else {
                 Button(onClick = { close(); retry() }, modifier = Modifier.fillMaxWidth().height(48.dp)) { Text(say("重新连接", "Reconnect")) }
-            }
-            instead?.let { (title, open) ->
-                Spacer(Modifier.height(10.dp))
-                FilledTonalButton(onClick = { close(); open() }, modifier = Modifier.fillMaxWidth().height(48.dp)) { Text(title) }
             }
             if (f.offerTailscale && !model.tailnet.status.running) {
                 val context = LocalContext.current
