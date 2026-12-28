@@ -150,14 +150,16 @@ func (m *movie) StartWindowStream(ctx context.Context, opts platform.StreamOptio
 
 // watcher is a phone, noting how late each picture it can show comes.
 type watcher struct {
-	stats protocol.StreamStats
-	cli   *clientconn.Client
-	mu    sync.Mutex
-	late  []float64
-	gaps  int
-	seq   uint32
-	wait  bool
-	via   string
+	stats       protocol.StreamStats
+	cli         *clientconn.Client
+	mu          sync.Mutex
+	late        []float64
+	gaps        int
+	seq         uint32
+	wait        bool
+	via         string
+	lastPicture time.Time
+	longestGap  time.Duration
 }
 
 func (w *watcher) onVideo(vf protocol.VideoFrame) {
@@ -174,12 +176,18 @@ func (w *watcher) onVideo(vf protocol.VideoFrame) {
 		return
 	}
 	w.wait = false
+	now := time.Now()
+	if !w.lastPicture.IsZero() {
+		w.longestGap = max(w.longestGap, now.Sub(w.lastPicture))
+	}
+	w.lastPicture = now
 	w.late = append(w.late, float64(time.Now().UnixMicro()-int64(vf.TimestampUs))/1000)
 }
 
 func (w *watcher) reset() {
 	w.mu.Lock()
 	w.late, w.gaps = nil, 0
+	w.longestGap = 0
 	w.mu.Unlock()
 }
 
@@ -343,6 +351,28 @@ func TestPicturesGoOverUDPOnTheLocalNetworkWithoutWebRTC(t *testing.T) {
 	w.mu.Unlock()
 	if via != "tailnet-udp" || n == 0 || st.Route != "direct" || !st.Sealed {
 		t.Errorf("%d pictures over %s, route %q, sealed %v", n, via, st.Route, st.Sealed)
+	}
+}
+
+// Start on a relay with no UDP path, then allow WebRTC without opening
+// another desktop or replacing the control connection.
+func TestPicturesUpgradeFromWebSocketToWebRTC(t *testing.T) {
+	w := goAway(t, newAwayLink(t, 10*time.Millisecond), false)
+	awaitAway(t, 5*time.Second, "relay", w.viaIs("websocket"))
+	w.reset()
+	t.Setenv("ANYREMOTE_NO_DIRECT", "")
+	w.cli.ResumeDirect()
+	for end := time.Now().Add(6 * time.Second); !w.cli.IsRTCConnected(); time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Skip("WebRTC finds no direct path on this machine")
+		}
+	}
+	awaitAway(t, 5*time.Second, "direct video", w.viaIs("webrtc"))
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	t.Logf("WebSocket to WebRTC: %d pictures, %d sequence gaps, longest interval %s", len(w.late), w.gaps, w.longestGap)
+	if len(w.late) == 0 || w.longestGap > 500*time.Millisecond {
+		t.Error("video stalled during handoff")
 	}
 }
 

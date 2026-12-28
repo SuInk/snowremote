@@ -699,8 +699,9 @@ struct SavedComputer: Codable, Identifiable, Equatable {
     }
     var directHint: DirectHint? = nil
 
-    func preferredEndpoint(in candidates: String, now: Date = Date()) -> String {
-        guard let hint = directHint, (0..<86400).contains(now.timeIntervalSince(hint.at)),
+    // A hint only changes the dial order. It cannot add an address to this computer.
+    func preferredEndpoint(in candidates: String) -> String {
+        guard let hint = directHint,
               candidates.split(separator: ",").contains(Substring(hint.endpoint)) else { return "" }
         return hint.endpoint
     }

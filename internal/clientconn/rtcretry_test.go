@@ -7,7 +7,7 @@ import (
 	"anyremote/internal/transport"
 )
 
-// A direct path that never comes up is tried again with growing waits (12s, 24s, 48s… up to 2 min);
+// A direct path that never comes up is tried again with growing waits (up to 30s);
 // one that was up and dropped is tried again a few seconds after the drop.
 func TestRTCRetryBacksOff(t *testing.T) {
 	c := &Client{rtcKick: make(chan struct{}, 1)}
@@ -37,7 +37,7 @@ func TestRTCRetryBacksOff(t *testing.T) {
 		at = step
 		c.rtcAt = at // the new offer
 	}
-	want := []time.Duration{12 * time.Second, 24 * time.Second, 48 * time.Second, 96 * time.Second, 120 * time.Second, 120 * time.Second}
+	want := []time.Duration{12 * time.Second, 16 * time.Second, 30 * time.Second, 30 * time.Second, 30 * time.Second, 30 * time.Second}
 	for i := range want {
 		if waits[i] != want[i] {
 			t.Fatalf("waits %v, want %v", waits, want)
@@ -51,8 +51,8 @@ func TestRTCRetryBacksOff(t *testing.T) {
 	if c.rtcDue(drop.Add(rtcDropGrace - time.Second)) {
 		t.Fatal("due before the drop grace")
 	}
-	if !c.rtcDue(drop.Add(rtcDropGrace)) {
-		t.Fatal("not due after the drop grace")
+	if !c.rtcDue(drop.Add(rtcDropGrace)) || c.rtcRetry != rtcFirstRetry {
+		t.Fatal("retry after the drop grace should restart the schedule")
 	}
 }
 

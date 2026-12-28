@@ -147,6 +147,19 @@ final class NetworkWatch {
     static let shared = NetworkWatch()
     /// Posted on the main thread when metered changes.
     static let changed = Notification.Name("anyremote.metered-changed")
+    static let routeChanged = Notification.Name("anyremote.route-changed")
+
+    struct LinkHistory {
+        enum Link { case offline, wifi, cellular, wired, other }
+        private var previous: Link?
+
+        mutating func update(_ next: Link) -> Bool {
+            defer { previous = next }
+            return previous != nil && next != .offline && next != previous
+        }
+    }
+
+    private var history = LinkHistory() // monitor's serial queue only
     private let monitor = NWPathMonitor()
     private let lock = NSLock()
     private var _metered = false
@@ -155,6 +168,15 @@ final class NetworkWatch {
     private init() {
         monitor.pathUpdateHandler = { [weak self] path in
             guard let self else { return }
+            let link: LinkHistory.Link
+            if path.status != .satisfied { link = .offline }
+            else if path.usesInterfaceType(.wifi) { link = .wifi }
+            else if path.usesInterfaceType(.cellular) { link = .cellular }
+            else if path.usesInterfaceType(.wiredEthernet) { link = .wired }
+            else { link = .other }
+            if self.history.update(link) {
+                DispatchQueue.main.async { NotificationCenter.default.post(name: Self.routeChanged, object: nil) }
+            }
             let now = path.isExpensive || path.isConstrained
             self.lock.lock()
             let changed = now != self._metered

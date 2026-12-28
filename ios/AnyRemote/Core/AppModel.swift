@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import Mobilecore
 import SwiftUI
@@ -359,6 +360,7 @@ final class AppModel: ObservableObject {
     let tailnetWebAuth = WebAuth()
     /// The endpoints of the computer being connected to, remembered with it once connected.
     private var pendingEndpoints = ""
+    private var routeWatch: AnyCancellable?
     private var accountPoll: Task<Void, Never>?
     /// The app is in front (reconnecting only happens then).
     private var active = false
@@ -398,6 +400,12 @@ final class AppModel: ObservableObject {
         listener.model = self
         Keychain.set("accountToken", nil) // the old gateway sign-in
         StreamQuality.migrateFullChroma()
+        routeWatch = NotificationCenter.default.publisher(for: NetworkWatch.routeChanged)
+            .debounce(for: .milliseconds(150), scheduler: DispatchQueue.main)
+            .sink { [weak self] _ in
+                guard let self, self.active else { return }
+                self.core?.networkChanged()
+            }
         _ = NetworkWatch.shared // start watching, so 画质「自动」knows the network by the first stream
         if let raw = Keychain.get("accountSession"), let core, (try? core.accountRestore(raw)) != nil {
             signedIn = true

@@ -54,7 +54,7 @@ final class ConnectWayTests: XCTestCase {
     }
 
     func testRememberedDirectRoute() throws {
-        let now = Date()
+        let now = Date(timeIntervalSince1970: 1_000_000) // saved long before this launch
         let lan = "192.168.4.2:1234", ts = "100.68.7.8:1234"
         let both = lan + "," + ts
         var saved = SavedComputer(hostID: "A", name: "Studio", endpoints: both, lastConnected: now)
@@ -66,22 +66,32 @@ final class ConnectWayTests: XCTestCase {
         state.phase = .connected
         state.endpoint = lan
         saved.noteRoute(state, now: now)
-        XCTAssertEqual(saved.preferredEndpoint(in: both, now: now), lan)
+        XCTAssertEqual(saved.preferredEndpoint(in: both), lan)
         state.route = "tailnet"
         state.endpoint = ts
         state.tailnetPath = "derp"
         state.p2p = true
         saved.noteRoute(state, now: now)
-        XCTAssertEqual(saved.preferredEndpoint(in: both, now: now), lan)
+        XCTAssertEqual(saved.preferredEndpoint(in: both), lan)
         state.tailnetPath = "direct"
         state.host.hostID = "B"
         saved.noteRoute(state, now: now)
-        XCTAssertEqual(saved.preferredEndpoint(in: both, now: now), lan)
+        XCTAssertEqual(saved.preferredEndpoint(in: both), lan)
         state.host.hostID = "A"
         saved.noteRoute(state, now: now)
         let restored = try JSONDecoder().decode(SavedComputer.self, from: JSONEncoder().encode(saved))
-        XCTAssertEqual(restored.preferredEndpoint(in: both, now: now), ts)
-        XCTAssertEqual(restored.preferredEndpoint(in: lan, now: now), "")
-        XCTAssertEqual(restored.preferredEndpoint(in: both, now: now.addingTimeInterval(86401)), "")
+        XCTAssertEqual(restored.preferredEndpoint(in: both), ts)
+        XCTAssertEqual(restored.preferredEndpoint(in: lan), "")
+    }
+
+    func testReprobeOnInterfaceChangeOrRecovery() {
+        var link = NetworkWatch.LinkHistory()
+        XCTAssertFalse(link.update(.wifi))
+        XCTAssertFalse(link.update(.wifi))
+        XCTAssertTrue(link.update(.cellular))
+        XCTAssertFalse(link.update(.offline))
+        XCTAssertTrue(link.update(.cellular))
+        XCTAssertTrue(link.update(.wifi))
+        XCTAssertFalse(link.update(.wifi))
     }
 }

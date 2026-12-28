@@ -93,15 +93,13 @@ func (c *Client) PictureUDPUp() bool {
 	return c.udp != nil && c.udp.Heard()
 }
 
-// inTime says whether a picture is newer than the last one of its window. As the pictures change
+// With shownMu held, inTime says whether a picture is newer than the last one of its window. As the pictures change
 // from one way to another, the last ones on the old way can come after the first on the new, which
 // is a keyframe: shown, they would look like a gap and cost another one.
 func (c *Client) inTime(vf protocol.VideoFrame) bool {
 	if !protocol.IsVideo(vf.Codec) || vf.TimestampUs == 0 {
 		return true
 	}
-	c.shownMu.Lock()
-	defer c.shownMu.Unlock()
 	last := c.shownUs[vf.WindowID]
 	if vf.TimestampUs < last && last-vf.TimestampUs < 10e6 { // more: the computer's clock was set back
 		return false

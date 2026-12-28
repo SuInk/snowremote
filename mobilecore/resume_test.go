@@ -145,3 +145,21 @@ func (r *recorder) checked() (n int) {
 	}
 	return n
 }
+
+func TestWarmCandidate(t *testing.T) {
+	const lan, ts, dns = "192.168.1.2:1234", "100.70.10.1:4567", "desk.home.ts.net:3456"
+	for _, tc := range []struct {
+		eps        []string
+		hint, want string
+	}{
+		{[]string{lan}, ts, ""},
+		{[]string{lan, ts}, "", ts},
+		{[]string{lan, ts}, lan, ts},
+		{[]string{lan, ts, dns}, dns, dns},
+		{[]string{lan, "example.com:3456"}, "", ""},
+	} {
+		if got := warmCandidate(tc.eps, tc.hint); got != tc.want {
+			t.Errorf("warmCandidate(%v, %q) = %q, want %q", tc.eps, tc.hint, got, tc.want)
+		}
+	}
+}

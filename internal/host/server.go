@@ -1680,7 +1680,9 @@ func (c *clientConn) asyncWriterLoop() {
 			}
 		case vf := <-c.h264Out:
 			ws := c.stream(vf.WindowID)
-			if ws == nil || (ws.needKey.Load() && !protocol.VideoIsKeyframe(vf.Codec, vf.Data)) {
+			// A direct keyframe can overtake pictures queued on the relay.
+			// Old writes must not reset the new path's loss state.
+			if ws == nil || ws.way.Load() != wayWebSocket || (ws.needKey.Load() && !protocol.VideoIsKeyframe(vf.Codec, vf.Data)) {
 				continue
 			}
 			if c.inFlightWS.Load() >= maxWSInFlightH264 && !c.canSendWSFrame() {
@@ -2435,17 +2437,22 @@ func (c *clientConn) startCapture(ctx context.Context, ws *winStream, opts platf
 // when one can't go, nothing goes until a keyframe, which is asked for at once.
 func (c *clientConn) sendH264(ws *winStream, cf platform.CapturedFrame) {
 	way, path := c.picturePath()
-	if was := ws.way.Load(); was != way && was != wayNone {
-		if old := c.wayOf(was); old != nil && !cf.Keyframe {
-			// The way before still works: it is kept until a keyframe begins the other.
-			c.requestKeyframe(ws)
-			way, path = was, old
-		} else {
-			// What went the other way may come later than what goes this way, or not at all.
+	c.sendVideoVia(ws, cf, way, path)
+}
+
+func (c *clientConn) sendVideoVia(ws *winStream, cf platform.CapturedFrame, way int32, path picturePath) {
+	was := ws.way.Load()
+	if was != way && was != wayNone && !cf.Keyframe {
+		c.requestKeyframe(ws)
+		// WebSocket is still usable even though it has no picturePath.
+		// Keep sending deltas on the old stream until the new keyframe.
+		old := c.wayOf(was)
+		if was != wayWebSocket && old == nil {
 			ws.needKey.Store(true)
+			return
 		}
+		way, path = was, old
 	}
-	ws.way.Store(way)
 	if ws.needKey.Load() && !cf.Keyframe {
 		c.requestKeyframe(ws)
 		return
@@ -2462,16 +2469,27 @@ func (c *clientConn) sendH264(ws *winStream, cf platform.CapturedFrame) {
 	c.statW.Store(vf.Width)
 	c.statH.Store(vf.Height)
 	if path != nil {
-		switch err := path.TrySendVideoFrame(vf); err {
-		case nil:
+		err := path.TrySendVideoFrame(vf)
+		if err == nil {
+			ws.way.Store(way)
 			ws.needKey.Store(false)
 			c.noteSent(vf, way)
 			return
-		case transport.ErrFrameSkipped:
+		}
+		if cf.Keyframe && was != way && was != wayNone {
+			// A busy new path didn't accept the switch. Send this same
+			// keyframe on the previous path, falling back to WebSocket.
+			if old := c.wayOf(was); old != nil && old.TrySendVideoFrame(vf) == nil {
+				ws.needKey.Store(false)
+				c.noteSent(vf, was)
+				return
+			}
+		} else if err == transport.ErrFrameSkipped || !cf.Keyframe {
 			c.loseH264(ws)
 			return
 		}
 	}
+	ws.way.Store(wayWebSocket)
 	select {
 	case c.h264Out <- vf:
 	default:

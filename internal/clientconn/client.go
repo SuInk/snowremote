@@ -99,6 +99,8 @@ type Client struct {
 	host        protocol.HostInfo // ID, name and whether it keeps passwords (UnlockEscrow)
 	keepPending *keepRequest      // a password sent with Keep, until its result comes back
 
+	rtcChecking atomic.Bool // coalesce foreground and network-change checks
+
 	rtcMu     sync.Mutex
 	rtc       *transport.Peer
 	rtcAt     time.Time     // when the current peer was offered
@@ -1287,8 +1289,14 @@ func (c *Client) acknowledgeAndDeliverFrame(vf protocol.VideoFrame) {
 		SentTsUs:   vf.TimestampUs,
 		ByteLength: len(vf.Data),
 	})
-	if c.cb.OnVideoFrame != nil && c.inTime(vf) {
-		c.cb.OnVideoFrame(vf)
+	if c.cb.OnVideoFrame != nil {
+		// The relay and direct readers run concurrently. Keep the timestamp
+		// check and delivery together so a late delta cannot follow a new key.
+		c.shownMu.Lock()
+		defer c.shownMu.Unlock()
+		if c.inTime(vf) {
+			c.cb.OnVideoFrame(vf)
+		}
 	}
 }
 
@@ -1297,10 +1305,11 @@ func (c *Client) acknowledgeAndDeliverFrame(vf protocol.VideoFrame) {
 // through (the phone moves from cellular to Wi-Fi, a NAT mapping settles), and a direct path that
 // drops is set up anew instead of leaving the picture on the WebSocket for the rest of the session.
 const (
-	rtcFirstRetry = 12 * time.Second // a peer that hasn't connected by then is replaced
-	rtcMaxRetry   = 2 * time.Minute
+	// Give the initial traversal (transport.punchFor, 11s) time to finish.
+	rtcFirstRetry = 12 * time.Second
+	rtcMaxRetry   = 30 * time.Second
 	rtcDropGrace  = 6 * time.Second // ICE may recover a dropped path by itself first
-	rtcTick       = 2 * time.Second
+	rtcTick       = time.Second
 )
 
 // rtcSupervisor offers WebRTC at once, then again whenever the direct path is down for long enough.
@@ -1342,10 +1351,12 @@ func (c *Client) rtcDue(now time.Time) bool {
 		}
 	}
 	switch {
-	case c.rtcRetry == 0:
+	case c.rtcRetry == 0 || c.rtcUp:
 		c.rtcRetry = rtcFirstRetry
-	case !c.rtcUp:
-		c.rtcRetry = min(c.rtcRetry*2, rtcMaxRetry)
+	case c.rtcRetry == rtcFirstRetry:
+		c.rtcRetry = 16 * time.Second
+	default:
+		c.rtcRetry = rtcMaxRetry
 	}
 	return true
 }
@@ -1381,7 +1392,7 @@ func (c *Client) startWebRTCUpgrade() {
 			if current && connected {
 				c.rtcUp = true
 			}
-			if current && !connected {
+			if current && !connected && c.rtcUp {
 				c.rtcAt = time.Now() // the grace counts from the drop
 			}
 			c.rtcMu.Unlock()

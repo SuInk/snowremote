@@ -82,8 +82,7 @@ func confirmDirect(ctx context.Context, lc pathPinger, ip netip.Addr) bool {
 	return false
 }
 
-// WarmDirect nudges discovery for a previously direct peer during a new
-// connection. The regular Dial still works independently over a relay.
+// WarmDirect starts discovery for the selected computer alongside the LAN race.
 func WarmDirect(ctx context.Context, addr string) {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
@@ -101,14 +100,31 @@ func WarmDirect(ctx context.Context, addr string) {
 	if path, _ := PeerPath(ip.String()); path == "direct" {
 		return
 	}
-	// Let findPath's initial ping start first.
-	select {
-	case <-ctx.Done():
-		return
-	case <-time.After(150 * time.Millisecond):
-	}
 	if lc, err := srv.LocalClient(); err == nil {
 		confirmDirect(ctx, lc, ip)
+	}
+}
+
+// NetworkChanged lets the node decide whether sockets need rebinding. A path
+// marked direct before an interface change still needs a fresh probe.
+func NetworkChanged(addr string) {
+	n.mu.Lock()
+	dir, srv, st := n.cfg.Dir, n.srv, n.status
+	n.mu.Unlock()
+	if srv == nil {
+		return
+	}
+	if v, ok := backends.Load(dir); ok {
+		if mon, ok := v.(*ipnlocal.LocalBackend).Sys().NetMon.GetOK(); ok {
+			mon.InjectEvent()
+		}
+	}
+	if ip := resumePeer(st, addr); ip.IsValid() {
+		if lc, err := srv.LocalClient(); err == nil {
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			confirmDirect(ctx, lc, ip)
+		}
 	}
 }
 

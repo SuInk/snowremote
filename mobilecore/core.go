@@ -315,13 +315,36 @@ func (c *Core) ConnectPreferred(endpoints, preferred string) {
 	go c.race(ctx, seq, cands, expect, preferred)
 }
 
+func warmCandidate(cands []string, preferred string) string {
+	first := ""
+	for _, ep := range cands {
+		addr, ok := clientconn.DialAddr(ep)
+		if !ok || wgnet.Usable(addr) {
+			continue
+		}
+		host, _, _ := net.SplitHostPort(addr)
+		if !tailnet.IsTailnetHost(host) {
+			continue
+		}
+		if ep == preferred {
+			return addr
+		}
+		if first == "" {
+			first = addr
+		}
+	}
+	return first
+}
+
 // race dials the first of cands to answer.
 func (c *Core) race(ctx context.Context, seq uint64, cands []string, expect, preferred string) {
 	// Happy-Eyeballs race across LAN and Tailscale/WireGuard candidates, keeping the winning
 	// TCP connection open so WebSocket + E2EE handshake starts immediately with no second dial.
 	began := time.Now()
-	if addr, ok := clientconn.DialAddr(preferred); preferred != "" && ok && !wgnet.Usable(addr) {
-		if host, _, _ := net.SplitHostPort(addr); tailnet.IsTailnetHost(host) {
+	// Foreground auto-connect also comes through here. Warm one tailnet
+	// address in parallel with LAN even if the last session only used DERP.
+	if expect != "" {
+		if addr := warmCandidate(cands, preferred); addr != "" {
 			go tailnet.WarmDirect(ctx, addr)
 		}
 	}

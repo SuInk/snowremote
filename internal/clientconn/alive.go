@@ -95,6 +95,10 @@ func (c *Client) MeasureRTT() {
 // This runs alongside CheckAlive: the control socket and video can take
 // different routes, so a pong on the former cannot validate the latter.
 func (c *Client) ResumeDirect() {
+	if c.forceTCP.Load() || !c.rtcChecking.CompareAndSwap(false, true) {
+		return
+	}
+	defer c.rtcChecking.Store(false)
 	c.rtcMu.Lock()
 	peer := c.rtc
 	c.rtcMu.Unlock()

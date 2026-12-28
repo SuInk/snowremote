@@ -34,13 +34,7 @@ func wasAway(left, now time.Time) bool {
 func (c *Core) resumed(away bool) {
 	cli := c.client()
 	if away {
-		c.deskMu.Lock()
-		addr := c.deskAddr
-		c.deskMu.Unlock()
-		if cli != nil && cli.Route() == "tailnet" && !tailnet.Usable(addr) {
-			addr, _ = clientconn.DialAddr(cli.Endpoint())
-		}
-		tailnet.Resume(addr)
+		tailnet.Resume(c.activePeer(cli))
 	}
 	if cli != nil {
 		if away {
@@ -52,6 +46,26 @@ func (c *Core) resumed(away bool) {
 				cli.MeasureRTT() // the way there may be another now
 			}
 		}()
+	}
+}
+
+func (c *Core) activePeer(cli *clientconn.Client) string {
+	c.deskMu.Lock()
+	addr := c.deskAddr
+	c.deskMu.Unlock()
+	if cli != nil && cli.Route() == "tailnet" && !tailnet.Usable(addr) {
+		addr, _ = clientconn.DialAddr(cli.Endpoint())
+	}
+	return addr
+}
+
+// NetworkChanged checks the active routes without restarting the desktop,
+// its control connection, or a healthy WebRTC peer.
+func (c *Core) NetworkChanged() {
+	cli := c.client()
+	go tailnet.NetworkChanged(c.activePeer(cli))
+	if cli != nil {
+		go cli.ResumeDirect()
 	}
 }
 
