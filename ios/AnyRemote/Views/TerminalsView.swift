@@ -421,16 +421,12 @@ struct WorkspaceView: View {
         let items = flatItems
 
         return List {
-            if let snap, windowsEnabled {
-                let lock = snap.host.screenLocked || model.lockOpening
-                if lock || PermissionBanner.needed(snap.host) {
-                    Section {
-                        if lock { WindowsLockBanner(host: snap.host) }
-                        if PermissionBanner.needed(snap.host) { PermissionBanner(host: snap.host) }
-                    }
-                    .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
-                    .listRowBackground(Color.clear)
+            if let snap, windowsEnabled, PermissionBanner.needed(snap.host) {
+                Section {
+                    PermissionBanner(host: snap.host)
                 }
+                .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+                .listRowBackground(Color.clear)
             }
 
             if showUrgent, !urgentSessions.isEmpty || !urgentWins.isEmpty {

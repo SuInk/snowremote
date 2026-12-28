@@ -1714,7 +1714,7 @@ private struct StreamToolbar<Back: View, Face: View, ExtraButton: View, ExtraRow
             panel = nil
             over = over == .more ? nil : .more
         } label: {
-            BarIcon(symbol: "ellipsis", on: over == .more)
+            BarIcon(symbol: "square.grid.2x2", on: over == .more)
         }
         .glassButtonStyle()
         .accessibilityLabel("更多")
