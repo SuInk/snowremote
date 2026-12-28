@@ -89,10 +89,16 @@ enum StreamBarItem: String, EditableItem {
 
 extension StreamBarItem {
     /// What 更多 lists of the buttons not in the row: those that do something, the switches, then the
-    /// network. 画质 is in 屏幕 as well, so it is listed only where that is missing from the row too.
+    /// network. 画质 is in 屏幕, 右键 is in 鼠标, and 回车 is in 快捷键, so they are hidden in 更多 when
+    /// their parent control is already available (they remain available in 定制工具栏).
     static func more(_ items: [StreamBarItem]) -> [StreamBarItem] {
         let last: [StreamBarItem] = [.privacy, .sound, .network]
-        return items.filter { !last.contains($0) && ($0 != .quality || items.contains(.display)) } + last.filter(items.contains)
+        return items.filter {
+            !last.contains($0)
+                && ($0 != .quality || items.contains(.display))
+                && ($0 != .enter || items.contains(.keys))
+                && $0 != .rightClick
+        } + last.filter(items.contains)
     }
 }
 

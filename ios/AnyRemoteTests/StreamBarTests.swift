@@ -6,7 +6,7 @@ final class StreamBarTests: XCTestCase {
     func testRemoteDesktopShowsOnlyImplementedActions() {
         let layout = StreamBarLayout.standard
         XCTAssertEqual(layout.visible.filter(\.availableOnRemoteDesktop), [.display, .keys, .keyboard])
-        XCTAssertEqual(StreamBarItem.more(layout.hiddenItems.filter(\.availableOnRemoteDesktop)), [.mouse, .enter, .rightClick])
+        XCTAssertEqual(StreamBarItem.more(layout.hiddenItems.filter(\.availableOnRemoteDesktop)), [.mouse])
         var edited = layout
         edited.append(.sound)
         edited.append(.mouse)
@@ -14,6 +14,7 @@ final class StreamBarTests: XCTestCase {
         let saved = StreamBarLayout(saved: edited.saved)
         XCTAssertEqual(saved.visible.filter(\.availableOnRemoteDesktop), [.display, .keyboard, .mouse])
         XCTAssertEqual(saved.hiddenItems.filter(\.availableOnRemoteDesktop), [.keys, .enter, .rightClick])
+        XCTAssertEqual(StreamBarItem.more(saved.hiddenItems.filter(\.availableOnRemoteDesktop)), [.keys, .enter])
         XCTAssertTrue(saved.visible.contains(.sound))
     }
 

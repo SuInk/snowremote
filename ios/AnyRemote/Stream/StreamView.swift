@@ -954,7 +954,6 @@ private struct StreamControls<Back: View>: ToolbarStyling {
     @State private var switching = false
     @State private var networkShown = false
     @AppStorage(NetworkStatus.pinnedKey) private var networkPinned = false
-    @AppStorage(StreamPip.autoKey) private var autoPip = true
     /// What is open above the row.
     @State private var over: StreamOverlay?
     /// 分屏: the window in the lower half, and what puts one there (nil: closes it).
@@ -1035,7 +1034,7 @@ private struct StreamControls<Back: View>: ToolbarStyling {
         switch item {
         case .mouse, .rightClick, .privacy: return desktop
         case .home, .share: return !desktop
-        case .pip: return session.pip != nil
+        case .pip: return false
         case .skydive: return false
         case .microphone: return false
         case .voice:
@@ -1356,16 +1355,8 @@ private struct StreamControls<Back: View>: ToolbarStyling {
             settingRow("方向") {
                 segments("方向", [false, true], Binding(get: { session.turned }, set: { session.turn($0) })) { $0 ? "横" : "竖" }
             }
-            settingRow("画质", last: session.pip == nil && !spaces && displays.count < 2 && (desktop || displays.isEmpty)) {
+            settingRow("画质", last: !spaces && displays.count < 2 && (desktop || displays.isEmpty)) {
                 segments("画质", StreamQuality.allCases, $session.quality) { $0.title }
-            }
-            if let pip = session.pip {
-                settingRow("后台画中画", last: !spaces && displays.count < 2 && (desktop || displays.isEmpty)) {
-                    segments("后台画中画", [false, true], Binding(get: { autoPip }, set: { on in
-                        autoPip = on
-                        pip.autoStart = on
-                    })) { $0 ? "开" : "关" }
-                }
             }
             if spaces {
                 settingRow("桌面", last: displays.count < 2) {
@@ -1855,7 +1846,26 @@ private struct StreamToolbar<Back: View, Face: View, ExtraButton: View, ExtraRow
     private func moreRow(_ item: StreamBarItem) -> some View {
         switch item {
         case .display: doRow(item) { panel = .display }
-        case .mouse: doRow(item) { panel = .mouse }
+        case .mouse:
+            Button {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                pointer.toggle()
+            } label: {
+                PanelTile(
+                    symbol: pointer ? "cursorarrow" : "hand.point.up.left",
+                    name: pointer ? "鼠标" : "触摸",
+                    on: pointer
+                )
+            }
+            .modifier(NativeTileButtonStyle(on: pointer))
+            .contextMenu {
+                Button {
+                    over = nil
+                    panel = .mouse
+                } label: {
+                    Label("鼠标操作与手势", systemImage: "cursorarrow.click.2")
+                }
+            }
         case .keys: doRow(item) { panel = .keys }
         case .keyboard: doRow(item) { typing = true }
         case .enter: doRow(item) { key("enter", []) }

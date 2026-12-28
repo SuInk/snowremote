@@ -5,6 +5,7 @@ import SwiftUI
 /// (how it shows, 画质, 声音…) is in its 编辑 page.
 struct MeView: View {
     @EnvironmentObject private var model: AppModel
+    @AppStorage(StreamPip.autoKey) private var autoPip = true
 
     static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
 
@@ -51,6 +52,19 @@ struct MeView: View {
                         SSHCredentialsView(core: model.core)
                     } label: {
                         Label("凭证", systemImage: "key")
+                    }
+                }
+
+                if StreamPip.supported {
+                    Section {
+                        Toggle(isOn: $autoPip) {
+                            Label("后台画中画", systemImage: "pip.enter")
+                        }
+                        .onChange(of: autoPip) { _, on in
+                            model.pip?.autoStart = on
+                        }
+                    } footer: {
+                        Text("切到其他应用时自动开启画中画，适用于所有电脑。")
                     }
                 }
 
@@ -160,13 +174,31 @@ private struct MyDevicesView: View {
     @State private var localIPs: [String] = []
     @State private var copiedIP = ""
 
-    private func deviceIPs(for id: String) -> String {
-        guard let c = model.computers.mine.first(where: { $0.id == id }) else { return "" }
-        let raw = c.nearby?.endpoint ?? c.saved?.endpoints ?? ""
-        let ips = raw.split(separator: ",").map { FoundService.address(String($0)) }
-            .filter { !$0.isEmpty && $0 != "127.0.0.1" }
+    private func deviceIPList(for id: String) -> [String] {
+        var ips: [String] = []
+        if let c = model.computers.mine.first(where: { $0.id == id }) {
+            let raw = c.nearby?.endpoint ?? c.saved?.endpoints ?? ""
+            ips.append(contentsOf: raw.split(separator: ",").map { FoundService.address(String($0)) }
+                .filter { !$0.isEmpty && $0 != "127.0.0.1" })
+        }
+        if let peer = model.tailnet.onlinePeers.first(where: { $0.id == id }) {
+            ips.append(contentsOf: peer.ips.filter { !$0.isEmpty && $0 != "127.0.0.1" })
+        }
         var seen = Set<String>()
-        return ips.filter { seen.insert($0).inserted }.prefix(2).joined(separator: " · ")
+        return ips.filter { seen.insert($0).inserted }
+    }
+
+    private func deviceIPs(for id: String) -> String {
+        deviceIPList(for: id).prefix(2).joined(separator: " · ")
+    }
+
+    private func copyIP(_ ip: String) {
+        UIPasteboard.general.string = ip
+        copiedIP = ip
+        Task {
+            try? await Task.sleep(for: .seconds(1.5))
+            if copiedIP == ip { copiedIP = "" }
+        }
     }
 
     var body: some View {
@@ -182,7 +214,8 @@ private struct MyDevicesView: View {
                         let title = model.title(d)
                         let shown = title.isEmpty ? "设备" : title
                         let status = d.isSelf ? "本机" : online.contains(d.deviceID) ? "在线" : ""
-                        let ips = d.isSelf ? Array(Set(localIPs + tsIPs)).sorted().prefix(2).joined(separator: " · ") : deviceIPs(for: d.deviceID)
+                        let ipList = d.isSelf ? Array(Set(localIPs + tsIPs)).sorted() : deviceIPList(for: d.deviceID)
+                        let ips = ipList.prefix(2).joined(separator: " · ")
                         Button {
                             if d.isPhone {
                                 editingDevice = d
@@ -217,17 +250,39 @@ private struct MyDevicesView: View {
                             }
                         }
                         .buttonStyle(.plain)
+                        .contextMenu {
+                            ForEach(ipList, id: \.self) { ip in
+                                Button { copyIP(ip) } label: {
+                                    Label("复制 \(ip)", systemImage: "doc.on.doc")
+                                }
+                            }
+                            Button {
+                                if d.isPhone {
+                                    editingDevice = d
+                                } else {
+                                    editingComputer = EditedComputer(id: d.deviceID, name: shown)
+                                }
+                            } label: {
+                                Label("编辑", systemImage: "pencil")
+                            }
+                            if !d.isSelf {
+                                Button(role: .destructive) { removing = d } label: {
+                                    Label("移除", systemImage: "trash")
+                                }
+                            }
+                        }
                         .swipeActions {
                             if !d.isSelf { Button("移除", role: .destructive) { removing = d } }
                         }
                     }
                 } footer: {
-                    Text("点击设备可编辑名称、连接设置与开机密码；左滑可移除设备。")
+                    Text("点击或长按设备可复制 IP 与编辑；左滑可移除设备。")
                 }
             } else if !model.computers.mine.isEmpty {
                 Section {
                     ForEach(model.computers.mine) { c in
-                        let ips = deviceIPs(for: c.id)
+                        let ipList = deviceIPList(for: c.id)
+                        let ips = ipList.prefix(2).joined(separator: " · ")
                         Button {
                             editingComputer = EditedComputer(id: c.id, name: c.name)
                         } label: {
@@ -258,9 +313,21 @@ private struct MyDevicesView: View {
                             }
                         }
                         .buttonStyle(.plain)
+                        .contextMenu {
+                            ForEach(ipList, id: \.self) { ip in
+                                Button { copyIP(ip) } label: {
+                                    Label("复制 \(ip)", systemImage: "doc.on.doc")
+                                }
+                            }
+                            Button {
+                                editingComputer = EditedComputer(id: c.id, name: c.name)
+                            } label: {
+                                Label("编辑", systemImage: "pencil")
+                            }
+                        }
                     }
                 } footer: {
-                    Text("点击设备可编辑名称、连接设置与开机密码。")
+                    Text("点击或长按设备可复制 IP 与编辑。")
                 }
             } else if !model.signedIn, model.tailnet.running, !model.tailnet.onlinePeers.isEmpty {
                 Section("在线的设备") {
@@ -271,6 +338,13 @@ private struct MyDevicesView: View {
                                 Text(p.ips.first ?? "")
                             } label: {
                                 Label(p.name, systemImage: "iphone").lineLimit(1)
+                            }
+                            .contextMenu {
+                                ForEach(p.ips, id: \.self) { ip in
+                                    Button { copyIP(ip) } label: {
+                                        Label("复制 \(ip)", systemImage: "doc.on.doc")
+                                    }
+                                }
                             }
                         } else {
                             Button {
@@ -285,6 +359,18 @@ private struct MyDevicesView: View {
                                 }
                             }
                             .buttonStyle(.plain)
+                            .contextMenu {
+                                ForEach(p.ips, id: \.self) { ip in
+                                    Button { copyIP(ip) } label: {
+                                        Label("复制 \(ip)", systemImage: "doc.on.doc")
+                                    }
+                                }
+                                Button {
+                                    editingComputer = EditedComputer(id: p.id, name: p.name)
+                                } label: {
+                                    Label("编辑", systemImage: "pencil")
+                                }
+                            }
                         }
                     }
                 }
@@ -303,7 +389,7 @@ private struct MyDevicesView: View {
                 } header: {
                     Text("本机 IP")
                 } footer: {
-                    Text("轻点任意 IP 地址即可复制。")
+                    Text("轻点或长按任意 IP 地址即可复制。")
                 }
             }
         }
@@ -318,7 +404,8 @@ private struct MyDevicesView: View {
             ComputerEditView(id: c.id, name: c.name)
         }
         .sheet(item: $editingDevice) { d in
-            DeviceEditSheet(device: d, onRemove: d.isSelf ? nil : { removing = d })
+            let ips = d.isSelf ? Array(Set(localIPs + tsIPs)).sorted() : deviceIPList(for: d.deviceID)
+            DeviceEditSheet(device: d, ips: ips, onRemove: d.isSelf ? nil : { removing = d })
         }
         .alert("移除「\(removing.map(model.title) ?? "")」？", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } })) {
             Button("取消", role: .cancel) {}
@@ -351,12 +438,7 @@ private struct MyDevicesView: View {
 
     private func ipRow(_ label: String, _ ip: String) -> some View {
         Button {
-            UIPasteboard.general.string = ip
-            copiedIP = ip
-            Task {
-                try? await Task.sleep(for: .seconds(1.5))
-                if copiedIP == ip { copiedIP = "" }
-            }
+            copyIP(ip)
         } label: {
             LabeledContent(label) {
                 HStack(spacing: 6) {
@@ -368,6 +450,11 @@ private struct MyDevicesView: View {
             }
         }
         .buttonStyle(.plain)
+        .contextMenu {
+            Button { copyIP(ip) } label: {
+                Label("复制 \(ip)", systemImage: "doc.on.doc")
+            }
+        }
     }
 }
 
@@ -376,8 +463,19 @@ private struct DeviceEditSheet: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.dismiss) private var dismiss
     let device: AccountDevice
+    let ips: [String]
     let onRemove: (() -> Void)?
     @State private var name = ""
+    @State private var copiedIP = ""
+
+    private func copyIP(_ ip: String) {
+        UIPasteboard.general.string = ip
+        copiedIP = ip
+        Task {
+            try? await Task.sleep(for: .seconds(1.5))
+            if copiedIP == ip { copiedIP = "" }
+        }
+    }
 
     var body: some View {
         let shown = model.title(device).isEmpty ? "设备" : model.title(device)
@@ -402,6 +500,32 @@ private struct DeviceEditSheet: View {
                     }
                 } footer: {
                     Text("留空就用设备原本的名字")
+                }
+                if !ips.isEmpty {
+                    Section {
+                        ForEach(ips, id: \.self) { ip in
+                            Button { copyIP(ip) } label: {
+                                LabeledContent(ServerRoute.of(ip) == .tailscale ? "Tailscale" : "局域网") {
+                                    HStack(spacing: 6) {
+                                        Text(ip).font(.callout.monospaced()).foregroundStyle(.secondary)
+                                        if copiedIP == ip {
+                                            Image(systemName: "checkmark").font(.caption.weight(.semibold)).foregroundStyle(.green)
+                                        }
+                                    }
+                                }
+                            }
+                            .buttonStyle(.plain)
+                            .contextMenu {
+                                Button { copyIP(ip) } label: {
+                                    Label("复制 \(ip)", systemImage: "doc.on.doc")
+                                }
+                            }
+                        }
+                    } header: {
+                        Text("IP 地址")
+                    } footer: {
+                        Text("轻点或长按任意 IP 地址即可复制。")
+                    }
                 }
                 if let onRemove {
                     Section {

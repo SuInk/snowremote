@@ -1083,6 +1083,30 @@ struct ComputerEditView: View {
     /// What the page opened with: only what was changed becomes the computer's own.
     @State private var before: Edit?
     @State private var unlock: AppModel.UnlockEntry?
+    @State private var copiedIP = ""
+
+    private var computerIPs: [String] {
+        var ips: [String] = []
+        if let c = model.computers.mine.first(where: { $0.id == id }) {
+            let raw = c.nearby?.endpoint ?? c.saved?.endpoints ?? ""
+            ips.append(contentsOf: raw.split(separator: ",").map { FoundService.address(String($0)) }
+                .filter { !$0.isEmpty && $0 != "127.0.0.1" })
+        }
+        if let peer = model.tailnet.onlinePeers.first(where: { $0.id == id }) {
+            ips.append(contentsOf: peer.ips.filter { !$0.isEmpty && $0 != "127.0.0.1" })
+        }
+        var seen = Set<String>()
+        return ips.filter { seen.insert($0).inserted }
+    }
+
+    private func copyIP(_ ip: String) {
+        UIPasteboard.general.string = ip
+        copiedIP = ip
+        Task {
+            try? await Task.sleep(for: .seconds(1.5))
+            if copiedIP == ip { copiedIP = "" }
+        }
+    }
 
     /// What the page changes of a computer's settings.
     struct Edit: Equatable {
@@ -1123,6 +1147,32 @@ struct ComputerEditView: View {
                     }
                 } footer: {
                     Text("留空就用电脑自己的名字")
+                }
+                if !computerIPs.isEmpty {
+                    Section {
+                        ForEach(computerIPs, id: \.self) { ip in
+                            Button { copyIP(ip) } label: {
+                                LabeledContent(ServerRoute.of(ip) == .tailscale ? "Tailscale" : "局域网") {
+                                    HStack(spacing: 6) {
+                                        Text(ip).font(.callout.monospaced()).foregroundStyle(.secondary)
+                                        if copiedIP == ip {
+                                            Image(systemName: "checkmark").font(.caption.weight(.semibold)).foregroundStyle(.green)
+                                        }
+                                    }
+                                }
+                            }
+                            .buttonStyle(.plain)
+                            .contextMenu {
+                                Button { copyIP(ip) } label: {
+                                    Label("复制 \(ip)", systemImage: "doc.on.doc")
+                                }
+                            }
+                        }
+                    } header: {
+                        Text("IP 地址")
+                    } footer: {
+                        Text("轻点或长按任意 IP 地址即可复制。")
+                    }
                 }
                 Section {
                     Picker(selection: $edit.way) {
