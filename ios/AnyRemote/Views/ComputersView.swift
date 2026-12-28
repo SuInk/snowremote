@@ -59,6 +59,21 @@ struct ComputerList: View {
     /// The group whose title's menu asked to delete it.
     @State private var deletingGroup: String?
 
+    private func setArranging(_ active: Bool) {
+        var transaction = Transaction(animation: nil)
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            if active {
+                CardSwipes.shared.open = nil
+                groupByRaw = DeviceGroupBy.custom.rawValue
+            }
+            arranging = active
+            picked.removeAll()
+            pickedServers.removeAll()
+            drag = nil
+        }
+    }
+
     /// Where the dragged card would go: under a title or another card, and where that shows.
     private func target(_ all: [Computer], _ groups: [String?]) -> (group: String?, after: String?, line: CGFloat)? {
         guard let drag, let from = frames["c:" + drag.id] else { return nil }
@@ -411,7 +426,7 @@ struct ComputerList: View {
                         }
                     }
                     ToolbarItem(placement: .confirmationAction) {
-                        Button("完成") { withAnimation { arranging = false; picked = []; pickedServers = []; drag = nil } }.fontWeight(.semibold)
+                        Button("完成") { setArranging(false) }.fontWeight(.semibold)
                     }
                 } else {
                     ToolbarItemGroup(placement: .topBarTrailing) {
@@ -426,13 +441,7 @@ struct ComputerList: View {
                                 }
                                 if !all.isEmpty || !allServers.isEmpty || !model.computerGroups.isEmpty {
                                     Divider()
-                                    Button {
-                                        withAnimation {
-                                            CardSwipes.shared.open = nil
-                                            groupByRaw = DeviceGroupBy.custom.rawValue
-                                            arranging = true
-                                        }
-                                    } label: {
+                                    Button { setArranging(true) } label: {
                                         Label("排序和多选", systemImage: "checklist")
                                     }
                                 }
@@ -1795,7 +1804,7 @@ private struct ArrangeCard: ViewModifier {
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
                             .contentShape(Rectangle())
                     }
-                    .buttonStyle(.bouncyIcon)
+                    .buttonStyle(.plain)
                     .accessibilityLabel(name)
                     .accessibilityAddTraits(picked ? .isSelected : [])
                 }
