@@ -151,17 +151,29 @@ struct AccountsSection: View {
     }
 }
 
-/// 设置 › 我的设备: all devices on the account (or local/Tailscale devices), tap any device to edit.
+/// 设置 › 我的设备: all devices on the account (or local/Tailscale devices) and local IP addresses.
 private struct MyDevicesView: View {
     @EnvironmentObject private var model: AppModel
     @State private var editingComputer: EditedComputer?
     @State private var editingDevice: AccountDevice?
     @State private var removing: AccountDevice?
+    @State private var localIPs: [String] = []
+    @State private var copiedIP = ""
+
+    private func deviceIPs(for id: String) -> String {
+        guard let c = model.computers.mine.first(where: { $0.id == id }) else { return "" }
+        let raw = c.nearby?.endpoint ?? c.saved?.endpoints ?? ""
+        let ips = raw.split(separator: ",").map { FoundService.address(String($0)) }
+            .filter { !$0.isEmpty && $0 != "127.0.0.1" }
+        var seen = Set<String>()
+        return ips.filter { seen.insert($0).inserted }.prefix(2).joined(separator: " · ")
+    }
 
     var body: some View {
         let accountDevices = model.signedIn && !model.accountPending ? model.account?.devices ?? [] : []
         let online = Set(model.computers.mine.filter(\.found).map(\.id))
         let hasUnlock = model.unlockSaved
+        let tsIPs = model.tailnet.running ? (model.tailnet.ips ?? []) : []
 
         List {
             if !accountDevices.isEmpty {
@@ -170,6 +182,7 @@ private struct MyDevicesView: View {
                         let title = model.title(d)
                         let shown = title.isEmpty ? "设备" : title
                         let status = d.isSelf ? "本机" : online.contains(d.deviceID) ? "在线" : ""
+                        let ips = d.isSelf ? Array(Set(localIPs + tsIPs)).sorted().prefix(2).joined(separator: " · ") : deviceIPs(for: d.deviceID)
                         Button {
                             if d.isPhone {
                                 editingDevice = d
@@ -190,7 +203,16 @@ private struct MyDevicesView: View {
                                         }
                                     }
                                 } label: {
-                                    Label(shown, systemImage: d.symbol).lineLimit(1)
+                                    Label {
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(shown).lineLimit(1)
+                                            if !ips.isEmpty {
+                                                Text(ips).font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(1)
+                                            }
+                                        }
+                                    } icon: {
+                                        Image(systemName: d.symbol)
+                                    }
                                 }
                             }
                         }
@@ -205,6 +227,7 @@ private struct MyDevicesView: View {
             } else if !model.computers.mine.isEmpty {
                 Section {
                     ForEach(model.computers.mine) { c in
+                        let ips = deviceIPs(for: c.id)
                         Button {
                             editingComputer = EditedComputer(id: c.id, name: c.name)
                         } label: {
@@ -221,7 +244,16 @@ private struct MyDevicesView: View {
                                         }
                                     }
                                 } label: {
-                                    Label(c.name, systemImage: "laptopcomputer").lineLimit(1)
+                                    Label {
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(c.name).lineLimit(1)
+                                            if !ips.isEmpty {
+                                                Text(ips).font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(1)
+                                            }
+                                        }
+                                    } icon: {
+                                        Image(systemName: "laptopcomputer")
+                                    }
                                 }
                             }
                         }
@@ -259,10 +291,29 @@ private struct MyDevicesView: View {
             } else {
                 ContentUnavailableView("暂无设备", systemImage: "laptopcomputer.and.iphone")
             }
+
+            if !localIPs.isEmpty || !tsIPs.isEmpty {
+                Section {
+                    ForEach(localIPs, id: \.self) { ip in
+                        ipRow(ServerRoute.of(ip) == .tailscale ? "Tailscale" : "局域网", ip)
+                    }
+                    ForEach(tsIPs, id: \.self) { ip in
+                        ipRow("内置 Tailscale", ip)
+                    }
+                } header: {
+                    Text("本机 IP")
+                } footer: {
+                    Text("轻点任意 IP 地址即可复制。")
+                }
+            }
         }
         .navigationTitle("我的设备")
         .navigationBarTitleDisplayMode(.inline)
-        .refreshable { if model.signedIn { await model.refreshAccount(showError: true) } }
+        .onAppear { localIPs = DeviceIPList.systemIPs() }
+        .refreshable {
+            localIPs = DeviceIPList.systemIPs()
+            if model.signedIn { await model.refreshAccount(showError: true) }
+        }
         .sheet(item: $editingComputer) { c in
             ComputerEditView(id: c.id, name: c.name)
         }
@@ -277,6 +328,27 @@ private struct MyDevicesView: View {
         } message: {
             Text("它会退出账号。没允许过这台手机的电脑，还要在那台电脑上移除它。")
         }
+    }
+
+    private func ipRow(_ label: String, _ ip: String) -> some View {
+        Button {
+            UIPasteboard.general.string = ip
+            copiedIP = ip
+            Task {
+                try? await Task.sleep(for: .seconds(1.5))
+                if copiedIP == ip { copiedIP = "" }
+            }
+        } label: {
+            LabeledContent(label) {
+                HStack(spacing: 6) {
+                    Text(ip).font(.callout.monospaced()).foregroundStyle(.secondary)
+                    if copiedIP == ip {
+                        Image(systemName: "checkmark").font(.caption.weight(.semibold)).foregroundStyle(.green)
+                    }
+                }
+            }
+        }
+        .buttonStyle(.plain)
     }
 }
 

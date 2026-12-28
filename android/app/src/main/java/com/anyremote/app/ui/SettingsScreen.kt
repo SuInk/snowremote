@@ -123,8 +123,6 @@ fun SettingsScreen(model: AppModel) {
                         IconRow(Icons.Outlined.Hub, "自己的网络", "Headscale、WireGuard 等") { page = "own" }
                         Divider(56.dp)
                     }
-                    IconRow(Icons.Outlined.Lan, "查看 IP") { page = "ips" }
-                    Divider(56.dp)
                     IconRow(Icons.Outlined.Tune, "画面与操作") { page = "display" }
                     Divider(56.dp)
                     IconRow(Icons.Outlined.Key, "凭证") { page = "keys" }
@@ -147,7 +145,6 @@ fun SettingsScreen(model: AppModel) {
     when (page) {
         "network" -> NetworkAccountsPage(model, back)
         "devices" -> MyDevicesPage(model, back)
-        "ips" -> DeviceIpPage(model, back)
         "display" -> DisplayPreferencesPage(back)
         "feedback" -> FeedbackPage(model, close = back)
         "own" -> OwnNetworksPage(model, back)
@@ -182,9 +179,10 @@ fun SettingsScreen(model: AppModel) {
     }
 }
 
-/// 设置 › 我的设备: all devices on the account (or local/Tailscale computers), tap a computer to edit.
+/// 设置 › 我的设备: all devices on the account (or local/Tailscale computers) and local IP addresses.
 @Composable
 private fun MyDevicesPage(model: AppModel, close: () -> Unit) {
+    val ctx = LocalContext.current
     val acct = model.account
     var editingComputer by remember { mutableStateOf<Computer?>(null) }
     var removing by remember { mutableStateOf<AccountDevice?>(null) }
@@ -193,95 +191,6 @@ private fun MyDevicesPage(model: AppModel, close: () -> Unit) {
     val onlineIds = model.computers.first.filter { it.found }.map { it.id }.toSet()
     val hasUnlock = model.unlock.savedIds
 
-    SubPage("我的设备", close) {
-        if (accountDevices.isNotEmpty()) {
-            val sorted = accountDevices.sortedWith(compareByDescending<AccountDevice> { it.isSelf }.thenBy { model.title(it) })
-            item {
-                Group("") {
-                    sorted.forEachIndexed { i, d ->
-                        if (i > 0) Divider(56.dp)
-                        val title = model.title(d).ifEmpty { "设备" }
-                        val status = when {
-                            d.isSelf -> "本机"
-                            d.deviceId in onlineIds -> "在线"
-                            else -> ""
-                        }
-                        val icon = when (d.platform) {
-                            "ios" -> Icons.Outlined.PhoneIphone
-                            "android" -> Icons.Outlined.PhoneAndroid
-                            else -> Icons.Outlined.Laptop
-                        }
-                        val comp = if (!d.isPhone) computersById[d.deviceId] ?: Computer(id = d.deviceId, name = title, reach = Computer.Reach.OFFLINE, onAccount = true) else null
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .let { if (comp != null) it.clickable { editingComputer = comp } else it }
-                                .padding(start = 16.dp, end = if (d.isSelf) 16.dp else 4.dp, top = 10.dp, bottom = 10.dp),
-                        ) {
-                            Icon(icon, null, tint = if (d.isSelf) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(22.dp))
-                            Spacer(Modifier.width(14.dp))
-                            Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                            if (!d.isPhone && d.deviceId in hasUnlock) {
-                                Icon(Icons.Outlined.Key, "已保存开机密码", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(6.dp))
-                            }
-                            if (status.isNotEmpty()) {
-                                Text(status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                            if (!d.isSelf) {
-                                TextButton(onClick = { removing = d }) { Text("移除", color = MaterialTheme.colorScheme.error) }
-                            }
-                        }
-                    }
-                }
-                Note("点击电脑可编辑名称、连接设置与开机密码。")
-            }
-        } else if (model.computers.first.isNotEmpty()) {
-            item {
-                Group("") {
-                    model.computers.first.forEachIndexed { i, c ->
-                        if (i > 0) Divider(56.dp)
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.fillMaxWidth().clickable { editingComputer = c }.padding(horizontal = 16.dp, vertical = 12.dp),
-                        ) {
-                            Icon(Icons.Outlined.Laptop, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
-                            Spacer(Modifier.width(14.dp))
-                            Text(c.name, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                            if (c.id in hasUnlock) {
-                                Icon(Icons.Outlined.Key, "已保存开机密码", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(6.dp))
-                            }
-                            if (c.found) {
-                                Text("在线", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                        }
-                    }
-                }
-                Note("点击电脑可编辑名称、连接设置与开机密码。")
-            }
-        } else {
-            item { Note("还没有设备。在「电脑」页添加或登录账号即可显示。") }
-        }
-    }
-
-    editingComputer?.let { c -> ComputerEditPage(model, c) { editingComputer = null } }
-    removing?.let { d ->
-        AlertDialog(
-            onDismissRequest = { removing = null },
-            title = { Text("移除「${model.title(d)}」？") },
-            text = { Text("它会退出账号。没允许过这台手机的电脑，还要在那台电脑上移除它。") },
-            confirmButton = { TextButton(onClick = { removing = null; acct.removeDevice(d) }) { Text("移除", color = MaterialTheme.colorScheme.error) } },
-            dismissButton = { TextButton(onClick = { removing = null }) { Text("取消") } },
-        )
-    }
-}
-
-/// 设置 › 查看 IP: lists this phone's LAN, Tailscale, and WireGuard addresses with tap-to-copy.
-@Composable
-private fun DeviceIpPage(model: AppModel, close: () -> Unit) {
-    val ctx = LocalContext.current
     val lanIps = remember {
         runCatching {
             NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
@@ -303,40 +212,138 @@ private fun DeviceIpPage(model: AppModel, close: () -> Unit) {
         Toast.makeText(ctx, "已复制 $ip", Toast.LENGTH_SHORT).show()
     }
 
-    SubPage("查看 IP", close) {
+    fun deviceIps(comp: Computer?): String {
+        val ep = comp?.nearby?.endpoint?.ifEmpty { comp.saved?.endpoints.orEmpty() }.orEmpty()
+        return ep.split(",")
+            .map { it.trim().substringBeforeLast(":") }
+            .filter { it.isNotEmpty() && it != "127.0.0.1" }
+            .distinct()
+            .take(2)
+            .joinToString(" · ")
+    }
+
+    SubPage("我的设备", close) {
+        if (accountDevices.isNotEmpty()) {
+            val sorted = accountDevices.sortedWith(compareByDescending<AccountDevice> { it.isSelf }.thenBy { model.title(it) })
+            item {
+                Group("") {
+                    sorted.forEachIndexed { i, d ->
+                        if (i > 0) Divider(56.dp)
+                        val title = model.title(d).ifEmpty { "设备" }
+                        val status = when {
+                            d.isSelf -> "本机"
+                            d.deviceId in onlineIds -> "在线"
+                            else -> ""
+                        }
+                        val icon = when (d.platform) {
+                            "ios" -> Icons.Outlined.PhoneIphone
+                            "android" -> Icons.Outlined.PhoneAndroid
+                            else -> Icons.Outlined.Laptop
+                        }
+                        val comp = if (!d.isPhone) computersById[d.deviceId] ?: Computer(id = d.deviceId, name = title, reach = Computer.Reach.OFFLINE, onAccount = true) else null
+                        val ipSub = if (d.isSelf) {
+                            (lanIps.map { it.second } + tailnetIps).distinct().take(2).joinToString(" · ")
+                        } else deviceIps(comp)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .let { if (comp != null) it.clickable { editingComputer = comp } else it }
+                                .padding(start = 16.dp, end = if (d.isSelf) 16.dp else 4.dp, top = 10.dp, bottom = 10.dp),
+                        ) {
+                            Icon(icon, null, tint = if (d.isSelf) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(22.dp))
+                            Spacer(Modifier.width(14.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                if (ipSub.isNotEmpty()) {
+                                    Text(ipSub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                            if (!d.isPhone && d.deviceId in hasUnlock) {
+                                Icon(Icons.Outlined.Key, "已保存开机密码", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                            }
+                            if (status.isNotEmpty()) {
+                                Text(status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            if (!d.isSelf) {
+                                TextButton(onClick = { removing = d }) { Text("移除", color = MaterialTheme.colorScheme.error) }
+                            }
+                        }
+                    }
+                }
+                Note("点击电脑可编辑名称、连接设置与开机密码。")
+            }
+        } else if (model.computers.first.isNotEmpty()) {
+            item {
+                Group("") {
+                    model.computers.first.forEachIndexed { i, c ->
+                        if (i > 0) Divider(56.dp)
+                        val ipSub = deviceIps(c)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth().clickable { editingComputer = c }.padding(horizontal = 16.dp, vertical = 12.dp),
+                        ) {
+                            Icon(Icons.Outlined.Laptop, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
+                            Spacer(Modifier.width(14.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(c.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                if (ipSub.isNotEmpty()) {
+                                    Text(ipSub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                            if (c.id in hasUnlock) {
+                                Icon(Icons.Outlined.Key, "已保存开机密码", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                            }
+                            if (c.found) {
+                                Text("在线", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                }
+                Note("点击电脑可编辑名称、连接设置与开机密码。")
+            }
+        } else {
+            item { Note("还没有设备。在「电脑」页添加或登录账号即可显示。") }
+        }
+
+        // Local device IP addresses integrated directly into 我的设备 (tap to copy).
         item {
-            Group("局域网") {
-                if (lanIps.isEmpty()) {
-                    Row2("本机地址", "未连接局域网")
+            Group("本机 IP") {
+                var rowIdx = 0
+                if (lanIps.isEmpty() && tailnetIps.isEmpty() && wgIps.isEmpty()) {
+                    Row2("本机地址", "未连接网络")
                 } else {
-                    lanIps.forEachIndexed { i, (iface, ip) ->
-                        if (i > 0) Divider()
-                        Row2(iface, ip, onClick = { copyIp(ip) })
+                    lanIps.forEach { (iface, ip) ->
+                        if (rowIdx++ > 0) Divider()
+                        Row2("局域网 ($iface)", ip, onClick = { copyIp(ip) })
                     }
-                }
-            }
-        }
-        if (tailnetIps.isNotEmpty()) {
-            item {
-                Group(model.tailnet.status.shown?.service ?: "Tailscale") {
                     tailnetIps.forEachIndexed { i, ip ->
-                        if (i > 0) Divider()
-                        Row2("IP ${if (tailnetIps.size > 1) i + 1 else ""}".trim(), ip, onClick = { copyIp(ip) })
+                        if (rowIdx++ > 0) Divider()
+                        val label = (model.tailnet.status.shown?.service ?: "Tailscale") + if (tailnetIps.size > 1) " ${i + 1}" else ""
+                        Row2(label, ip, onClick = { copyIp(ip) })
                     }
-                }
-            }
-        }
-        if (wgIps.isNotEmpty()) {
-            item {
-                Group("WireGuard") {
                     wgIps.forEachIndexed { i, ip ->
-                        if (i > 0) Divider()
-                        Row2("地址 ${if (wgIps.size > 1) i + 1 else ""}".trim(), ip, onClick = { copyIp(ip) })
+                        if (rowIdx++ > 0) Divider()
+                        val label = "WireGuard" + if (wgIps.size > 1) " ${i + 1}" else ""
+                        Row2(label, ip, onClick = { copyIp(ip) })
                     }
                 }
             }
+            Note("轻点任意 IP 地址即可复制。")
         }
-        item { Note("轻点任意 IP 地址即可复制。") }
+    }
+
+    editingComputer?.let { c -> ComputerEditPage(model, c) { editingComputer = null } }
+    removing?.let { d ->
+        AlertDialog(
+            onDismissRequest = { removing = null },
+            title = { Text("移除「${model.title(d)}」？") },
+            text = { Text("它会退出账号。没允许过这台手机的电脑，还要在那台电脑上移除它。") },
+            confirmButton = { TextButton(onClick = { removing = null; acct.removeDevice(d) }) { Text("移除", color = MaterialTheme.colorScheme.error) } },
+            dismissButton = { TextButton(onClick = { removing = null }) { Text("取消") } },
+        )
     }
 }
 
