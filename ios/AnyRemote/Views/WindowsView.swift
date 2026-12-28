@@ -997,16 +997,51 @@ struct AppMonogram: View {
 struct NotConnectedView: View {
     @EnvironmentObject private var model: AppModel
 
+    private var onlineComputers: [Computer] {
+        model.computers.mine.filter { $0.reach != .offline }
+    }
+
     var body: some View {
+        let ready = Array(onlineComputers.prefix(3))
         ContentUnavailableView {
             if model.connection.isConnecting {
                 ProgressView().controlSize(.large).accessibilityLabel("正在连接")
             } else {
                 Label("还没连接电脑", systemImage: "laptopcomputer")
             }
+        } description: {
+            if !model.connection.isConnecting, !ready.isEmpty {
+                Text("点一下直接连接在线电脑")
+            }
         } actions: {
-            Button("选择电脑") { model.showComputers = true }
-                .glassProminentButtonStyle()
+            if !model.connection.isConnecting, let first = ready.first {
+                VStack(spacing: 10) {
+                    Button {
+                        model.connect(first)
+                    } label: {
+                        Label("连接 \(first.name)", systemImage: "bolt.fill")
+                    }
+                    .glassProminentButtonStyle()
+
+                    if ready.count > 1 {
+                        HStack(spacing: 8) {
+                            ForEach(ready.dropFirst()) { c in
+                                Button(c.name) { model.connect(c) }
+                                    .buttonStyle(.bordered)
+                                    .controlSize(.small)
+                            }
+                        }
+                    }
+
+                    Button("查看全部电脑") { model.showComputers = true }
+                        .font(.footnote)
+                        .foregroundStyle(Color.secondary)
+                        .padding(.top, 2)
+                }
+            } else {
+                Button("选择电脑") { model.showComputers = true }
+                    .glassProminentButtonStyle()
+            }
         }
     }
 }

@@ -42,6 +42,7 @@ struct ComputerList: View {
     @State private var searching = false
     /// The ones ticked, by host ID.
     @State private var picked: Set<String> = []
+    @State private var pickedServers: Set<String> = []
     /// The card being dragged by its handle, and how far.
     @State private var drag: CardDrag?
     /// Where the titles ("g:…") and the cards ("c:…") are in the list, to tell where a dragged card goes.
@@ -165,8 +166,11 @@ struct ComputerList: View {
                                         CurrentConnectionRow(editing: $editing).cardRow()
                                     }
                                     ForEach(servers) { h in
-                                        ServerRow(host: h, dots: q.isEmpty, reach: serverProber.states[h.id] ?? .unknown)
-                                            .modifier(NotArranged(on: arranging))
+                                        ServerRow(host: h, dots: q.isEmpty && !arranging, reach: serverProber.states[h.id] ?? .unknown)
+                                            .modifier(ArrangeCard(
+                                                on: arranging, name: h.displayTitle, picked: pickedServers.contains(h.id),
+                                                draggable: false,
+                                                toggle: { if pickedServers.remove(h.id) == nil { pickedServers.insert(h.id) } }))
                                     }
                                 }
                             } header: {
@@ -335,7 +339,7 @@ struct ComputerList: View {
             }
             .sensoryFeedback(.selection, trigger: drag?.id)
             // Moved into a new group: done with those ticked.
-            .onChange(of: model.computerGroups) { picked = [] }
+            .onChange(of: model.computerGroups) { picked = []; pickedServers = [] }
             // Plain: a grouped or sidebar list rounds each row its own (large) way over the cards.
             .listStyle(.plain)
             .easyRefresh {
@@ -354,9 +358,15 @@ struct ComputerList: View {
             // Its bar takes the tabs' place, as in 文件 and 照片.
             .toolbar(arranging && embedded ? .hidden : .automatic, for: .tabBar)
             .safeAreaInset(edge: .bottom) {
-                if arranging { ArrangeBar(picked: all.filter { picked.contains($0.id) }, current: current) { picked = [] } }
+                if arranging {
+                    ArrangeBar(
+                        picked: all.filter { picked.contains($0.id) },
+                        pickedServers: allServers.filter { pickedServers.contains($0.id) },
+                        current: current,
+                    ) { picked = []; pickedServers = [] }
+                }
             }
-            .navigationTitle(arranging ? (picked.isEmpty ? "选择电脑" : "已选 \(picked.count) 台") : embedded ? title : say("电脑", "Computers"))
+            .navigationTitle(arranging ? ((picked.count + pickedServers.count) == 0 ? "管理电脑" : "已选 \(picked.count + pickedServers.count) 台") : embedded ? title : say("电脑", "Computers"))
             .toolbarTitleDisplayMode(embedded && !arranging ? .inlineLarge : .inline)
             .pageSearch($query, $searching, prompt: "搜索电脑或服务器")
             .toolbar {
@@ -371,11 +381,20 @@ struct ComputerList: View {
                 // at the top, which had set 编辑 apart from +.
                 if arranging {
                     ToolbarItem(placement: .topBarLeading) {
-                        let every = !all.isEmpty && all.allSatisfy { picked.contains($0.id) }
-                        Button(every ? "全不选" : "全选") { picked = every ? [] : Set(all.map(\.id)) }
+                        let any = !all.isEmpty || !allServers.isEmpty
+                        let every = any && all.allSatisfy { picked.contains($0.id) } && allServers.allSatisfy { pickedServers.contains($0.id) }
+                        Button(every ? "全不选" : "全选") {
+                            if every {
+                                picked = []
+                                pickedServers = []
+                            } else {
+                                picked = Set(all.map(\.id))
+                                pickedServers = Set(allServers.map(\.id))
+                            }
+                        }
                     }
                     ToolbarItem(placement: .confirmationAction) {
-                        Button("完成") { withAnimation { arranging = false; picked = []; drag = nil } }.fontWeight(.semibold)
+                        Button("完成") { withAnimation { arranging = false; picked = []; pickedServers = []; drag = nil } }.fontWeight(.semibold)
                     }
                 } else {
                     ToolbarItemGroup(placement: .topBarTrailing) {
@@ -388,7 +407,7 @@ struct ComputerList: View {
                                         Text(mode.title).tag(mode.rawValue)
                                     }
                                 }
-                                if !all.isEmpty || !model.computerGroups.isEmpty {
+                                if !all.isEmpty || !allServers.isEmpty || !model.computerGroups.isEmpty {
                                     Divider()
                                     Button {
                                         withAnimation {
@@ -883,9 +902,14 @@ struct ScreenThumb: View {
                 }
             }
             .frame(width: width, height: 86)
+            .background(Color(uiColor: .tertiarySystemFill))
             .clipped()
             .saturation(dim ? 0 : 1)
             .opacity(dim ? 0.55 : 1)
+            .overlay(
+                Rectangle()
+                    .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
+            )
             if let badge {
                 HStack(spacing: 4) {
                     Circle().fill(badge.color).frame(width: 6, height: 6)
@@ -1521,51 +1545,53 @@ extension View {
 private struct ArrangeBar: View {
     @EnvironmentObject private var model: AppModel
     let picked: [Computer]
+    let pickedServers: [SSHHost]
     let current: String
     let clear: () -> Void
     @State private var deleting = false
-    @State private var deletingGroup: String?
+
+    private var empty: Bool { picked.isEmpty && pickedServers.isEmpty }
 
     var body: some View {
         let plan = DeletePlan(picked: picked, current: current, passwords: deleting ? model.unlockSaved : [])
+        let canDelete = !plan.computers.isEmpty || !pickedServers.isEmpty
+        let deleteTitle: String = {
+            if !pickedServers.isEmpty && picked.isEmpty {
+                return pickedServers.count == 1 ? "删除「\(pickedServers[0].displayTitle)」？" : "删除这 \(pickedServers.count) 台电脑？"
+            }
+            if !pickedServers.isEmpty {
+                return "删除这 \(plan.computers.count + pickedServers.count) 台电脑？"
+            }
+            return plan.title
+        }()
+        let deleteNote: String = {
+            if !pickedServers.isEmpty && picked.isEmpty {
+                return "只从列表移除，不影响电脑本身。"
+            }
+            return plan.note
+        }()
         HStack(spacing: 12) {
-            GroupMenu(ids: picked.map(\.id), moved: clear)
+            GroupMenu(ids: picked.map(\.id) + pickedServers.map(\.id), moved: clear)
                 .frame(maxWidth: .infinity, minHeight: 50)
                 .background(Color(uiColor: .secondarySystemGroupedBackground), in: Capsule())
-                .disabled(picked.isEmpty)
-            Menu {
-                ForEach(model.computerGroups, id: \.self) { g in
-                    Button(g, role: .destructive) { deletingGroup = g }
-                }
-            } label: {
-                Label("删除分组", systemImage: "folder.badge.minus")
-                    .frame(maxWidth: .infinity, minHeight: 50).contentShape(Capsule())
-            }
-            .foregroundStyle(model.computerGroups.isEmpty ? Color.secondary : Color.red)
-            .background(Color(uiColor: .secondarySystemGroupedBackground), in: Capsule())
-            .disabled(model.computerGroups.isEmpty)
-            .alert("删除分组「\(deletingGroup ?? "")」？", isPresented: Binding(
-                get: { deletingGroup != nil },
-                set: { if !$0 { deletingGroup = nil } }
-            )) {
-                Button("删除", role: .destructive) { if let g = deletingGroup { model.deleteGroup(g) } }
-                Button("取消", role: .cancel) { deletingGroup = nil }
-            } message: {
-                Text("里面的电脑不会删。")
-            }
+                .disabled(empty)
             Button(role: .destructive) { deleting = true } label: {
                 Label("删除", systemImage: "trash").frame(maxWidth: .infinity, minHeight: 50).contentShape(Capsule())
             }
-            .foregroundStyle(picked.isEmpty ? Color.secondary : Color.red)
+            .foregroundStyle(empty ? Color.secondary : Color.red)
             .background(Color(uiColor: .secondarySystemGroupedBackground), in: Capsule())
-            .disabled(picked.isEmpty)
-            .alert(plan.title, isPresented: $deleting) {
-                if !plan.computers.isEmpty {
-                    Button("删除", role: .destructive) { plan.computers.forEach(model.forget); clear() }
+            .disabled(empty)
+            .alert(deleteTitle, isPresented: $deleting) {
+                if canDelete {
+                    Button("删除", role: .destructive) {
+                        plan.computers.forEach(model.forget)
+                        pickedServers.forEach(model.removeSSHHost)
+                        clear()
+                    }
                 }
-                Button(plan.computers.isEmpty ? "好" : "取消", role: .cancel) {}
+                Button(canDelete ? "取消" : "好", role: .cancel) {}
             } message: {
-                Text(plan.note)
+                Text(deleteNote)
             }
         }
         .buttonStyle(.bouncy)
@@ -1640,6 +1666,7 @@ private struct ArrangeCard: ViewModifier {
     let name: String
     let picked: Bool
     var lifted = false
+    var draggable = true
     var toggle: () -> Void = {}
     var moved: (DragGesture.Value) -> Void = { _ in }
     var dropped: () -> Void = {}
@@ -1666,7 +1693,7 @@ private struct ArrangeCard: ViewModifier {
                 }
             }
             .overlay(alignment: .trailing) {
-                if on {
+                if on, draggable {
                     Image(systemName: "line.3.horizontal")
                         .font(.body.weight(.semibold))
                         .foregroundStyle(Color.secondary)
