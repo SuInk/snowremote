@@ -35,3 +35,18 @@ func TestShrinkAvatar(t *testing.T) {
 		t.Fatal("garbage was taken for a picture")
 	}
 }
+
+func TestAvatarDiskCache(t *testing.T) {
+	dir := t.TempDir()
+	url := "https://anyremote.0oq.net/v1/account/avatar?v=1"
+	want := []byte("fake-jpeg-bytes")
+
+	if _, ok := ReadAvatarCache(dir, url); ok {
+		t.Fatal("expected cache miss before write")
+	}
+	WriteAvatarCache(dir, url, want)
+	got, ok := ReadAvatarCache(dir, url)
+	if !ok || !bytes.Equal(got, want) {
+		t.Fatalf("cache hit mismatch: ok=%v got=%q", ok, got)
+	}
+}

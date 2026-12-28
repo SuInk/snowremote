@@ -2681,8 +2681,10 @@ final class AppModel: ObservableObject {
         let url = signedIn ? (account?.avatarURL ?? "") : ""
         guard url != avatarFor else { return }
         avatarFor = url
-        avatar = nil
-        guard !url.isEmpty else { return }
+        guard !url.isEmpty else {
+            avatar = nil
+            return
+        }
         Task { [weak self] in
             guard let self else { return }
             let r = await self.accountCall { core in try core.accountAvatar(url) }

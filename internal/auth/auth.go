@@ -92,6 +92,14 @@ type Store struct {
 	now         func() time.Time
 }
 
+// Dir returns the directory backing this store (empty for in-memory stores).
+func (s *Store) Dir() string {
+	if s == nil {
+		return ""
+	}
+	return s.dir
+}
+
 const (
 	// PairingCodeLength is the number of symbols in a generated pairing code.
 	PairingCodeLength = 8

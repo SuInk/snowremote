@@ -94,8 +94,6 @@ fun ChatScreen(model: AppModel) {
     var clearing by remember { mutableStateOf(false) }
     LaunchedEffect(connected) {
         if (connected) chat.opened()
-        // The computer tells of a new copy by itself only while a window is shown: ask.
-        while (connected) { delay(3000); model.clipboard.requestFromComputer() }
     }
     LaunchedEffect(items.lastOrNull()?.id) { if (items.isNotEmpty()) list.animateScrollToItem(items.size - 1) }
     Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
@@ -120,7 +118,7 @@ fun ChatScreen(model: AppModel) {
                     ) {
                         Text("和这台电脑互传文字、图片和文件", fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
                         Text(
-                            "文字进电脑的剪贴板，文件存到 下载/AnyRemote",
+                            "文件存到电脑的 下载/AnyRemote",
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center, modifier = Modifier.padding(top = 8.dp),
                         )
@@ -160,7 +158,6 @@ private fun ChatRow(model: AppModel, it: ChatItem) {
                 }
                 var copied by remember { mutableStateOf(false) }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("电脑的剪贴板", style = small, color = quiet)
                     TextButton(onClick = { model.chat.copy(it); copied = true }) { Text(if (copied) "已拷贝" else "拷贝") }
                     DeleteButton(model, it)
                 }
@@ -169,7 +166,7 @@ private fun ChatRow(model: AppModel, it: ChatItem) {
                 Box(Modifier.widthIn(max = 300.dp).background(MaterialTheme.colorScheme.primary, shape).padding(horizontal = 14.dp, vertical = 10.dp)) {
                     SelectionContainer { Text(it.text, color = MaterialTheme.colorScheme.onPrimary) }
                 }
-                Status(model, it, "已放到电脑的剪贴板")
+                Status(model, it, "")
             }
             ChatItem.Kind.FILE, ChatItem.Kind.GOT -> {
                 val picture = it.picture
@@ -242,22 +239,26 @@ private fun DeleteButton(model: AppModel, it: ChatItem) =
     TextButton(onClick = { model.chat.delete(it) }) { Text("删除", color = MaterialTheme.colorScheme.onSurfaceVariant) }
 
 @Composable
-private fun Status(model: AppModel, it: ChatItem, done: String) = Row(verticalAlignment = Alignment.CenterVertically) {
-    Text(
-        when (it.state) {
-            ChatItem.State.SENDING -> if (it.size > 0 && it.sent > 0) "正在发送… ${it.sent * 100 / it.size}%" else "正在发送…"
-            ChatItem.State.DONE -> done
-            ChatItem.State.FAILED -> "没发出去：" + it.error
-        },
-        style = MaterialTheme.typography.labelSmall,
-        color = if (it.state == ChatItem.State.FAILED) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-        maxLines = 2, overflow = TextOverflow.Ellipsis,
-        modifier = Modifier.widthIn(max = 240.dp),
-    )
-    if (it.state != ChatItem.State.SENDING) DeleteButton(model, it)
+private fun Status(model: AppModel, it: ChatItem, done: String) {
+    val label = when (it.state) {
+        ChatItem.State.SENDING -> if (it.size > 0 && it.sent > 0) "正在发送… ${it.sent * 100 / it.size}%" else "正在发送…"
+        ChatItem.State.DONE -> done
+        ChatItem.State.FAILED -> "没发出去：" + it.error
+    }
+    if (label.isEmpty() && it.state == ChatItem.State.DONE) return
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        if (label.isNotEmpty()) Text(
+            label,
+            style = MaterialTheme.typography.labelSmall,
+            color = if (it.state == ChatItem.State.FAILED) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 2, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.widthIn(max = 240.dp),
+        )
+        if (it.state != ChatItem.State.SENDING) DeleteButton(model, it)
+    }
 }
 
-/// The box at the bottom: attach, send the clipboard, type.
+/// The box at the bottom: attach, type, send.
 @Composable
 private fun Composer(model: AppModel, connected: Boolean) {
     val chat = model.chat
@@ -265,7 +266,6 @@ private fun Composer(model: AppModel, connected: Boolean) {
     var attach by remember { mutableStateOf(false) }
     val photos = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(10)) { chat.sendFiles(it) }
     val files = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { chat.sendFiles(it) }
-    // The three buttons are the same circle; only 发送 is coloured.
     val quiet = IconButtonDefaults.filledIconButtonColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHighest, contentColor = MaterialTheme.colorScheme.onSurface)
     val round = Modifier.size(40.dp)
     Row(
@@ -279,9 +279,8 @@ private fun Composer(model: AppModel, connected: Boolean) {
                 DropdownMenuItem(text = { Text("文件") }, onClick = { attach = false; files.launch("*/*") })
             }
         }
-        FilledIconButton(onClick = { if (!chat.sendClipboard()) model.alert = "手机剪贴板是空的" }, enabled = connected, colors = quiet, modifier = round) { Icon(Icons.Outlined.ContentPaste, "发送剪贴板") }
         OutlinedTextField(
-            draft, { draft = it }, placeholder = { Text("发到电脑的剪贴板", maxLines = 1) },
+            draft, { draft = it }, placeholder = { Text("输入消息", maxLines = 1) },
             maxLines = 4, shape = RoundedCornerShape(24.dp), modifier = Modifier.weight(1f),
         )
         FilledIconButton(onClick = { chat.sendText(draft); draft = "" }, enabled = connected && draft.isNotBlank(), modifier = round) { Icon(Icons.Filled.ArrowUpward, "发送") }

@@ -5,11 +5,13 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 
+	"anyremote/internal/accountsession"
 	"anyremote/internal/devname"
 	"anyremote/internal/tailnet"
 )
@@ -163,7 +165,17 @@ func (a *App) tailnetPicture(x tailnet.Account) *ui.Bitmap {
 	}
 	addr := x.Picture
 	a.tn.pictures[addr] = nil // asked for, once
+	cacheDir := ""
+	if a.authStore != nil && a.authStore.Dir() != "" {
+		cacheDir = filepath.Join(a.authStore.Dir(), "avatars")
+	}
 	go func() {
+		if raw, ok := accountsession.ReadAvatarCache(cacheDir, addr); ok {
+			if bmp, err := ui.DecodeBitmap(raw); err == nil {
+				a.runUI(func() { a.tn.pictures[addr] = bmp })
+				return
+			}
+		}
 		resp, err := (&http.Client{Timeout: 20 * time.Second}).Get(addr)
 		if err != nil {
 			return
@@ -173,6 +185,7 @@ func (a *App) tailnetPicture(x tailnet.Account) *ui.Bitmap {
 		if err != nil || resp.StatusCode != http.StatusOK {
 			return
 		}
+		accountsession.WriteAvatarCache(cacheDir, addr, raw)
 		if bmp, err := ui.DecodeBitmap(raw); err == nil {
 			a.runUI(func() { a.tn.pictures[addr] = bmp })
 		}

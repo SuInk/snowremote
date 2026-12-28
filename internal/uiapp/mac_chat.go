@@ -462,18 +462,11 @@ func pictureSize(w, h int) (float32, float32) {
 	return max(least, float32(w)/2*k), max(least, float32(h)/2*k)
 }
 
-// renderChatToolbar is 会话's bar: emptying it, and whether the clipboards follow each other.
+// renderChatToolbar is 会话's bar: emptying it.
 func (a *App) renderChatToolbar(c *ui.Context) {
-	t := c.Theme()
 	if to := a.computerChat(); len(a.chatOf(to.id)) > 0 &&
 		barIcon(c, "chat-clear", "trash", svgTrash, tr("清空会话"), false).Clicked() {
 		a.askClearChat([]string{to.id})
-	}
-	ui.Text(c, tr("同步剪贴板")).FontSize(12.5).TextColor(t.TextMuted).Shrink(0)
-	on := a.settings.AutoClipboardSync
-	if macSwitch(c.Key("chat-sync"), &on).Label(tr("同步剪贴板")).Tooltip(tr("电脑复制的文字和图片自动同步到这台 Mac 的剪贴板，粘贴到远程窗口时先发本机的剪贴板")).Changed() {
-		a.settings.AutoClipboardSync = on
-		a.saveSettings()
 	}
 }
 
@@ -626,12 +619,6 @@ func (a *App) renderChatItem(c *ui.Context, it chatItem, to chatTo) {
 		ui.Column(c).MaxWidth(to.fits(440)).Shrink(1).MinWidth(0).Gap(4).AlignItems(map[bool]ui.Align{true: ui.End, false: ui.Start}[mine]).Children(func() {
 			switch it.kind {
 			case chatClip:
-				if !phone { // copied there, not written to be sent
-					ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
-						sf(c, "doc.on.clipboard", svgClipboard, 11).Color(t.TextMuted)
-						ui.Text(c, tr("电脑的剪贴板")).FontSize(11).TextColor(t.TextMuted)
-					})
-				}
 				ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
 					ui.Box(c).Padding(9, 13).Radius(14).Shrink(1).MinWidth(0).Background(t.Text.Alpha(0.08)).Children(func() {
 						text := ui.Text(c, it.text).FontSize(13).Selectable()
@@ -643,18 +630,13 @@ func (a *App) renderChatItem(c *ui.Context, it chatItem, to chatTo) {
 						a.copyChatText(c, it)
 					}
 				})
-				if phone || a.settings.AutoClipboardSync {
-					ui.Text(c, tr("已放到这台 Mac 的剪贴板")).FontSize(11).TextColor(t.TextMuted)
-				}
 			case chatText:
 				ui.Box(c).Padding(9, 13).Radius(14).Background(macAccent(t)).Children(func() {
 					ui.Text(c, it.text).FontSize(13).TextColor(ui.RGB(255, 255, 255)).Selectable()
 				})
-				where := tr("已放到电脑的剪贴板")
-				if phone {
-					where = tr("已放到手机的剪贴板")
+				if st := chatStatus(it, ""); st != "" {
+					ui.Text(c, st).FontSize(11).TextColor(chatStatusColor(t, it))
 				}
-				ui.Text(c, chatStatus(it, where)).FontSize(11).TextColor(chatStatusColor(t, it))
 			case chatFile, chatGot:
 				if it.image != nil {
 					w, h := pictureSize(it.image.Size())

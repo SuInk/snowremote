@@ -40,8 +40,9 @@ func (a *App) syncAvatar() {
 	if url == a.acctAvatarFor {
 		return
 	}
-	a.acctAvatarFor, a.acctAvatar = url, nil
+	a.acctAvatarFor = url
 	if url == "" || a.acct == nil {
+		a.acctAvatar = nil
 		return
 	}
 	sess := a.acct

@@ -1,3 +1,4 @@
+import CryptoKit
 import SwiftUI
 
 extension AppModel {
@@ -182,25 +183,74 @@ struct NetworkAccountsView: View {
     }
 }
 
+/// Memory + disk cache for remote avatar URLs (e.g. Tailscale / Headscale profile pictures).
+private enum AvatarDiskCache {
+    private static let mem = NSCache<NSString, UIImage>()
+    private static var dir: URL? {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("avatars", isDirectory: true)
+    }
+
+    private static func fileURL(for urlString: String) -> URL? {
+        let digest = SHA256.hash(data: Data(urlString.utf8))
+        let name = digest.map { String(format: "%02x", $0) }.joined() + ".img"
+        return dir?.appendingPathComponent(name)
+    }
+
+    static func cachedImage(for urlString: String) -> UIImage? {
+        if let hit = mem.object(forKey: urlString as NSString) { return hit }
+        guard let file = fileURL(for: urlString),
+              let data = try? Data(contentsOf: file),
+              let img = UIImage(data: data) else { return nil }
+        mem.setObject(img, forKey: urlString as NSString)
+        return img
+    }
+
+    static func load(urlString: String) async -> UIImage? {
+        if let hit = cachedImage(for: urlString) { return hit }
+        guard let url = URL(string: urlString) else { return nil }
+        guard let (data, resp) = try? await URLSession.shared.data(from: url),
+              (resp as? HTTPURLResponse)?.statusCode == 200,
+              let img = UIImage(data: data) else { return nil }
+        mem.setObject(img, forKey: urlString as NSString)
+        if let d = dir, let file = fileURL(for: urlString) {
+            try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+            try? data.write(to: file, options: .atomic)
+        }
+        return img
+    }
+}
+
 /// An account's picture from Tailscale, else the first letter of its name.
 struct TailnetAvatar: View {
     let account: TailnetAccount?
     var size: CGFloat
+    @State private var image: UIImage?
 
     var body: some View {
-        AsyncImage(url: account?.picture.flatMap(URL.init)) { img in
-            img.resizable().scaledToFill()
-        } placeholder: {
-            ZStack {
-                Circle().fill(((account?.controlURL ?? "").isEmpty ? Color.purple : Color.teal).gradient)
-                Text(String(account?.title.first ?? "T").uppercased())
-                    .font(.system(size: size * 0.42, weight: .semibold))
-                    .foregroundStyle(.white)
+        let urlString = account?.picture?.hasPrefix("https://") == true ? account?.picture : nil
+        let shown = image ?? urlString.flatMap { AvatarDiskCache.cachedImage(for: $0) }
+        Group {
+            if let shown {
+                Image(uiImage: shown).resizable().scaledToFill()
+            } else {
+                ZStack {
+                    Circle().fill(((account?.controlURL ?? "").isEmpty ? Color.purple : Color.teal).gradient)
+                    Text(String(account?.title.first ?? "T").uppercased())
+                        .font(.system(size: size * 0.42, weight: .semibold))
+                        .foregroundStyle(.white)
+                }
             }
         }
         .frame(width: size, height: size)
         .clipShape(Circle())
         .accessibilityHidden(true)
+        .task(id: urlString) {
+            guard let urlString else { image = nil; return }
+            if let loaded = await AvatarDiskCache.load(urlString: urlString) {
+                image = loaded
+            }
+        }
     }
 }
 

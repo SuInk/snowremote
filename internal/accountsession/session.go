@@ -14,6 +14,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -849,22 +850,43 @@ func (s *Session) SetName(name string) (Status, error) {
 // nil removes it.
 func (s *Session) SetAvatar(img []byte) (Status, error) {
 	u := account.ProfileUpdate{RemoveAvatar: img == nil}
+	var small []byte
 	if img != nil {
-		small, err := ShrinkAvatar(img)
+		var err error
+		small, err = ShrinkAvatar(img)
 		if err != nil {
 			return Status{}, err
 		}
 		u.Avatar = small
 	}
-	return s.withAccount(func(ctx context.Context, cl *account.Client, access string) error {
+	st, err := s.withAccount(func(ctx context.Context, cl *account.Client, access string) error {
 		return cl.UpdateProfile(ctx, access, u)
 	})
+	if err == nil && len(small) > 0 && st.AvatarURL != "" {
+		WriteAvatarCache(s.avatarCacheDir(), st.AvatarURL, small)
+	}
+	return st, err
 }
 
-// Avatar downloads the picture a Status's AvatarURL names.
+func (s *Session) avatarCacheDir() string {
+	if s.Store == nil {
+		return ""
+	}
+	dir := s.Store.Dir()
+	if dir == "" {
+		return ""
+	}
+	return filepath.Join(dir, "avatars")
+}
+
+// Avatar downloads the picture a Status's AvatarURL names, serving from the local disk cache when available.
 func (s *Session) Avatar(avatarURL string) ([]byte, error) {
 	if avatarURL == "" {
 		return nil, errors.New("账号没有头像")
+	}
+	cacheDir := s.avatarCacheDir()
+	if raw, ok := ReadAvatarCache(cacheDir, avatarURL); ok {
+		return raw, nil
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -874,7 +896,12 @@ func (s *Session) Avatar(avatarURL string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return cl.FetchAvatar(ctx, access, avatarURL)
+	raw, err := cl.FetchAvatar(ctx, access, avatarURL)
+	if err != nil {
+		return nil, err
+	}
+	WriteAvatarCache(cacheDir, avatarURL, raw)
+	return raw, nil
 }
 
 // withAccount makes one call as the signed-in device, then re-reads the account.

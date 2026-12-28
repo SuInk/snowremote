@@ -2,6 +2,8 @@ package com.anyremote.app.ui
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import java.io.File
+import java.security.MessageDigest
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -204,16 +206,33 @@ internal fun accountSub(model: AppModel): String {
 /// Pictures by their address, for as long as the app runs.
 private val pictures = mutableStateMapOf<String, Bitmap>()
 
+private fun avatarCacheFile(cacheDir: File, url: String): File {
+    val hash = MessageDigest.getInstance("SHA-256").digest(url.toByteArray()).joinToString("") { "%02x".format(it) }
+    return File(File(cacheDir, "avatars"), "$hash.img")
+}
+
 /// An account's picture from Tailscale, else the first letter of its name.
 @Composable
 internal fun TailnetAvatar(a: TailnetAccount?, size: Dp) {
+    val context = LocalContext.current
     val url = a?.picture?.takeIf { it.startsWith("https://") }
     LaunchedEffect(url) {
         if (url == null || pictures.containsKey(url)) return@LaunchedEffect
         val img = withContext(Dispatchers.IO) {
+            val file = avatarCacheFile(context.cacheDir, url)
+            val cached = runCatching { if (file.isFile) BitmapFactory.decodeFile(file.absolutePath) else null }.getOrNull()
+            if (cached != null) return@withContext cached
             runCatching {
                 val c = URL(url).openConnection().apply { connectTimeout = 10_000; readTimeout = 10_000 }
-                c.getInputStream().use { it.readBytes() }.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
+                val bytes = c.getInputStream().use { it.readBytes() }
+                val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return@runCatching null
+                runCatching {
+                    file.parentFile?.mkdirs()
+                    val tmp = File(file.parentFile, "${file.name}.tmp")
+                    tmp.writeBytes(bytes)
+                    tmp.renameTo(file)
+                }
+                decoded
             }.getOrNull()
         }
         if (img != null) pictures[url] = img

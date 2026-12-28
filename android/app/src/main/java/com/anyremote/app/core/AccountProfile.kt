@@ -74,9 +74,11 @@ class AccountProfile(private val account: AccountModel, private val core: Core?,
     fun loadAvatar(url: String) {
         if (url == avatarFor) return
         avatarFor = url
-        avatar = null
+        if (url.isEmpty()) {
+            avatar = null
+            return
+        }
         val c = core ?: return
-        if (url.isEmpty()) return
         scope.launch {
             val img = account.io { c.accountAvatar(url).let { BitmapFactory.decodeByteArray(it, 0, it.size) } }.getOrNull()
             if (avatarFor != url) return@launch
