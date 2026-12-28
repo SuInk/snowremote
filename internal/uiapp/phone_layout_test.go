@@ -16,7 +16,7 @@ import (
 	"anyremote/internal/protocol"
 )
 
-// A Mac window too narrow for the sidebar is laid out as the iPhone app: 电脑 · 窗口 · 终端 · 设置.
+// A Mac window too narrow for the sidebar is laid out as the iPhone app: 电脑 · 工作台 · 设置.
 func TestNarrowWindowLikePhone(t *testing.T) {
 	far := startHost(t, host.Config{FixedPIN: "246810"})
 	a, mine, _ := macApp(t)
@@ -42,7 +42,7 @@ func TestNarrowWindowLikePhone(t *testing.T) {
 
 	a.localHost = nil // both hosts are on 127.0.0.1 here, which the app refuses while it has its own
 	a.page = navDevices
-	until("电脑", func() bool { return tt.HasText("在线 1") && tt.HasText("miku.local") && tt.HasText("我的") })
+	until("电脑", func() bool { return tt.HasText("在线 1") && tt.HasText("miku.local") && tt.HasText("设置") && tt.HasText("工作台") })
 	snap(t, tt, "phone_computers.png")
 
 	// A card goes into the computer's desktop once connected; 断开连接 in its menu stops that. The
@@ -74,14 +74,14 @@ func TestNarrowWindowLikePhone(t *testing.T) {
 	}
 	found[0].Endpoint = ep
 
-	click("终端")
-	until("终端, not connected", func() bool {
+	click("工作台")
+	until("工作台, not connected", func() bool {
 		return tt.HasText("连接") && tt.HasText("添加服务器")
 	})
 	snap(t, tt, "phone_terminals_off.png")
 	click("连接")
-	until("connecting from 终端 should stay there", func() bool {
-		return a.conn != nil && a.page == navTerminals && tt.HasText("新建终端")
+	until("connecting from 工作台 should stay there", func() bool {
+		return a.conn != nil && a.page == navTerminals && tt.HasText("新建终端") && tt.HasText("添加应用")
 	})
 	if a.phoneTermOpen() || len(a.snapshot.Sessions) != 0 {
 		t.Fatal("a terminal opened without being asked for")
@@ -90,7 +90,7 @@ func TestNarrowWindowLikePhone(t *testing.T) {
 
 	// A new terminal opens over the list, without the tab bar; back keeps it running, and lists it.
 	a.createAndOpenTerm("shell", "终端")
-	until("the new terminal", func() bool { return a.termConn != nil && tt.HasText("执行") && !tt.HasText("我的") })
+	until("the new terminal", func() bool { return a.termConn != nil && tt.HasText("执行") && !tt.HasText("设置") })
 	snap(t, tt, "phone_terminal_open.png")
 
 	// 执行 sends what is typed and the Enter key as a keyboard does, which is \r: read as it comes in.
@@ -109,7 +109,7 @@ func TestNarrowWindowLikePhone(t *testing.T) {
 	}
 	click("返回")
 	listed := func() bool { return tt.HasText("运行中") || tt.HasText("空闲") } // busy starting, then at its prompt
-	until("back to the list", func() bool { return !a.phoneTermOpen() && listed() && tt.HasText("我的") })
+	until("back to the list", func() bool { return !a.phoneTermOpen() && listed() && tt.HasText("设置") })
 
 	// Not connected, it is still listed: one click connects and is back in it, not in the list.
 	id := a.snapshot.Sessions[0].SessionID
@@ -134,13 +134,12 @@ func TestNarrowWindowLikePhone(t *testing.T) {
 	a.errorBanner = ""
 	until("the strip gone", func() bool { return !tt.HasText("已经结束了") })
 
-	click("窗口")
-	until("窗口", func() bool { return tt.HasText("添加应用") && tt.HasText("已连接") })
+	until("工作台 shows apps and connected state", func() bool { return tt.HasText("添加应用") && tt.HasText("已连接") })
 	snap(t, tt, "phone_windows.png")
 
-	click("我的")
+	click("设置")
 	a.localHost = mine // after the click: its banners move the page
-	until("我的", func() bool { return tt.HasText("手机和当前连接") && tt.HasText("控制别的电脑") })
+	until("设置", func() bool { return tt.HasText("手机和当前连接") && tt.HasText("控制别的电脑") })
 	snap(t, tt, "phone_settings.png")
 	click("声音和服务器")
 	until("声音和服务器", func() bool { return tt.HasText("画质") && tt.HasText("播放电脑的声音") })

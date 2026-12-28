@@ -13,9 +13,9 @@ import (
 
 // MARK: - The phone layout
 //
-// A window too narrow for the sidebar is laid out as the iPhone app is (ios/AnyRemote/Views): four
-// tabs, 电脑 · 窗口 · 终端 · 设置, a centered title, computers as cards with their screen, and 窗口 and
-// 终端 as a section per computer. What a remote window looks like once open is mobile_ux.go's.
+// A window too narrow for the sidebar is laid out as the iPhone app is (ios/AnyRemote/Views): three
+// tabs, 电脑 · 工作台 · 设置, a centered title, computers as cards with their screen, and 工作台
+// unifying windows, terminals, and SSH servers. What a remote window looks like once open is mobile_ux.go's.
 
 const (
 	phoneMaxWidth = 640 // pages stop growing here, centered
@@ -62,7 +62,7 @@ func (a *App) phoneTitle() string {
 		if a.phoneTermOpen() {
 			return firstNonEmpty(a.activeTermName, tr("终端"))
 		}
-		return tr("终端")
+		return tr("工作台")
 	case navSSH:
 		if st := a.sshStore(); st != nil {
 			if h, ok := st.Host(a.sshActive); ok {
@@ -80,9 +80,9 @@ func (a *App) phoneTitle() string {
 		if name, ok := prefsSubTitles()[a.prefsSub]; ok {
 			return name
 		}
-		return tr("我的")
+		return tr("设置")
 	}
-	return tr("窗口")
+	return tr("工作台")
 }
 
 // renderPhoneBar is the bar atop a page: back where there is somewhere to go back to, the title in
@@ -139,9 +139,8 @@ func (a *App) renderGlassTabBar(c *ui.Context, bottomSafe float32) {
 		inside []navPage
 	}{
 		{navDevices, "laptopcomputer", svgLaptop, tr("电脑"), 0, nil},
-		{navWindows, "macwindow", svgWindow, tr("窗口"), wins, []navPage{navChat, navFiles, navPorts}},
-		{navTerminals, "apple.terminal", svgTerminal, tr("终端"), terms, []navPage{navSSH}},
-		{navPreferences, "person.crop.circle", svgUser, tr("我的"), 0, []navPage{navAccount, navHostSharing, navSSHCreds}},
+		{navTerminals, "square.grid.2x2", svgGrid, tr("工作台"), wins + terms, []navPage{navWindows, navChat, navFiles, navPorts, navSSH}},
+		{navPreferences, "gearshape", svgGear, tr("设置"), 0, []navPage{navAccount, navHostSharing, navSSHCreds}},
 	}
 	winW, _ := c.Size()
 	side := float32(16)
@@ -459,6 +458,191 @@ func (a *App) renderPhoneSSH(c *ui.Context) {
 				}
 			}
 		})
+	})
+}
+
+// MARK: 工作台
+
+// renderPhoneWorkspace is the unified 工作台 tab: a terminal once one is open; otherwise a single
+// page combining windows/apps, terminals, and SSH servers, matching iOS and Android.
+func (a *App) renderPhoneWorkspace(c *ui.Context) {
+	if a.termAwait != nil {
+		if a.conn != nil && time.Since(a.termAwaitAt) < 5*time.Second {
+			a.ensureDefaultTerminal() // opens the new one once the computer lists it
+			c.AnimationFrame()
+		} else {
+			a.termAwait = nil
+		}
+	}
+	if a.phoneTermOpen() {
+		a.renderTerminalView(c)
+		return
+	}
+	online := a.sidebarComputers()
+	a.syncPeeks(online)
+	a.maybeRequestThumbnails()
+	a.phonePage(c, func() {
+		ui.SearchField(c, &a.searchQuery).Placeholder(tr("搜索应用、窗口或终端")).FillWidth()
+		a.renderWindowsNotices(c)
+		q := strings.ToLower(strings.TrimSpace(a.searchQuery))
+
+		comps := a.homeComputers()
+		var urgentWins []appWinItem
+		urgentWinIDs := map[uint32]bool{}
+		if a.conn != nil && len(comps) > 0 {
+			for _, it := range homeWindows(comps[0], q, func(protocol.AppEntry) bool { return true }) {
+				if a.windowShown(*it.win).needsYou() {
+					urgentWins = append(urgentWins, it)
+					urgentWinIDs[it.win.WindowID] = true
+				}
+			}
+		}
+
+		var urgentTerms, calmTerms []protocol.TermSessionInfo
+		if a.conn != nil {
+			for _, s := range a.snapshot.Sessions {
+				if !s.Running {
+					continue
+				}
+				name := firstNonEmpty(s.Title, tr("终端"))
+				if q != "" && !strings.Contains(strings.ToLower(name), q) && !strings.Contains(strings.ToLower(a.hostDisplayName()), q) {
+					continue
+				}
+				if a.termShown(s).needsYou() {
+					urgentTerms = append(urgentTerms, s)
+				} else {
+					calmTerms = append(calmTerms, s)
+				}
+			}
+		}
+
+		if len(urgentWins)+len(urgentTerms) > 0 {
+			ui.Column(c).FillWidth().Gap(8).Children(func() {
+				sectionHeader(c, tr("等你处理"), "")
+				groupedCard(c, func() {
+					n := 0
+					for _, it := range urgentWins {
+						if n > 0 {
+							phoneRowDivider(c)
+						}
+						a.renderPhoneWindowRow(c, comps[0], it, false)
+						n++
+					}
+					for _, s := range urgentTerms {
+						if n > 0 {
+							phoneRowDivider(c)
+						}
+						a.renderPhoneTermRow(c, s)
+						n++
+					}
+				})
+			})
+		}
+
+		listed := map[string]bool{}
+		found := len(urgentWins) + len(urgentTerms) + len(calmTerms)
+		for _, hc := range comps {
+			hc := hc
+			listed[hc.id] = true
+			wins := homeWindows(hc, q, func(app protocol.AppEntry) bool { return q != "" || a.onHome(app) })
+			if hc.main {
+				kept := wins[:0]
+				for _, it := range wins {
+					if !urgentWinIDs[it.win.WindowID] {
+						kept = append(kept, it)
+					}
+				}
+				wins = kept
+			} else {
+				var ids []uint32
+				for _, it := range wins {
+					if !it.win.Minimized {
+						ids = append(ids, it.win.WindowID)
+					}
+				}
+				a.maybeRequestPeekThumbnails(hc.peek, ids)
+			}
+			found += len(wins)
+			hasTerms := hc.main && a.conn != nil
+			if q != "" && len(wins) == 0 && (!hasTerms || len(calmTerms) == 0) {
+				continue
+			}
+			ui.Column(c.Key("ph-ws-" + hc.id)).FillWidth().Gap(8).Children(func() {
+				state := tr("在线")
+				if hc.main {
+					state = tr("已连接")
+				}
+				phoneComputerHeader(c, hc.name, state, true)
+				groupedCard(c, func() {
+					rows := 0
+					for i, it := range wins {
+						extra := i > 0 && wins[i-1].app.ID == it.app.ID
+						if rows > 0 {
+							phoneRowDivider(c)
+						}
+						a.renderPhoneWindowRow(c, hc, it, extra)
+						rows++
+					}
+					if hasTerms {
+						for _, s := range calmTerms {
+							if rows > 0 {
+								phoneRowDivider(c)
+							}
+							a.renderPhoneTermRow(c, s)
+							rows++
+						}
+					}
+					if q != "" {
+						return
+					}
+					if rows > 0 {
+						phoneRowDivider(c)
+					}
+					phoneActionRow(c, "ph-win-add-"+hc.id, "plus.circle", svgPlus, tr("添加应用")).
+						Menu(func(m *ui.Menu) { a.buildHomeAppsMenu(m, []homeComputer{hc}) })
+					if hasTerms {
+						phoneRowDivider(c)
+						phoneActionRow(c, "ph-term-new", "apple.terminal", svgTerminal, tr("新建终端")).Menu(func(m *ui.Menu) {
+							if m.Item(tr("终端（Shell）")).Chosen() {
+								a.createAndOpenTerm("shell", tr("终端"))
+							}
+							for _, app := range a.snapshot.Apps {
+								if app.InstalledCLI && app.Category != protocol.CategoryTerminal && m.Item(app.Name).Chosen() {
+									a.createAndOpenTerm(app.ID, app.Name)
+								}
+							}
+						})
+					}
+				})
+				if hasTerms && len(calmTerms)+len(urgentTerms) == 0 && len(wins) == 0 {
+					ui.Text(c, tr("断开后，终端继续运行")).FontSize(12.5).
+						TextColor(c.Theme().TextMuted).Padding(0, 16)
+				}
+			})
+		}
+
+		for _, sc := range online {
+			sc := sc
+			if q != "" || listed[sc.id] || a.sideConnected(sc) || sc.server {
+				continue
+			}
+			a.renderPhoneConnectSection(c, "ph-ws-", sc, a.settings.LastTerminals[sc.id])
+		}
+
+		if q == "" {
+			a.renderPhoneSSH(c)
+			ui.Column(c).FillWidth().Gap(8).Children(func() {
+				groupedCard(c, func() {
+					if phoneActionRow(c, "ph-term-ssh", "server.rack", svgServer, tr("添加服务器")).Clicked() {
+						a.editSSH("")
+					}
+				})
+				ui.Text(c, tr("没装 AnyRemote 的电脑和服务器")).FontSize(12.5).
+					TextColor(c.Theme().TextMuted).Padding(0, 16)
+			})
+		} else if found == 0 {
+			ui.Text(c, tr("没有匹配的应用或终端")).FontSize(13).TextColor(c.Theme().TextMuted).TextAlign(ui.Center).FillWidth().Padding(24, 16)
+		}
 	})
 }
 

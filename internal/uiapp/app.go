@@ -1083,14 +1083,14 @@ func (a *App) renderPage(c *ui.Context) {
 	case navHostSharing:
 		a.renderHostSharingPage(c)
 	case navTerminals:
-		a.renderPhoneTerminals(c)
+		a.renderPhoneWorkspace(c)
 	case navPreferences:
 		a.renderPreferencesPage(c)
 	case navAccount:
 		a.renderAccountPage(c)
 	default:
-		if !a.desktop {
-			a.renderPhoneWindows(c)
+		if !a.desktop || a.narrow {
+			a.renderPhoneWorkspace(c)
 			return
 		}
 		a.renderDesktopWindowsPage(c)

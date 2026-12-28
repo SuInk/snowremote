@@ -101,6 +101,8 @@ type macChatState struct {
 	homeSideSeq    int           // monotonic tab ID sequence
 	chatPanel      bool          // chatScroll is of the 主页's
 	chatDelAsk     chatDelete
+	chatSelecting  bool
+	chatSelected   map[int]bool
 }
 
 func (a *App) ensureSideTabs() {
@@ -462,10 +464,17 @@ func pictureSize(w, h int) (float32, float32) {
 	return max(least, float32(w)/2*k), max(least, float32(h)/2*k)
 }
 
-// renderChatToolbar is 会话's bar: emptying it.
+// renderChatToolbar is 会话's bar: multi-select and emptying it.
 func (a *App) renderChatToolbar(c *ui.Context) {
-	if to := a.computerChat(); len(a.chatOf(to.id)) > 0 &&
-		barIcon(c, "chat-clear", "trash", svgTrash, tr("清空会话"), false).Clicked() {
+	to := a.computerChat()
+	if len(a.chatOf(to.id)) == 0 {
+		return
+	}
+	if barIcon(c, "chat-select", "checklist", svgCheck, tr("多选"), a.chatSelecting).Clicked() {
+		a.chatSelecting = !a.chatSelecting
+		a.chatSelected = nil
+	}
+	if barIcon(c, "chat-clear", "trash", svgTrash, tr("清空会话"), false).Clicked() {
 		a.askClearChat([]string{to.id})
 	}
 }
@@ -493,6 +502,8 @@ func (a *App) showChat(id string) {
 	}
 	a.chatShown = id
 	a.chatScroll = ui.ScrollState{Y: math.MaxFloat32}
+	a.chatSelecting = false
+	a.chatSelected = nil
 }
 
 // messagesWith is what went either way, the oldest first.
@@ -565,7 +576,76 @@ func (a *App) renderChat(c *ui.Context, to chatTo) {
 				})
 			})
 		}
-		a.renderChatComposer(c, to)
+		if a.chatSelecting {
+			a.renderChatSelectBar(c, items)
+		} else {
+			a.renderChatComposer(c, to)
+		}
+	})
+}
+
+func (a *App) toggleChatSelect(id int) {
+	if a.chatSelected == nil {
+		a.chatSelected = map[int]bool{}
+	}
+	if a.chatSelected[id] {
+		delete(a.chatSelected, id)
+	} else {
+		a.chatSelected[id] = true
+	}
+}
+
+func (a *App) renderChatSelectBar(c *ui.Context, items []chatItem) {
+	t := c.Theme()
+	ui.Box(c).FillWidth().Height(0.5).Shrink(0).Background(t.Text.Alpha(0.1))
+	selectable := 0
+	picked := 0
+	for _, it := range items {
+		if it.state == chatSending {
+			continue
+		}
+		selectable++
+		if a.chatSelected[it.id] {
+			picked++
+		}
+	}
+	allPicked := selectable > 0 && picked == selectable
+	ui.Row(c.Key("chat-select-bar")).FillWidth().Padding(10, 14).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
+		allLabel := tr("全选")
+		if allPicked {
+			allLabel = tr("全不选")
+		}
+		if macButton(c.Key("chat-sel-all"), allLabel, false).Disabled(selectable == 0).Clicked() {
+			if allPicked {
+				a.chatSelected = nil
+			} else {
+				a.chatSelected = map[int]bool{}
+				for _, it := range items {
+					if it.state != chatSending {
+						a.chatSelected[it.id] = true
+					}
+				}
+			}
+		}
+		if picked > 0 {
+			ui.Textf(c, tr("已选 %d 条"), picked).FontSize(12).TextColor(t.TextMuted).SingleLine()
+		}
+		ui.Spacer(c)
+		if macButton(c.Key("chat-sel-cancel"), tr("取消"), false).Clicked() {
+			a.chatSelecting = false
+			a.chatSelected = nil
+		}
+		if picked > 0 {
+			if dangerButton(c, "chat-sel-del", tr("删除")) {
+				ids := map[int]bool{}
+				for id := range a.chatSelected {
+					ids[id] = true
+				}
+				a.chatDelAsk = chatDelete{open: true, ids: ids}
+			}
+		} else {
+			macButton(c.Key("chat-sel-del-off"), tr("删除"), false).Disabled(true)
+		}
 	})
 }
 
@@ -608,8 +688,28 @@ func (a *App) renderChatItem(c *ui.Context, it chatItem, to chatTo) {
 	}
 	seen = row.AnimateTo("copy", seen, ui.Animation{Duration: 120 * time.Millisecond, NonMotion: true})
 	row.Children(func() {
+		if a.chatSelecting {
+			picked := a.chatSelected[it.id]
+			sym, col := "circle", t.TextMuted.Alpha(0.7)
+			if picked {
+				sym, col = "checkmark.circle.fill", macAccent(t)
+			}
+			btn := ui.ButtonBase(c.Key(fmt.Sprintf("chat-tick-%d", it.id))).Size(26, 26).Radius(13).Center().Shrink(0).
+				AlignSelf(ui.Center).Disabled(it.state == chatSending).Label(tr("选择")).FocusRing(false)
+			btn.Children(func() {
+				sf(c, sym, svgCheck, 16).Color(col)
+			})
+			if btn.Clicked() {
+				a.toggleChatSelect(it.id)
+			}
+		}
 		if mine {
 			ui.Spacer(c)
+		}
+		if !a.chatSelecting && mine && it.state != chatSending {
+			if barIcon(c, fmt.Sprintf("chat-del-m-%d", it.id), "trash", svgTrash, tr("删除"), false).Opacity(seen).AlignSelf(ui.Center).Clicked() {
+				a.chatDelAsk = chatDelete{open: true, id: it.id}
+			}
 		}
 		if it.state == chatQueued { // it can still be taken back
 			if barIcon(c, fmt.Sprintf("chat-drop-%d", it.id), "xmark", svgClose, tr("不发了"), false).AlignSelf(ui.Center).Clicked() {
@@ -626,8 +726,13 @@ func (a *App) renderChatItem(c *ui.Context, it chatItem, to chatTo) {
 							text.FontSize(12.5).Font("monospace")
 						}
 					})
-					if barIcon(c, fmt.Sprintf("chat-cp-%d", it.id), "doc.on.doc", svgClipboard, tr("拷贝"), false).Opacity(seen).Clicked() {
-						a.copyChatText(c, it)
+					if !a.chatSelecting {
+						if barIcon(c, fmt.Sprintf("chat-cp-%d", it.id), "doc.on.doc", svgClipboard, tr("拷贝"), false).Opacity(seen).Clicked() {
+							a.copyChatText(c, it)
+						}
+						if it.state != chatSending && barIcon(c, fmt.Sprintf("chat-del-c-%d", it.id), "trash", svgTrash, tr("删除"), false).Opacity(seen).Clicked() {
+							a.chatDelAsk = chatDelete{open: true, id: it.id}
+						}
 					}
 				})
 			case chatText:
@@ -713,6 +818,10 @@ func (a *App) chatItemMenu(c *ui.Context, m *ui.Menu, it chatItem) {
 		}
 	}
 	m.Separator()
+	if m.Item(tr("多选…")).Disabled(it.state == chatSending).Chosen() {
+		a.chatSelecting = true
+		a.chatSelected = map[int]bool{it.id: true}
+	}
 	if m.Item(tr("删除…")).Disabled(it.state == chatSending).Chosen() {
 		a.chatDelAsk = chatDelete{open: true, id: it.id}
 	}
@@ -721,10 +830,11 @@ func (a *App) chatItemMenu(c *ui.Context, m *ui.Menu, it chatItem) {
 	}
 }
 
-// chatDelete is what is asked about before it goes: a message, or all with hosts.
+// chatDelete is what is asked about before it goes: a message, several selected ones, or all with hosts.
 type chatDelete struct {
 	open  bool
 	id    int
+	ids   map[int]bool
 	hosts []string
 }
 
@@ -733,7 +843,9 @@ func (a *App) askClearChat(hosts []string) { a.chatDelAsk = chatDelete{open: tru
 func (a *App) renderChatDeleteSheet(c *ui.Context) {
 	ask := &a.chatDelAsk
 	title, text := tr("删除这条消息？"), tr("只从这台 Mac 上删，不能恢复。已发出的文件不受影响。")
-	if len(ask.hosts) > 0 {
+	if len(ask.ids) > 0 {
+		title = fmt.Sprintf(tr("删除这 %d 条消息？"), len(ask.ids))
+	} else if len(ask.hosts) > 0 {
 		title, text = tr("清空会话？"), tr("只清空这台 Mac 上的，还没发出去的也会删掉，不能恢复。已发出的文件不受影响。")
 	}
 	macDialog(c, &ask.open, title, text, func() {
@@ -744,7 +856,13 @@ func (a *App) renderChatDeleteSheet(c *ui.Context) {
 			}
 			if dangerButton(c, "chatdel-go", tr("删除")) {
 				ask.open = false
-				a.deleteChat(func(it chatItem) bool { return it.id == ask.id || slices.Contains(ask.hosts, it.hostID) })
+				a.deleteChat(func(it chatItem) bool {
+					return it.id == ask.id || ask.ids[it.id] || slices.Contains(ask.hosts, it.hostID)
+				})
+				if len(ask.ids) > 0 {
+					a.chatSelecting = false
+					a.chatSelected = nil
+				}
 			}
 		})
 	})

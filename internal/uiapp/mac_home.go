@@ -232,6 +232,13 @@ func (a *App) renderTopSideHeader(c *ui.Context, d sideDevice, connected bool, h
 			}
 		})
 
+		if a.activeSideTabKind() == sideTabChat {
+			if barIcon(c, "home-chat-select", "checklist", svgCheck, tr("多选"), a.chatSelecting).Size(28, 28).Clicked() {
+				a.chatSelecting = !a.chatSelecting
+				a.chatSelected = nil
+			}
+		}
+
 		b := ui.ButtonBase(c.Key("home-chat-toggle")).Size(28, 28).Radius(7).Shrink(0).Center().
 			Label(tr("收起会话")).Tooltip(tr("收起会话") + " " + keyLabel("⇧\\")).Selected(true).FocusRing(false)
 		sideFill(c, b, false)
