@@ -956,9 +956,12 @@ final class AppModel: ObservableObject {
     /// Screen sharing and SSH of computers without AnyRemote, not added yet.
     var foundServers: [FoundService] {
         let lists = computers
-        return FoundService.strangers(foundServices, computers: (lists.mine + lists.nearbyOnly).map { c in
-            (names(c), endpoints(for: c).split(separator: ",").map(String.init))
-        }, servers: sshHosts.map(\.addr))
+        let comps = (lists.mine + lists.nearbyOnly).map { (names: names($0), endpoints: endpoints(for: $0).split(separator: ",").map(String.init)) }
+        return FoundService.strangers(foundServices, computers: comps, servers: sshHosts.map(\.addr))
+    }
+
+    func add(_ service: FoundService) {
+        serverDraft = Self.draft(service.way, name: service.name, addr: service.host.isEmpty ? (service.addrs.first ?? "") : service.host, port: service.port)
     }
 
     /// Over the computer's own screen sharing or SSH: at once when it was added, else who signs in is asked first.

@@ -57,6 +57,7 @@ import androidx.compose.material.icons.outlined.StayCurrentPortrait
 import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material.icons.outlined.WifiTethering
 import androidx.compose.material.icons.outlined.Window
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -311,6 +312,16 @@ fun ComputerList(
     }
     var editingServer by remember { mutableStateOf<com.anyremote.app.core.SshHost?>(null) }
     var deletingServer by remember { mutableStateOf<com.anyremote.app.core.SshHost?>(null) }
+    var showingDiscovery by remember { mutableStateOf(false) }
+    var addingManual by remember { mutableStateOf(false) }
+    if (addingManual) SshHostSheet(model, null) { addingManual = false }
+    if (showingDiscovery) {
+        NearbyDiscoverySheet(
+            model = model,
+            onDismiss = { showingDiscovery = false },
+            onManualAdd = { showingDiscovery = false; addingManual = true },
+        )
+    }
     editingServer?.let { h -> SshHostSheet(model, h) { editingServer = null } }
     deletingServer?.let { h ->
         AlertDialog(
@@ -328,6 +339,16 @@ fun ComputerList(
             .padding(horizontal = 16.dp, vertical = 8.dp),
     ) {
             if (query.isEmpty()) AnnouncementCard(model.announcements)
+            val discoveredComputers = model.computers.second.filter { it.found }
+            val discoveredServers = model.foundServers
+            val discoveredCount = discoveredComputers.size + discoveredServers.size
+            if (query.isEmpty() && !arranging && discoveredCount > 0) {
+                NearbyDiscoveryBanner(
+                    count = discoveredCount,
+                    previewNames = discoveredComputers.map { it.name } + discoveredServers.map { it.name },
+                    onClick = { showingDiscovery = true },
+                )
+            }
             // The one connected but not found nearby right now still gets a row, after the ones online.
             val current = if (currentId.isNotEmpty() && mine.none { it.id == currentId }) {
                 listOf(Computer(currentId, c.host.hostname, Computer.Reach.LAN))
@@ -1159,4 +1180,182 @@ private fun PickRow(title: String, sub: String?, on: Boolean, picture: (@Composa
         if (sub != null) Small(sub)
     }
     if (on) Icon(Icons.Filled.Check, "已选", tint = MaterialTheme.colorScheme.primary)
+}
+
+/// Lightweight top banner shown on the home list whenever unadded LAN devices are discovered.
+@Composable
+private fun NearbyDiscoveryBanner(count: Int, previewNames: List<String>, onClick: () -> Unit) {
+    val summary = remember(previewNames) {
+        val head = previewNames.take(2).joinToString(" · ")
+        when {
+            previewNames.size > 2 -> "$head 等"
+            head.isNotEmpty() -> head
+            else -> "点此一键连接或添加"
+        }
+    }
+    val primary = MaterialTheme.colorScheme.primary
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = primary.copy(alpha = 0.08f),
+        border = BorderStroke(0.5.dp, primary.copy(alpha = 0.25f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(bottom = 10.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(role = Role.Button, onClick = onClick),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
+        ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(34.dp)
+                    .background(primary.copy(alpha = 0.14f), CircleShape),
+            ) {
+                Icon(Icons.Outlined.WifiTethering, null, tint = primary, modifier = Modifier.size(18.dp))
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    "发现 $count 台局域网设备",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    summary,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("查看", style = MaterialTheme.typography.labelLarge, color = primary, fontWeight = FontWeight.Medium)
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = primary, modifier = Modifier.size(18.dp))
+            }
+        }
+    }
+}
+
+/// Dedicated bottom sheet listing newly discovered LAN devices for one-tap connect or add.
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun NearbyDiscoverySheet(model: AppModel, onDismiss: () -> Unit, onManualAdd: () -> Unit) {
+    val computers = model.computers.second.filter { it.found }
+    val servers = model.foundServers
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .navigationBarsPadding()
+                .padding(bottom = 20.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
+                Text("局域网发现", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                TextButton(onClick = onDismiss) { Text("完成") }
+            }
+            if (computers.isEmpty() && servers.isEmpty()) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp),
+                ) {
+                    Icon(Icons.Outlined.WifiTethering, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(32.dp))
+                    Spacer(Modifier.height(8.dp))
+                    Text("局域网内暂无未添加设备", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "请确认电脑与手机在同一局域网内，并已打开 AnyRemote、屏幕共享或 SSH。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+            } else {
+                if (computers.isNotEmpty()) {
+                    Text("AnyRemote 电脑", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 6.dp))
+                    Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.5f), modifier = Modifier.fillMaxWidth().padding(bottom = 14.dp)) {
+                        Column {
+                            computers.forEachIndexed { i, comp ->
+                                if (i > 0) HorizontalDivider(Modifier.padding(start = 52.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.fillMaxWidth().clickable { onDismiss(); model.switchTo(comp) }.padding(horizontal = 14.dp, vertical = 10.dp),
+                                ) {
+                                    Icon(
+                                        if (comp.nearby?.hasGui == false) Icons.Outlined.Terminal else Icons.Outlined.Laptop,
+                                        null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(24.dp),
+                                    )
+                                    Spacer(Modifier.width(12.dp))
+                                    Column(Modifier.weight(1f)) {
+                                        Text(comp.name, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(
+                                            if (comp.nearby?.hasGui == false) "AnyRemote · 仅终端" else "AnyRemote · ${comp.reachText}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    Spacer(Modifier.width(8.dp))
+                                    Button(onClick = { onDismiss(); model.switchTo(comp) }) { Text("连接") }
+                                }
+                            }
+                        }
+                    }
+                }
+                if (servers.isNotEmpty()) {
+                    Text("屏幕共享与 SSH", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 6.dp))
+                    Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.5f), modifier = Modifier.fillMaxWidth().padding(bottom = 14.dp)) {
+                        Column {
+                            servers.forEachIndexed { i, srv ->
+                                if (i > 0) HorizontalDivider(Modifier.padding(start = 52.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                                val isVnc = srv.way == ConnectWay.VNC
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.fillMaxWidth().clickable { onDismiss(); model.add(srv) }.padding(horizontal = 14.dp, vertical = 10.dp),
+                                ) {
+                                    Icon(
+                                        if (isVnc) Icons.Outlined.DesktopWindows else Icons.Outlined.Terminal,
+                                        null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(24.dp),
+                                    )
+                                    Spacer(Modifier.width(12.dp))
+                                    Column(Modifier.weight(1f)) {
+                                        Text(srv.name, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        val hostText = srv.addrs.firstOrNull().orEmpty()
+                                        Text(
+                                            (if (isVnc) "屏幕共享 · VNC" else "SSH") + if (hostText.isNotEmpty()) " · $hostText" else "",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    Spacer(Modifier.width(8.dp))
+                                    FilledTonalButton(onClick = { onDismiss(); model.add(srv) }) { Text("添加") }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            TextButton(
+                onClick = onManualAdd,
+                modifier = Modifier.align(Alignment.CenterHorizontally),
+            ) {
+                Icon(Icons.Filled.Add, null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("手动添加其他电脑（SSH / VNC / RDP）")
+            }
+        }
+    }
 }

@@ -48,6 +48,9 @@ struct ComputerList: View {
     /// Where the titles ("g:…") and the cards ("c:…") are in the list, to tell where a dragged card goes.
     @State private var frames = CardFrames()
     @State private var adding = false
+    @State private var showingDiscovery = false
+    @State private var selectedNearby: Computer?
+    @State private var selectedService: FoundService?
     @State private var signingIn = false
     @State private var failure: ConnectFailure?
     /// 编辑 is shown by the list, not by the row: rows are made anew as computers come and go, which
@@ -131,6 +134,20 @@ struct ComputerList: View {
                         }
                         .buttonStyle(.plain)
                         .deviceCard()
+                        .cardRow()
+                    }
+                }
+                let discoveredComputers = lists.nearbyOnly.filter(\.found)
+                let discoveredServers = model.foundServers
+                let discoveredCount = discoveredComputers.count + discoveredServers.count
+                if q.isEmpty, !arranging, discoveredCount > 0 {
+                    Section {
+                        NearbyDiscoveryBanner(
+                            count: discoveredCount,
+                            previewNames: (discoveredComputers.map(\.name) + discoveredServers.map(\.name)),
+                        ) {
+                            showingDiscovery = true
+                        }
                         .cardRow()
                     }
                 }
@@ -434,6 +451,30 @@ struct ComputerList: View {
             }
             .signInSheet($signingIn)
             .sheet(item: $failure) { f in FailureSheet(name: model.dialing.name, failure: f) { model.retryUnlisted() } }
+            .sheet(isPresented: $showingDiscovery, onDismiss: {
+                if let computer = selectedNearby {
+                    selectedNearby = nil
+                    model.switchTo(computer)
+                } else if let service = selectedService {
+                    selectedService = nil
+                    model.add(service)
+                }
+            }) {
+                NearbyDiscoverySheet(
+                    onSelectComputer: { computer in
+                        selectedNearby = computer
+                        showingDiscovery = false
+                    },
+                    onSelectService: { service in
+                        selectedService = service
+                        showingDiscovery = false
+                    },
+                    onManualAdd: {
+                        showingDiscovery = false
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { adding = true }
+                    }
+                )
+            }
             .sheet(isPresented: $adding) { SSHHostEditor(host: SSHHost()) }
             .presentsServers()
         }
@@ -1714,5 +1755,166 @@ private struct ArrangeCard: ViewModifier {
             // Taken away (a call, a system gesture) rather than let go: back where it was.
             .onChange(of: held) { if !held { Task { cancelled() } } }
             .onDisappear { if lifted { cancelled() } } // the computer is gone, and its handle with it
+    }
+}
+
+/// Lightweight top banner shown on the home list whenever unadded LAN devices are discovered.
+private struct NearbyDiscoveryBanner: View {
+    let count: Int
+    let previewNames: [String]
+    let action: () -> Void
+
+    private var summary: String {
+        let head = previewNames.prefix(2).joined(separator: " · ")
+        if previewNames.count > 2 { return "\(head) 等" }
+        return head.isEmpty ? "点此一键连接或添加" : head
+    }
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                ZStack {
+                    Circle()
+                        .fill(Color.accentColor.opacity(0.14))
+                        .frame(width: 34, height: 34)
+                    Image(systemName: "dot.radiowaves.left.and.right")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Color.accentColor)
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("发现 \(count) 台局域网设备")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                    Text(summary)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 4)
+                HStack(spacing: 3) {
+                    Text("查看")
+                        .font(.subheadline.weight(.medium))
+                    Image(systemName: "chevron.right")
+                        .font(.caption2.weight(.semibold))
+                }
+                .foregroundStyle(Color.accentColor)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 11)
+            .background(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(Color.accentColor.opacity(0.08))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(Color.accentColor.opacity(0.22), lineWidth: 0.5)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// Dedicated sheet listing newly discovered LAN devices for one-tap connect or add.
+private struct NearbyDiscoverySheet: View {
+    @EnvironmentObject private var model: AppModel
+    @Environment(\.dismiss) private var dismiss
+    let onSelectComputer: (Computer) -> Void
+    let onSelectService: (FoundService) -> Void
+    let onManualAdd: () -> Void
+
+    var body: some View {
+        let computers = model.computers.nearbyOnly.filter(\.found)
+        let servers = model.foundServers
+        NavigationStack {
+            List {
+                if computers.isEmpty && servers.isEmpty {
+                    Section {
+                        VStack(spacing: 8) {
+                            Image(systemName: "dot.radiowaves.left.and.right")
+                                .font(.title2)
+                                .foregroundStyle(.secondary)
+                            Text("局域网内暂无未添加设备")
+                                .font(.subheadline.weight(.medium))
+                            Text("请确认电脑与手机在同一局域网内，并已打开 AnyRemote、屏幕共享或 SSH。")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .multilineTextAlignment(.center)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 20)
+                    }
+                } else {
+                    if !computers.isEmpty {
+                        Section("AnyRemote 电脑") {
+                            ForEach(computers) { computer in
+                                HStack(spacing: 12) {
+                                    Image(systemName: computer.nearby?.hasGUI == false ? "terminal" : "laptopcomputer")
+                                        .font(.title3)
+                                        .foregroundStyle(Color.accentColor)
+                                        .frame(width: 28)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(computer.name)
+                                            .font(.body.weight(.medium))
+                                            .lineLimit(1)
+                                        Text(computer.nearby?.hasGUI == false ? "AnyRemote · 仅终端" : "AnyRemote · \(computer.reach.text)")
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    Spacer()
+                                    Button("连接") { onSelectComputer(computer) }
+                                        .buttonStyle(.borderedProminent)
+                                        .controlSize(.small)
+                                }
+                                .padding(.vertical, 2)
+                            }
+                        }
+                    }
+                    if !servers.isEmpty {
+                        Section("屏幕共享与 SSH") {
+                            ForEach(servers) { service in
+                                let isVNC = service.way == .vnc
+                                HStack(spacing: 12) {
+                                    Image(systemName: isVNC ? "display" : "terminal")
+                                        .font(.title3)
+                                        .foregroundStyle(Color.accentColor)
+                                        .frame(width: 28)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(service.name)
+                                            .font(.body.weight(.medium))
+                                            .lineLimit(1)
+                                        let hostText = service.host.isEmpty ? (service.addrs.first ?? "") : service.host
+                                        Text((isVNC ? "屏幕共享 · VNC" : "SSH") + (hostText.isEmpty ? "" : " · \(hostText)"))
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                            .lineLimit(1)
+                                    }
+                                    Spacer()
+                                    Button("添加") { onSelectService(service) }
+                                        .buttonStyle(.bordered)
+                                        .controlSize(.small)
+                                }
+                                .padding(.vertical, 2)
+                            }
+                        }
+                    }
+                }
+                Section {
+                    Button {
+                        onManualAdd()
+                    } label: {
+                        Label("手动添加其他电脑（SSH / VNC / RDP）", systemImage: "plus.circle")
+                    }
+                }
+            }
+            .navigationTitle("局域网发现")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") { dismiss() }
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
     }
 }
