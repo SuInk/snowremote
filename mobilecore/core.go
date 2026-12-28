@@ -229,10 +229,11 @@ type Core struct {
 
 	trail conntrail.Trail // how the last connection went, for ConnectReport
 
-	deskMu   sync.Mutex // desktop.go
-	desk     remotedesk.Session
-	deskGen  uint64
-	deskAddr string // the active VNC/RDP target, for checking the route on resume
+	deskMu       sync.Mutex // desktop.go
+	desk         remotedesk.Session
+	deskGen      uint64
+	deskAddr     string // the active VNC/RDP target, for checking the route on resume
+	deskPassword string // the password that opened the active desktop, for one-tap unlock/re-auth fill
 }
 
 // NewCore opens (or makes) this device's identity in configDir. deviceName is how the device is

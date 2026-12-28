@@ -39,11 +39,12 @@ const deskInterval = 66 * time.Millisecond
 // OpenSSH's.
 func (c *Core) OpenDesktop(id, password string, remember bool, sink DesktopSink) string {
 	type result struct {
-		OK      bool   `json:"ok"`
-		Code    string `json:"code,omitempty"`
-		Message string `json:"message,omitempty"`
-		Width   int    `json:"width,omitempty"`
-		Height  int    `json:"height,omitempty"`
+		OK          bool   `json:"ok"`
+		Code        string `json:"code,omitempty"`
+		Message     string `json:"message,omitempty"`
+		Width       int    `json:"width,omitempty"`
+		Height      int    `json:"height,omitempty"`
+		HasPassword bool   `json:"hasPassword,omitempty"`
 	}
 	res := func(r result) string { b, _ := json.Marshal(r); return string(b) }
 	st, err := c.sshStore()
@@ -95,7 +96,7 @@ func (c *Core) OpenDesktop(id, password string, remember bool, sink DesktopSink)
 		_ = s.Close()
 		return res(result{Code: "error", Message: "已取消"})
 	}
-	c.desk, c.deskAddr = s, h.HostPort()
+	c.desk, c.deskAddr, c.deskPassword = s, h.HostPort(), password
 	c.deskMu.Unlock()
 
 	p := &deskPump{s: s, sink: sink, kick: make(chan struct{}, 1), done: make(chan struct{})}
@@ -106,7 +107,7 @@ func (c *Core) OpenDesktop(id, password string, remember bool, sink DesktopSink)
 		c.deskMu.Lock()
 		mine := c.desk == s
 		if mine {
-			c.desk, c.deskAddr = nil, ""
+			c.desk, c.deskAddr, c.deskPassword = nil, "", ""
 		}
 		c.deskMu.Unlock()
 		if sink != nil {
@@ -118,7 +119,24 @@ func (c *Core) OpenDesktop(id, password string, remember bool, sink DesktopSink)
 		}
 	}()
 	w, hh := s.Size()
-	return res(result{OK: true, Width: w, Height: hh})
+	return res(result{OK: true, Width: w, Height: hh, HasPassword: password != ""})
+}
+
+// DesktopTypePassword types the active session's login password into the focused remote field
+// (for unlocking a VNC lock screen or filling secondary OS auth prompts).
+func (c *Core) DesktopTypePassword(submit bool) bool {
+	c.deskMu.Lock()
+	s, pwd := c.desk, c.deskPassword
+	c.deskMu.Unlock()
+	if s == nil || pwd == "" {
+		return false
+	}
+	ev := protocol.InputEvent{Kind: protocol.InputIMEText, Text: pwd}
+	if submit {
+		ev.Submit = protocol.SubmitEnter
+	}
+	s.Input(ev)
+	return true
 }
 
 // DesktopInput sends a click, drag, scroll, key or text to the open remote desktop: a
@@ -138,7 +156,7 @@ func (c *Core) DesktopInput(eventJSON string) {
 func (c *Core) CloseDesktop() {
 	c.deskMu.Lock()
 	s := c.desk
-	c.desk, c.deskAddr = nil, ""
+	c.desk, c.deskAddr, c.deskPassword = nil, "", ""
 	c.deskGen++
 	c.deskMu.Unlock()
 	if s != nil {

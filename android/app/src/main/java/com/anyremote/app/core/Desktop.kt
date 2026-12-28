@@ -24,13 +24,15 @@ private val deskJson = Json { ignoreUnknownKeys = true }
 private val deskThread = Executors.newSingleThreadExecutor { Thread(it, "desktop").apply { isDaemon = true } }.asCoroutineDispatcher()
 
 @Serializable
-private data class DeskResult(val ok: Boolean = false, val code: String = "", val message: String = "", val width: Int = 0, val height: Int = 0)
+private data class DeskResult(val ok: Boolean = false, val code: String = "", val message: String = "", val width: Int = 0, val height: Int = 0, val hasPassword: Boolean = false)
 
 /// One remote desktop (VNC or RDP), whole screen: connecting, showing, or ended.
 class DesktopSession(val host: SshHost, private val core: Core, private val scope: CoroutineScope) {
     enum class Phase { CONNECTING, CONNECTED, CLOSED, FAILED }
 
     var phase by mutableStateOf(Phase.CONNECTING)
+        private set
+    var hasPassword by mutableStateOf(false)
         private set
     /// The server wants a password: its message.
     var askPassword by mutableStateOf<String?>(null)
@@ -75,8 +77,11 @@ class DesktopSession(val host: SshHost, private val core: Core, private val scop
             if (gen != generation) return@launch
             val r = runCatching { deskJson.decodeFromString(DeskResult.serializer(), out) }.getOrDefault(DeskResult(code = "error", message = "连接失败"))
             when {
-                r.ok -> phase = Phase.CONNECTED
-                r.code == "need-password" || r.code == "auth" && password.isNotEmpty() -> {
+                r.ok -> {
+                    hasPassword = r.hasPassword
+                    phase = Phase.CONNECTED
+                }
+                r.code == "need-password" || r.code == "auth" -> {
                     askPassword = if (r.code == "auth") r.message + "，再输一次" else r.message
                     phase = Phase.FAILED
                 }
@@ -87,6 +92,10 @@ class DesktopSession(val host: SshHost, private val core: Core, private val scop
             }
         }
     }
+
+    /// Sends the active session's login password into the focused remote input field.
+    fun typePassword(submit: Boolean = true): Boolean =
+        phase == Phase.CONNECTED && core.desktopTypePassword(submit)
 
     /// Sends a protocol.InputEvent (coordinates 0–1 of the screen) as JSON.
     fun input(json: String) {
