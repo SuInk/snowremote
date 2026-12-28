@@ -3,11 +3,16 @@ package tailnet
 import (
 	"context"
 	"log"
+	"net"
+	"net/netip"
+	"strings"
 	"sync"
 	"time"
 
 	"tailscale.com/ipn/ipnlocal"
+	"tailscale.com/ipn/ipnstate"
 	"tailscale.com/net/netmon"
+	"tailscale.com/tailcfg"
 )
 
 // resumeWait is the longest a Dial waits for Resume: should that hang, the dial goes on and fails with a
@@ -33,15 +38,87 @@ const settleTime = 3 * time.Second
 // resuming is held while Resume works; Dial waits for it.
 var resuming sync.Mutex
 
-// Resume brings the node back after the app was suspended. A phone's system takes a suspended app's
-// sockets away, and Tailscale doesn't notice there (it looks for a sleep on neither iOS nor
-// Android): the node went on sending into dead sockets, over paths that may be gone too. It returns
-// at once; a Dial after it waits until the node has new sockets.
-func Resume() {
+// resumePeer resolves only the selected device, never an arbitrary online peer.
+func resumePeer(status Status, addr string) netip.Addr {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil || status.State != StateRunning || !IsTailnetHost(host) {
+		return netip.Addr{}
+	}
+	if ip, err := netip.ParseAddr(host); err == nil {
+		return ip
+	}
+	for _, p := range status.Peers {
+		if strings.EqualFold(p.DNSName, strings.TrimSuffix(host, ".")) && len(p.IPs) > 0 {
+			ip, _ := netip.ParseAddr(p.IPs[0])
+			return ip
+		}
+	}
+	return netip.Addr{}
+}
+
+type pathPinger interface {
+	Ping(context.Context, netip.Addr, tailcfg.PingType) (*ipnstate.PingResult, error)
+}
+
+// A DERP response can win the first ping while UDP discovery is still in
+// flight. Give the selected peer a second chance without blocking the dial.
+func confirmDirect(ctx context.Context, lc pathPinger, ip netip.Addr) bool {
+	for i := 0; i < 2; i++ {
+		if i > 0 {
+			select {
+			case <-ctx.Done():
+				return false
+			case <-time.After(100 * time.Millisecond):
+			}
+		}
+		r, err := lc.Ping(ctx, ip, tailcfg.PingDisco)
+		if err != nil || r == nil || r.Err != "" {
+			return false
+		}
+		if r.Endpoint != "" && r.DERPRegionID == 0 && r.PeerRelay == "" {
+			return true
+		}
+	}
+	return false
+}
+
+// WarmDirect nudges discovery for a previously direct peer during a new
+// connection. The regular Dial still works independently over a relay.
+func WarmDirect(ctx context.Context, addr string) {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	if !WaitRunning(ctx) {
+		return
+	}
+	waitResumed(ctx)
 	n.mu.Lock()
-	dir, running := n.cfg.Dir, n.srv != nil
+	srv, st := n.srv, n.status
 	n.mu.Unlock()
-	if !running {
+	ip := resumePeer(st, addr)
+	if srv == nil || !ip.IsValid() || ctx.Err() != nil {
+		return
+	}
+	if path, _ := PeerPath(ip.String()); path == "direct" {
+		return
+	}
+	// Let findPath's initial ping start first.
+	select {
+	case <-ctx.Done():
+		return
+	case <-time.After(150 * time.Millisecond):
+	}
+	if lc, err := srv.LocalClient(); err == nil {
+		confirmDirect(ctx, lc, ip)
+	}
+}
+
+// Resume checks the existing path before resetting sockets. Rebind clears the
+// preferred UDP endpoint for all peers, even when the app never actually slept.
+func Resume(addr string) {
+	n.mu.Lock()
+	dir, srv, st := n.cfg.Dir, n.srv, n.status
+	n.mu.Unlock()
+	if srv == nil {
 		return
 	}
 	v, ok := backends.Load(dir)
@@ -49,12 +126,30 @@ func Resume() {
 		return
 	}
 	lb := v.(*ipnlocal.LocalBackend)
-	n.forgetPaths()
 	go func() {
 		defer resuming.Unlock()
-		if conn, ok := lb.Sys().MagicSock.GetOK(); ok {
-			conn.Rebind()
-			conn.ReSTUN("app-resumed")
+		// A fresh authenticated disco response over UDP shows that the sockets
+		// survived. A DERP response alone says nothing about UDP.
+		keep := false
+		if ip := resumePeer(st, addr); ip.IsValid() {
+			if lc, err := srv.LocalClient(); err == nil {
+				ctx, cancel := context.WithTimeout(context.Background(), 350*time.Millisecond)
+				keep = confirmDirect(ctx, lc, ip)
+				cancel()
+			}
+		}
+		n.mu.Lock()
+		same := n.srv == srv
+		n.mu.Unlock()
+		if !same {
+			return
+		}
+		if !keep {
+			n.forgetPaths()
+			if conn, ok := lb.Sys().MagicSock.GetOK(); ok {
+				conn.Rebind()
+				conn.ReSTUN("app-resumed")
+			}
 		}
 		eng, ok := lb.Sys().Engine.GetOK()
 		if ok {

@@ -114,6 +114,12 @@ func DedupeEndpoints(cands []string) []string {
 // When only one candidate is given (or all probes fail), conn is nil and winnerEP is the best
 // endpoint for Connect to try with its full handshake timeout.
 func RaceEndpoints(ctx context.Context, rawCands []string) (winnerEP string, conn net.Conn, viaTailnet bool) {
+	return RacePreferred(ctx, rawCands, "")
+}
+
+// RacePreferred gives a previous direct winner a short lead among addresses
+// of the same class. A remembered tailnet never holds up a local connection.
+func RacePreferred(ctx context.Context, rawCands []string, preferred string) (winnerEP string, conn net.Conn, viaTailnet bool) {
 	cands := DedupeEndpoints(rawCands)
 	if len(cands) == 0 {
 		return "", nil, false
@@ -135,6 +141,7 @@ func RaceEndpoints(ctx context.Context, rawCands []string) (winnerEP string, con
 	}
 	items := make([]candInfo, 0, len(cands))
 	localCount := 0
+	var first *candInfo
 	for _, ep := range cands {
 		addr, ok := DialAddr(ep)
 		if !ok {
@@ -144,7 +151,11 @@ func RaceEndpoints(ctx context.Context, rawCands []string) (winnerEP string, con
 		if !ov {
 			localCount++
 		}
-		items = append(items, candInfo{ep: ep, addr: addr, overlay: ov})
+		item := candInfo{ep: ep, addr: addr, overlay: ov}
+		if ep == preferred {
+			first = &item
+		}
+		items = append(items, item)
 	}
 	if len(items) == 0 {
 		return cands[0], nil, false
@@ -168,6 +179,7 @@ func RaceEndpoints(ctx context.Context, rawCands []string) (winnerEP string, con
 	}
 	resCh := make(chan dialWin, len(items))
 	var claimed atomic.Bool
+	preferredDone := make(chan struct{})
 
 	for _, it := range items {
 		go func(it candInfo) {
@@ -181,6 +193,22 @@ func RaceEndpoints(ctx context.Context, rawCands []string) (winnerEP string, con
 				case <-lanDone:
 					timer.Stop()
 				case <-timer.C:
+				}
+			}
+			if first != nil && first.overlay == it.overlay {
+				if first.ep == it.ep {
+					defer close(preferredDone)
+				} else {
+					timer := time.NewTimer(50 * time.Millisecond)
+					select {
+					case <-raceCtx.Done():
+						timer.Stop()
+						resCh <- dialWin{}
+						return
+					case <-preferredDone:
+						timer.Stop()
+					case <-timer.C:
+					}
 				}
 			}
 			if needsTailnetWait(it.addr) {

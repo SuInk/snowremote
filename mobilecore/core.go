@@ -19,6 +19,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -228,9 +229,10 @@ type Core struct {
 
 	trail conntrail.Trail // how the last connection went, for ConnectReport
 
-	deskMu  sync.Mutex // desktop.go
-	desk    remotedesk.Session
-	deskGen uint64
+	deskMu   sync.Mutex // desktop.go
+	desk     remotedesk.Session
+	deskGen  uint64
+	deskAddr string // the active VNC/RDP target, for checking the route on resume
 }
 
 // NewCore opens (or makes) this device's identity in configDir. deviceName is how the device is
@@ -285,6 +287,13 @@ func (c *Core) StateJSON() string {
 // separated by commas that race (the first to answer wins). It answers at once; the outcome comes as
 // state events. A computer not on the account refuses (ErrCodeNotOnAccount).
 func (c *Core) Connect(endpoints string) {
+	c.ConnectPreferred(endpoints, "")
+}
+
+// ConnectPreferred uses a direct route hint only for a known computer and
+// only if the address is already a candidate. The expected host still has
+// to authenticate, including when an old address has changed hands.
+func (c *Core) ConnectPreferred(endpoints, preferred string) {
 	cands := clientconn.DedupeEndpoints(splitList(endpoints))
 	if len(cands) == 0 {
 		c.setState(StateEvent{Phase: PhaseFailed, ErrorCode: ErrCodeNetwork, ErrorMessage: "没有可用的地址"})
@@ -300,15 +309,23 @@ func (c *Core) Connect(endpoints string) {
 		c.trail.Begin(strings.Join(cands, ","))
 	}
 	c.setState(StateEvent{Phase: PhaseConnecting, Endpoint: cands[0]})
-	go c.race(ctx, seq, cands, expect)
+	if expect == "" || !slices.Contains(cands, preferred) {
+		preferred = ""
+	}
+	go c.race(ctx, seq, cands, expect, preferred)
 }
 
 // race dials the first of cands to answer.
-func (c *Core) race(ctx context.Context, seq uint64, cands []string, expect string) {
+func (c *Core) race(ctx context.Context, seq uint64, cands []string, expect, preferred string) {
 	// Happy-Eyeballs race across LAN and Tailscale/WireGuard candidates, keeping the winning
 	// TCP connection open so WebSocket + E2EE handshake starts immediately with no second dial.
 	began := time.Now()
-	ep, preConn, preVia := clientconn.RaceEndpoints(ctx, cands)
+	if addr, ok := clientconn.DialAddr(preferred); preferred != "" && ok && !wgnet.Usable(addr) {
+		if host, _, _ := net.SplitHostPort(addr); tailnet.IsTailnetHost(host) {
+			go tailnet.WarmDirect(ctx, addr)
+		}
+	}
+	ep, preConn, preVia := clientconn.RacePreferred(ctx, cands, preferred)
 	if !c.current(seq) {
 		if preConn != nil {
 			_ = preConn.Close()
@@ -590,7 +607,7 @@ func (c *Core) dial(ctx context.Context, seq uint64, endpoint string, cands []st
 		}
 		// Another computer has this address now (or pretends to): the one picked may be at the others.
 		if rest := without(cands, endpoint); code == ErrCodeWrongHost && len(rest) > 0 {
-			c.race(ctx, seq, rest, expect)
+			c.race(ctx, seq, rest, expect, "")
 			return
 		}
 		// Refused by the computer (the phone is on none of its accounts), or not reached at all

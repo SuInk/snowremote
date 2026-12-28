@@ -149,3 +149,33 @@ func TestMoreTime(t *testing.T) {
 		}
 	}
 }
+
+func TestRacePreferredRemembersButFallsBack(t *testing.T) {
+	a, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	b, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	preferred := b.Addr().String()
+	live := a.Addr().String()
+	cands := []string{live, preferred}
+	check := func(want string) {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		win, c, _ := RacePreferred(ctx, cands, preferred)
+		if c != nil {
+			defer c.Close()
+		}
+		if c == nil || win != want {
+			t.Fatalf("got %q, wanted %q", win, want)
+		}
+	}
+	check(preferred)
+	b.Close()
+	check(live)
+}

@@ -482,6 +482,51 @@ func (p *Peer) IsConnected() bool {
 	return p.connected.Load()
 }
 
+// CheckPath asks the existing SCTP transport for traffic after a suspension.
+// A one-byte message on the frames channel is shorter than any frame header,
+// so even old receivers discard it. SCTP still acknowledges the packet. No
+// input events or new signaling messages are needed.
+func (p *Peer) CheckPath(wait time.Duration) bool {
+	if !p.IsConnected() || !p.DTLSConnected() {
+		return false
+	}
+	ice := p.pc.SCTP().Transport().ICETransport()
+	p.mu.RLock()
+	dc := p.framesDC
+	p.mu.RUnlock()
+	if ice == nil || dc == nil || dc.ReadyState() != webrtc.DataChannelStateOpen {
+		return false
+	}
+	before, ok := ice.GetSelectedCandidatePairStats()
+	if !ok || dc.Send(p.seal([]byte{0})) != nil {
+		return false
+	}
+	end := time.NewTimer(wait)
+	defer end.Stop()
+	tick := time.NewTicker(25 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		select {
+		case <-end.C:
+			return false
+		case <-tick.C:
+			if !p.IsConnected() {
+				return false
+			}
+			if next, ok := ice.GetSelectedCandidatePairStats(); ok && next.PacketsReceived > before.PacketsReceived {
+				return true
+			}
+		}
+	}
+}
+
+// DTLSConnected reports the actual peer transport state, including peer
+// certificate verification against the fingerprint in the authenticated SDP.
+func (p *Peer) DTLSConnected() bool {
+	sctp := p.pc.SCTP()
+	return sctp != nil && sctp.Transport() != nil && sctp.Transport().State() == webrtc.DTLSTransportStateConnected
+}
+
 // Ask and Look measure the way the pictures take over the direct connection, see look.go.
 func (p *Peer) Ask() {
 	if m := p.sender(); m != nil {

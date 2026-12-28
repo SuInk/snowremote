@@ -690,6 +690,32 @@ struct SavedComputer: Codable, Identifiable, Equatable {
     var name: String
     var endpoints: String // comma-separated, raced
     var lastConnected: Date
+
+    /// Only remember an authenticated service endpoint, never an ephemeral
+    /// WebRTC candidate or Tailscale's public UDP mapping.
+    struct DirectHint: Codable, Equatable {
+        let endpoint: String
+        let at: Date
+    }
+    var directHint: DirectHint? = nil
+
+    func preferredEndpoint(in candidates: String, now: Date = Date()) -> String {
+        guard let hint = directHint, (0..<86400).contains(now.timeIntervalSince(hint.at)),
+              candidates.split(separator: ",").contains(Substring(hint.endpoint)) else { return "" }
+        return hint.endpoint
+    }
+
+    mutating func noteRoute(_ state: ConnectionState, now: Date = Date()) {
+        guard state.answers, state.host.hostID == hostID, !state.endpoint.isEmpty,
+              endpoints.split(separator: ",").contains(Substring(state.endpoint)) else { return }
+        // A direct media path can coexist with a relayed control connection.
+        // It does not imply that the control endpoint was direct.
+        if state.route == "wireguard" || (state.route == "tailnet" && state.tailnetPath == "direct") ||
+            (state.route.isEmpty && ServerRoute.of(FoundService.address(state.endpoint)) == .lan) {
+            directHint = DirectHint(endpoint: state.endpoint, at: now)
+        }
+    }
+
     /// How to wake it (远程唤醒), as it said when last connected.
     var wake: [WakeTarget]? = nil
     var wakeReady: Bool? = nil

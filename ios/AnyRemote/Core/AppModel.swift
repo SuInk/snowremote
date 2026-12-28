@@ -894,7 +894,12 @@ final class AppModel: ObservableObject {
         pendingEndpoints = endpoints
         core?.setAskToConnect(ask)
         core?.setExpectedHost(hostID)
-        core?.connect(endpoints)
+        dialKnown(endpoints, hostID: hostID)
+    }
+
+    private func dialKnown(_ endpoints: String, hostID: String) {
+        let preferred = saved.first { $0.hostID == hostID }?.preferredEndpoint(in: endpoints) ?? ""
+        core?.connectPreferred(endpoints, preferred: preferred)
     }
 
     /// Switching from one computer to another from the 窗口 or 终端 tab (or a remote window): you
@@ -1188,7 +1193,7 @@ final class AppModel: ObservableObject {
         }
         core?.setAskToConnect(false)
         core?.setExpectedHost(hostID)
-        core?.connect(pendingEndpoints)
+        dialKnown(pendingEndpoints, hostID: hostID)
     }
 
     private func stopReconnecting() {
@@ -1858,6 +1863,8 @@ final class AppModel: ObservableObject {
         let before = saved.first { $0.hostID == s.host.hostID }
         var entry = SavedComputer(hostID: s.host.hostID, name: s.host.hostname.isEmpty ? "电脑" : s.host.hostname,
                                   endpoints: eps.joined(separator: ","), lastConnected: Date())
+        entry.directHint = before?.directHint
+        entry.noteRoute(s)
         // How to wake it: what it says now, else what it said before (an older computer says nothing).
         entry.wake = s.host.wake.isEmpty ? before?.wake : s.host.wake
         entry.wakeReady = s.host.wake.isEmpty ? before?.wakeReady : s.host.wakeReady

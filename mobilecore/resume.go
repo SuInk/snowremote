@@ -32,12 +32,19 @@ func wasAway(left, now time.Time) bool {
 // Even after a moment the computer is asked: the network may have changed meanwhile, and nothing
 // else would notice for 8 seconds.
 func (c *Core) resumed(away bool) {
+	cli := c.client()
 	if away {
-		tailnet.Resume()
+		c.deskMu.Lock()
+		addr := c.deskAddr
+		c.deskMu.Unlock()
+		if cli != nil && cli.Route() == "tailnet" && !tailnet.Usable(addr) {
+			addr, _ = clientconn.DialAddr(cli.Endpoint())
+		}
+		tailnet.Resume(addr)
 	}
-	if cli := c.client(); cli != nil {
+	if cli != nil {
 		if away {
-			cli.RestartDirect()
+			go cli.ResumeDirect()
 		}
 		go func() {
 			if cli.CheckAlive(aliveWait, quietFor, func() { c.setChecking(cli, true) }) {

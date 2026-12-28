@@ -95,7 +95,7 @@ func (c *Core) OpenDesktop(id, password string, remember bool, sink DesktopSink)
 		_ = s.Close()
 		return res(result{Code: "error", Message: "已取消"})
 	}
-	c.desk = s
+	c.desk, c.deskAddr = s, h.HostPort()
 	c.deskMu.Unlock()
 
 	p := &deskPump{s: s, sink: sink, kick: make(chan struct{}, 1), done: make(chan struct{})}
@@ -106,7 +106,7 @@ func (c *Core) OpenDesktop(id, password string, remember bool, sink DesktopSink)
 		c.deskMu.Lock()
 		mine := c.desk == s
 		if mine {
-			c.desk = nil
+			c.desk, c.deskAddr = nil, ""
 		}
 		c.deskMu.Unlock()
 		if sink != nil {
@@ -138,7 +138,7 @@ func (c *Core) DesktopInput(eventJSON string) {
 func (c *Core) CloseDesktop() {
 	c.deskMu.Lock()
 	s := c.desk
-	c.desk = nil
+	c.desk, c.deskAddr = nil, ""
 	c.deskGen++
 	c.deskMu.Unlock()
 	if s != nil {
