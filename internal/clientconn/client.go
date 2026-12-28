@@ -43,31 +43,31 @@ const (
 )
 
 type Callbacks struct {
-	OnSnapshot     func(protocol.StateSnapshot)
-	OnVideoFrame   func(protocol.VideoFrame)
-	OnAudio        func(protocol.VideoFrame) // the computer's sound: CodecAAC packets (StartAudio)
-	OnPopup        func(protocol.WindowPopupNotice)
-	OnThumbnail    func(protocol.WindowThumbnail)
-	OnAppIcon      func(protocol.AppIcon)
-	OnAppList      func(protocol.AppList)
-	OnSystemStats  func(protocol.SystemStats)
-	OnTextFocus    func(protocol.TextFocus)
-	OnPointerShape func(protocol.PointerShape) // set: streams ask for the pointer's looks
-	OnArranging    func(protocol.Arranging)
-	OnWindowGone   func(protocol.WindowGone)
-	OnStreamStats  func(protocol.StreamStats)
+	OnSnapshot       func(protocol.StateSnapshot)
+	OnVideoFrame     func(protocol.VideoFrame)
+	OnAudio          func(protocol.VideoFrame) // the computer's sound: CodecAAC packets (StartAudio)
+	OnPopup          func(protocol.WindowPopupNotice)
+	OnThumbnail      func(protocol.WindowThumbnail)
+	OnAppIcon        func(protocol.AppIcon)
+	OnAppList        func(protocol.AppList)
+	OnSystemStats    func(protocol.SystemStats)
+	OnTextFocus      func(protocol.TextFocus)
+	OnPointerShape   func(protocol.PointerShape) // set: streams ask for the pointer's looks
+	OnArranging      func(protocol.Arranging)
+	OnWindowGone     func(protocol.WindowGone)
+	OnStreamStats    func(protocol.StreamStats)
 	OnFileProgress   func(uploadID string, sent, total int64)
 	OnClipboard      func(text string)
 	OnClipboardImage func(pngData []byte)
 	OnFileOffer      func(protocol.FileOffer) // the computer sends a file: DownloadFile its Path, then AnswerOffer
-	OnRTT          func(rttMs int64)
-	OnBeat         func() // every 2.5 seconds while connected
-	OnTermExit     func(protocol.TermExitNotice)
-	OnUnlockResult func(protocol.UnlockHostResult)
-	OnError        func(code, message string)
-	OnRTCState     func(connected bool)
-	OnDirect       func(transport.DirectReport) // how the direct way goes, and the networks at both ends
-	OnDisconnect   func(err error)
+	OnRTT            func(rttMs int64)
+	OnBeat           func() // every 2.5 seconds while connected
+	OnTermExit       func(protocol.TermExitNotice)
+	OnUnlockResult   func(protocol.UnlockHostResult)
+	OnError          func(code, message string)
+	OnRTCState       func(connected bool)
+	OnDirect         func(transport.DirectReport) // how the direct way goes, and the networks at both ends
+	OnDisconnect     func(err error)
 }
 
 // Client manages a weak-network-hardened session to a remote anyremoted Host:
@@ -82,7 +82,7 @@ type Client struct {
 	endpoint   string
 	ws         *websocket.Conn
 	writeMu    sync.Mutex
-	sec        *securechan.Channel // seals every message after the hello challenge
+	sec        *securechan.Channel // device-to-device TLS, including the hello
 	closed     chan struct{}
 	closeOnce  sync.Once
 	cb         Callbacks
@@ -192,12 +192,7 @@ type ErrPairingDenied struct{ Reason string }
 
 func (e *ErrPairingDenied) Error() string { return e.Reason }
 
-// ErrHandshakeSealed means the host's sealed reply could not be opened: the pairing code was wrong,
-// or something between the two ends altered the handshake.
-// ErrPQDowngrade means a computer that used post-quantum encryption with this device before answered
-// without it: something between the two ends may have stripped it.
-var ErrPQDowngrade = errors.New("这台电脑以前用后量子加密，这次没有，可能有人在中间篡改连接")
-
+// ErrHandshakeSealed reports failure to authenticate the pairing exchange.
 var ErrHandshakeSealed = errors.New("pairing code is wrong, or the connection was tampered with")
 
 func normalizeClientWSURL(raw string) (canonicalEP, wsURL string) {
@@ -233,8 +228,8 @@ func (e *chainWanted) Error() string { return ErrPINRequired.Error() }
 
 // readApprovalCode takes the computer's part of the approval code, checks it is the one it committed to
 // before it knew this device's, and returns the code to show.
-func readApprovalCode(ws *websocket.Conn, sec *securechan.Channel, tr securechan.Transcript, commit, own string) (string, error) {
-	raw, err := readSealed(ws, sec)
+func readApprovalCode(sec *securechan.Channel, commit, own string) (string, error) {
+	raw, err := sec.ReadHandshake()
 	if err != nil {
 		return "", err
 	}
@@ -254,10 +249,10 @@ func readApprovalCode(ws *websocket.Conn, sec *securechan.Channel, tr securechan
 	if env.Type != protocol.MsgHelloCode || json.Unmarshal(env.Payload, &hc) != nil {
 		return "", errors.New("unexpected approval code message")
 	}
-	if err := securechan.CheckCodeCommit(tr, commit, hc.Nonce); err != nil {
+	if err := sec.CheckCodeCommit(commit, hc.Nonce); err != nil {
 		return "", &ErrPairingDenied{Reason: "两边的核对信息对不上，可能有人在中间，已停止连接"}
 	}
-	return securechan.ApprovalCode(tr, own, hc.Nonce)
+	return sec.ApprovalCode(own, hc.Nonce)
 }
 
 func Connect(opts ConnectOptions) (*Client, protocol.StateSnapshot, error) {
@@ -322,7 +317,7 @@ func connect(opts ConnectOptions, tail []devicechain.Record, preConn net.Conn, p
 			return heard, nil
 		},
 		HandshakeTimeout:  dialTimeout,
-		EnableCompression: false, // every post-challenge frame is AEAD-encrypted (incompressible)
+		EnableCompression: false, // TLS records are incompressible
 	}
 	id := opts.Store.Identity()
 	ws, _, err := dialer.Dial(wsURL, nil)
@@ -334,33 +329,32 @@ func connect(opts ConnectOptions, tail []devicechain.Record, preConn net.Conn, p
 		defer context.AfterFunc(opts.Context, func() { _ = ws.Close() })()
 	}
 
-	eph, err := securechan.NewEphemeral()
+	_ = ws.SetReadDeadline(time.Now().Add(clientHandshakeTimeout))
+	sec, err := securechan.Client(ws, opts.Store, strings.TrimSpace(opts.ExpectedHostID), clientWriteTimeout)
 	if err != nil {
 		_ = ws.Close()
 		return nil, protocol.StateSnapshot{}, err
 	}
 	chainSeq, chainHead := opts.Store.AccountChainHead()
 	helloEnv, _ := protocol.NewEnvelope(protocol.MsgHello, "init-1", protocol.HelloRequest{
-		DeviceID:       id.DeviceID,
-		DeviceName:     id.DeviceName,
-		PublicKey:      id.PublicKeyBase64(),
-		Version:        protocol.ProtocolVersion,
-		KexPublicKey:   eph.PublicBase64(),
-		PQKexPublicKey: eph.PQPublicBase64(),
-		ChainSeq:       chainSeq,
-		ChainHead:      chainHead,
-		ChainTail:      tail,
-		AskApproval:    opts.AskApproval && strings.TrimSpace(opts.PIN) == "",
-		Peek:           opts.Peek,
-		CodeVersion:    protocol.ApprovalCodeVersion,
+		DeviceID:    id.DeviceID,
+		DeviceName:  id.DeviceName,
+		PublicKey:   id.PublicKeyBase64(),
+		Version:     protocol.ProtocolVersion,
+		ChainSeq:    chainSeq,
+		ChainHead:   chainHead,
+		ChainTail:   tail,
+		AskApproval: opts.AskApproval && strings.TrimSpace(opts.PIN) == "",
+		Peek:        opts.Peek,
+		CodeVersion: protocol.ApprovalCodeVersion,
 	})
-	if err := writeJSONEnvelope(ws, nil, helloEnv); err != nil {
+	if err := writeJSONEnvelope(sec, helloEnv); err != nil {
 		_ = ws.Close()
 		return nil, protocol.StateSnapshot{}, err
 	}
 
 	_ = ws.SetReadDeadline(time.Now().Add(clientHandshakeTimeout))
-	_, rawChal, err := ws.ReadMessage()
+	rawChal, err := sec.ReadHandshake()
 	if err != nil {
 		_ = ws.Close()
 		return nil, protocol.StateSnapshot{}, err
@@ -394,48 +388,27 @@ func connect(opts ConnectOptions, tail []devicechain.Record, preConn net.Conn, p
 		_ = ws.Close()
 		return nil, protocol.StateSnapshot{}, errors.New("invalid challenge payload")
 	}
-	if chal.KexPublicKey == "" || chal.HostSignature == "" {
-		_ = ws.Close()
-		return nil, protocol.StateSnapshot{}, errors.New("host does not support end-to-end encryption; update AnyRemote on the host")
-	}
-
-	tr := securechan.Transcript{
-		ClientDeviceID:  id.DeviceID,
-		ClientPublicKey: id.PublicKeyBase64(),
-		ClientKex:       eph.PublicBase64(),
-		Nonce:           chal.Nonce,
-		HostPublicKey:   chal.HostPublicKey,
-		HostKex:         chal.KexPublicKey,
-	}
-	var pqSecret []byte
-	if chal.PQCiphertext != "" {
-		tr.ClientPQKex, tr.HostPQCipher = eph.PQPublicBase64(), chal.PQCiphertext
-		if pqSecret, err = eph.Decapsulate(chal.PQCiphertext); err != nil {
-			_ = ws.Close()
-			return nil, protocol.StateSnapshot{}, err
-		}
-	}
-	expected := strings.TrimSpace(opts.ExpectedHostID)
-	if err := securechan.VerifyHost(tr, chal.HostSignature, chal.Host.HostID, expected); err != nil {
-		_ = ws.Close()
-		return nil, protocol.StateSnapshot{}, err
-	}
-	// The ID is a short fingerprint: a computer known before must also have the very key it had.
-	if opts.Store != nil && !opts.Store.HostKeyMatches(chal.Host.HostID, chal.HostPublicKey) {
+	if chal.Host.HostID != sec.PeerID || chal.HostPublicKey != sec.PeerKey {
 		_ = ws.Close()
 		return nil, protocol.StateSnapshot{}, securechan.ErrHostIDMismatch
-	}
-	// A computer that has used post-quantum encryption with this device before must keep doing so: a
-	// classical answer from it means something in between took ML-KEM out.
-	if !tr.PQ() && opts.Store != nil && opts.Store.PQPinned(chal.Host.HostID) {
-		_ = ws.Close()
-		return nil, protocol.StateSnapshot{}, ErrPQDowngrade
 	}
 	if chal.Host.HostID == id.DeviceID || chal.HostPublicKey == id.PublicKeyBase64() {
 		_ = ws.Close()
 		return nil, protocol.StateSnapshot{}, ErrSelfConnect
 	}
 
+	// A first-time host must prove the code the user supplied. A previously
+	// pinned host can already recognize this device and skip pairing.
+	if !chal.RequiresPIN && strings.TrimSpace(opts.PIN) != "" {
+		if key, known := opts.Store.KnownHostKey(sec.PeerID); !known || key != sec.PeerKey {
+			_ = ws.Close()
+			return nil, protocol.StateSnapshot{}, ErrHandshakeSealed
+		}
+	}
+	if chal.Approval && (chal.RequiresPIN || !opts.AskApproval || opts.Peek) {
+		_ = ws.Close()
+		return nil, protocol.StateSnapshot{}, securechan.ErrOpen
+	}
 	if chal.RequiresPIN && strings.TrimSpace(opts.PIN) == "" {
 		_ = ws.Close()
 		if chal.ChainWanted && tail == nil {
@@ -455,20 +428,14 @@ func connect(opts ConnectOptions, tail []devicechain.Record, preConn net.Conn, p
 			return nil, protocol.StateSnapshot{}, err
 		}
 	}
-	pairingCode := ""
 	if chal.RequiresPIN {
-		pairingCode = auth.NormalizePairingCode(opts.PIN)
-	}
-	sec, err := securechan.Derive(eph, chal.KexPublicKey, pqSecret, tr, pairingCode, false)
-	if err != nil {
-		_ = ws.Close()
-		return nil, protocol.StateSnapshot{}, err
-	}
-
-	sig, err := id.SignNonce(tr.HashBase64())
-	if err != nil {
-		_ = ws.Close()
-		return nil, protocol.StateSnapshot{}, err
+		if err := sec.ProvePIN(auth.NormalizePairingCode(opts.PIN)); err != nil {
+			_ = ws.Close()
+			if errors.Is(err, securechan.ErrPairing) {
+				err = ErrHandshakeSealed
+			}
+			return nil, protocol.StateSnapshot{}, err
+		}
 	}
 	var authTail []devicechain.Record
 	if chal.ChainWanted && !chal.RequiresPIN {
@@ -477,19 +444,17 @@ func connect(opts ConnectOptions, tail []devicechain.Record, preConn net.Conn, p
 		}
 	}
 	authEnv, _ := protocol.NewEnvelope(protocol.MsgHelloAuth, "init-2", protocol.HelloAuth{
-		Signature:  sig,
-		PIN:        strings.TrimSpace(opts.PIN),
 		ChainTail:  authTail,
 		CodeNonce:  codeNonce,
 		TakesFiles: opts.Callbacks.OnFileOffer != nil && !opts.Peek,
 	})
-	if err := writeJSONEnvelope(ws, sec, authEnv); err != nil {
+	if err := writeJSONEnvelope(sec, authEnv); err != nil {
 		_ = ws.Close()
 		return nil, protocol.StateSnapshot{}, err
 	}
 
 	if chal.Approval {
-		code, err := readApprovalCode(ws, sec, tr, chal.CodeCommit, codeNonce)
+		code, err := readApprovalCode(sec, chal.CodeCommit, codeNonce)
 		if err != nil {
 			_ = ws.Close()
 			return nil, protocol.StateSnapshot{Host: chal.Host}, err
@@ -499,7 +464,7 @@ func connect(opts ConnectOptions, tail []devicechain.Record, preConn net.Conn, p
 		}
 		_ = ws.SetReadDeadline(time.Now().Add(protocol.PairingApprovalTimeout + clientHandshakeTimeout))
 	}
-	rawAck, err := readSealed(ws, sec)
+	rawAck, err := sec.ReadHandshake()
 	if err != nil {
 		_ = ws.Close()
 		if errors.Is(err, securechan.ErrOpen) {
@@ -530,12 +495,12 @@ func connect(opts ConnectOptions, tail []devicechain.Record, preConn net.Conn, p
 		_ = ws.Close()
 		return nil, protocol.StateSnapshot{}, err
 	}
-	if opts.Store != nil {
-		opts.Store.PinHostKey(chal.Host.HostID, chal.HostPublicKey)
+	if !ack.Trusted || ack.Snapshot.Host.HostID != sec.PeerID {
+		_ = ws.Close()
+		return nil, protocol.StateSnapshot{}, securechan.ErrHostIDMismatch
 	}
-	if tr.PQ() && opts.Store != nil {
-		opts.Store.PinPQ(chal.Host.HostID)
-	}
+	opts.Store.PinHostKey(sec.PeerID, sec.PeerKey)
+	opts.Store.PinPQ(sec.PeerID)
 
 	ws.SetPongHandler(func(string) error {
 		_ = ws.SetReadDeadline(time.Now().Add(clientReadTimeout))
@@ -632,12 +597,12 @@ func (c *Client) ICEServers() []protocol.ICEServer {
 	return append([]protocol.ICEServer(nil), c.iceServers...)
 }
 
-// IsRTCSealed reports whether the direct path's messages are sealed with the end-to-end keys too.
+// IsRTCSealed reports whether the WebRTC peer completed its authenticated DTLS connection.
 func (c *Client) IsRTCSealed() bool {
 	c.rtcMu.Lock()
 	peer := c.rtc
 	c.rtcMu.Unlock()
-	return peer != nil && peer.Sealed()
+	return peer != nil && peer.DTLSConnected()
 }
 
 // ForwardedConnections is how many forwarded connections are open.
@@ -1029,17 +994,15 @@ func (c *Client) UnlockHost(password string, verifyOnly, keep, auto bool) error 
 			return err
 		}
 	}
-	env, err := auth.EncryptUnlockPassword(pubKey, h.UnlockPQPublicKey, password)
+	env, err := auth.EncryptUnlockPassword(pubKey, password)
 	if err != nil {
 		return err
 	}
 	return c.sendControl(protocol.MsgUnlockHost, protocol.UnlockHostRequest{
-		EphemeralPubKey: env.EphemeralPub,
-		PQCiphertext:    env.PQCiphertext,
-		Nonce:           env.Nonce,
-		Ciphertext:      env.Ciphertext,
-		VerifyOnly:      verifyOnly,
-		Keep:            escrow,
+		Encapsulation: env.Encapsulation,
+		Ciphertext:    env.Ciphertext,
+		VerifyOnly:    verifyOnly,
+		Keep:          escrow,
 	})
 }
 
@@ -1435,7 +1398,6 @@ func (c *Client) startWebRTCUpgrade() {
 		return
 	default:
 	}
-	offer.Sealed = c.sec != nil // ask for sealed data channels (see protocol.WebRTCSDPPayload)
 	_ = c.sendControl(protocol.MsgWebRTCOffer, offer)
 	peer.StartTrickle()
 }
@@ -1450,14 +1412,7 @@ func (c *Client) readLoop() {
 	}()
 
 	for {
-		mt, raw, err := c.ws.ReadMessage()
-		if err == nil {
-			if mt != websocket.BinaryMessage {
-				err = securechan.ErrOpen
-			} else {
-				mt, raw, err = c.sec.Open(raw)
-			}
-		}
+		mt, raw, err := c.sec.ReadMessage()
 		if err != nil {
 			exitErr = fmt.Errorf("%w (%d bytes received)", err, c.wire.bytes.Load())
 			return
@@ -1482,7 +1437,10 @@ func (c *Client) readLoop() {
 		case protocol.MsgPictureUDP:
 			var p protocol.PictureUDP
 			if json.Unmarshal(env.Payload, &p) == nil && p.Port != 0 {
-				go c.openPictureUDP(p.Port)
+				// Consume each generation once, in TLS message order, before starting the socket.
+				if params, err := c.sec.AcceptPictureKeys(p.Generation); err == nil {
+					go c.openPictureUDP(p.Port, params)
+				}
 			}
 		case protocol.MsgPong:
 			var p protocol.PingPayload
@@ -1671,9 +1629,6 @@ func (c *Client) readLoop() {
 				peer := c.rtc
 				c.rtcMu.Unlock()
 				if peer != nil {
-					if ans.Sealed && c.sec != nil {
-						peer.SetSealer(c.sec) // before the channels open
-					}
 					_ = peer.ApplyAnswer(ans)
 				}
 			}
@@ -1771,40 +1726,15 @@ func (c *Client) sendControl(msgType protocol.MessageType, payload any) error {
 		default:
 		}
 	}
-	return writeJSONEnvelope(c.ws, c.sec, env)
+	return writeJSONEnvelope(c.sec, env)
 }
 
-// writeJSONEnvelope writes one control message, sealed when sec is set. Callers serialize writes
-// (writeMu after the handshake), so the wire order matches the channel's sequence numbers.
-func writeJSONEnvelope(ws *websocket.Conn, sec *securechan.Channel, env protocol.Envelope) error {
+func writeJSONEnvelope(sec *securechan.Channel, env protocol.Envelope) error {
 	raw, err := json.Marshal(env)
 	if err != nil {
 		return err
 	}
-	_ = ws.SetWriteDeadline(time.Now().Add(clientWriteTimeout))
-	if sec != nil {
-		return ws.WriteMessage(websocket.BinaryMessage, sec.Seal(securechan.KindText, raw))
-	}
-	return ws.WriteMessage(websocket.TextMessage, raw)
-}
-
-// readSealed reads one message during the handshake and opens it; it must be a sealed text message.
-func readSealed(ws *websocket.Conn, sec *securechan.Channel) ([]byte, error) {
-	mt, raw, err := ws.ReadMessage()
-	if err != nil {
-		return nil, err
-	}
-	if mt != websocket.BinaryMessage {
-		return nil, securechan.ErrOpen
-	}
-	kind, data, err := sec.Open(raw)
-	if err != nil {
-		return nil, err
-	}
-	if kind != securechan.KindText {
-		return nil, securechan.ErrOpen
-	}
-	return data, nil
+	return sec.WriteMessage(websocket.TextMessage, raw)
 }
 
 // RemoteTermConn is a hot-rebindable, non-blocking io.ReadWriteCloser for MyGo's Ghostty terminal.

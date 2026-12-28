@@ -12,6 +12,7 @@ import (
 	"anyremote/internal/clientconn"
 	"anyremote/internal/devicechain"
 	"anyremote/internal/host"
+	"anyremote/internal/testutil/legacychain"
 )
 
 // removal is a computer with a phone allowed at its screen, an old phone from before computers asked,
@@ -117,10 +118,7 @@ func TestStrangerCannotRemoveDevices(t *testing.T) {
 		r.acct.add(signerOf(t, r.old), r.old)
 		r.acct.remove(signerOf(t, r.thief), r.thief)
 		r.acct.add(signerOf(t, r.thief), r.thief)
-		rec, err := devicechain.RecoverySigner(devicechain.NewRecoveryCode())
-		if err != nil {
-			t.Fatal(err)
-		}
+		rec := legacychain.Signer()
 		k := rec.Keys()
 		r.acct.append(thief, devicechain.Record{Op: devicechain.OpRecovery, Recovery: &k})
 		r.acct.remove(rec, r.old)

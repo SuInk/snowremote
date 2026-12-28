@@ -152,6 +152,7 @@ func TestWebRTCChunkedFrameTransport(t *testing.T) {
 	var err error
 
 	offerPeer, offerSDP, err := transport.NewOfferPeer(nil, transport.PeerCallbacks{
+		HoldTrickle: true,
 		OnFrame: func(vf protocol.VideoFrame) {
 			select {
 			case gotFrame <- vf:
@@ -194,6 +195,7 @@ func TestWebRTCChunkedFrameTransport(t *testing.T) {
 		t.Fatalf("NewAnswerPeer: %v", err)
 	}
 	defer answerPeer.Close()
+	offerPeer.StartTrickle() // publish the answer peer before ICE callbacks can access it
 
 	if err := offerPeer.ApplyAnswer(ansSDP); err != nil {
 		t.Fatalf("ApplyAnswer: %v", err)

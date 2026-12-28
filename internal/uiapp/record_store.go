@@ -97,7 +97,8 @@ func (s *recordStore) cipher() cipher.AEAD {
 			return
 		}
 		if block, err := aes.NewCipher(key); err == nil {
-			s.aead, _ = cipher.NewGCM(block)
+			// The standard library uses the same 12-byte nonce prefix as older records.
+			s.aead, _ = cipher.NewGCMWithRandomNonce(block)
 		}
 	})
 	return s.aead
@@ -127,11 +128,11 @@ func (s *recordStore) get(host, kind string) []byte {
 		return nil
 	}
 	sealed, err := os.ReadFile(filepath.Join(s.dir, name))
-	if err != nil || len(sealed) < gcm.NonceSize() {
+	if err != nil || len(sealed) < gcm.Overhead() {
 		return nil
 	}
 	// The name is sealed in: a file moved to another computer's folder doesn't open.
-	plain, err := gcm.Open(nil, sealed[:gcm.NonceSize()], sealed[gcm.NonceSize():], []byte(name))
+	plain, err := gcm.Open(nil, nil, sealed, []byte(name))
 	if err != nil {
 		return nil
 	}
@@ -181,15 +182,11 @@ func (s *recordStore) writeOne(name string, data []byte) {
 	if gcm == nil {
 		return
 	}
-	nonce := make([]byte, gcm.NonceSize())
-	if _, err := rand.Read(nonce); err != nil {
-		return
-	}
 	if os.MkdirAll(filepath.Dir(path), 0o700) != nil {
 		return
 	}
 	tmp := path + ".new"
-	if os.WriteFile(tmp, gcm.Seal(nonce, nonce, data, []byte(name)), 0o600) == nil {
+	if os.WriteFile(tmp, gcm.Seal(nil, nil, data, []byte(name)), 0o600) == nil {
 		_ = os.Rename(tmp, path)
 	}
 }

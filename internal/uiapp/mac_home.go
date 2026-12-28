@@ -15,7 +15,6 @@ import (
 
 	"anyremote/internal/platform"
 	"anyremote/internal/protocol"
-	"anyremote/internal/tailnet"
 )
 
 // MARK: - A computer's 主页
@@ -485,17 +484,11 @@ func (a *App) renderHomeSideConn(c *ui.Context, d sideDevice) {
 			codec = "HEVC"
 		}
 	}
-	enc := tr("端到端 · PQ")
+	enc := "--"
 	if connected {
+		enc = tr("端到端 · TLS 1.3")
 		if sc := a.conn.StreamCodec(); sc != "" {
 			codec = strings.ToUpper(sc)
-		}
-		if a.conn.Route() == "tailnet" {
-			if host, _, err := splitHost(a.conn.Endpoint()); err == nil {
-				if p, _ := tailnet.PeerPath(host); p == "direct" {
-					enc = "WireGuard · PQ"
-				}
-			}
 		}
 	}
 	qualityText := a.presetShortLabel() + " · " + codec

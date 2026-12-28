@@ -42,7 +42,7 @@ func (c *Client) askPictureUDP() {
 }
 
 // openPictureUDP goes to the port the computer answered with.
-func (c *Client) openPictureUDP(port uint16) {
+func (c *Client) openPictureUDP(port uint16, params []byte) {
 	ip, ok := c.picturePeer()
 	if !ok || c.forceTCP.Load() {
 		return
@@ -52,9 +52,14 @@ func (c *Client) openPictureUDP(port uint16) {
 		log.Printf("[client] no UDP for pictures to %s: %v", ip, err)
 		return
 	}
+	udp, err := transport.NewUDPReceiver(conn, params, c.acknowledgeAndDeliverFrame)
+	if err != nil {
+		_ = conn.Close()
+		return
+	}
 	c.udpMu.Lock()
 	old := c.udp
-	c.udp = transport.NewUDPReceiver(conn, c.sec, c.acknowledgeAndDeliverFrame)
+	c.udp = udp
 	c.udpMu.Unlock()
 	if old != nil {
 		old.Close()

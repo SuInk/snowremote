@@ -701,6 +701,10 @@ func classify(err error) (code, message string) {
 	switch {
 	case errors.Is(err, clientconn.ErrSelfConnect):
 		return ErrCodeSelf, "这是本机自己，不能连接并控制本机"
+	case errors.Is(err, securechan.ErrLegacy):
+		return ErrCodeNetwork, securechan.ErrLegacy.Error()
+	case errors.Is(err, clientconn.ErrHandshakeSealed):
+		return ErrCodeDenied, "未能验证配对码，请核对后重试"
 	case errors.Is(err, securechan.ErrHostIDMismatch):
 		return ErrCodeWrongHost, "这个地址上不是你要连的那台电脑，已停止连接"
 	case errors.As(err, &denied) && denied.Reason != "":

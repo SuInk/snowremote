@@ -91,7 +91,7 @@ func (a *App) signInWays(c *ui.Context) []signInWay {
 // signInHome reports whether the sheet shows the home page rather than a form.
 func (a *App) signInHome(c *ui.Context) bool {
 	a.loadProviders()
-	return !a.signInMore && !a.acctResetMode && a.emailSent == "" && (a.oauth.providers == nil || len(a.signInWays(c)) > 0)
+	return !a.signInMore && a.emailSent == "" && (a.oauth.providers == nil || len(a.signInWays(c)) > 0)
 }
 
 // tailscaleOffered: Tailscale is not a way into the AnyRemote account but the other one a computer

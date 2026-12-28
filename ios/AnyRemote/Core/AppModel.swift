@@ -125,8 +125,6 @@ final class AppModel: ObservableObject {
     @Published private(set) var oauthBusy: OAuthProvider?
     private let webAuth = WebAuth()
     private let appleAuth = AppleAuth()
-    /// A recovery code to show once (a new account, or a new code made).
-    @Published var recoveryToShow: String?
     @Published var alert: String?
     /// A computer that couldn't be connected to for something wanted there.
     @Published var connectPrompt: ConnectPrompt?
@@ -2319,7 +2317,6 @@ final class AppModel: ObservableObject {
         account = st
         signedIn = true
         if !st.provider.isEmpty { lastSignInWay = st.provider }
-        if !st.recoveryCode.isEmpty { recoveryToShow = st.recoveryCode }
         if !tailnet.running && !wireguardOn && !accountRemindTailscaleDismissed {
             Task { // wait for the sign-in sheet to finish dismissing before presenting the alert
                 try? await Task.sleep(for: .seconds(0.8))
@@ -2687,15 +2684,6 @@ final class AppModel: ObservableObject {
         if await accountAction({ core in try core.accountRemoveDevice(d.deviceID) }) { await refreshAccount() }
     }
 
-    func newRecoveryCode() async {
-        await accountAction({ core in
-            var err: NSError?
-            let s = core.accountNewRecoveryCode(&err)
-            if let err { throw err }
-            return s
-        }) { recoveryToShow = $0 }
-    }
-
     /// The name to show for the account: its nickname, else the username or address it signed in with.
     var accountName: String {
         if let n = account?.name.trimmingCharacters(in: .whitespaces), !n.isEmpty { return n }
@@ -2794,12 +2782,6 @@ final class AppModel: ObservableObject {
 
     func changePassword(old: String, new: String) async -> Bool {
         await accountAction { core in try core.accountChangePassword(old, newPassword: new) }
-    }
-
-    func resetPassword(username: String, recoveryCode: String, new: String) async -> Bool {
-        let service = Self.accountService
-        let u = username.trimmingCharacters(in: .whitespacesAndNewlines), c = recoveryCode.trimmingCharacters(in: .whitespacesAndNewlines)
-        return await accountAction { core in try core.accountResetPassword(service, username: u, recoveryCode: c, newPassword: new) }
     }
 
     func signOut() async {

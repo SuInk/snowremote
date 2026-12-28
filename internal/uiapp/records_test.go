@@ -2,6 +2,9 @@ package uiapp
 
 import (
 	"bytes"
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/rand"
 	"os"
 	"path/filepath"
 	"strings"
@@ -48,6 +51,28 @@ func TestRecordStore(t *testing.T) {
 	_ = os.WriteFile(other, raw, 0o600)
 	if got := again.get("other", recChat); got != nil {
 		t.Errorf("opened as another computer's: %q", got)
+	}
+	// Files created by the old explicit nonce-prefix writer must still open.
+	key, err := again.loadKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy, err := cipher.NewGCM(block)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nonce := make([]byte, legacy.NonceSize())
+	rand.Read(nonce)
+	old := legacy.Seal(nonce, nonce, []byte("previous"), []byte(recordPath("studio", recChat)))
+	if err := os.WriteFile(p, old, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if string(again.get("studio", recChat)) != "previous" {
+		t.Fatal("old record unreadable")
 	}
 	again.put("studio", recChat, nil)
 	again.flush()

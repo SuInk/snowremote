@@ -1,7 +1,7 @@
 // Package accountsession is a device's sign-in to the AnyRemote account service, shared by the phone
 // core (mobilecore) and the desktop app (uiapp). Everything that signs with the device's key is here:
-// registering, signing in, starting the account's device chain, approving devices, joining with the
-// recovery code, removing devices, passwords. The device chain the account holds is kept in the device's
+// registering, signing in, starting the account's device chain, approving devices,
+// removing devices, passwords. The device chain the account holds is kept in the device's
 // auth.Store, so devices on the account need no pairing code: each is allowed once at a computer, then connects.
 //
 // The sign-in (Saved) is the app's to keep somewhere safe (Keychain / Keystore): OnSaved is called
@@ -42,7 +42,6 @@ type Status struct {
 	DeviceID     string   `json:"device_id"`
 	DeviceStatus string   `json:"device_status"`           // account.StatusActive or StatusPending
 	ApprovalCode string   `json:"approval_code,omitempty"` // pending: the two digits both screens show
-	RecoveryCode string   `json:"recovery_code,omitempty"` // only when this call made it: show it once
 	Usernames    []string `json:"usernames"`
 	// Identities are the ways to sign in to the account (password, GitHub, Google, Apple).
 	Identities []account.IdentitySummary `json:"identities"`
@@ -253,13 +252,13 @@ func tokenStatus(tok string) string {
 }
 
 // Register makes an account with a username and password, signs this device in and starts the
-// account's device chain with it. The Status carries the new recovery code: show it once.
+// account's device chain with it.
 func (s *Session) Register(serviceURL, username, password string) (Status, error) {
 	return s.passwordSignIn(serviceURL, username, password, true)
 }
 
 // SignIn signs this device in with a username and password: active when it is already on the account,
-// else pending until a device on it approves (or AccountJoinWithRecoveryCode).
+// else pending until a device on it approves.
 func (s *Session) SignIn(serviceURL, username, password string) (Status, error) {
 	return s.passwordSignIn(serviceURL, username, password, false)
 }
@@ -276,7 +275,7 @@ func (s *Session) passwordSignIn(serviceURL, username, password string, register
 
 // GitHubSignIn signs this device in with the code GitHub's page gave and the PKCE verifier it was
 // opened with (internal/oauth). A first sign-in is asked about first (Status.NewWay); CreateNew then
-// makes the account, and its Status carries the recovery code.
+// makes the account.
 func (s *Session) GitHubSignIn(serviceURL, code, verifier string) (Status, error) {
 	return s.signIn(serviceURL, account.ProviderGitHub, "", func(ctx context.Context, cl *account.Client, proof account.DeviceProof) (account.SignInResult, error) {
 		return cl.GitHubSignIn(ctx, code, verifier, proof)
@@ -395,9 +394,8 @@ func (s *Session) signIn(serviceURL, provider, username string, call func(contex
 	s.set(&Saved{ServiceURL: serviceURL, AccountID: res.AccountID, DeviceID: res.DeviceID, Username: username, Provider: provider,
 		RefreshToken: res.RefreshToken, AccessToken: res.AccessToken, AccessExpiresAt: res.AccessExpiresAt})
 
-	recovery := ""
 	if res.NeedsGenesis {
-		if recovery, err = s.genesis(ctx, cl, res.AccessToken, res.AccountID); err != nil {
+		if err = s.genesis(ctx, cl, res.AccessToken, res.AccountID); err != nil {
 			return Status{}, err
 		}
 	}
@@ -421,7 +419,6 @@ func (s *Session) signIn(serviceURL, provider, username string, call func(contex
 		next.Username = st.Usernames[0]
 		s.set(&next)
 	}
-	st.RecoveryCode = recovery
 	return st, nil
 }
 
@@ -466,30 +463,22 @@ func (s *Session) ForgetNewWay() {
 	s.asked = nil
 }
 
-// genesis starts the account's device chain with this device and a new recovery code.
-func (s *Session) genesis(ctx context.Context, cl *account.Client, access, acct string) (string, error) {
+// genesis starts the device chain without generating a recovery secret.
+func (s *Session) genesis(ctx context.Context, cl *account.Client, access, acct string) error {
 	me, err := s.signer()
 	if err != nil {
-		return "", err
+		return err
 	}
-	code := devicechain.NewRecoveryCode()
-	rs, err := devicechain.RecoverySigner(code)
-	if err != nil {
-		return "", err
-	}
-	k, rk := me.Keys(), rs.Keys()
+	k := me.Keys()
 	rec, err := devicechain.NewState(acct).Next(me, devicechain.Record{Op: devicechain.OpGenesis, DeviceID: me.ID,
-		DeviceName: s.DeviceName, Platform: s.Platform, DeviceKeys: &k, Recovery: &rk}, time.Now().Unix())
+		DeviceName: s.DeviceName, Platform: s.Platform, DeviceKeys: &k}, time.Now().Unix())
 	if err != nil {
-		return "", err
+		return err
 	}
-	if err := cl.AppendRecord(ctx, access, rec); err != nil {
-		if errors.Is(err, account.ErrChainConflict) {
-			return "", nil // another device started it first: this one asks to join
-		}
-		return "", err
+	if err = cl.AppendRecord(ctx, access, rec); errors.Is(err, account.ErrChainConflict) {
+		return nil
 	}
-	return code, nil
+	return err
 }
 
 // status reads the account and keeps its chain when this device is on it. Under mu.
@@ -718,29 +707,6 @@ func (s *Session) Deny(approvalID string) error {
 	return cl.DenyApproval(ctx, access, approvalID)
 }
 
-// JoinWithRecoveryCode lets this (pending) device in with the account's recovery code.
-func (s *Session) JoinWithRecoveryCode(code string) error {
-	rs, err := devicechain.RecoverySigner(code)
-	if err != nil {
-		return err
-	}
-	me, err := s.signer()
-	if err != nil {
-		return err
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	ctx, cancel := s.ctx()
-	defer cancel()
-	k := me.Keys()
-	err = s.appendRecord(ctx, rs, devicechain.Record{Op: devicechain.OpAdd, DeviceID: me.ID, DeviceName: s.DeviceName, Platform: s.Platform, DeviceKeys: &k})
-	var e *account.Error
-	if errors.As(err, &e) && e.Status == 400 {
-		return errors.New("恢复码不对")
-	}
-	return err
-}
-
 // RemoveDevice takes a device off the account: it stops connecting without a code and is signed out.
 func (s *Session) RemoveDevice(deviceID string) error {
 	me, err := s.signer()
@@ -752,29 +718,6 @@ func (s *Session) RemoveDevice(deviceID string) error {
 	ctx, cancel := s.ctx()
 	defer cancel()
 	return s.appendRecord(ctx, me, devicechain.Record{Op: devicechain.OpRemove, DeviceID: deviceID})
-}
-
-// NewRecoveryCode replaces the account's recovery code (the old one stops working) and returns the new
-// one, to show once.
-func (s *Session) NewRecoveryCode() (string, error) {
-	me, err := s.signer()
-	if err != nil {
-		return "", err
-	}
-	code := devicechain.NewRecoveryCode()
-	rs, err := devicechain.RecoverySigner(code)
-	if err != nil {
-		return "", err
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	ctx, cancel := s.ctx()
-	defer cancel()
-	rk := rs.Keys()
-	if err := s.appendRecord(ctx, me, devicechain.Record{Op: devicechain.OpRecovery, Recovery: &rk}); err != nil {
-		return "", err
-	}
-	return code, nil
 }
 
 // LinkGitHub adds a GitHub account (the code its page gave and the PKCE verifier) to the signed-in
@@ -932,7 +875,7 @@ func (s *Session) withAccount(call func(context.Context, *account.Client, string
 }
 
 // Merge merges the account the last Status.Merge named into the signed-in one: its ways to sign in and
-// its devices move here, and it is gone, with its recovery code.
+// its devices move here, and it is gone.
 func (s *Session) Merge() (Status, error) {
 	return s.withAccount(func(ctx context.Context, cl *account.Client, access string) error {
 		if s.merge == "" {
@@ -972,21 +915,6 @@ func (s *Session) ChangePassword(oldPassword, newPassword string) error {
 		return err
 	}
 	return cl.ChangePassword(ctx, access, oldPassword, newPassword)
-}
-
-// ResetPassword sets a new password with the account's recovery code (no sign-in needed).
-func ResetPassword(serviceURL, username, recoveryCode, newPassword string) error {
-	rs, err := devicechain.RecoverySigner(recoveryCode)
-	if err != nil {
-		return err
-	}
-	r, err := account.SignPasswordReset(rs, username, newPassword, time.Now())
-	if err != nil {
-		return err
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	return (&account.Client{BaseURL: serviceURL}).ResetPassword(ctx, r)
 }
 
 // SignOut signs this device out: it leaves the account's device chain (unless it is the last device on

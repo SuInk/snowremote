@@ -109,11 +109,6 @@ func (c *Client) PasswordSignIn(ctx context.Context, username, password string, 
 	return out, err
 }
 
-// ResetPassword sets a new password with a reset signed by the recovery code (SignPasswordReset).
-func (c *Client) ResetPassword(ctx context.Context, r PasswordReset) error {
-	return c.call(ctx, http.MethodPost, "/v1/auth/password/reset", "", r, nil)
-}
-
 // ChangePassword changes the account's password from a device on it.
 func (c *Client) ChangePassword(ctx context.Context, access, oldPassword, newPassword string) error {
 	return c.call(ctx, http.MethodPost, "/v1/account/password", access, map[string]string{"old_password": oldPassword, "new_password": newPassword}, nil)

@@ -1,13 +1,9 @@
 package accountsession
 
-import (
-	"testing"
-
-	"anyremote/internal/devicechain"
-)
+import "testing"
 
 // With a stolen way to sign in, someone merges the person's account into their own. The computer follows,
-// and the devices it let in keep coming in whatever the thief signs, with the recovery code too.
+// and the devices it let in keep coming in whatever the thief signs.
 func TestMergedIntoAStrangersAccount(t *testing.T) {
 	svc := githubService(t)
 	mac, phone, thief := newSession(t, "Mac"), newSession(t, "iPhone"), newSession(t, "thief")
@@ -31,8 +27,8 @@ func TestMergedIntoAStrangersAccount(t *testing.T) {
 	}
 
 	theirs, err := thief.Register(svc, "thief", "correct horse")
-	if err != nil || theirs.RecoveryCode == "" {
-		t.Fatalf("%+v %v", theirs, err)
+	if err != nil {
+		t.Fatal(err)
 	}
 	if st, err := thief.LinkGitHub("42", "v"); err != nil || st.Merge == nil {
 		t.Fatalf("no offer: %+v %v", st, err)
@@ -58,19 +54,10 @@ func TestMergedIntoAStrangersAccount(t *testing.T) {
 	}
 	follow("the phone moved too")
 
-	rec, err := devicechain.RecoverySigner(theirs.RecoveryCode)
-	if err != nil {
+	if err := thief.RemoveDevice(id.DeviceID); err != nil {
 		t.Fatal(err)
 	}
-	thief.mu.Lock()
-	ctx, cancel := thief.ctx()
-	err = thief.appendRecord(ctx, rec, devicechain.Record{Op: devicechain.OpRemove, DeviceID: id.DeviceID})
-	cancel()
-	thief.mu.Unlock()
-	if err != nil {
-		t.Fatal(err)
-	}
-	follow("removed with the thief's recovery code")
+	follow("removed by the thief")
 }
 
 // The person merges two accounts of their own, on either device: whoever came in still does.
@@ -157,16 +144,7 @@ func TestSignedInAgainToAStrangersAccount(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	rec, err := devicechain.RecoverySigner(theirs.RecoveryCode)
-	if err != nil {
-		t.Fatal(err)
-	}
-	thief.mu.Lock()
-	ctx, cancel := thief.ctx()
-	err = thief.appendRecord(ctx, rec, devicechain.Record{Op: devicechain.OpRemove, DeviceID: id.DeviceID})
-	cancel()
-	thief.mu.Unlock()
-	if err != nil {
+	if err := thief.RemoveDevice(id.DeviceID); err != nil {
 		t.Fatal(err)
 	}
 	if st, err := mac.Status(); err != nil || st.AccountID != theirs.AccountID {

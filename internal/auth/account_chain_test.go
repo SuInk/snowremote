@@ -8,11 +8,12 @@ import (
 	"time"
 
 	"anyremote/internal/devicechain"
+	"anyremote/internal/testutil/legacychain"
 )
 
 func chainFor(t *testing.T, acct string, devs ...*Store) []devicechain.Record {
 	t.Helper()
-	rec, _ := devicechain.RecoverySigner(devicechain.NewRecoveryCode())
+	rec := legacychain.Signer()
 	st := devicechain.NewState(acct)
 	var recs []devicechain.Record
 	first, _ := devicechain.DeviceSigner(devs[0].Identity().PrivateKey)
@@ -86,5 +87,37 @@ func TestAccountChainStore(t *testing.T) {
 	}
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Fatal("chain file left behind")
+	}
+}
+
+func TestLegacyRecoveryOnlyFromStoredHistory(t *testing.T) {
+	host, _ := LoadOrCreateStore(t.TempDir(), "")
+	host.KeepAccess()
+	me, _ := devicechain.DeviceSigner(host.Identity().PrivateKey)
+	legacy := legacychain.Signer()
+	k, rk := me.Keys(), legacy.Keys()
+	st := devicechain.NewState("old")
+	g, err := st.Next(me, devicechain.Record{Op: devicechain.OpGenesis, DeviceID: me.ID, DeviceKeys: &k, Recovery: &rk}, time.Now().Unix())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := host.SetAccountChain("old", []devicechain.Record{g}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Apply(g); err != nil {
+		t.Fatal(err)
+	}
+	phone, _ := LoadOrCreateStore(t.TempDir(), "")
+	other, _ := devicechain.DeviceSigner(phone.Identity().PrivateKey)
+	pk := other.Keys()
+	r, err := st.Next(legacy, devicechain.Record{Op: devicechain.OpAdd, DeviceID: other.ID, DeviceKeys: &pk}, time.Now().Unix())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := host.ExtendAccountChain([]devicechain.Record{r}); ok || err != ErrChainFromService {
+		t.Fatalf("peer recovery: %v %v", ok, err)
+	}
+	if err := host.SetAccountChain("old", []devicechain.Record{g, r}); err != nil {
+		t.Fatal(err)
 	}
 }

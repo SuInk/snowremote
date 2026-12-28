@@ -927,6 +927,7 @@ final class PrivacyCurtain: @unchecked Sendable {
                 w.isOpaque = true
                 w.hasShadow = false
                 w.ignoresMouseEvents = true
+                w.sharingType = .none
                 w.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]
                 w.backgroundColor = look.background
                 w.contentView = CurtainView(frame: NSRect(origin: .zero, size: screen.frame.size), look: look)
@@ -1051,13 +1052,11 @@ final class CurtainHotKey: @unchecked Sendable {
 
 let curtainHotKey = CurtainHotKey()
 
-/// What a whole display's picture shows: everything but this app's own windows, the privacy
-/// curtain among them (listing the curtain's windows alone is not enough: ScreenCaptureKit may
-/// not have them yet).
+/// What a whole display's picture shows: everything including AnyRemote's own main window,
+/// excluding only the privacy curtain windows (which also set sharingType = .none so they are
+/// never captured even before ScreenCaptureKit refreshes its window list).
 func displayFilter(_ d: SCDisplay, selfApp: SCRunningApplication?, curtain: [SCWindow]) -> SCContentFilter {
-    if let selfApp {
-        return SCContentFilter(display: d, excludingApplications: [selfApp], exceptingWindows: [])
-    }
+    _ = selfApp
     return SCContentFilter(display: d, excludingWindows: curtain)
 }
 

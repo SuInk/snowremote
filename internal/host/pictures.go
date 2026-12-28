@@ -200,7 +200,15 @@ func (c *clientConn) handlePictureUDP(req protocol.PictureUDP, reqID string) {
 	answer := protocol.PictureUDP{}
 	if !req.Off {
 		if pc, from := c.listenPictures(); pc != nil {
-			udp = transport.NewUDPSender(pc, from.AddrPort().Addr(), c.sec)
+			gen, params, err := c.sec.NewPictureKeys()
+			if err == nil {
+				udp, err = transport.NewUDPSender(pc, from.AddrPort().Addr(), params)
+			}
+			answer.Generation = gen
+			if err != nil {
+				_ = pc.Close()
+				return
+			}
 			answer.Port = pc.LocalAddr().(*net.UDPAddr).AddrPort().Port()
 		}
 	}

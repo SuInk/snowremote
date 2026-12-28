@@ -476,7 +476,6 @@ struct AccountStatus: Codable, Equatable {
     var accountID: String
     var deviceStatus: String
     var approvalCode: String
-    var recoveryCode: String
     var usernames: [String]
     var identities: [AccountIdentity]
     var devices: [AccountDevice]
@@ -514,7 +513,7 @@ struct AccountStatus: Codable, Equatable {
     func identity(_ provider: String) -> AccountIdentity? { identities.first { $0.provider == provider } }
 
     enum CodingKeys: String, CodingKey {
-        case accountID = "account_id", deviceStatus = "device_status", approvalCode = "approval_code", recoveryCode = "recovery_code", usernames, identities, devices
+        case accountID = "account_id", deviceStatus = "device_status", approvalCode = "approval_code", usernames, identities, devices
         case name, nameSet = "name_set", avatarURL = "avatar_url"
         case provider, newWay = "new_way", linked, linkError = "link_error", merge
     }
@@ -524,7 +523,6 @@ struct AccountStatus: Codable, Equatable {
         accountID = try c.decodeIfPresent(String.self, forKey: .accountID) ?? ""
         deviceStatus = try c.decodeIfPresent(String.self, forKey: .deviceStatus) ?? ""
         approvalCode = try c.decodeIfPresent(String.self, forKey: .approvalCode) ?? ""
-        recoveryCode = try c.decodeIfPresent(String.self, forKey: .recoveryCode) ?? ""
         usernames = try c.decodeIfPresent([String].self, forKey: .usernames) ?? []
         identities = try c.decodeIfPresent([AccountIdentity].self, forKey: .identities) ?? []
         devices = try c.decodeIfPresent([AccountDevice].self, forKey: .devices) ?? []

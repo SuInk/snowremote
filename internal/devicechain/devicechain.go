@@ -1,11 +1,9 @@
 // Package devicechain is the signed list of an account's devices.
 //
-// An account's devices are not whatever the account service says they are: they are what a chain of
-// signed records says. The first record (genesis) names the first device and the account's recovery
-// key; every later record adds a device, removes one or replaces the recovery key, and is signed by a
-// device already on the chain or by the recovery key. The one exception: a device that signs in adds
-// itself, signed with its own key. Each record carries the hash of the one before it, so the chain can't
-// be reordered or forked without the signatures breaking.
+// The first record names the first device. Devices sign additions and removals.
+// A signed-in device can also sign its own addition. Records link to the previous
+// hash. Old histories can contain recovery keys, rotations and signatures. Only
+// replay accepts those records. New submissions are filtered by UsesRecovery.
 //
 // Every signature is a hybrid: Ed25519 and ML-DSA-65 over the same bytes, and a record counts only when
 // both verify, so the chain stays sound as long as either scheme does.
@@ -27,12 +25,11 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
-	"strings"
 )
 
 // Record operations.
 const (
-	OpGenesis  = "genesis"  // the first record: the first device and the recovery key
+	OpGenesis  = "genesis"  // the first device, optionally with a legacy recovery key
 	OpAdd      = "add"      // a device joins
 	OpRemove   = "remove"   // a device leaves
 	OpRecovery = "recovery" // the recovery key is replaced
@@ -306,6 +303,9 @@ func (st *State) Apply(r Record) error {
 		}
 		signer = *r.DeviceKeys
 	case r.Signer == SignerRecovery:
+		if st.Recovery == (Keys{}) {
+			return fail("recovery is disabled")
+		}
 		signer = st.Recovery
 	default:
 		d, ok := st.Active[r.Signer]
@@ -349,10 +349,14 @@ func (st *State) Apply(r Record) error {
 		if err := checkDevice(); err != nil {
 			return err
 		}
-		if err := checkRecovery(); err != nil {
-			return err
+		// New accounts omit the optional field. Previously signed records
+		// keep their exact JSON representation and hash.
+		if r.Recovery != nil {
+			if err := checkRecovery(); err != nil {
+				return err
+			}
+			st.Recovery = *r.Recovery
 		}
-		st.Recovery = *r.Recovery
 		st.Active[r.DeviceID] = Device{ID: r.DeviceID, Name: r.DeviceName, Platform: r.Platform, Keys: *r.DeviceKeys, AddedSeq: r.Seq}
 	case OpAdd:
 		if err := checkDevice(); err != nil {
@@ -368,6 +372,9 @@ func (st *State) Apply(r Record) error {
 		}
 		delete(st.Active, r.DeviceID)
 	case OpRecovery:
+		if st.Recovery == (Keys{}) {
+			return fail("recovery is disabled")
+		}
 		if err := checkRecovery(); err != nil {
 			return err
 		}
@@ -396,22 +403,10 @@ func SignInMessage(deviceID string, unix int64) []byte {
 // SignInDomain is the signing domain for SignInMessage.
 const SignInDomain = "anyremote-account-signin-v1"
 
-// normalizeRecoveryCode upper-cases a recovery code, drops separators and reads the look-alikes
-// (O as 0, I and L as 1), as Crockford's base32 does.
-func normalizeRecoveryCode(code string) string {
-	var b strings.Builder
-	for _, r := range strings.ToUpper(code) {
-		switch {
-		case r == 'O':
-			b.WriteByte('0')
-		case r == 'I' || r == 'L':
-			b.WriteByte('1')
-		case r == ' ' || r == '-' || r == '\t' || r == '\n':
-		default:
-			b.WriteRune(r)
-		}
-	}
-	return b.String()
+// UsesRecovery identifies legacy records. Verify can replay these from storage,
+// but new submissions and peer-supplied extensions must reject them.
+func (r Record) UsesRecovery() bool {
+	return r.Signer == SignerRecovery || r.Op == OpRecovery || r.Recovery != nil
 }
 
 // NewState is the state of an account with no records yet, to sign its genesis from.

@@ -9,6 +9,7 @@ import (
 	"anyremote/internal/clientconn"
 	"anyremote/internal/devicechain"
 	"anyremote/internal/host"
+	"anyremote/internal/testutil/legacychain"
 )
 
 // chain builds an account's device chain the way the devices on it would sign it.
@@ -21,10 +22,7 @@ type chain struct {
 
 func newChain(t *testing.T, accountID string, first *auth.Store) *chain {
 	t.Helper()
-	rec, err := devicechain.RecoverySigner(devicechain.NewRecoveryCode())
-	if err != nil {
-		t.Fatal(err)
-	}
+	rec := legacychain.Signer()
 	c := &chain{t: t, st: devicechain.NewState(accountID), rec: rec}
 	s := signerOf(t, first)
 	k, rk := s.Keys(), rec.Keys()

@@ -568,13 +568,10 @@ private struct SignedInView: View {
                 }
             }
 
-            Section {
-                Button("生成新的恢复码") { Task { await model.newRecoveryCode() } }
-                if model.account?.identity("password") != nil {
+            if model.account?.identity("password") != nil {
+                Section {
                     Button("修改密码") { changePassword = true }
                 }
-            } footer: {
-                Text("忘了密码只能靠恢复码找回。生成新的，旧的就作废。")
             }
 
             Section {
@@ -916,7 +913,7 @@ private struct MergeSheet: View {
                     if let err = model.accountError {
                         Text(err).foregroundStyle(.red)
                     } else {
-                        Text("合并后不能再分开。那边的恢复码会作废，这边的照常能用；装着旧版 App 的设备要重新登录一次。")
+                        Text("合并后不能再分开。装着旧版 App 的设备要重新登录一次。")
                     }
                 }
             }
@@ -1046,7 +1043,6 @@ struct SignInForm: View {
     @State private var email = ""
     @State private var password = ""
     @State private var password2 = ""
-    @State private var recovery = ""
     @State private var note: String?
     /// "verify" or "reset": the link went to sentTo.
     @State private var sent: String?
@@ -1095,7 +1091,7 @@ struct SignInForm: View {
             }
         }
         return !username.trimmingCharacters(in: .whitespaces).isEmpty && password.count >= 8 &&
-            (mode == .signIn || password == password2) && (mode != .reset || !recovery.isEmpty)
+            (mode == .signIn || password == password2) && mode != .reset
     }
 
     var body: some View {
@@ -1203,13 +1199,7 @@ struct SignInForm: View {
                     .textContentType(.username)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
-                if mode == .reset {
-                    TextField("恢复码", text: $recovery)
-                        .font(.system(.body, design: .monospaced))
-                        .textInputAutocapitalization(.characters)
-                        .autocorrectionDisabled()
-                }
-                SecureField(mode == .signIn ? "密码" : mode == .reset ? "新密码（至少 8 位）" : "密码（至少 8 位）", text: $password)
+                SecureField(mode == .signIn ? "密码" : "密码（至少 8 位）", text: $password)
                     .textContentType(mode == .signIn ? .password : .newPassword)
                 if mode != .signIn {
                     SecureField("再输一次", text: $password2)
@@ -1217,7 +1207,7 @@ struct SignInForm: View {
                 }
             }
         } header: {
-            if mode == .reset { Text(currentWay == .email ? "重设密码" : "用恢复码重设密码") }
+            if mode == .reset { Text("重设密码") }
         } footer: {
             footer
         }
@@ -1283,15 +1273,17 @@ struct SignInForm: View {
             .listSectionSpacing(.compact)
         }
 
-        Section {
-            Button(mode == .reset ? "返回登录" : currentWay == .email ? "忘记密码？" : "忘记密码？用恢复码重设") {
-                mode = mode == .reset ? .signIn : .reset
-                model.accountError = nil
-                note = nil
+        if currentWay == .email {
+            Section {
+                Button(mode == .reset ? "返回登录" : "忘记密码？") {
+                    mode = mode == .reset ? .signIn : .reset
+                    model.accountError = nil
+                    note = nil
+                }
+                .font(.footnote)
+                .frame(maxWidth: .infinity)
+                .listRowBackground(Color.clear)
             }
-            .font(.footnote)
-            .frame(maxWidth: .infinity)
-            .listRowBackground(Color.clear)
         }
     }
 
@@ -1311,8 +1303,8 @@ struct SignInForm: View {
         } else {
             switch mode {
             case .signIn: Text("第一次连接时，在电脑上点「允许」")
-            case .register: Text("注册后会给你一个恢复码，请抄下来")
-            case .reset: Text("恢复码是注册时给你的那串字符。")
+            case .register: Text("请妥善保存密码，注册后建议绑定其他登录方式。")
+            case .reset: EmptyView()
             }
         }
     }
@@ -1323,7 +1315,7 @@ struct SignInForm: View {
         case (.email, .register): return "注册"
         case (.username, .register): return "注册并登录"
         case (.email, .reset): return "发送重设链接"
-        case (.username, .reset): return "重设密码"
+        case (.username, .reset): return "返回登录"
         }
     }
 
@@ -1446,12 +1438,8 @@ struct SignInForm: View {
             }
             switch mode {
             case .reset:
-                if await model.resetPassword(username: username, recoveryCode: recovery, new: password) {
-                    mode = .signIn
-                    password = ""
-                    password2 = ""
-                    note = "密码已重设，用新密码登录"
-                }
+                mode = .signIn
+                return
             case .signIn, .register:
                 if await model.signIn(username: username, password: password, register: mode == .register) {
                     password = ""
@@ -1776,46 +1764,6 @@ private struct NewWayView: View {
     }
 }
 
-/// Shown once after making an account or a new code: the only way back in if every device is lost.
-struct RecoveryCodeSheet: View {
-    @EnvironmentObject private var model: AppModel
-    let code: String
-    @State private var copied = false
-
-    var body: some View {
-        VStack(spacing: 18) {
-            Image(systemName: "key.horizontal.fill")
-                .font(.system(size: 36))
-                .foregroundStyle(Color.accentColor)
-            Text("抄下你的恢复码").font(.title2.weight(.semibold))
-            Text("所有设备都丢了、或者忘了密码时，只能靠它找回账号。它只显示这一次。")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-            Text(code)
-                .font(.system(.title3, design: .monospaced).weight(.semibold))
-                .textSelection(.enabled)
-                .padding()
-                .frame(maxWidth: .infinity)
-                .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 14))
-            Button(copied ? "已复制" : "复制") {
-                UIPasteboard.general.string = code
-                copied = true
-            }
-            Button {
-                model.recoveryToShow = nil
-            } label: {
-                Text("我已抄好").font(.headline).frame(maxWidth: .infinity, minHeight: 36)
-            }
-            .glassProminentButtonStyle()
-            .buttonBorderShape(.capsule)
-        }
-        .padding(24)
-        .interactiveDismissDisabled()
-        .presentationDetents([.medium])
-    }
-}
-
 /// Another device asks to join the account; asked over whatever is on screen.
 struct ApprovalAlert: ViewModifier {
     @EnvironmentObject private var model: AppModel
@@ -1826,7 +1774,7 @@ struct ApprovalAlert: ViewModifier {
     func body(content: Content) -> some View {
         content.alert(
             "「\(current?.deviceName.isEmpty == false ? current!.deviceName : "新设备")」想加入你的账号",
-            isPresented: Binding(get: { current != nil && model.recoveryToShow == nil }, set: { if !$0, let c = current { dismissed.insert(c.id) } })
+            isPresented: Binding(get: { current != nil }, set: { if !$0, let c = current { dismissed.insert(c.id) } })
         ) {
             if let a = current {
                 Button("批准") { Task { await model.approve(a) } }

@@ -43,11 +43,9 @@ type accountState struct {
 
 	acctUserDraft     string
 	acctPassDraft     string
-	acctRecoveryDraft string // join with, or reset the password with
 	acctNewPassDraft  string
 	acctOldPassDraft  string
 	acctSignupMode    bool
-	acctResetMode     bool   // the signed-out form resets the password with the recovery code
 	acctShowPassword  bool   // the change-password form is open
 	acctLinkPassword  bool   // the set-a-password form (for an account made with GitHub/Google) is open
 	acctConfirmUnlink string // the sign-in whose 解绑 was clicked once: the next click removes it
@@ -65,7 +63,6 @@ type accountState struct {
 	acctSignIns    []account.SignIn // the account's latest sign-ins, newest first
 	acctSignInsAll bool             // 登录记录 shows them all, not the first few
 	acctFetchedAt  time.Time
-	acctNewCode    string // a recovery code just made: shown until the person says it's written down
 	acctHostErr    string // the embedded host refused the chain
 }
 
@@ -237,24 +234,8 @@ func (a *App) afterSignIn(st accountsession.Status) {
 	}
 	a.saveSettings()
 	a.acctStatus, a.acctFetchedAt = st, time.Now()
-	a.acctNewCode = st.RecoveryCode
 	a.pushChainToHost()
 	a.refreshAccount()
-}
-
-func (a *App) submitPasswordReset() {
-	user, code, pass := strings.TrimSpace(a.acctUserDraft), strings.TrimSpace(a.acctRecoveryDraft), a.acctNewPassDraft
-	if user == "" || code == "" || pass == "" {
-		a.acctErr = tr("请填写用户名、恢复码和新密码")
-		return
-	}
-	svc := a.accountService()
-	a.accountCall(func() error { return accountsession.ResetPassword(svc, user, code, pass) }, func(err error) {
-		if err == nil {
-			a.acctResetMode, a.acctRecoveryDraft, a.acctNewPassDraft = false, "", ""
-			a.acctNote = tr("密码已重设，用新密码登录吧")
-		}
-	})
 }
 
 func (a *App) refreshAccount() {
@@ -297,7 +278,7 @@ func (a *App) refreshAccount() {
 func (a *App) signOutAccount() {
 	a.acctUserDraft = a.settings.AccountUser
 	a.accountCall(a.acct.SignOut, func(error) {
-		a.acctStatus, a.acctSignIns, a.acctNewCode = accountsession.Status{}, nil, ""
+		a.acctStatus, a.acctSignIns = accountsession.Status{}, nil
 		a.pushChainToHost()
 	})
 }
@@ -526,15 +507,10 @@ func (a *App) openSignIn() {
 
 // renderMacSignInDialog is the sign-in sheet; it closes once signed in.
 func (a *App) renderMacSignInDialog(c *ui.Context) {
-	if a.signedIn() && !a.acctBusy { // after the call is done, when a new account has its recovery code
+	if a.signedIn() && !a.acctBusy {
 		a.signInOpen = false
 		a.acctPassDraft = ""
-		if a.acctNewCode != "" {
-			// Just registered: the recovery code is shown once, on 账号.
-			a.openAccountPage()
-		} else {
-			c.Toast(firstNonEmpty(a.acctDoneText, tr("已登录")))
-		}
+		c.Toast(firstNonEmpty(a.acctDoneText, tr("已登录")))
 		return
 	}
 	macSheet(c, &a.signInOpen, 340, func() {
@@ -643,11 +619,7 @@ func (a *App) renderAccountPage(c *ui.Context) {
 
 			switch {
 			case !a.signedIn():
-				if a.acctResetMode {
-					a.renderPasswordResetForm(c)
-				} else {
-					a.renderAccountForm(c)
-				}
+				a.renderAccountForm(c)
 			default:
 				a.renderSignedIn(c)
 			}
@@ -655,26 +627,8 @@ func (a *App) renderAccountPage(c *ui.Context) {
 	})
 }
 
-// renderNewRecoveryCode is the recovery code, once, right after it was made.
-func (a *App) renderNewRecoveryCode(c *ui.Context) {
-	t := c.Theme()
-	if a.acctNewCode != "" {
-		card(c, func() {
-			ui.Text(c, tr("请抄下恢复码")).FontSize(17).Bold()
-			ui.Text(c, tr("所有设备都丢了、或者忘了密码时，只能靠它找回账号。它只显示这一次，AnyRemote 也没有保存。")).
-				FontSize(13).LineHeight(1.5).TextColor(t.TextMuted)
-			ui.Text(c, a.acctNewCode).Font("monospace").FontSize(20).Bold().Selectable()
-			if pillButton(c.Key("acct-code-ok"), tr("我已抄好"), true, 44).FillWidth().Clicked() {
-				a.acctNewCode = ""
-			}
-		})
-	}
-
-}
-
 func (a *App) renderSignedIn(c *ui.Context) {
 	t := c.Theme()
-	a.renderNewRecoveryCode(c)
 	// Who is signed in
 	card(c, func() {
 		a.renderProfileCard(c)
@@ -699,7 +653,7 @@ func (a *App) renderSignedIn(c *ui.Context) {
 	a.renderAccountSecurity(c)
 }
 
-// renderAccountSecurity is the password, the recovery code and deleting the account.
+// renderAccountSecurity is the password and deleting the account.
 func (a *App) renderAccountSecurity(c *ui.Context) {
 	t := c.Theme()
 	ui.Column(c).FillWidth().Gap(8).Children(func() {
@@ -724,21 +678,12 @@ func (a *App) renderAccountSecurity(c *ui.Context) {
 				})
 				return
 			}
-			ui.Row(c).FillWidth().Gap(8).Children(func() {
-				if _, ok := a.identityFor(account.ProviderPassword); ok && pillButton(c.Key("acct-pw"), tr("修改密码"), false, 40).Grow(1).Clicked() {
+			if _, ok := a.identityFor(account.ProviderPassword); ok {
+				if pillButton(c.Key("acct-pw"), tr("修改密码"), false, 40).FillWidth().Clicked() {
 					a.acctShowPassword = true
 				}
-				if pillButton(c.Key("acct-newcode"), tr("换新的恢复码"), false, 40).Grow(1).Clicked() {
-					var code string
-					a.accountCall(func() (err error) { code, err = a.acct.NewRecoveryCode(); return err }, func(err error) {
-						if err == nil {
-							a.acctNewCode = code
-						}
-					})
-				}
-			})
-			ui.Text(c, tr("换新的恢复码后，旧的立即作废。")).FontSize(12.5).TextColor(t.TextMuted)
-			ui.Divider(c)
+				ui.Divider(c)
+			}
 			ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, tr("删除账号和里面的所有内容，不能恢复。")).FontSize(12.5).TextColor(t.TextMuted).Grow(1).MinWidth(0)
 				if pillButton(c.Key("acct-delete"), tr("注销账号…"), false, 32).Clicked() && !a.acctBusy {
@@ -789,6 +734,9 @@ func (a *App) renderAccountForm(c *ui.Context) {
 	card(c, func() {
 		ui.Text(c, title).FontSize(17).Bold()
 		a.renderSignInWay(c)
+		if a.acctSignupMode {
+			ui.Text(c, tr("请妥善保存密码，注册后建议绑定其他登录方式。")).FontSize(13).TextColor(c.Theme().TextMuted)
+		}
 		a.accountInput(c, "acct-user", tr("用户名"), &a.acctUserDraft, tr("3–32 位小写字母、数字或 . _ -"), false)
 		pass := a.accountInput(c, "acct-pass", tr("密码"), &a.acctPassDraft, tr("至少 8 位"), true)
 		a.accountMessages(c)
@@ -803,31 +751,6 @@ func (a *App) renderAccountForm(c *ui.Context) {
 			a.acctSignupMode, a.acctErr, a.acctNote = !a.acctSignupMode, "", ""
 		}
 		a.renderOAuthButtons(c)
-		if !a.acctSignupMode && pillButton(c.Key("acct-forgot"), tr("忘记密码？用恢复码重设"), false, 36).FillWidth().Clicked() {
-			a.acctResetMode, a.acctErr, a.acctNote = true, "", ""
-		}
-	})
-}
-
-func (a *App) renderPasswordResetForm(c *ui.Context) {
-	t := c.Theme()
-	card(c, func() {
-		ui.Text(c, tr("重设密码")).FontSize(17).Bold()
-		ui.Text(c, tr("用注册时抄下的恢复码")).FontSize(13).TextColor(t.TextMuted)
-		a.accountInput(c, "acct-rs-user", tr("用户名"), &a.acctUserDraft, "", false)
-		a.accountInput(c, "acct-rs-code", tr("恢复码"), &a.acctRecoveryDraft, "XXXX-XXXX-XXXX-XXXX-XXXX-XXXX", false)
-		pass := a.accountInput(c, "acct-rs-pass", tr("新密码"), &a.acctNewPassDraft, tr("至少 8 位"), true)
-		a.accountMessages(c)
-		label := tr("重设密码")
-		if a.acctBusy {
-			label = tr("请稍候…")
-		}
-		if pillButton(c.Key("acct-rs-submit"), label, true, 48).FillWidth().Clicked() || pass.Submitted() {
-			a.submitPasswordReset()
-		}
-		if pillButton(c.Key("acct-rs-back"), tr("返回登录"), false, 36).FillWidth().Clicked() {
-			a.acctResetMode, a.acctErr = false, ""
-		}
 	})
 }
 
@@ -853,10 +776,8 @@ func (a *App) renderMacSignIn(c *ui.Context, close func()) {
 		title = tr("登录")
 	case email:
 		title, note = a.emailTitle()
-	case a.acctResetMode:
-		title, action, note = tr("重设密码"), tr("重设密码"), tr("用注册时抄下的恢复码")
 	case a.acctSignupMode:
-		title, action, note = tr("注册 AnyRemote 账号"), tr("注册并登录"), tr("注册后会给你一个恢复码，请抄下来")
+		title, action, note = tr("注册 AnyRemote 账号"), tr("注册并登录"), tr("请妥善保存密码，注册后建议绑定其他登录方式。")
 	}
 	// Behind the home page, the way back to it; the email pages that went somewhere have their own.
 	back := asking || a.acctUseExisting || !home && a.signInMore && len(a.signInWays(c)) > 0
@@ -874,7 +795,7 @@ func (a *App) renderMacSignIn(c *ui.Context, close func()) {
 				} else {
 					a.forgetNewWay()
 				}
-				a.signInMore, a.acctResetMode, a.acctErr, a.acctNote = false, false, "", ""
+				a.signInMore, a.acctErr, a.acctNote = false, "", ""
 				a.emailSent, a.emailUnverified = "", false
 			}
 		}
@@ -921,19 +842,13 @@ func (a *App) renderMacSignIn(c *ui.Context, close func()) {
 		}
 		return in
 	}
-	var last ui.Element
 	field("acct-user", tr("用户名"), &a.acctUserDraft, false)
-	if a.acctResetMode {
-		field("acct-rs-code", tr("恢复码"), &a.acctRecoveryDraft, false)
-		last = field("acct-rs-pass", tr("新密码（至少 8 位）"), &a.acctNewPassDraft, true)
-	} else {
-		ph := tr("密码")
-		if a.acctSignupMode {
-			ph = tr("密码（至少 8 位）")
-		}
-		last = field("acct-pass", ph, &a.acctPassDraft, true)
+	ph := tr("密码")
+	if a.acctSignupMode {
+		ph = tr("密码（至少 8 位）")
 	}
-	if a.acctSignupMode && !a.acctResetMode {
+	last := field("acct-pass", ph, &a.acctPassDraft, true)
+	if a.acctSignupMode {
 		ui.Text(c, tr("用户名是 3–32 位小写字母、数字或 . _ -")).FontSize(11.5).TextColor(t.TextMuted).Padding(0, 2)
 	}
 	if a.acctErr != "" {
@@ -949,35 +864,22 @@ func (a *App) renderMacSignIn(c *ui.Context, close func()) {
 	}
 	btn := macButton(c.Key("acct-submit"), label, true).Height(32).Radius(8).FillWidth()
 	if (btn.Clicked() || last.Submitted()) && !a.acctBusy {
-		if a.acctResetMode {
-			a.submitPasswordReset()
-		} else {
-			a.submitAccount(a.acctSignupMode)
-		}
+		a.submitAccount(a.acctSignupMode)
 	}
-	if !a.acctResetMode && len(a.signInWays(c)) == 0 {
+	if len(a.signInWays(c)) == 0 {
 		a.renderOAuthButtons(c)
 	}
 	ui.Box(c).Height(6)
 	link := func(key, text string) bool { return macLink(c, key, text) }
 	ui.Row(c).AlignSelf(ui.Center).Gap(6).AlignItems(ui.Center).Children(func() {
-		switch {
-		case a.acctResetMode:
-			if link("acct-rs-back", tr("返回登录")) {
-				a.acctResetMode, a.acctErr, a.acctNote = false, "", ""
-			}
-		case a.acctSignupMode:
+		if a.acctSignupMode {
 			ui.Text(c, tr("已有账号？")).FontSize(12.5).TextColor(t.TextMuted)
 			if link("acct-switch", tr("登录")) {
 				a.acctSignupMode, a.acctErr, a.acctNote = false, "", ""
 			}
-		default:
+		} else {
 			if link("acct-switch", tr("注册账号")) {
 				a.acctSignupMode, a.acctErr, a.acctNote = true, "", ""
-			}
-			ui.Text(c, "·").FontSize(12.5).TextColor(t.TextMuted)
-			if link("acct-forgot", tr("忘记密码？")) {
-				a.acctResetMode, a.acctErr, a.acctNote = true, "", ""
 			}
 		}
 	})

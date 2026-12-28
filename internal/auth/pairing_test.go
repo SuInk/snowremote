@@ -51,23 +51,19 @@ func TestPairingCodeExpires(t *testing.T) {
 
 type testPeer struct {
 	id, pub string
-	priv    ed25519.PrivateKey
 }
 
 func newTestPeer(t *testing.T) testPeer {
-	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	pub, _, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
 	sum := sha256.Sum256(pub)
-	return testPeer{id: hex.EncodeToString(sum[:8]), pub: base64.StdEncoding.EncodeToString(pub), priv: priv}
+	return testPeer{id: hex.EncodeToString(sum[:8]), pub: base64.StdEncoding.EncodeToString(pub)}
 }
 
 func (p testPeer) auth(t *testing.T, s *Store, code string) error {
-	nonce, _ := NewChallengeNonce()
-	raw, _ := base64.StdEncoding.DecodeString(nonce)
-	sig := base64.StdEncoding.EncodeToString(ed25519.Sign(p.priv, raw))
-	return s.VerifyAndAuthenticate(p.id, "phone", p.pub, nonce, sig, code)
+	return s.AuthenticateVerifiedDevice(p.id, "phone", p.pub, code)
 }
 
 func TestPairingCodeIsOneTime(t *testing.T) {

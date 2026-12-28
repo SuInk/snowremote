@@ -30,17 +30,23 @@ func (s *Store) loadHostKeysLocked() {
 
 // HostKeyMatches reports whether pubKeyB64 is the key known for the computer hostID; true when none is.
 func (s *Store) HostKeyMatches(hostID, pubKeyB64 string) bool {
+	known, ok := s.KnownHostKey(hostID)
+	return !ok || known == pubKeyB64
+}
+
+// KnownHostKey looks up the full device key in the account chain or local pins.
+func (s *Store) KnownHostKey(hostID string) (string, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.loadChainLocked()
 	if s.chain != nil {
 		if d, ok := s.chain.Active[hostID]; ok {
-			return d.Keys.Ed25519 == pubKeyB64
+			return d.Keys.Ed25519, true
 		}
 	}
 	s.loadHostKeysLocked()
 	known, ok := s.hostKeys[hostID]
-	return !ok || known == pubKeyB64
+	return known, ok
 }
 
 // PinHostKey remembers the key of a computer connected to.

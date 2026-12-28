@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/gorilla/websocket"
 
@@ -28,7 +29,7 @@ func TestOldApprovalCodeRefused(t *testing.T) {
 	defer srv.Shutdown()
 	srv.SetPairingApprover(func(context.Context, host.PairingRequest) bool { t.Error("asked"); return true })
 	s, _ := auth.LoadOrCreateStore(t.TempDir(), "")
-	eph, _ := securechan.NewEphemeral()
+
 	ws, _, err := websocket.DefaultDialer.Dial(fmt.Sprintf("ws://127.0.0.1:%d/ws", srv.Port()), nil)
 	if err != nil {
 		t.Fatal(err)
@@ -36,13 +37,22 @@ func TestOldApprovalCodeRefused(t *testing.T) {
 	defer ws.Close()
 	id := s.Identity()
 	env, _ := protocol.NewEnvelope(protocol.MsgHello, "1", protocol.HelloRequest{DeviceID: id.DeviceID, DeviceName: "old",
-		PublicKey: id.PublicKeyBase64(), KexPublicKey: eph.PublicBase64(), PQKexPublicKey: eph.PQPublicBase64(), AskApproval: true})
-	if err := ws.WriteJSON(env); err != nil {
+		PublicKey: id.PublicKeyBase64(), AskApproval: true})
+	sec, err := securechan.Client(ws, s, srv.HostID(), time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(env)
+	if err := sec.WriteMessage(websocket.TextMessage, raw); err != nil {
 		t.Fatal(err)
 	}
 	var got protocol.Envelope
 	var e protocol.ErrorPayload
-	if err := ws.ReadJSON(&got); err != nil {
+	reply, err := sec.ReadHandshake()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(reply, &got); err != nil {
 		t.Fatal(err)
 	}
 	if _ = json.Unmarshal(got.Payload, &e); got.Type != protocol.MsgError || e.Code != protocol.ErrCodePairingDenied {

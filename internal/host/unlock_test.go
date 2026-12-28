@@ -82,12 +82,12 @@ func (m *mockLockableMacProvider) ListWindows() ([]protocol.WindowInfo, error) {
 	}, nil
 }
 
-func (m *mockLockableMacProvider) FocusWindow(uint32) error                   { return nil }
+func (m *mockLockableMacProvider) FocusWindow(uint32) error { return nil }
 func (m *mockLockableMacProvider) WindowThumbnail(uint32, int) ([]byte, int, int, error) {
 	return nil, 0, 0, errors.New("no thumbnails")
 }
 func (m *mockLockableMacProvider) ResizeWindow(uint32, float64, float64) error { return nil }
-func (m *mockLockableMacProvider) InjectInput(protocol.InputEvent) error      { return nil }
+func (m *mockLockableMacProvider) InjectInput(protocol.InputEvent) error       { return nil }
 func (m *mockLockableMacProvider) ReadClipboard(last int64) (string, int64, bool) {
 	return "", last, false
 }
@@ -174,8 +174,8 @@ func TestEncryptedUnlockVaultAndEndToEndAutoUnlock(t *testing.T) {
 	}
 	defer cli.Close()
 
-	if !snap.Host.ScreenLocked || !snap.Host.CanUnlock || snap.Host.UnlockPublicKey == "" || snap.Host.UnlockPQPublicKey == "" {
-		t.Fatalf("expected locked Mac host with E2EE UnlockPublicKey and UnlockPQPublicKey, got %+v", snap.Host)
+	if !snap.Host.ScreenLocked || !snap.Host.CanUnlock || snap.Host.UnlockPublicKey == "" {
+		t.Fatalf("expected locked Mac host with E2EE UnlockPublicKey, got %+v", snap.Host)
 	}
 
 	// Wrong password must fail cleanly and leave screen locked

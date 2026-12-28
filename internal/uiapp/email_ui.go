@@ -41,7 +41,7 @@ func (a *App) emailForm() bool {
 	if !a.emailOn() {
 		return false
 	}
-	if a.emailMode == "" && a.settings.AccountUser == "" && !a.acctSignupMode && !a.acctResetMode && !a.emailUsernameChosen {
+	if a.emailMode == "" && a.settings.AccountUser == "" && !a.acctSignupMode && !a.emailUsernameChosen {
 		a.emailMode = "signin"
 	}
 	return a.emailMode != ""
@@ -60,7 +60,7 @@ func (a *App) openEmailSignIn() {
 		a.emailDraft = a.emailSentTo
 	}
 	a.emailMode, a.emailSent, a.emailUnverified = "signin", "", false
-	a.acctSignupMode, a.acctResetMode = false, false
+	a.acctSignupMode = false
 	a.openSignIn()
 	a.signInMore = true
 	a.acctErr, a.acctNote = "", tr("邮箱已确认，输入密码登录吧")
@@ -151,7 +151,7 @@ func (a *App) resendEmail() {
 
 // renderSignInWay is 邮箱 | 用户名 over the sign-in form, when the service takes emails.
 func (a *App) renderSignInWay(c *ui.Context) {
-	if !a.emailOn() || a.acctResetMode || a.emailSent != "" {
+	if !a.emailOn() || a.emailSent != "" {
 		return
 	}
 	email := a.emailForm()

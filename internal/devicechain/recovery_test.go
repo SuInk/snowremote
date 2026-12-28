@@ -53,3 +53,21 @@ func RecoverySigner(code string) (*Signer, error) {
 	}
 	return &Signer{ID: SignerRecovery, ed: ed25519.NewKeyFromSeed(edSeed), ml: ml}, nil
 }
+
+// normalizeRecoveryCode upper-cases a recovery code, drops separators and reads the look-alikes
+// (O as 0, I and L as 1), as Crockford's base32 does.
+func normalizeRecoveryCode(code string) string {
+	var b strings.Builder
+	for _, r := range strings.ToUpper(code) {
+		switch {
+		case r == 'O':
+			b.WriteByte('0')
+		case r == 'I' || r == 'L':
+			b.WriteByte('1')
+		case r == ' ' || r == '-' || r == '\t' || r == '\n':
+		default:
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
