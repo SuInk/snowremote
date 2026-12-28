@@ -11,6 +11,7 @@ import (
 	"image/jpeg"
 	"log"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/jezek/xgb/shm"
@@ -212,8 +213,33 @@ func (p *linuxProvider) WindowThumbnail(windowID uint32, maxWidth int) ([]byte, 
 
 // x11StreamCtrl holds a stream's settings, which the client changes as it goes.
 type x11StreamCtrl struct {
-	mu   sync.Mutex
-	opts StreamOptions
+	mu             sync.Mutex
+	opts           StreamOptions
+	p              *linuxProvider
+	keyframeNeeded atomic.Bool
+}
+
+var _ KeyframeRequester = (*x11StreamCtrl)(nil)
+
+func (c *x11StreamCtrl) RequestKeyframe() {
+	c.keyframeNeeded.Store(true)
+}
+
+func (c *x11StreamCtrl) takeKeyframe() bool {
+	return c.keyframeNeeded.Swap(false)
+}
+
+func (c *x11StreamCtrl) SetDisplayFit(width, height int, exact bool) {
+	c.mu.Lock()
+	c.opts.FitWidth = width
+	c.opts.FitHeight = height
+	c.opts.FitExact = exact
+	id := c.opts.WindowID
+	p := c.p
+	c.mu.Unlock()
+	if p != nil && id&protocol.DisplayStreamFlag != 0 {
+		go p.applyDisplayFit(id, width, height, exact)
+	}
 }
 
 func normalizeX11Stream(o StreamOptions) StreamOptions {
@@ -245,10 +271,9 @@ func (c *x11StreamCtrl) get() StreamOptions {
 	return c.opts
 }
 
-// StartWindowStream sends JPEG pictures of a window, or of the whole screen, as fast as MaxFPS
-// allows and only when they change (at least every 2 s). Asked for video, it sends JPEG too: the
-// frames say which they are. The phone-shaped screen (FitWidth) isn't made here: the screen is
-// streamed as it is.
+// StartWindowStream streams a window or whole display over X11. When the client requests H.264/HEVC
+// and ffmpeg with a working encoder (NVENC / VA-API / libx264) is available, it streams low-latency
+// Annex-B H.264; otherwise it falls back cleanly to JPEG pictures.
 func (p *linuxProvider) StartWindowStream(ctx context.Context, opts StreamOptions, onFrame func(CapturedFrame)) (StreamController, error) {
 	if p.wl != nil {
 		return p.wl.startStream(ctx, opts, onFrame)
@@ -260,24 +285,35 @@ func (p *linuxProvider) StartWindowStream(ctx context.Context, opts StreamOption
 	if _, _, _, _, err := x.targetRect(opts.WindowID); err != nil {
 		return nil, err
 	}
-	ctrl := &x11StreamCtrl{opts: normalizeX11Stream(opts)}
+	ctrl := &x11StreamCtrl{opts: normalizeX11Stream(opts), p: p}
+	isDisplay := opts.WindowID&protocol.DisplayStreamFlag != 0
+	if isDisplay && opts.FitWidth > 0 && opts.FitHeight > 0 {
+		p.applyDisplayFit(opts.WindowID, opts.FitWidth, opts.FitHeight, opts.FitExact)
+	}
 	g := x.newGrabber()
+	capName := p.CaptureName()
 	go func() {
 		defer g.close()
-		var seq uint64
+		if isDisplay {
+			defer p.restoreDisplayFit()
+		}
+		var seq atomic.Uint64
 		var lastSum uint64
 		var lastSent time.Time
 		var lastErr string
+		var enc *linuxH264Stream
+		var h264Failed bool
+		defer func() {
+			if enc != nil {
+				enc.close()
+			}
+		}()
+
 		for {
 			o := ctrl.get()
 			start := time.Now()
 			pix, w, h, sum, err := x.shot(g, opts.WindowID, o.ShowCursor)
-			var data []byte
-			if err == nil && (sum != lastSum || time.Since(lastSent) >= 2*time.Second) {
-				data, w, h, err = x.jpegOf(pix, w, h, o.MaxWidth, o.Quality)
-			}
-			switch {
-			case err != nil:
+			if err != nil {
 				if msg := err.Error(); msg != lastErr {
 					log.Printf("Linux 图形: 窗口 %d 截图失败：%v", opts.WindowID, err)
 					lastErr = msg
@@ -285,24 +321,88 @@ func (p *linuxProvider) StartWindowStream(ctx context.Context, opts StreamOption
 				if x.dead.Load() {
 					return
 				}
-			case data != nil:
-				lastErr = ""
-				lastSum, lastSent = sum, time.Now()
-				seq++
-				onFrame(CapturedFrame{
-					Seq:         seq,
-					WindowID:    opts.WindowID,
-					Width:       uint32(w),
-					Height:      uint32(h),
-					TimestampUs: uint64(time.Now().UnixMicro()),
-					Codec:       protocol.CodecJPEG,
-					Data:        data,
-				})
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(500 * time.Millisecond):
+				}
+				continue
 			}
+
+			lastErr = ""
+			wantKey := ctrl.takeKeyframe()
+			needSend := wantKey || sum != lastSum || time.Since(lastSent) >= 2*time.Second
+			wantH264 := !h264Failed && (o.Codec == protocol.CodecH264 || o.Codec == protocol.CodecHEVC)
+			var backend *linuxH264Backend
+			if wantH264 {
+				backend = probeLinuxH264()
+			}
+
+			if needSend && backend != nil {
+				dw, dh := fitWidth(w, h, o.MaxWidth)
+				dw = max(16, dw&^1)
+				dh = max(16, dh&^1)
+				if enc == nil || wantKey || !enc.matches(dw, dh, o.MaxFPS, o.Quality, o.Boost) {
+					if enc != nil {
+						enc.close()
+						enc = nil
+					}
+					b := *backend
+					frameW, frameH := uint32(dw), uint32(dh)
+					made := PictureMaker{Capture: capName, Encoder: b.label, OnCard: b.onCard}
+					enc, err = startLinuxH264Stream(ctx, b, dw, dh, o.MaxFPS, o.Quality, o.Boost, func(data []byte, key bool) {
+						onFrame(CapturedFrame{
+							Seq:         seq.Add(1),
+							WindowID:    opts.WindowID,
+							Width:       frameW,
+							Height:      frameH,
+							TimestampUs: uint64(time.Now().UnixMicro()),
+							Codec:       protocol.CodecH264,
+							Keyframe:    key,
+							Made:        made,
+							Data:        data,
+						})
+					})
+					if err != nil {
+						log.Printf("Linux 视频编码启动失败，回退 JPEG：%v", err)
+						h264Failed = true
+						enc = nil
+					}
+				}
+				if enc != nil {
+					img := scaleToRGBA(pix, w, h, w*4, x.lay, dw, dh)
+					if err := enc.writeRGBA(img.Pix); err != nil {
+						log.Printf("Linux 视频编码写入失败，回退 JPEG：%v", err)
+						enc.close()
+						enc = nil
+						h264Failed = true
+					} else {
+						lastSum, lastSent = sum, time.Now()
+					}
+				}
+			} else if !wantH264 && enc != nil {
+				enc.close()
+				enc = nil
+			}
+
+			// JPEG path (or automatic fallback if H.264 unavailable/failed).
+			if needSend && enc == nil {
+				data, jw, jh, jerr := x.jpegOf(pix, w, h, o.MaxWidth, o.Quality)
+				if jerr == nil && data != nil {
+					lastSum, lastSent = sum, time.Now()
+					onFrame(CapturedFrame{
+						Seq:         seq.Add(1),
+						WindowID:    opts.WindowID,
+						Width:       uint32(jw),
+						Height:      uint32(jh),
+						TimestampUs: uint64(time.Now().UnixMicro()),
+						Codec:       protocol.CodecJPEG,
+						Data:        data,
+					})
+				}
+			}
+
 			wait := time.Second/time.Duration(o.MaxFPS) - time.Since(start)
-			if err != nil {
-				wait = 500 * time.Millisecond
-			}
 			select {
 			case <-ctx.Done():
 				return

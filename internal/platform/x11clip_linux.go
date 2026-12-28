@@ -3,9 +3,12 @@
 package platform
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"log"
+	"os/exec"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -27,7 +30,7 @@ type x11Clipboard struct {
 	win xproto.Window
 
 	aClip, aUTF8, aTargets, aProp, aIncr, aText xproto.Atom
-	aURIList, aGnomeFiles                       xproto.Atom
+	aURIList, aGnomeFiles, aPNG                 xproto.Atom
 	hasXFixes                                   bool
 
 	readMu sync.Mutex
@@ -38,7 +41,9 @@ type x11Clipboard struct {
 	ownText      string
 	ownURIList   string
 	ownGnomeCopy string
+	ownPNG       []byte
 	lastText     string // without XFIXES: the text last read or written, to see a change
+	lastImgHash  uint64
 
 	changes atomic.Int64
 	dead    *atomic.Bool
@@ -60,7 +65,7 @@ func openX11Clipboard(display string, dead *atomic.Bool) (*x11Clipboard, error) 
 	}
 	cl.aClip, cl.aUTF8, cl.aTargets = intern("CLIPBOARD"), intern("UTF8_STRING"), intern("TARGETS")
 	cl.aProp, cl.aIncr, cl.aText = intern("ANYREMOTE_CLIP"), intern("INCR"), intern("TEXT")
-	cl.aURIList, cl.aGnomeFiles = intern("text/uri-list"), intern("x-special/gnome-copied-files")
+	cl.aURIList, cl.aGnomeFiles, cl.aPNG = intern("text/uri-list"), intern("x-special/gnome-copied-files"), intern("image/png")
 	if cl.aClip == 0 || cl.aUTF8 == 0 {
 		c.Close()
 		return nil, errors.New("intern atoms failed")
@@ -104,7 +109,7 @@ func (cl *x11Clipboard) events() {
 		case xproto.SelectionClearEvent:
 			if e.Selection == cl.aClip {
 				cl.ownMu.Lock()
-				cl.owning, cl.ownText, cl.ownURIList, cl.ownGnomeCopy = false, "", "", ""
+				cl.owning, cl.ownText, cl.ownURIList, cl.ownGnomeCopy, cl.ownPNG = false, "", "", "", nil
 				cl.ownMu.Unlock()
 			}
 		case xfixes.SelectionNotifyEvent:
@@ -123,21 +128,28 @@ func (cl *x11Clipboard) answer(e xproto.SelectionRequestEvent) {
 	}
 	reply := xproto.SelectionNotifyEvent{Time: e.Time, Requestor: e.Requestor, Selection: e.Selection, Target: e.Target, Property: prop}
 	cl.ownMu.Lock()
-	owning, text, uriList, gnomeCopy := cl.owning, cl.ownText, cl.ownURIList, cl.ownGnomeCopy
+	owning, text, uriList, gnomeCopy, pngData := cl.owning, cl.ownText, cl.ownURIList, cl.ownGnomeCopy, cl.ownPNG
 	cl.ownMu.Unlock()
 	switch {
 	case !owning || e.Selection != cl.aClip:
 		reply.Property = 0
 	case e.Target == cl.aTargets:
-		atoms := []xproto.Atom{cl.aTargets, cl.aUTF8, xproto.AtomString, cl.aText}
-		if uriList != "" {
-			atoms = append(atoms, cl.aURIList, cl.aGnomeFiles)
+		atoms := []xproto.Atom{cl.aTargets}
+		if len(pngData) > 0 && cl.aPNG != 0 {
+			atoms = append(atoms, cl.aPNG)
+		} else {
+			atoms = append(atoms, cl.aUTF8, xproto.AtomString, cl.aText)
+			if uriList != "" {
+				atoms = append(atoms, cl.aURIList, cl.aGnomeFiles)
+			}
 		}
 		buf := make([]byte, 4*len(atoms))
 		for i, a := range atoms {
 			xgb.Put32(buf[i*4:], uint32(a))
 		}
 		xproto.ChangeProperty(cl.c, xproto.PropModeReplace, e.Requestor, prop, xproto.AtomAtom, 32, uint32(len(atoms)), buf)
+	case len(pngData) > 0 && cl.aPNG != 0 && e.Target == cl.aPNG:
+		xproto.ChangeProperty(cl.c, xproto.PropModeReplace, e.Requestor, prop, cl.aPNG, 8, uint32(len(pngData)), pngData)
 	case uriList != "" && e.Target == cl.aURIList:
 		xproto.ChangeProperty(cl.c, xproto.PropModeReplace, e.Requestor, prop, cl.aURIList, 8, uint32(len(uriList)), []byte(uriList))
 	case gnomeCopy != "" && e.Target == cl.aGnomeFiles:
@@ -240,7 +252,7 @@ func (p *linuxProvider) WriteClipboard(text string) error {
 	}
 	cl := x.clip
 	cl.ownMu.Lock()
-	cl.owning, cl.ownText, cl.ownURIList, cl.ownGnomeCopy = true, text, "", ""
+	cl.owning, cl.ownText, cl.ownURIList, cl.ownGnomeCopy, cl.ownPNG = true, text, "", "", nil
 	cl.lastText = text
 	cl.ownMu.Unlock()
 	xproto.SetSelectionOwner(cl.c, cl.win, cl.aClip, xproto.TimeCurrentTime)
@@ -263,6 +275,7 @@ func (cl *x11Clipboard) writeFiles(uriList, gnomeCopy string) error {
 	cl.ownText = strings.TrimSpace(uriList)
 	cl.ownURIList = uriList
 	cl.ownGnomeCopy = gnomeCopy
+	cl.ownPNG = nil
 	cl.lastText = cl.ownText
 	cl.ownMu.Unlock()
 	xproto.SetSelectionOwner(cl.c, cl.win, cl.aClip, xproto.TimeCurrentTime)
@@ -274,4 +287,151 @@ func (cl *x11Clipboard) writeFiles(uriList, gnomeCopy string) error {
 		return errors.New("没能占有 X11 剪贴板")
 	}
 	return nil
+}
+
+func (cl *x11Clipboard) readImage() ([]byte, bool) {
+	if cl.aPNG == 0 {
+		return nil, false
+	}
+	cl.readMu.Lock()
+	defer cl.readMu.Unlock()
+	for len(cl.notify) > 0 {
+		<-cl.notify
+	}
+	xproto.ConvertSelection(cl.c, cl.win, cl.aClip, cl.aPNG, cl.aProp, xproto.TimeCurrentTime)
+	var ev xproto.SelectionNotifyEvent
+	select {
+	case ev = <-cl.notify:
+	case <-time.After(400 * time.Millisecond):
+		return nil, false
+	}
+	if ev.Property == 0 {
+		return nil, false
+	}
+	r, err := xproto.GetProperty(cl.c, true, cl.win, cl.aProp, xproto.GetPropertyTypeAny, 0, 1<<22).Reply()
+	if err != nil {
+		return nil, false
+	}
+	if r.Type == cl.aIncr {
+		if bin, err := exec.LookPath("xclip"); err == nil && bin != "" {
+			if out, err := exec.Command(bin, "-selection", "clipboard", "-t", "image/png", "-o").Output(); err == nil && isPNGBytes(out) {
+				return out, true
+			}
+		}
+		return nil, false
+	}
+	if !isPNGBytes(r.Value) {
+		return nil, false
+	}
+	out := make([]byte, len(r.Value))
+	copy(out, r.Value)
+	return out, true
+}
+
+func (p *linuxProvider) ReadClipboardImage(lastChange int64) ([]byte, int64, bool) {
+	if p.wl != nil {
+		return p.wl.readClipboardImage(lastChange)
+	}
+	x, err := p.session()
+	if err != nil || x.clip == nil {
+		return nil, lastChange, false
+	}
+	cl := x.clip
+	cl.ownMu.Lock()
+	owning := cl.owning
+	cl.ownMu.Unlock()
+	if cl.hasXFixes {
+		cur := cl.changes.Load()
+		if (lastChange >= 0 && cur == lastChange) || owning {
+			return nil, cur, false
+		}
+		data, ok := cl.readImage()
+		if !ok {
+			return nil, cur, false
+		}
+		h := hashBytes(data)
+		cl.ownMu.Lock()
+		same := h == cl.lastImgHash
+		if !same {
+			cl.lastImgHash = h
+		}
+		cl.ownMu.Unlock()
+		if same {
+			return nil, cur, false
+		}
+		return data, cur, true
+	}
+	if owning {
+		return nil, cl.changes.Load(), false
+	}
+	data, ok := cl.readImage()
+	if !ok {
+		return nil, cl.changes.Load(), false
+	}
+	h := hashBytes(data)
+	cl.ownMu.Lock()
+	same := h == cl.lastImgHash
+	if !same {
+		cl.lastImgHash = h
+	}
+	cl.ownMu.Unlock()
+	if same {
+		return nil, cl.changes.Load(), false
+	}
+	return data, cl.changes.Add(1), true
+}
+
+func (p *linuxProvider) WriteClipboardImage(pngData []byte) error {
+	if len(pngData) == 0 {
+		return errors.New("图片内容为空")
+	}
+	if p.wl != nil {
+		return p.wl.writeClipboardImage(pngData)
+	}
+	x, err := p.session()
+	if err != nil {
+		return err
+	}
+	if x.clip == nil {
+		return errors.New("剪贴板不可用")
+	}
+	cl := x.clip
+	h := hashBytes(pngData)
+	if len(pngData) > x11ClipMax {
+		bin, err := exec.LookPath("xclip")
+		if err != nil || bin == "" {
+			return fmt.Errorf("图片较大（%d 字节），需要安装 xclip 以写入 X11 剪贴板", len(pngData))
+		}
+		cl.ownMu.Lock()
+		cl.lastImgHash = h
+		cl.ownMu.Unlock()
+		cmd := exec.Command(bin, "-selection", "clipboard", "-t", "image/png", "-i")
+		cmd.Stdin = bytes.NewReader(pngData)
+		return cmd.Run()
+	}
+	buf := make([]byte, len(pngData))
+	copy(buf, pngData)
+	cl.ownMu.Lock()
+	cl.owning, cl.ownText, cl.ownURIList, cl.ownGnomeCopy, cl.ownPNG = true, "", "", "", buf
+	cl.lastImgHash = h
+	cl.ownMu.Unlock()
+	xproto.SetSelectionOwner(cl.c, cl.win, cl.aClip, xproto.TimeCurrentTime)
+	r, err := xproto.GetSelectionOwner(cl.c, cl.aClip).Reply()
+	if err != nil || r.Owner != cl.win {
+		cl.ownMu.Lock()
+		cl.owning, cl.ownPNG = false, nil
+		cl.ownMu.Unlock()
+		return errors.New("没能占有 X11 剪贴板")
+	}
+	return nil
+}
+
+func isPNGBytes(b []byte) bool {
+	return len(b) >= 8 && bytes.Equal(b[:8], []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'})
+}
+
+func hashBytes(b []byte) uint64 {
+	h := fnv.New64a()
+	_, _ = h.Write(b)
+	return h.Sum64()
 }
