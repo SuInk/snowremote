@@ -32,12 +32,13 @@ func wasAway(left, now time.Time) bool {
 // Even after a moment the computer is asked: the network may have changed meanwhile, and nothing
 // else would notice for 8 seconds.
 func (c *Core) resumed(away bool) {
+	cli := c.client()
 	if away {
-		tailnet.Resume()
+		tailnet.Resume(c.activePeer(cli))
 	}
-	if cli := c.client(); cli != nil {
+	if cli != nil {
 		if away {
-			cli.RestartDirect()
+			go cli.ResumeDirect()
 		}
 		go func() {
 			if cli.CheckAlive(aliveWait, quietFor, func() { c.setChecking(cli, true) }) {
@@ -45,6 +46,26 @@ func (c *Core) resumed(away bool) {
 				cli.MeasureRTT() // the way there may be another now
 			}
 		}()
+	}
+}
+
+func (c *Core) activePeer(cli *clientconn.Client) string {
+	c.deskMu.Lock()
+	addr := c.deskAddr
+	c.deskMu.Unlock()
+	if cli != nil && cli.Route() == "tailnet" && !tailnet.Usable(addr) {
+		addr, _ = clientconn.DialAddr(cli.Endpoint())
+	}
+	return addr
+}
+
+// NetworkChanged checks the active routes without restarting the desktop,
+// its control connection, or a healthy WebRTC peer.
+func (c *Core) NetworkChanged() {
+	cli := c.client()
+	go tailnet.NetworkChanged(c.activePeer(cli))
+	if cli != nil {
+		go cli.ResumeDirect()
 	}
 }
 

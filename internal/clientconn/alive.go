@@ -91,9 +91,31 @@ func (c *Client) MeasureRTT() {
 	}
 }
 
-// RestartDirect makes the direct (WebRTC) path anew at once. After the app was suspended its sockets
-// are dead, but it counts as connected until ICE gives up on it: for some 10 seconds the computer
-// would go on sending pictures into it that never arrive.
+// ResumeDirect gives a working peer a chance to stay up after foregrounding.
+// This runs alongside CheckAlive: the control socket and video can take
+// different routes, so a pong on the former cannot validate the latter.
+func (c *Client) ResumeDirect() {
+	if c.forceTCP.Load() || !c.rtcChecking.CompareAndSwap(false, true) {
+		return
+	}
+	defer c.rtcChecking.Store(false)
+	c.rtcMu.Lock()
+	peer := c.rtc
+	c.rtcMu.Unlock()
+	if peer != nil && peer.CheckPath(550*time.Millisecond) {
+		return
+	}
+	c.rtcMu.Lock()
+	if c.rtc != peer { // a newer offer already took its place
+		c.rtcMu.Unlock()
+		return
+	}
+	c.rtcAnew = true
+	c.rtcMu.Unlock()
+	c.kickRTC()
+}
+
+// RestartDirect asks for a fresh offer without waiting for ICE to time out.
 func (c *Client) RestartDirect() {
 	c.rtcMu.Lock()
 	c.rtcAnew = true

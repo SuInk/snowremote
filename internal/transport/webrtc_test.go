@@ -162,4 +162,20 @@ func TestTrickleICECandidateGatingAndEarlyRemoteBuffer(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("ansPeer did not connect after gated Trickle ICE")
 	}
+
+	// Once data channels have opened the check also works on a still screen.
+	for until := time.Now().Add(2 * time.Second); !offerPeer.TakesFrames() && time.Now().Before(until); {
+		time.Sleep(10 * time.Millisecond)
+	}
+	time.Sleep(300 * time.Millisecond)
+	if !offerPeer.CheckPath(550 * time.Millisecond) {
+		t.Fatal("idle direct connection discarded on resume")
+	}
+	if !offerPeer.CheckPath(550 * time.Millisecond) {
+		t.Fatal("second check lost the same connection")
+	}
+	offerPeer.Close()
+	if offerPeer.CheckPath(550 * time.Millisecond) {
+		t.Fatal("closed connection treated as direct")
+	}
 }
