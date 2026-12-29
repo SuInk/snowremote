@@ -10,12 +10,12 @@ import (
 
 // MARK: - 设置 beside the sidebar
 //
-// Four pages: 账号, 通用, 设备连接 and 关于. Nothing on them is folded away: every setting shows, in the group it
+// Five pages: 账号, 通用, 设备连接, MCP and 关于. Nothing on them is folded away: every setting shows, in the group it
 // belongs to. The pages in desktopPrefsUp open from another, with a link back to it. The servers and
 // their keys are under 全部设备.
 
 // desktopPrefsPages are the pages the sidebar lists.
-var desktopPrefsPages = []string{"account", "general", "connections", "about"}
+var desktopPrefsPages = []string{"account", "general", "connections", "mcp", "about"}
 
 // desktopPrefsUp is the page each of the others opens from.
 var desktopPrefsUp = map[string]string{
@@ -51,6 +51,8 @@ func desktopPrefsParent(page string) string {
 
 func desktopPrefsTitle(page string) string {
 	switch page {
+	case "mcp":
+		return "MCP"
 	case "about":
 		return tr("关于")
 	case "account":
@@ -117,6 +119,8 @@ func (a *App) renderDesktopPrefs(c *ui.Context) {
 		})
 	case "connections":
 		a.renderConnectPrefs(c)
+	case "mcp":
+		a.renderMCPPreferences(c)
 	case "wireguard":
 		a.renderWireGuardSection(c)
 	case "feedback":

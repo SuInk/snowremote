@@ -71,3 +71,28 @@ func (s *Store) PinHostKey(hostID, pubKeyB64 string) {
 		}
 	}
 }
+
+// PinnedHosts lists previously connected computers by ID, with a name when
+// known from pairing or the account. Never use a discovery beacon as a label.
+func (s *Store) PinnedHosts() map[string]string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.loadHostKeysLocked()
+	s.loadChainLocked()
+	out := make(map[string]string, len(s.hostKeys))
+	for id, key := range s.hostKeys {
+		if key == "" || id == "" || id == s.identity.DeviceID {
+			continue
+		}
+		out[id] = ""
+		if p := s.peers[id]; p.PublicKey == key {
+			out[id] = p.DeviceName
+		}
+		if s.chain != nil {
+			if device, ok := s.chain.Active[id]; ok && device.Keys.Ed25519 == key && device.Name != "" {
+				out[id] = device.Name
+			}
+		}
+	}
+	return out
+}
