@@ -7,6 +7,7 @@ import (
 	"errors"
 	"image"
 	"image/jpeg"
+	"runtime"
 	"time"
 
 	"golang.org/x/image/draw"
@@ -96,7 +97,11 @@ func (c *Core) OpenDesktop(id, password string, remember bool, sink DesktopSink)
 		_ = s.Close()
 		return res(result{Code: "error", Message: "已取消"})
 	}
-	c.desk, c.deskAddr, c.deskPassword = s, h.HostPort(), password
+	c.desk, c.deskAddr = s, h.HostPort()
+	// Only Android still offers password entry after login.
+	if runtime.GOOS == "android" {
+		c.deskPassword = password
+	}
 	c.deskMu.Unlock()
 
 	p := &deskPump{s: s, sink: sink, kick: make(chan struct{}, 1), done: make(chan struct{})}
@@ -119,7 +124,7 @@ func (c *Core) OpenDesktop(id, password string, remember bool, sink DesktopSink)
 		}
 	}()
 	w, hh := s.Size()
-	return res(result{OK: true, Width: w, Height: hh, HasPassword: password != ""})
+	return res(result{OK: true, Width: w, Height: hh, HasPassword: runtime.GOOS == "android" && password != ""})
 }
 
 // DesktopTypePassword types the active session's login password into the focused remote field

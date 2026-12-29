@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"image/jpeg"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -105,6 +106,9 @@ func TestOpenDesktopVNC(t *testing.T) {
 	if r := open("", false, nil); !r.OK {
 		t.Fatalf("remembered: %+v", r)
 	}
+	if runtime.GOOS != "android" && c.DesktopTypePassword(true) {
+		t.Fatal("remembered VNC password available for typing after login")
+	}
 	c.CloseDesktop()
 	if !strings.Contains(c.SSHHostsJSON(), `"kind":"vnc"`) {
 		t.Errorf("hosts %s", c.SSHHostsJSON())
@@ -146,6 +150,9 @@ func TestOpenDesktopRDP(t *testing.T) {
 	sink := &deskSink{frames: make(chan []byte, 1), closed: make(chan string, 1)}
 	if r := open("pw", sink); !r.OK || r.Width != 64 || r.Height != 48 {
 		t.Fatalf("open: %+v", r)
+	}
+	if runtime.GOOS != "android" && c.DesktopTypePassword(false) {
+		t.Fatal("RDP password available for typing after login")
 	}
 	select {
 	case b := <-sink.frames:
