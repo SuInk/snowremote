@@ -2,6 +2,17 @@ import XCTest
 @testable import AnyRemote
 
 @MainActor final class CardSwipeTests: XCTestCase {
+    func testDeviceActionsHaveTheSameOrderAndTapTargets() {
+        var tapped: [String] = []
+        let actions = CardAction.manage(edit: { tapped.append("edit") }, delete: { tapped.append("confirm") })
+        XCTAssertEqual(actions.map(\.symbol), ["pencil", "trash"])
+        XCTAssertEqual(actions.map(\.color), [.gray, .red])
+        XCTAssertTrue(tapped.isEmpty)
+        actions.forEach { $0.run() }
+        XCTAssertEqual(tapped, ["edit", "confirm"])
+        XCTAssertEqual(CardAction.manage(edit: {}, delete: nil).map(\.symbol), ["pencil"])
+    }
+
     func testOnlyASidewaysDragMovesTheCard() {
         XCTAssertTrue(CardSwipe.sideways(CGSize(width: -20, height: 5)))
         XCTAssertFalse(CardSwipe.sideways(CGSize(width: -16, height: 14)))
