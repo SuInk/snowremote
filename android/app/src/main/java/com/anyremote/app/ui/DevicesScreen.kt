@@ -472,7 +472,7 @@ fun ComputerList(
             model.unlistedFailure?.let { f ->
                 Box(Modifier.clip(RoundedCornerShape(8.dp)).clickable { failure = f }.padding(horizontal = 8.dp, vertical = 12.dp)) { FailureLabel(f.label) }
             }
-            if (model.offAccounts && query.isEmpty()) TextButton(enabled = !arranging, onClick = { signingIn = true }, modifier = Modifier.align(Alignment.CenterHorizontally)) { Text(say("登录，在外面也能连", "Sign in to connect from anywhere")) }
+            if (model.offAccounts && query.isEmpty()) TextButton(enabled = !arranging, onClick = { signingIn = true }, modifier = Modifier.align(Alignment.CenterHorizontally)) { Text(say("登录账号，跨网直连同账号设备", "Sign in to connect your devices across networks")) }
             Spacer(Modifier.height(16.dp))
     }
 }
