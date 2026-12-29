@@ -1,6 +1,7 @@
 package host_test
 
 import (
+	"bytes"
 	"context"
 	"strconv"
 	"strings"
@@ -19,6 +20,7 @@ type clipProvider struct {
 	mockLockableMacProvider
 	mu   sync.Mutex
 	text string
+	img  []byte
 	chg  int64
 }
 
@@ -34,7 +36,23 @@ func (p *clipProvider) ReadClipboard(last int64) (string, int64, bool) {
 func (p *clipProvider) WriteClipboard(text string) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.text, p.chg = text, p.chg+1
+	p.text, p.img, p.chg = text, nil, p.chg+1
+	return nil
+}
+
+func (p *clipProvider) ReadClipboardImage(last int64) ([]byte, int64, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if last == p.chg || len(p.img) == 0 {
+		return nil, p.chg, false
+	}
+	return append([]byte(nil), p.img...), p.chg, true
+}
+
+func (p *clipProvider) WriteClipboardImage(pngData []byte) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.text, p.img, p.chg = "", append([]byte(nil), pngData...), p.chg+1
 	return nil
 }
 
@@ -42,6 +60,12 @@ func (p *clipProvider) get() string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.text
+}
+
+func (p *clipProvider) getImg() []byte {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return append([]byte(nil), p.img...)
 }
 
 // Text copied on the phone lands on the computer's clipboard, the phone can ask for what the
@@ -97,6 +121,64 @@ func TestClipboardBothWays(t *testing.T) {
 	}
 	if plat.get() != "从手机复制" {
 		t.Fatalf("sharing off, clipboard became %q", plat.get())
+	}
+}
+
+func TestClipboardImageBothWays(t *testing.T) {
+	hostPNG := []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n', 1, 2, 3, 4}
+	clientPNG := []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n', 9, 8, 7, 6}
+	plat := &clipProvider{img: hostPNG, chg: 1}
+	srv, err := host.NewServer(host.Config{ListenAddr: "127.0.0.1:0", ConfigDir: t.TempDir(), FixedPIN: "246810", Platform: plat})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := srv.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Shutdown()
+
+	got := make(chan []byte, 4)
+	phone, _ := auth.LoadOrCreateStore(t.TempDir(), "")
+	cli, _, err := clientconn.Connect(clientconn.ConnectOptions{
+		Endpoint: "127.0.0.1:" + itoa(srv.Port()), PIN: "246810", Store: phone,
+		Callbacks: clientconn.Callbacks{OnClipboardImage: func(b []byte) { got <- b }},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cli.Close()
+
+	_ = cli.RequestClipboard()
+	select {
+	case b := <-got:
+		if !bytes.Equal(b, hostPNG) {
+			t.Fatalf("got image %x, want %x", b, hostPNG)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("no clipboard image from the computer")
+	}
+
+	if err := cli.SyncClipboardImage(clientPNG); err != nil {
+		t.Fatalf("SyncClipboardImage: %v", err)
+	}
+	waitFor(t, func() bool { return bytes.Equal(plat.getImg(), clientPNG) })
+
+	if cli.SyncClipboardImage(make([]byte, protocol.MaxClipboardImage+1)) == nil {
+		t.Fatal("oversized clipboard image was sent")
+	}
+
+	srv.SetClipboardSharing(false)
+	_ = cli.SyncClipboardImage(hostPNG)
+	_ = cli.RequestClipboard()
+	select {
+	case b := <-got:
+		t.Fatalf("sharing off, still got image %x", b)
+	case <-time.After(500 * time.Millisecond):
+	}
+	if !bytes.Equal(plat.getImg(), clientPNG) {
+		t.Fatalf("sharing off, clipboard image changed to %x", plat.getImg())
 	}
 }
 

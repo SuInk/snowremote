@@ -63,46 +63,84 @@ func accessibilityTitle() string {
 
 // triggerPermissionGuide launches the native macOS request/System Settings guide + floating drag card.
 func (a *App) triggerPermissionGuide(p permissionflow.Permission) {
-	if runtime.GOOS != "darwin" {
+	a.triggerPermissionGuides(p)
+}
+
+// triggerMissingPermissionsGuide guides through every missing macOS permission in one flow.
+// Accessibility goes first because macOS reports it Granted immediately without a restart, so the
+// guide advances straight to Screen Recording and the user only restarts AnyRemote once at the end.
+func (a *App) triggerMissingPermissionsGuide() {
+	var perms []permissionflow.Permission
+	if !a.permAccessOK {
+		perms = append(perms, permissionflow.Accessibility)
+	}
+	if !a.permScreenOK {
+		perms = append(perms, permissionflow.ScreenRecording)
+	}
+	a.triggerPermissionGuides(perms...)
+}
+
+// triggerPermissionGuides runs the macOS permission guides for perms in order, advancing to the next
+// permission as soon as the previous one is granted.
+func (a *App) triggerPermissionGuides(perms ...permissionflow.Permission) {
+	if runtime.GOOS != "darwin" || len(perms) == 0 {
 		return
 	}
+	setGuiding := func(p permissionflow.Permission, on bool) {
+		a.perms.mu.Lock()
+		if p == permissionflow.ScreenRecording {
+			a.perms.guidingScr = on
+		} else if p == permissionflow.Accessibility {
+			a.perms.guidingAcc = on
+		}
+		a.perms.mu.Unlock()
+	}
+
 	a.perms.mu.Lock()
 	if a.perms.guideCancel != nil {
 		a.perms.guideCancel()
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Minute)
 	a.perms.guideCancel = cancel
-	if p == permissionflow.ScreenRecording {
-		a.perms.guidingScr = true
-	} else if p == permissionflow.Accessibility {
-		a.perms.guidingAcc = true
-	}
 	a.perms.mu.Unlock()
 
 	go func() {
 		defer func() {
+			cancel()
 			a.runUI(func() {
 				a.perms.mu.Lock()
-				if p == permissionflow.ScreenRecording {
-					a.perms.guidingScr = false
-				} else if p == permissionflow.Accessibility {
-					a.perms.guidingAcc = false
-				}
+				a.perms.guidingScr = false
+				a.perms.guidingAcc = false
 				a.perms.mu.Unlock()
 				a.refreshPermissionsUI()
 			})
 		}()
 
-		st, _ := permissionflow.Check(p)
-		if st == permissionflow.Granted {
-			return
+		for _, p := range perms {
+			if ctx.Err() != nil {
+				return
+			}
+			setGuiding(p, true)
+			st, _ := permissionflow.Check(p)
+			if st == permissionflow.Granted {
+				setGuiding(p, false)
+				a.runUI(a.refreshPermissionsUI)
+				continue
+			}
+			// First try native OS prompt if undetermined, then open System Settings + floating drag card!
+			_, _ = permissionflow.Request(ctx, p)
+			if st2, _ := permissionflow.Check(p); st2 == permissionflow.Granted {
+				setGuiding(p, false)
+				a.runUI(a.refreshPermissionsUI)
+				continue
+			}
+			st3, err := permissionflow.Guide(ctx, p, permissionflow.GuideOptions{})
+			setGuiding(p, false)
+			a.runUI(a.refreshPermissionsUI)
+			if ctx.Err() != nil || err != nil || st3 != permissionflow.Granted {
+				return
+			}
 		}
-		// First try native OS prompt if undetermined, then open System Settings + floating drag card!
-		_, _ = permissionflow.Request(ctx, p)
-		if st2, _ := permissionflow.Check(p); st2 == permissionflow.Granted {
-			return
-		}
-		_, _ = permissionflow.Guide(ctx, p, permissionflow.GuideOptions{})
 	}()
 }
 

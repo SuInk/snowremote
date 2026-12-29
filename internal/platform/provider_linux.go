@@ -33,6 +33,7 @@ import (
 const x11DisplayID = protocol.DisplayStreamFlag | 1
 
 type linuxProvider struct {
+	desktopMic
 	display string
 	reason  string // set when there is no X11 to use at all (Wayland, or no $DISPLAY)
 	wl      *waylandSession
@@ -146,6 +147,7 @@ func (p *linuxProvider) UnlockScreen(password string, verifyOnly bool) (bool, er
 func (p *linuxProvider) SetPreventSleep(enable bool) error { return p.setInhibitSleep(enable) }
 
 func (p *linuxProvider) Close() error {
+	p.CloseMicrophone()
 	_ = p.setInhibitSleep(false)
 	p.mu.Lock()
 	defer p.mu.Unlock()

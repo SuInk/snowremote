@@ -6,6 +6,12 @@ import (
 	"anyremote/internal/protocol"
 )
 
+// SkydiveController targets the dedicated Skydive composer, independent of desktop focus.
+type SkydiveController interface {
+	HasSkydive() bool
+	Skydive(action, text string) error
+}
+
 // PermissionStatus reports OS-level capture and input injection permissions.
 type PermissionStatus struct {
 	HasGUI          bool
@@ -136,6 +142,12 @@ type FileClipboard interface {
 	WriteClipboardFiles(paths []string) error
 }
 
+// ImageClipboard is a Provider that can read and write PNG images on the system clipboard.
+type ImageClipboard interface {
+	ReadClipboardImage(lastChange int64) (pngData []byte, newChange int64, changed bool)
+	WriteClipboardImage(pngData []byte) error
+}
+
 // KeyframeRequester is a StreamController of an H.264 stream that can send a keyframe on demand,
 // after a picture was lost.
 type KeyframeRequester interface {
@@ -254,4 +266,11 @@ type AppLister interface {
 // windows put in place: a tap then could land on something else than what the phone showed.
 type Arranger interface {
 	Arranging() bool
+}
+
+// MicrophoneOutput accepts live mono PCM only on the dedicated virtual device.
+type MicrophoneOutput interface {
+	OpenMicrophone(rate int) error
+	WriteMicrophone(pcm []byte) error
+	CloseMicrophone()
 }

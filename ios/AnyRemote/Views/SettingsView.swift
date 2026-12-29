@@ -9,6 +9,7 @@ struct MeView: View {
     @AppStorage("portraitMode") private var portraitMode = PortraitMode.standard().rawValue
     @AppStorage("streamQuality") private var streamQuality = StreamQuality.auto.rawValue
     @AppStorage(BigBar.key) private var bigButtons = false
+    @AppStorage(ClipboardPrefs.autoSyncKey) private var autoSyncClipboard = true
 
     static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
 
@@ -42,6 +43,9 @@ struct MeView: View {
                     Toggle(isOn: $model.autoConnect) {
                         Label("打开时自动连接", systemImage: "bolt.horizontal")
                     }
+                    Toggle(isOn: $autoSyncClipboard) {
+                        Label("自动同步电脑剪贴板", systemImage: "doc.on.clipboard")
+                    }
                     NavigationLink {
                         SSHCredentialsView(core: model.core)
                     } label: {
@@ -50,7 +54,7 @@ struct MeView: View {
                 } header: {
                     Text("连接")
                 } footer: {
-                    Text("自动连接：打开 App 时连上上次那台电脑。看着画面切走的，半小时内回来都会接着看，不用开它。")
+                    Text("自动同步剪贴板只对这台手机生效，关掉后电脑复制的文字不会覆盖本机剪贴板。")
                 }
 
                 Section {
@@ -210,7 +214,7 @@ struct TailscaleFirstSection: View {
         } header: {
             Text("远程连接")
         } footer: {
-            Text(st.running ? "同一个 Tailscale 账号里的电脑，在外面也能直接连上，不用配对码。"
+            Text(st.running ? "同一个 Tailscale 账号里的电脑，在外面也能直接连上。"
                             : "手机和电脑登录同一个 Tailscale 账号，在外面也能直接连上。")
         }
     }
@@ -404,7 +408,7 @@ private struct SignedInView: View {
                 if let err = model.accountError {
                     Text(err).foregroundStyle(.red)
                 } else {
-                    Text("左滑可以移除一台设备。移除后它会被退出登录，之后连接要重新输配对码。")
+                    Text("左滑可以移除一台设备。移除后它会被退出登录，不再自动信任。")
                 }
             }
 
@@ -441,7 +445,7 @@ private struct SignedInView: View {
         }
         .refreshable { await model.refreshAccount(showError: true) }
         .task { await model.refreshAccount(showError: true) }
-        .confirmationDialog("退出后，这台手机会离开账号，连电脑时又要输配对码。", isPresented: $confirmSignOut, titleVisibility: .visible) {
+        .confirmationDialog("退出后，这台手机会离开账号，之后连电脑需要重新登录或在电脑上点允许。", isPresented: $confirmSignOut, titleVisibility: .visible) {
             Button("退出登录", role: .destructive) { Task { await model.signOut() } }
         }
         .confirmationDialog("移除「\(removing.map(model.title) ?? "")」？", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible) {
@@ -449,7 +453,7 @@ private struct SignedInView: View {
                 if let d = removing { Task { await model.removeFromAccount(d) } }
             }
         } message: {
-            Text("它会被退出登录，之后连接要重新输配对码。")
+            Text("它会被退出登录，之后连电脑需要重新登录或在电脑上点允许。")
         }
         .sheet(isPresented: $changePassword) { ChangePasswordSheet() }
         .sheet(isPresented: Binding(get: { model.mergeOffer != nil }, set: { if !$0 { model.mergeOffer = nil } })) {
@@ -1033,13 +1037,13 @@ struct SignInForm: View {
             Text(note).foregroundStyle(.green)
         } else if currentWay == .email {
             switch mode {
-            case .signIn: Text("同一账号下的电脑和手机互相认识，连接时不用配对码。")
+            case .signIn: Text("同一账号下的电脑和手机互相认识，无需配对就能直接连接。")
             case .register: Text("注册后去邮箱点验证链接，验证过才能登录。")
             case .reset: Text("填写注册时的邮箱，我们会发一个设置新密码的链接。")
             }
         } else {
             switch mode {
-            case .signIn: Text("同一账号下的电脑和手机互相认识，连接时不用配对码。")
+            case .signIn: Text("同一账号下的电脑和手机互相认识，无需配对就能直接连接。")
             case .register: Text("注册后会给你一个恢复码，请抄下来：忘了密码或设备都丢了时靠它找回。")
             case .reset: Text("恢复码是注册时给你的那串字符。")
             }
@@ -1556,7 +1560,7 @@ struct ApprovalAlert: ViewModifier {
                 Button("稍后", role: .cancel) { dismissed.insert(a.id) }
             }
         } message: {
-            Text("先确认那台设备上显示的也是 \(current?.code ?? "")。批准后，它连你账号下的电脑不用配对码。")
+            Text("先确认那台设备上显示的也是 \(current?.code ?? "")。批准后，它可以自动连接你账号下的电脑。")
         }
     }
 }

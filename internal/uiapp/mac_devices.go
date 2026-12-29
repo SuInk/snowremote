@@ -939,28 +939,39 @@ func (a *App) runRemotePower(c *ui.Context, action, doneToast string) {
 	}()
 }
 
-// previewSize is the size of the preview on a computer's page, and whether the cards go under it
-// instead of beside it.
+// dashboardDrawerShown decides whether the right 传输与剪贴板 drawer is shown beside the overview.
+func (a *App) dashboardDrawerShown(c *ui.Context) bool {
+	winW, _ := c.Size()
+	mainW := winW
+	if !a.sideHidden {
+		mainW -= a.sideWidth(winW)
+	}
+	if !a.chatDrawerTouched {
+		a.chatDrawerOpen = mainW >= 960
+	}
+	return a.chatDrawerOpen && mainW-chatDrawerWidth >= 500
+}
+
+// previewSize is the size of the hero desktop preview in the overview workspace.
 func (a *App) previewSize(c *ui.Context, d sideDevice, connected bool, screen *ui.Bitmap) (previewW, previewH float32, stacked bool) {
 	winW, winH := c.Size()
 	mainW := winW
 	if !a.sideHidden {
 		mainW -= a.sideWidth(winW)
 	}
-	availH := max(260, winH-148)
-	aspect := a.remoteScreenAspect(d.pc.ep, connected, screen)
-	previewW = mainW - 40 - desktopRightRailW - 16
-	// Too narrow for a usable preview beside the cards: it takes the whole width, and they go under it.
-	stacked = previewW/aspect < previewMinH
-	if stacked {
-		previewW = mainW - 40
+	if a.dashboardDrawerShown(c) {
+		mainW -= chatDrawerWidth
 	}
+	// Reserve room below the hero preview so active terminal cards remain visible without scrolling.
+	availH := max(previewMinH, min(420, winH-280))
+	aspect := a.remoteScreenAspect(d.pc.ep, connected, screen)
+	previewW = max(320, mainW-40)
 	previewH = max(previewMinH, previewW/aspect)
 	if previewH > availH {
 		previewH = availH
 		previewW = min(previewW, previewH*aspect)
 	}
-	return previewW, previewH, stacked
+	return previewW, previewH, false
 }
 
 func (a *App) renderMacComputerDashboard(c *ui.Context, d sideDevice, screen *ui.Bitmap) {
@@ -972,61 +983,44 @@ func (a *App) renderMacComputerDashboard(c *ui.Context, d sideDevice, screen *ui
 	openSubpage := func(pg navPage) { a.openDevicePage(d, pg) }
 	openDesktopMode := func(viewOnly bool) { a.enterDeviceDesktop(d, viewOnly) }
 
-	previewW, previewH, stacked := a.previewSize(c, d, connected, screen)
+	drawerShown := a.dashboardDrawerShown(c)
+	previewW, previewH, _ := a.previewSize(c, d, connected, screen)
 
-	preview := func() {
-		if d.pc.server {
-			a.renderServerPreviewCard(c, d, previewW, previewH, connected, connecting, openSubpage)
-		} else {
-			a.renderDesktopPreviewStage(c, d, screen, previewW, previewH, connected, connecting, locked, openDesktopMode)
-		}
-		a.renderPreviewFootStrip(c, previewW, connected)
-	}
-	sessions := func() { a.renderSessionsRailCard(c, d, connected, connecting, openSubpage) }
-	tools := func() {
-		a.renderToolsRailCard(c, connecting, func() {
-			if connected {
-				a.pickAndSendFiles()
-			} else {
-				openSubpage(navChat)
-			}
-		})
-	}
-	connection := func() { a.renderConnectionRailCard(c, d, connected) }
-
-	// 1. Header: Device title + status chips on the left; Power / text Disconnect on the right. It is
-	// the window's title bar too: dragged anywhere but its buttons, and it stays while the rest scrolls.
-	ui.Column(c.Key("dev-hdr")).FillWidth().Shrink(0).Padding(6, 20, 14, 20).DragWindow().Children(func() {
-		a.renderDashboardHeader(c, d, connected, connecting, locked, openSubpage)
+	// 1. Unified Top Header: device identity + 5-tab switcher + drawer toggle / power / disconnect.
+	ui.Column(c.Key("dev-hdr")).FillWidth().Shrink(0).Padding(6, 20, 12, 20).DragWindow().Children(func() {
+		a.renderDashboardHeader(c, d, connected, connecting, locked, drawerShown, openSubpage)
 	})
-	ui.Scroll(c).Grow(1).Basis(0).FillWidth().Children(func() {
-		ui.Column(c).FillWidth().Padding(0, 20, 20, 20).Gap(14).Children(func() {
-			if a.failedMsg != "" && !connected && !connecting {
-				ui.Row(c).FillWidth().Padding(9, 14).Radius(10).AlignItems(ui.Center).Background(t.Danger.Alpha(0.10)).Children(func() {
-					ui.Text(c, a.failedMsg).FontSize(12.5).TextColor(t.Danger).MinWidth(0)
-				})
-			}
-			// 2. True-aspect preview with the 3 cards on its right, or under it in two columns.
-			if stacked {
-				ui.Column(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(preview)
-				ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Start).Children(func() {
-					ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(10).Children(func() {
-						sessions()
-						connection()
+
+	// 2. Main Split Body: Left Overview Workspace + Right Collapsible 传输与剪贴板 Drawer.
+	ui.Row(c).Grow(1).Basis(0).FillWidth().MinHeight(0).Children(func() {
+		ui.Scroll(c).Grow(1).Basis(0).MinWidth(0).FillHeight().Children(func() {
+			ui.Column(c).FillWidth().Padding(4, 20, 24, 20).Gap(18).Children(func() {
+				if a.failedMsg != "" && !connected && !connecting {
+					ui.Row(c).FillWidth().Padding(9, 14).Radius(10).AlignItems(ui.Center).Background(t.Danger.Alpha(0.10)).Children(func() {
+						ui.Text(c, a.failedMsg).FontSize(12.5).TextColor(t.Danger).MinWidth(0)
 					})
-					ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(10).Children(tools)
+				}
+
+				// Hero Live Desktop Preview Card
+				ui.Column(c).FillWidth().AlignItems(ui.Center).Children(func() {
+					if d.pc.server {
+						a.renderServerPreviewCard(c, d, previewW, previewH, connected, connecting, openSubpage)
+					} else {
+						a.renderDesktopPreviewStage(c, d, screen, previewW, previewH, connected, connecting, locked, openDesktopMode)
+					}
 				})
-				return
-			}
-			ui.Row(c).FillWidth().Gap(16).AlignItems(ui.Start).Children(func() {
-				ui.Column(c).Grow(1).MinWidth(0).Gap(10).AlignItems(ui.Center).Children(preview)
-				ui.Column(c).Width(desktopRightRailW).Shrink(0).Gap(10).Children(func() {
-					sessions()
-					tools()
-					connection()
-				})
+
+				// Structured Overview Cards: Active Terminals + Pinned Windows
+				a.renderOverviewTerminalsSection(c, d, previewW, connected, connecting, openSubpage)
+				if !d.pc.server {
+					a.renderOverviewWindowsSection(c, d, previewW, connected, connecting)
+				}
 			})
 		})
+
+		if drawerShown {
+			a.renderChatDrawer(c, connected, func() { openSubpage(navChat) })
+		}
 	})
 }
 
@@ -1081,9 +1075,9 @@ func headerActionBtn(c *ui.Context, key, sym string, ic *ui.SVG, label string, d
 }
 
 // dashTabsMinW is how wide the main area must be for the tabs to sit in the header's own row.
-const dashTabsMinW = 700
+const dashTabsMinW = 860
 
-func (a *App) renderDashboardHeader(c *ui.Context, d sideDevice, connected, connecting, locked bool, openSubpage func(navPage)) {
+func (a *App) renderDashboardHeader(c *ui.Context, d sideDevice, connected, connecting, locked, drawerShown bool, openSubpage func(navPage)) {
 	t := c.Theme()
 	mainW, _ := c.Size()
 	if !a.sideHidden {
@@ -1098,43 +1092,63 @@ func (a *App) renderDashboardHeader(c *ui.Context, d sideDevice, connected, conn
 		})
 	}
 	ui.Column(c).FillWidth().Gap(10).Children(func() {
-		ui.Row(c).FillWidth().Gap(16).AlignItems(ui.Center).Children(func() {
-			ui.Column(c).Grow(1).MinWidth(0).Gap(6).Children(func() {
-				ui.Text(c, d.name).FontSize(20).FontWeight(600).SingleLine()
-				ui.Row(c).Gap(6).Wrap().AlignItems(ui.Center).Children(func() {
-					switch {
-					case connected && a.reconnecting:
-						headerChip(c, t.Warning, "", nil, tr("正在重新连接…"), t.Warning)
-					case connected:
-						headerChip(c, t.Success, "", nil, tr("已连接"), t.Success)
-					case connecting:
-						headerChip(c, t.Warning, "", nil, tr("正在连接…"), t.Warning)
-					default:
-						headerChip(c, t.Success, "", nil, tr("在线"), t.Success)
-					}
-					headerChip(c, ui.Transparent, "", nil, a.computerRouteSummary(d, connected), t.TextMuted)
-					if connected && a.rttMs > 0 {
-						headerChip(c, ui.Transparent, "", nil, fmt.Sprintf("%d ms", a.rttMs), t.TextMuted)
-					}
-					if osLbl := a.computerOSLabel(d, connected); osLbl != "" {
-						headerChip(c, ui.Transparent, "", nil, osLbl, t.TextMuted)
-					}
-					switch {
-					case d.pc.server:
-						headerChip(c, ui.Transparent, "", nil, tr("仅终端"), t.TextMuted)
-					case locked:
-						headerChip(c, ui.Transparent, "lock.fill", svgLock, tr("已锁屏"), t.Warning)
-					case connected && len(a.snapshot.Displays) > 1:
-						headerChip(c, ui.Transparent, "", nil, fmt.Sprintf(tr("%d 台显示器"), len(a.snapshot.Displays)), t.TextMuted)
-					}
+		ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
+			// Left: Device Icon + Name + Compact Status Pill
+			ui.Row(c).Grow(1).MinWidth(0).Gap(10).AlignItems(ui.Center).Children(func() {
+				computerBadge(c, d.pc.server, true, 30)
+				ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
+					ui.Text(c, d.name).FontSize(16).FontWeight(600).SingleLine()
+					ui.Row(c).Gap(6).Wrap().AlignItems(ui.Center).Children(func() {
+						route := a.computerRouteSummary(d, connected)
+						statusText := route
+						dotCol := t.Success
+						textCol := t.Success
+						switch {
+						case connected && a.reconnecting:
+							statusText = tr("正在重新连接…")
+							dotCol, textCol = t.Warning, t.Warning
+						case connected:
+							if a.rttMs > 0 {
+								statusText = fmt.Sprintf("%s · %d ms", route, a.rttMs)
+							} else {
+								statusText = tr("已连接") + " · " + route
+							}
+						case connecting:
+							statusText = tr("正在连接…")
+							dotCol, textCol = t.Warning, t.Warning
+						default:
+							statusText = tr("在线") + " · " + route
+						}
+						headerChip(c, dotCol, "", nil, statusText, textCol)
+						if locked {
+							headerChip(c, ui.Transparent, "lock.fill", svgLock, tr("已锁屏"), t.Warning)
+						} else if d.pc.server {
+							headerChip(c, ui.Transparent, "", nil, tr("仅终端"), t.TextMuted)
+						}
+					})
 				})
 			})
 
 			if inRow {
 				tabs()
 			}
-			// Top-right action buttons: Power menu and text Disconnect. 发送文件 is in the 工具 card.
+
+			// Right: Collapsible Drawer Toggle | Power Menu + Disconnect
 			ui.Row(c).Gap(8).Shrink(0).AlignItems(ui.Center).Children(func() {
+				if a.renderChatDrawerToggle(c, "dev-hdr-drawer", drawerShown) {
+					if mainW-chatDrawerWidth < 500 {
+						// Window is too narrow for a side-by-side drawer: open full-page chat instead.
+						openSubpage(navChat)
+					} else {
+						a.chatDrawerOpen = !drawerShown
+						a.chatDrawerTouched = true
+					}
+				}
+
+				if (connected && a.hasPowerMenu()) || connected || connecting {
+					ui.Box(c).Width(0.5).Height(16).Shrink(0).Background(t.Text.Alpha(0.14))
+				}
+
 				if connected && a.hasPowerMenu() {
 					pBtn := ui.ButtonBase(c.Key("dev-hdr-power")).Height(30).Padding(0, 10).Radius(8).Gap(5).Shrink(0).
 						AlignItems(ui.Center).Label(tr("电源")).FocusRing(false)
@@ -1148,7 +1162,7 @@ func (a *App) renderDashboardHeader(c *ui.Context, d sideDevice, connected, conn
 					pBtn.Background(pBtn.AnimateColor("pwr-bg", pBg, ui.Animation{Duration: 110 * time.Millisecond})).Border(0.5, t.Text.Alpha(0.10))
 					pBtn.Children(func() {
 						sf(c, "power", svgPower, 12).Color(t.Text.Alpha(0.85))
-						ui.Text(c, tr("电源")).FontSize(12.5).FontWeight(500).TextColor(t.Text.Alpha(0.88)).SingleLine()
+						ui.Text(c, tr("电源")).FontSize(12).FontWeight(500).TextColor(t.Text.Alpha(0.88)).SingleLine()
 						sf(c, "chevron.down", svgChevronDown, 9.5).Color(t.TextMuted)
 					})
 					pBtn.PopoverMenuButton(func(m *ui.Menu) { a.buildPowerMenu(c, m) }, ui.PopoverMenuButtonOptions{
@@ -1289,18 +1303,44 @@ func (a *App) renderDesktopPreviewStage(
 			}
 			previewBadge(c, liveText)
 
-			// 进入桌面, alone and centred: 仅观看 is in the desktop window's ⋯ menu, full screen in the
-			// 显示 menu and the window's green button.
+			// Bottom gradient overlay with display info on the left, 仅观看 + 进入桌面 on the right.
 			if screen != nil {
 				ui.Box(c).Absolute().Left(0).Right(0).Bottom(0).Height(96).
-					Gradient(ui.RGBA(0, 0, 0, 0), ui.RGBA(0, 0, 0, 0.62), 180)
+					Gradient(ui.RGBA(0, 0, 0, 0), ui.RGBA(0, 0, 0, 0.72), 180)
 			}
-			previewDock(c, func() {
+			ui.Row(c).Absolute().Left(16).Right(16).Bottom(previewDockBottom).AlignItems(ui.Center).Gap(10).Children(func() {
+				if w >= 460 {
+					infoText := a.computerOSLabel(d, connected)
+					if connected {
+						if disp, ok := a.chosenDisplay(); ok && disp.Bounds.Width > 0 && disp.Bounds.Height > 0 {
+							infoText = fmt.Sprintf("%s · %d × %d", tr("主显示器"), int(disp.Bounds.Width), int(disp.Bounds.Height))
+						}
+					}
+					if infoText != "" {
+						ui.Text(c, infoText).FontSize(12).FontWeight(500).FontFeatures("tnum").TextColor(ui.RGBA(255, 255, 255, 0.85)).SingleLine()
+					}
+				}
+				ui.Spacer(c)
+				if !connecting {
+					vo := ui.ButtonBase(c.Key("dev-card-viewonly")).Height(previewActionH).Padding(0, 14).Radius(10).Shrink(0).
+						Center().Label(tr("仅观看")).FocusRing(false)
+					voBg := ui.RGBA(255, 255, 255, 0.14)
+					if vo.Hovered() {
+						voBg = ui.RGBA(255, 255, 255, 0.24)
+					}
+					vo.Background(voBg).Border(0.5, ui.RGBA(255, 255, 255, 0.20))
+					vo.Children(func() {
+						ui.Text(c, tr("仅观看")).FontSize(13).FontWeight(500).TextColor(ui.RGB(255, 255, 255)).SingleLine()
+					})
+					if vo.Clicked() {
+						openDesktopMode(true)
+					}
+				}
 				enterLabel := tr("进入桌面")
 				if connecting {
 					enterLabel = tr("正在连接…")
 				}
-				if previewAction(c, "dev-card-enter", "play.display", svgDisplay, enterLabel, connecting, canvasHover).Clicked() && !connecting {
+				if previewAction(c, "dev-card-enter", "arrow.right", svgArrowRight, enterLabel, connecting, canvasHover).Clicked() && !connecting {
 					openDesktopMode(false)
 				}
 			})
@@ -1364,32 +1404,32 @@ func previewDock(c *ui.Context, action func()) {
 	ui.Row(c).Absolute().Left(0).Right(0).Bottom(previewDockBottom).Justify(ui.Center).AlignItems(ui.Center).Children(action)
 }
 
-// previewAction is the blue capsule that enters the computer; hot lights it from outside, as when
-// the pointer is over the preview.
+// previewAction is the high-contrast white capsule that enters the computer; hot lights it from
+// outside, as when the pointer is over the preview.
 func previewAction(c *ui.Context, key, sym string, ic *ui.SVG, label string, busy, hot bool) ui.Element {
-	accent := macAccent(c.Theme())
-	b := ui.ButtonBase(c.Key(key)).Height(previewActionH).Padding(0, 22).Radius(999).Gap(8).
+	b := ui.ButtonBase(c.Key(key)).Height(previewActionH).Padding(0, 18).Radius(10).Gap(7).Shrink(0).
 		AlignItems(ui.Center).Label(label).FocusRing(false)
-	bg := accent
+	bg := ui.RGB(255, 255, 255)
 	if (b.Hovered() || hot) && !busy {
-		bg = ui.Hex("#2694FF")
+		bg = ui.Hex("#F0F2F7")
 	}
 	b.Background(b.AnimateColor("enter-bg", bg, ui.Animation{Duration: 120 * time.Millisecond})).
-		Shadow(0, 6, 20, 0, accent.Alpha(0.42))
+		Shadow(0, 6, 20, 0, ui.RGBA(0, 0, 0, 0.36))
 	pose := ui.Pose{}
 	if b.Pressed() {
-		pose.Scale = 0.96
+		pose.Scale = 0.97
 	} else if hot && !busy {
-		pose.Scale = 1.02
+		pose.Scale = 1.015
 	}
 	b.AnimatePose(pose, ui.Snappy)
 	b.Children(func() {
 		if busy {
 			ui.Spinner(c).Size(14, 14)
-		} else {
-			sf(c, sym, ic, 15).Color(ui.RGB(255, 255, 255))
 		}
-		ui.Text(c, label).FontSize(14).FontWeight(600).TextColor(ui.RGB(255, 255, 255)).SingleLine()
+		ui.Text(c, label).FontSize(13.5).FontWeight(600).TextColor(ui.Hex("#111216")).SingleLine()
+		if !busy {
+			sf(c, sym, ic, 13).Color(ui.Hex("#111216"))
+		}
 	})
 	return b
 }
@@ -1912,6 +1952,271 @@ func (a *App) renderPreviewFootStrip(c *ui.Context, w float32, connected bool) {
 			ui.Text(c, fmt.Sprintf(tr("快捷键 %s–%s 快速切换在线电脑"), keyLabel("1"), keyLabel("9"))).FontSize(11.5).TextColor(t.TextMuted).Grow(1).MinWidth(0).SingleLine()
 		}
 	})
+}
+
+// MARK: - Overview Sections (活动终端 / 常用窗口)
+
+func overviewSectionBtn(c *ui.Context, key, label string) ui.Element {
+	t := c.Theme()
+	b := ui.ButtonBase(c.Key(key)).Height(28).Padding(0, 10).Radius(8).Gap(5).Shrink(0).
+		AlignItems(ui.Center).Label(label).FocusRing(false)
+	bg := t.Text.Alpha(0.055)
+	border := t.Text.Alpha(0.10)
+	if t.Dark {
+		bg = ui.RGBA(255, 255, 255, 0.055)
+		border = ui.RGBA(255, 255, 255, 0.10)
+	}
+	if b.Hovered() {
+		bg = t.Text.Alpha(0.10)
+	}
+	b.Background(bg).Border(0.5, border)
+	b.Children(func() {
+		sf(c, "plus", svgPlus, 11).Color(t.TextMuted)
+		ui.Text(c, label).FontSize(12).FontWeight(500).TextColor(t.Text.Alpha(0.88)).SingleLine()
+	})
+	return b
+}
+
+func overviewSectionHeader(c *ui.Context, title string, count int, action func()) {
+	t := c.Theme()
+	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+		ui.Text(c, title).FontSize(13.5).FontWeight(600).SingleLine()
+		if count > 0 {
+			ui.Box(c).Height(19).Padding(0, 6).Radius(5).Center().Background(t.Text.Alpha(0.065)).Children(func() {
+				ui.Text(c, strconv.Itoa(count)).FontSize(11).FontFeatures("tnum").TextColor(t.TextMuted).SingleLine()
+			})
+		}
+		ui.Spacer(c)
+		if action != nil {
+			action()
+		}
+	})
+}
+
+func (a *App) renderOverviewTerminalsSection(c *ui.Context, d sideDevice, width float32, connected, connecting bool, openSubpage func(navPage)) {
+	t := c.Theme()
+	var running []protocol.TermSessionInfo
+	if connected {
+		for _, s := range a.snapshot.Sessions {
+			if s.Running {
+				running = append(running, s)
+			}
+		}
+	}
+	ui.Column(c).FillWidth().AlignItems(ui.Center).Children(func() {
+		ui.Column(c).Width(width).Gap(10).Children(func() {
+			overviewSectionHeader(c, tr("活动终端"), len(running), func() {
+				if overviewSectionBtn(c, "ov-new-term", tr("新建终端")).Clicked() && !connecting {
+					if connected {
+						a.page = navTerminals
+						a.createAndOpenTerm("shell", tr("终端"))
+					} else {
+						openSubpage(navTerminals)
+					}
+				}
+			})
+
+			if len(running) == 0 {
+				bg := ui.Hex("#FFFFFF")
+				border := ui.RGBA(0, 0, 0, 0.08)
+				if t.Dark {
+					bg = ui.RGBA(255, 255, 255, 0.035)
+					border = ui.RGBA(255, 255, 255, 0.08)
+				}
+				hint := tr("连上后可在这里查看或新建远程终端")
+				if connected {
+					hint = tr("暂无活动终端，点击右上角「新建终端」快速开启")
+				}
+				ui.Row(c).FillWidth().Padding(12, 14).Radius(12).Gap(10).AlignItems(ui.Center).
+					Background(bg).Border(0.5, border).Children(func() {
+					sf(c, "apple.terminal", svgTerminal, 14).Color(t.TextMuted)
+					ui.Text(c, hint).FontSize(12).TextColor(t.TextMuted).Grow(1).MinWidth(0).SingleLine()
+				})
+				return
+			}
+
+			cols := 2
+			if width < 480 {
+				cols = 1
+			}
+			shown := running
+			if len(shown) > 4 {
+				shown = shown[:4]
+			}
+			for i := 0; i < len(shown); i += cols {
+				ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Stretch).Children(func() {
+					for j := 0; j < cols; j++ {
+						if i+j < len(shown) {
+							a.renderTerminalOverviewCard(c, shown[i+j])
+						} else {
+							ui.Box(c).Grow(1).Basis(0)
+						}
+					}
+				})
+			}
+		})
+	})
+}
+
+func (a *App) renderTerminalOverviewCard(c *ui.Context, s protocol.TermSessionInfo) {
+	t := c.Theme()
+	title := firstNonEmpty(s.Title, s.Command, tr("终端"))
+	cwd := shortHomePath(s.Cwd)
+
+	bg := ui.Hex("#FFFFFF")
+	border := ui.RGBA(0, 0, 0, 0.08)
+	if t.Dark {
+		bg = ui.RGBA(255, 255, 255, 0.04)
+		border = ui.RGBA(255, 255, 255, 0.09)
+	}
+	card := ui.ButtonBase(c.Key("ov-term-"+s.SessionID)).Grow(1).Basis(0).MinWidth(0).Radius(12).Clip().
+		Label(title).Tooltip(title).FocusRing(false)
+	if card.Hovered() {
+		border = macAccent(t).Alpha(0.5)
+	}
+	card.Background(bg).Border(0.5, border)
+	card.Children(func() {
+		ui.Column(c).FillWidth().Children(func() {
+			// Card Header
+			ui.Row(c).FillWidth().Height(34).Padding(0, 12).Gap(7).AlignItems(ui.Center).Children(func() {
+				ui.Box(c).Size(6.5, 6.5).Radius(3.25).Shrink(0).Background(t.Success)
+				ui.Text(c, title).FontSize(12).FontWeight(600).Grow(1).MinWidth(0).SingleLine()
+				if st := a.termShown(s); st != aiNone && st != aiIdle {
+					col := st.color(t)
+					ui.Box(c).Padding(1, 6).Radius(5).Shrink(0).Background(col.Alpha(0.14)).Children(func() {
+						ui.Text(c, st.text()).FontSize(10).FontWeight(600).TextColor(col).SingleLine()
+					})
+				} else if cwd != "" {
+					ui.Text(c, cwd).FontSize(11).Font("monospace").TextColor(t.TextMuted).Shrink(1).SingleLine().TruncateMiddle()
+				}
+			})
+			ui.Box(c).FillWidth().Height(0.5).Background(t.Text.Alpha(0.08))
+			// Compact Dark Terminal Preview Body
+			ui.Column(c).FillWidth().Height(66).Padding(9, 12).Gap(4).Background(ui.Hex("#111318")).Children(func() {
+				prompt := "$ " + firstNonEmpty(s.Command, "shell")
+				if cwd != "" {
+					prompt = cwd + " > " + firstNonEmpty(s.Command, "")
+				}
+				ui.Text(c, prompt).FontSize(11).Font("monospace").TextColor(ui.RGBA(215, 222, 236, 0.72)).SingleLine()
+				sub := tr("运行中 · 点击进入终端")
+				if s.Clients > 0 {
+					sub = fmt.Sprintf(tr("运行中 · %d 个连接"), s.Clients)
+				}
+				ui.Text(c, sub).FontSize(11).Font("monospace").TextColor(ui.Hex("#7FD69B")).SingleLine()
+			})
+		})
+	})
+	if card.Clicked() {
+		a.page = navTerminals
+		a.attachRemoteTerm(s.SessionID, title)
+	}
+}
+
+func (a *App) renderOverviewWindowsSection(c *ui.Context, d sideDevice, width float32, connected, connecting bool) {
+	t := c.Theme()
+	var pinnedWins []appWinItem
+	if connected {
+		pinnedWins = a.pinnedOpenWindows(a.snapshot)
+	}
+	ui.Column(c).FillWidth().AlignItems(ui.Center).Children(func() {
+		ui.Column(c).Width(width).Gap(10).Children(func() {
+			overviewSectionHeader(c, tr("常用窗口"), len(pinnedWins), func() {
+				addBtn := overviewSectionBtn(c, "ov-add-win", tr("添加窗口"))
+				if connected {
+					addBtn.Menu(func(m *ui.Menu) { a.buildAddWindowMenu(m) })
+				} else if addBtn.Clicked() && !connecting {
+					a.wantStayOnDevice = true
+					a.openComputer(d.pc, true)
+					a.page = navDevices
+				}
+			})
+
+			if len(pinnedWins) == 0 {
+				bg := ui.Hex("#FFFFFF")
+				border := ui.RGBA(0, 0, 0, 0.08)
+				if t.Dark {
+					bg = ui.RGBA(255, 255, 255, 0.035)
+					border = ui.RGBA(255, 255, 255, 0.08)
+				}
+				ui.Row(c).FillWidth().Padding(12, 14).Radius(12).Gap(10).AlignItems(ui.Center).
+					Background(bg).Border(0.5, border).Children(func() {
+					sf(c, "macwindow", svgWindow, 14).Color(t.TextMuted)
+					ui.Text(c, tr("将常用电脑窗口固定在这里，一键独立打开")).FontSize(12).TextColor(t.TextMuted).Grow(1).MinWidth(0).SingleLine()
+				})
+				return
+			}
+
+			hostID := a.snapshot.Host.HostID
+			cols := 2
+			if width < 480 {
+				cols = 1
+			}
+			for i := 0; i < len(pinnedWins); i += cols {
+				ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Stretch).Children(func() {
+					for j := 0; j < cols; j++ {
+						if i+j < len(pinnedWins) {
+							a.renderWindowOverviewCard(c, hostID, pinnedWins[i+j], pinnedWins)
+						} else {
+							ui.Box(c).Grow(1).Basis(0)
+						}
+					}
+				})
+			}
+		})
+	})
+}
+
+func (a *App) renderWindowOverviewCard(c *ui.Context, hostID string, it appWinItem, all []appWinItem) {
+	t := c.Theme()
+	win, app := *it.win, it.app
+	subtitle := cleanWindowTitle(win.Title)
+	if strings.EqualFold(subtitle, cleanWindowTitle(app.Name)) {
+		subtitle = ""
+	}
+	bg := ui.Hex("#FFFFFF")
+	border := ui.RGBA(0, 0, 0, 0.08)
+	if t.Dark {
+		bg = ui.RGBA(255, 255, 255, 0.04)
+		border = ui.RGBA(255, 255, 255, 0.09)
+	}
+	card := ui.ButtonBase(c.Key(fmt.Sprintf("ov-win-%d", win.WindowID))).Grow(1).Basis(0).MinWidth(0).
+		Height(52).Padding(0, 12).Radius(12).Gap(10).AlignItems(ui.Center).
+		Label(app.Name).Tooltip(windowMenuLabel(app, win)).FocusRing(false)
+	if card.Hovered() {
+		border = macAccent(t).Alpha(0.5)
+	}
+	card.Background(bg).Border(0.5, border)
+	card.ContextMenu(func(m *ui.Menu) {
+		if m.Item(tr("打开窗口")).Chosen() {
+			a.openWindowStreamWithMode(win, ConvertColumnSlice)
+		}
+		m.Separator()
+		if m.Item(tr("移除快捷入口")).Danger().Chosen() {
+			a.togglePinnedWindow(hostID, app, win)
+		}
+	})
+	card.Children(func() {
+		ui.Box(c).Size(28, 28).Radius(7).Shrink(0).Center().Background(t.Text.Alpha(0.06)).Children(func() {
+			a.renderAppIcon(c, app, 20)
+		})
+		ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
+			ui.Text(c, app.Name).FontSize(12.5).FontWeight(500).SingleLine()
+			if subtitle != "" {
+				ui.Text(c, subtitle).FontSize(11).TextColor(t.TextMuted).SingleLine()
+			}
+		})
+		if st := a.windowShown(win); st != aiNone && st != aiIdle {
+			col := st.color(t)
+			ui.Box(c).Padding(1.5, 6).Radius(6).Shrink(0).Background(col.Alpha(0.14)).Children(func() {
+				ui.Text(c, st.text()).FontSize(10.5).FontWeight(600).TextColor(col).SingleLine()
+			})
+		} else {
+			ui.Text(c, tr("进入 →")).FontSize(11.5).TextColor(t.TextMuted).Shrink(0).SingleLine()
+		}
+	})
+	if card.Clicked() {
+		a.openWindowStreamWithMode(win, ConvertColumnSlice)
+	}
 }
 
 // MARK: - Right Rail Cards (会话 / 工具 / 连接)

@@ -16,8 +16,8 @@ android {
         minSdk = 26
         targetSdk = 36
         // scripts/build-android.sh release sets these from the version in mygo.json.
-        versionCode = providers.gradleProperty("anyremote.versionCode").orNull?.toInt() ?: 3
-        versionName = providers.gradleProperty("anyremote.versionName").orNull ?: "0.2.5"
+        versionCode = providers.gradleProperty("anyremote.versionCode").orNull?.toInt() ?: 2012
+        versionName = providers.gradleProperty("anyremote.versionName").orNull ?: "0.2.12"
     }
 
     // The release key lives outside the repo, in ~/Library/Application Support/AnyRemote-signing
@@ -40,8 +40,26 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
+            // Real Android phones/tablets run arm64-v8a; x86_64 stays in debug builds for PC emulators.
+            ndk {
+                abiFilters += "arm64-v8a"
+            }
             signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
+        }
+    }
+    packaging {
+        jniLibs {
+            // Compress libgojni.so inside the APK (~28.5 MB -> ~10.5 MB) and extract at install time.
+            useLegacyPackaging = true
+        }
+        resources {
+            excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
     }
     compileOptions {

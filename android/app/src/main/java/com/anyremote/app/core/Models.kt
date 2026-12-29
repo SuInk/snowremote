@@ -28,6 +28,8 @@ data class HostInfo(
     @SerialName("login_user") val loginUser: String = "",
     @SerialName("resized_windows") val resizedWindows: Int = 0,
     @SerialName("window_voice") val windowVoice: Boolean = false,
+    val microphone: Boolean = false,
+    val skydive: Boolean = false,
     /// It goes between its desktops (Spaces) when asked, and lists its installed apps.
     val spaces: Boolean = false,
     @SerialName("app_list") val appList: Boolean = false,

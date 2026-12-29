@@ -111,7 +111,14 @@ func (a *App) renderSignInHome(c *ui.Context) {
 	if bmp := appIcon(); bmp != nil {
 		ui.Image(c, bmp).Size(76, 76).AlignSelf(ui.Center).Shrink(0).Label("AnyRemote")
 	}
-	ui.Box(c).Height(26)
+	if !a.acctUseExisting {
+		ui.Box(c).Height(10)
+		ui.Text(c, tr("同一账号里的电脑和手机会自动互相认识，无需配对就能直接连接。")).
+			FontSize(12.5).LineHeight(1.45).TextColor(t.TextMuted).TextAlign(ui.Center).FillWidth()
+		ui.Box(c).Height(16)
+	} else {
+		ui.Box(c).Height(26)
+	}
 
 	if len(ways) == 0 && a.oauth.providersFailed {
 		ui.Column(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {

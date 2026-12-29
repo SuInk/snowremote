@@ -50,9 +50,10 @@ type Callbacks struct {
 	OnTextFocus    func(protocol.TextFocus)
 	OnArranging    func(protocol.Arranging)
 	OnStreamStats  func(protocol.StreamStats)
-	OnFileProgress func(uploadID string, sent, total int64)
-	OnClipboard    func(text string)
-	OnRTT          func(rttMs int64)
+	OnFileProgress   func(uploadID string, sent, total int64)
+	OnClipboard      func(text string)
+	OnClipboardImage func(pngData []byte)
+	OnRTT            func(rttMs int64)
 	OnTermExit     func(protocol.TermExitNotice)
 	OnUnlockResult func(protocol.UnlockHostResult)
 	OnError        func(code, message string)
@@ -776,19 +777,35 @@ func (c *Client) SendAgentVoice(v protocol.AgentVoice) (protocol.AgentVoiceResul
 	if len(v.Audio) > protocol.MaxVoiceBytes {
 		return protocol.AgentVoiceResult{}, errors.New("录音太长，分几段说")
 	}
+	return c.voiceRequest(protocol.MsgAgentVoice, v, v.ID, 60*time.Second)
+}
+
+// SendMicrophone keeps audio and stream boundaries on the same ordered connection.
+func (c *Client) SendMicrophone(p protocol.MicrophonePacket) (string, error) {
+	if p.ID == "" {
+		return "", c.sendControl(protocol.MsgMicrophone, p)
+	}
+	res, err := c.voiceRequest(protocol.MsgMicrophone, p, p.ID, 3*time.Second)
+	if err == nil && !res.OK {
+		return "", errors.New("原音接收端不可用")
+	}
+	return res.MicrophoneRoute, err
+}
+
+func (c *Client) voiceRequest(kind protocol.MessageType, payload any, id string, timeout time.Duration) (protocol.AgentVoiceResult, error) {
 	wait := make(chan protocol.AgentVoiceResult, 1)
 	c.fileMu.Lock()
 	if c.voiceWait == nil {
 		c.voiceWait = map[string]chan protocol.AgentVoiceResult{}
 	}
-	c.voiceWait[v.ID] = wait
+	c.voiceWait[id] = wait
 	c.fileMu.Unlock()
 	defer func() {
 		c.fileMu.Lock()
-		delete(c.voiceWait, v.ID)
+		delete(c.voiceWait, id)
 		c.fileMu.Unlock()
 	}()
-	if err := c.sendControl(protocol.MsgAgentVoice, v); err != nil {
+	if err := c.sendControl(kind, payload); err != nil {
 		return protocol.AgentVoiceResult{}, err
 	}
 	select {
@@ -799,7 +816,7 @@ func (c *Client) SendAgentVoice(v protocol.AgentVoice) (protocol.AgentVoiceResul
 		return res, nil
 	case <-c.closed:
 		return protocol.AgentVoiceResult{}, errors.New("连接断开了")
-	case <-time.After(60 * time.Second):
+	case <-time.After(timeout):
 		return protocol.AgentVoiceResult{}, errors.New("电脑没有回应")
 	}
 }
@@ -858,6 +875,16 @@ func (c *Client) SyncClipboard(text string) error {
 		return errors.New("复制的内容太大")
 	}
 	return c.sendControl(protocol.MsgClipboardSync, protocol.ClipboardPayload{Text: text})
+}
+
+func (c *Client) SyncClipboardImage(pngData []byte) error {
+	if len(pngData) == 0 {
+		return nil
+	}
+	if len(pngData) > protocol.MaxClipboardImage {
+		return errors.New("复制的图片太大")
+	}
+	return c.sendControl(protocol.MsgClipboardSync, protocol.ClipboardPayload{ImagePNG: pngData})
 }
 
 // UnlockHost sends the computer's login password, encrypted for it alone, to wake and unlock its
@@ -1326,8 +1353,13 @@ func (c *Client) readLoop() {
 			}
 		case protocol.MsgClipboardSync:
 			var cp protocol.ClipboardPayload
-			if json.Unmarshal(env.Payload, &cp) == nil && cp.Text != "" && len(cp.Text) <= protocol.MaxClipboardText && c.cb.OnClipboard != nil {
-				c.cb.OnClipboard(cp.Text)
+			if json.Unmarshal(env.Payload, &cp) == nil {
+				switch {
+				case cp.Text != "" && len(cp.Text) <= protocol.MaxClipboardText && c.cb.OnClipboard != nil:
+					c.cb.OnClipboard(cp.Text)
+				case len(cp.ImagePNG) > 0 && len(cp.ImagePNG) <= protocol.MaxClipboardImage && c.cb.OnClipboardImage != nil:
+					c.cb.OnClipboardImage(cp.ImagePNG)
+				}
 			}
 		case protocol.MsgStateSnapshot:
 			var snap protocol.StateSnapshot

@@ -4,13 +4,13 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/plugins/permissionflow"
 	"github.com/egoist/mygo/ui"
 
 	"anyremote/internal/platform"
@@ -384,6 +384,31 @@ func (a *App) renderAnnounceSwitch(c *ui.Context) {
 	})
 }
 
+// Only a local settings click opens Apple's Installer. A remote microphone
+// request can report a missing device but can never trigger installation.
+func renderMacMicrophone(c *ui.Context) {
+	label := tr("安装插件…")
+	hint := tr("把手机原音送到 Mac 上的语音应用。首次安装需要管理员授权并重启 Mac。")
+	if _, err := os.Stat("/Library/Audio/Plug-Ins/HAL/AnyRemoteMic.driver/Contents/MacOS/AnyRemoteMic"); err == nil {
+		label = tr("重新安装…")
+		hint = tr("已安装。重启 Mac 后，在语音应用中选择 AnyRemote Mic 作为麦克风。")
+	}
+	macSettingRow(c, "AnyRemote Mic", hint, func() {
+		if !macButton(c.Key("host-install-mic"), label, false).Clicked() {
+			return
+		}
+		bundle := viewerBundle()
+		pkg := filepath.Join(bundle, "Contents", "Resources", "AnyRemoteMic.pkg")
+		if info, err := os.Stat(pkg); bundle == "" || err != nil || !info.Mode().IsRegular() {
+			c.Toast(tr("找不到内置麦克风插件，请使用完整的 AnyRemote.app。"))
+			return
+		}
+		if err := exec.Command("/usr/bin/open", "-b", "com.apple.installer", pkg).Run(); err != nil {
+			c.Toast(tr("无法打开 macOS 安装器。"))
+		}
+	})
+}
+
 // renderHostSwitches is what this Mac does for the devices controlling it: 保持唤醒, 通知,
 // 共享剪贴板 and 允许局域网设备请求连接.
 func (a *App) renderHostSwitches(c *ui.Context) {
@@ -413,6 +438,12 @@ func (a *App) renderHostSwitches(c *ui.Context) {
 				a.saveSettings()
 			}
 		})
+		if runtime.GOOS == "darwin" {
+			macRowDivider(c)
+			renderMacMicrophone(c)
+		} else if runtime.GOOS == "windows" {
+			a.renderWindowsMic(c)
+		}
 		macRowDivider(c)
 		macSettingRow(c, tr("共享剪贴板"), tr("已连接的手机可以拿到这台 Mac 复制的文字，也可以把文字粘贴过来。"), func() {
 			on := !a.settings.ClipboardShareOff
@@ -456,8 +487,8 @@ func (a *App) renderMacStatusCard(c *ui.Context) {
 	case len(missing) > 0:
 		title, sym, ic = tr("还差系统权限"), "exclamationmark.triangle.fill", svgShield
 		sub, col = tr("打开后，其他设备才能看到和操作这台 Mac：")+strings.Join(missing, tr("、")), t.Warning
-	case !a.tailnetSignedIn():
-		title, sym, ic = tr("还没登录 Tailscale"), "person.crop.circle", svgUser
+	case !a.signedIn() && !a.tailnetSignedIn():
+		title, sym, ic = tr("还没登录账号"), "person.crop.circle", svgUser
 	}
 	groupedCard(c, func() {
 		ui.Row(c.Key("mac-status")).FillWidth().MinHeight(56).Padding(10, 12).Gap(12).AlignItems(ui.Center).Children(func() {
@@ -469,15 +500,11 @@ func (a *App) renderMacStatusCard(c *ui.Context) {
 			switch {
 			case len(missing) > 0:
 				if macButton(c.Key("mac-status-perm"), tr("去开启…"), true).Clicked() {
-					if a.permScreenOK {
-						a.triggerPermissionGuide(permissionflow.Accessibility)
-					} else {
-						a.triggerPermissionGuide(permissionflow.ScreenRecording)
-					}
+					a.triggerMissingPermissionsGuide()
 				}
-			case !a.tailnetSignedIn() && a.localHost != nil && !a.settings.HostOff:
+			case !a.signedIn() && !a.tailnetSignedIn() && a.localHost != nil && !a.settings.HostOff:
 				if macButton(c.Key("mac-status-signin"), tr("登录…"), true).Clicked() {
-					a.tailnetLogin(c)
+					a.openSignIn()
 				}
 			}
 			on := !a.settings.HostOff

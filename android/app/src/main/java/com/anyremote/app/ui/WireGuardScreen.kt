@@ -85,7 +85,7 @@ fun WireGuardGroup(wg: WireGuardModel) {
         }
     }
     Text(
-        "不用装 WireGuard，也不用 VPN 权限。把这部手机加到电脑的配置里，就不用配对码。",
+        "不用装 WireGuard，也不用 VPN 权限。把这部手机加到电脑的配置里，就能直接连接。",
         style = small, color = quiet, modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 24.dp),
     )
     if (editing) WireGuardEditor(wg) { editing = false }

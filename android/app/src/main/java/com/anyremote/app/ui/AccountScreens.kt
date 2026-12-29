@@ -107,6 +107,11 @@ fun AccountGroup(model: AppModel) {
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
                         Text("登录", fontWeight = FontWeight.SemiBold)
+                        Text(
+                            "同一账号里的电脑和手机会自动互相认识，无需配对就能直接连接。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                 }
             }
@@ -188,7 +193,7 @@ fun AccountGroup(model: AppModel) {
         AlertDialog(
             onDismissRequest = { confirmSignOut = false },
             title = { Text("退出账号？") },
-            text = { Text("这台手机会离开账号，连电脑时又要输配对码。") },
+            text = { Text("这台手机会离开账号，之后连电脑需要重新登录，或在电脑上点允许。") },
             confirmButton = { TextButton(onClick = { confirmSignOut = false; acct.signOut() }) { Text("退出", color = MaterialTheme.colorScheme.error) } },
             dismissButton = { TextButton(onClick = { confirmSignOut = false }) { Text("取消") } },
         )
@@ -206,7 +211,7 @@ fun AccountGroup(model: AppModel) {
         AlertDialog(
             onDismissRequest = { removing = null },
             title = { Text("移除「${model.title(d)}」？") },
-            text = { Text("它会被退出登录，之后连接要重新输配对码。") },
+            text = { Text("它会被退出登录，之后连电脑需要重新登录，或在电脑上点允许。") },
             confirmButton = { TextButton(onClick = { removing = null; acct.removeDevice(d) }) { Text("移除", color = MaterialTheme.colorScheme.error) } },
             dismissButton = { TextButton(onClick = { removing = null }) { Text("取消") } },
         )
@@ -403,7 +408,7 @@ fun ApprovalDialog(acct: AccountModel, a: PendingApproval) {
                     Text(a.code, fontSize = 36.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, letterSpacing = 6.sp)
                 }
                 Spacer(Modifier.height(10.dp))
-                Text("批准后，它连你账号下的电脑不用配对码。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("批准后，它可以自动连接你账号下的电脑。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         },
         confirmButton = { TextButton(enabled = !acct.busy, onClick = { acct.approve(a) }) { Text("批准") } },

@@ -93,9 +93,11 @@ type Server struct {
 	clients   map[*clientConn]struct{}
 	connLog   *connLog
 
-	aiMu     sync.Mutex
-	aiStatus map[uint32]protocol.AIStatus // what each AI app window is doing, by window ID
-	unlockMu sync.Mutex
+	mic       microphoneStream
+	skydiveMu sync.Mutex // one composer shared by all clients
+	aiMu      sync.Mutex
+	aiStatus  map[uint32]protocol.AIStatus // what each AI app window is doing, by window ID
+	unlockMu  sync.Mutex
 
 	winRestoreMu sync.Mutex
 	origWindows  map[uint32]savedWindowBounds
@@ -476,6 +478,8 @@ func (s *Server) HostInfo() protocol.HostInfo {
 	wake, wakeReady := wakeTargets()
 	_, spaces := s.plat.(platform.SpaceSwitcher)
 	_, appList := s.plat.(platform.AppLister)
+	sky, hasSky := s.plat.(platform.SkydiveController)
+	_, mic := s.plat.(platform.MicrophoneOutput)
 	return protocol.HostInfo{
 		Spaces:                 spaces,
 		AppList:                appList,
@@ -498,6 +502,8 @@ func (s *Server) HostInfo() protocol.HostInfo {
 		Port:                   s.cfg.Port,
 		Power:                  s.powerActions(),
 		WindowVoice:            true,
+		Microphone:             mic,
+		Skydive:                hasSky && sky.HasSkydive(),
 		InputAck:               true,
 		Wake:                   wake,
 		WakeReady:              wakeReady,
@@ -1642,6 +1648,12 @@ func (c *clientConn) dispatch(env protocol.Envelope) {
 			go c.readFile(req, env.RequestID)
 		}
 
+	case protocol.MsgMicrophone:
+		var p protocol.MicrophonePacket
+		if json.Unmarshal(env.Payload, &p) == nil {
+			c.microphone(p)
+		}
+
 	case protocol.MsgAudioStart:
 		c.startAudio(env.RequestID)
 
@@ -1796,16 +1808,27 @@ func (c *clientConn) dispatch(env protocol.Envelope) {
 
 	case protocol.MsgClipboardSync:
 		var cp protocol.ClipboardPayload
-		if json.Unmarshal(env.Payload, &cp) == nil && cp.Text != "" && len(cp.Text) <= protocol.MaxClipboardText && c.srv.ClipboardSharing() {
-			_ = c.srv.plat.WriteClipboard(cp.Text)
+		if json.Unmarshal(env.Payload, &cp) == nil && c.srv.ClipboardSharing() {
+			switch {
+			case cp.Text != "" && len(cp.Text) <= protocol.MaxClipboardText:
+				_ = c.srv.plat.WriteClipboard(cp.Text)
+			case len(cp.ImagePNG) > 0 && len(cp.ImagePNG) <= protocol.MaxClipboardImage:
+				if ic, ok := c.srv.plat.(platform.ImageClipboard); ok {
+					_ = ic.WriteClipboardImage(cp.ImagePNG)
+				}
+			}
 		}
 
 	case protocol.MsgClipboardGet:
 		// What is copied now, asked for as the device comes back to the front (never logged).
 		out := protocol.ClipboardPayload{Off: !c.srv.ClipboardSharing()}
 		if !out.Off {
-			if txt, _, ok := c.srv.plat.ReadClipboard(-1); ok && len(txt) <= protocol.MaxClipboardText {
+			if txt, _, ok := c.srv.plat.ReadClipboard(-1); ok && txt != "" && len(txt) <= protocol.MaxClipboardText {
 				out.Text = txt
+			} else if ic, ok := c.srv.plat.(platform.ImageClipboard); ok {
+				if png, _, ok := ic.ReadClipboardImage(-1); ok && len(png) > 0 && len(png) <= protocol.MaxClipboardImage {
+					out.ImagePNG = png
+				}
 			}
 		}
 		if e, err := protocol.NewEnvelope(protocol.MsgClipboardSync, env.RequestID, out); err == nil {
@@ -2502,13 +2525,20 @@ func (c *clientConn) watchAppPopupsAndClipboard(ctx context.Context, targetWinID
 		case <-c.closed:
 			return
 		case <-ticker.C:
-			if txt, nextChange, changed := c.srv.plat.ReadClipboard(lastClipChange); changed {
+			if txt, nextChange, changed := c.srv.plat.ReadClipboard(lastClipChange); changed && txt != "" {
 				lastClipChange = nextChange
-				if txt != "" && len(txt) <= protocol.MaxClipboardText && c.srv.ClipboardSharing() {
+				if len(txt) <= protocol.MaxClipboardText && c.srv.ClipboardSharing() {
 					cpEnv, _ := protocol.NewEnvelope(protocol.MsgClipboardSync, "", protocol.ClipboardPayload{Text: txt})
 					_ = c.sendEnvelope(cpEnv)
 				}
-			} else {
+			} else if nextChange != lastClipChange {
+				if ic, ok := c.srv.plat.(platform.ImageClipboard); ok && c.srv.ClipboardSharing() {
+					if png, imgChange, imgChanged := ic.ReadClipboardImage(lastClipChange); imgChanged && len(png) > 0 && len(png) <= protocol.MaxClipboardImage {
+						nextChange = imgChange
+						cpEnv, _ := protocol.NewEnvelope(protocol.MsgClipboardSync, "", protocol.ClipboardPayload{ImagePNG: png})
+						_ = c.sendEnvelope(cpEnv)
+					}
+				}
 				lastClipChange = nextChange
 			}
 
@@ -2693,6 +2723,7 @@ func (c *clientConn) writeRawSync(msgType int, data []byte) error {
 func (c *clientConn) close() {
 	c.closeOne.Do(func() {
 		close(c.closed)
+		c.srv.mic.release(c)
 		if c.logRec != nil {
 			c.srv.connLog.end(c.logRec)
 		}

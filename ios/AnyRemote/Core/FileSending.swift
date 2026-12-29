@@ -141,6 +141,33 @@ struct UploadCapsule: View {
     }
 }
 
+/// Presents photo/video and file pickers controlled by external bindings, passing picked URLs to `onPick`.
+struct AttachPicker: ViewModifier {
+    @Binding var photos: Bool
+    @Binding var files: Bool
+    let onPick: ([URL]) -> Void
+    @State private var pickedPhotos: [PhotosPickerItem] = []
+
+    func body(content: Content) -> some View {
+        content
+            .photosPicker(isPresented: $photos, selection: $pickedPhotos, maxSelectionCount: 10, matching: .any(of: [.images, .videos]))
+            .fileImporter(isPresented: $files, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
+                if case .success(let urls) = result { onPick(urls) }
+            }
+            .onChange(of: pickedPhotos) { _, items in
+                guard !items.isEmpty else { return }
+                pickedPhotos = []
+                Task {
+                    var urls: [URL] = []
+                    for item in items {
+                        if let f = try? await item.loadTransferable(type: PickedFile.self) { urls.append(f.url) }
+                    }
+                    onPick(urls)
+                }
+            }
+    }
+}
+
 /// The + button: a photo or a file from the phone, handed to onPick (to send it to the computer).
 struct AttachMenu: View {
     var symbol = "plus"

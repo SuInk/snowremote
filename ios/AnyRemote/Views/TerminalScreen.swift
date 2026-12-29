@@ -1,21 +1,53 @@
 import Mobilecore
+import PhotosUI
 import SwiftTerm
 import SwiftUI
 import UIKit
 
+/// Visual palette for AnyRemote's terminal (shared by computer terminals and SSH servers).
+enum TerminalTheme {
+    static let backgroundUI = UIColor(red: 14 / 255, green: 16 / 255, blue: 20 / 255, alpha: 1)
+    static let background = SwiftUI.Color(red: 14 / 255, green: 16 / 255, blue: 20 / 255)
+    static let chrome = SwiftUI.Color(red: 21 / 255, green: 24 / 255, blue: 30 / 255)
+    static let foregroundUI = UIColor(red: 230 / 255, green: 234 / 255, blue: 240 / 255, alpha: 1)
+    static let caretUI = UIColor(red: 122 / 255, green: 162 / 255, blue: 247 / 255, alpha: 1)
+
+    /// Modern low-glare 16-color ANSI palette (inspired by Ghostty / Tokyo Night).
+    static let ansiPalette: [SwiftTerm.Color] = [
+        // Normal 0..7
+        ansi(0x24283B), ansi(0xF7768E), ansi(0x9ECE6A), ansi(0xE0AF68),
+        ansi(0x7AA2F7), ansi(0xBB9AF7), ansi(0x7DCFFF), ansi(0xC0CAF5),
+        // Bright 8..15
+        ansi(0x565F89), ansi(0xFF899D), ansi(0xB9F27C), ansi(0xFFCC7A),
+        ansi(0x8DB6FF), ansi(0xCCA8FF), ansi(0x9CE0FF), ansi(0xEDF1FA),
+    ]
+
+    private static func ansi(_ hex: UInt32) -> SwiftTerm.Color {
+        let r = UInt16((hex >> 16) & 0xFF) * 257
+        let g = UInt16((hex >> 8) & 0xFF) * 257
+        let b = UInt16(hex & 0xFF) * 257
+        return SwiftTerm.Color(red: r, green: g, blue: b)
+    }
+}
+
 /// The size of a terminal's text, for the computer's terminals and SSH servers alike.
 enum TerminalFont: Int, CaseIterable, Identifiable {
-    case small = 11, medium = 13, large = 16
+    case small = 11, medium = 13, large = 15, extraLarge = 17
 
     static let key = "terminalFontSize"
-    static var saved: TerminalFont { TerminalFont(rawValue: UserDefaults.standard.integer(forKey: key)) ?? .medium }
+    static func from(_ raw: Int) -> TerminalFont {
+        if raw == 16 { return .large }
+        return TerminalFont(rawValue: raw) ?? .medium
+    }
+    static var saved: TerminalFont { from(UserDefaults.standard.integer(forKey: key)) }
 
     var id: Int { rawValue }
     var title: String {
         switch self {
-        case .small: return "小"
-        case .medium: return "中"
-        case .large: return "大"
+        case .small: return "小（11pt）"
+        case .medium: return "中（13pt）"
+        case .large: return "大（15pt）"
+        case .extraLarge: return "特大（17pt）"
         }
     }
     /// Not textformat.size: in Chinese that one is drawn as 大小, over the same word.
@@ -23,7 +55,7 @@ enum TerminalFont: Int, CaseIterable, Identifiable {
         switch self {
         case .small: return "minus.magnifyingglass"
         case .medium: return "1.magnifyingglass"
-        case .large: return "plus.magnifyingglass"
+        case .large, .extraLarge: return "plus.magnifyingglass"
         }
     }
     var font: UIFont { .monospacedSystemFont(ofSize: CGFloat(rawValue), weight: .regular) }
@@ -57,9 +89,8 @@ struct TerminalTab: Identifiable, Equatable {
     }
 }
 
-/// One of the computer's terminals, laid out as a remote window is: the terminals as tabs on top, the
-/// keys a phone lacks in a row, and 返回, 切换, 说话 (with an agent in it), 操作 and 键盘 at the bottom.
-/// While typing, only the row of keys is left above the keyboard.
+/// One of the computer's terminals: compact top bar (back, tabs, +, ⋯ menu) and a single unified
+/// key bar at the bottom, maximizing vertical space for terminal output.
 struct TerminalScreen: View {
     @EnvironmentObject private var model: AppModel
     let session: TermSession
@@ -69,11 +100,12 @@ struct TerminalScreen: View {
     @AppStorage(TerminalFont.key) private var fontSize = TerminalFont.medium.rawValue
     /// The phone's keyboard is on screen.
     @State private var typing = false
-    @State private var panel: Panel?
     @State private var creating = false
     @State private var ending = false
-
-    private enum Panel { case terminals, actions }
+    @State private var photos: [PhotosPickerItem] = []
+    @State private var pickingPhotos = false
+    @State private var pickingFiles = false
+    @State private var resumeTypingAfterPicker = false
 
     /// The session as the computer last told it (session is as it was when opened).
     private var live: TermSession? { model.snapshot?.sessions.first { $0.sessionID == session.sessionID } }
@@ -83,48 +115,58 @@ struct TerminalScreen: View {
 
     private var tabs: [TerminalTab] { TerminalTab.all(model.snapshot?.sessions ?? [], open: live ?? session) }
 
-    private let columns = Array(repeating: GridItem(.flexible(), spacing: 8), count: 4)
-
     var body: some View {
         VStack(spacing: 0) {
             tabBar
-            TerminalHost(session: session, core: model.core, remote: remote, font: TerminalFont(rawValue: fontSize) ?? .medium) {
+            Rectangle().fill(Color.white.opacity(0.08)).frame(height: 0.5)
+            TerminalHost(session: session, core: model.core, remote: remote, font: TerminalFont.from(fontSize)) {
                 leave()
             }
             .id(session.sessionID)
-            .padding(.horizontal, 4)
-            .overlay {
-                if panel != nil {
-                    // A tap beside the panel closes it.
-                    Color.black.opacity(0.35).contentShape(Rectangle()).onTapGesture { panel = nil }
-                        .accessibilityLabel("收起菜单")
-                        .accessibilityAddTraits(.isButton)
-                }
-            }
-            .overlay(alignment: .bottom) { if ended, panel == nil { endedNote } }
-            .overlay(alignment: .bottom) { if let panel { panelView(panel) } }
+            .padding(.horizontal, 10)
+            .padding(.top, 4)
+            .overlay(alignment: .bottom) { if ended { endedNote } }
             bottom
         }
-        .background(Color.black)
+        .background(TerminalTheme.background)
         .toolbar(.hidden, for: .navigationBar)
         .toolbar(.hidden, for: .tabBar)
         .preferredColorScheme(.dark)
-        .animation(.easeOut(duration: 0.15), value: panel)
         .overlay(alignment: .top) {
-            if let up = model.upload { UploadCapsule(upload: up).padding(.top, 52) }
+            if let up = model.upload { UploadCapsule(upload: up).padding(.top, 48) }
         }
         .sheet(isPresented: $creating) { NewTerminalSheet() }
+        .photosPicker(isPresented: $pickingPhotos, selection: $photos, maxSelectionCount: 10, matching: .any(of: [.images, .videos]))
+        .fileImporter(isPresented: $pickingFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
+            if case .success(let urls) = result { sendFiles(urls) }
+        }
+        .onChange(of: photos) { _, items in
+            guard !items.isEmpty else { return }
+            photos = []
+            Task {
+                var urls: [URL] = []
+                for item in items {
+                    if let f = try? await item.loadTransferable(type: PickedFile.self) { urls.append(f.url) }
+                }
+                sendFiles(urls)
+            }
+        }
+        .onChange(of: pickingPhotos || pickingFiles) { _, picking in
+            guard !picking, resumeTypingAfterPicker else { return }
+            resumeTypingAfterPicker = false
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                remote.keyboard(true)
+            }
+        }
         .endTerminalConfirmation($ending, name: name) { end() }
         .onDisappear { voice.cancelRecording() }
         .onChange(of: session.sessionID) { _, _ in
-            panel = nil
             voice.cancel() // what was said was for the other terminal
             remote.control = false
         }
         .onChange(of: scenePhase) { _, p in if p == .background { voice.cancelRecording() } }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
             typing = true
-            panel = nil
         }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in typing = false }
     }
@@ -133,13 +175,21 @@ struct TerminalScreen: View {
 
     private func tick() { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
 
+    private func sendFiles(_ urls: [URL]) {
+        guard !urls.isEmpty else { return }
+        let to = session.sessionID
+        model.send(files: urls, pasteInto: nil) { paths in
+            let text = paths.map { "'" + $0.replacingOccurrences(of: "'", with: "'\\''") + "'" }.joined(separator: " ")
+            if !text.isEmpty, remote.sessionID == to { remote.send(text + " ") }
+        }
+    }
+
     private func leave() {
         remote.keyboard(false)
         model.terminalPath = []
     }
 
     private func go(_ s: TermSession) {
-        panel = nil
         guard s.sessionID != session.sessionID else { return }
         remote.keyboardNext = typing // up stays up
         withoutAnimation { model.terminalPath = [s] }
@@ -157,36 +207,116 @@ struct TerminalScreen: View {
         withTransaction(t, change)
     }
 
-    // MARK: Tabs
+    // MARK: Top Bar
 
     private var tabBar: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 4) {
+            Button {
+                tick()
+                leave()
+            } label: {
+                Image(systemName: "chevron.left")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.85))
+                    .frame(width: 36, height: 36)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("返回")
+
             ScrollViewReader { proxy in
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
                         ForEach(tabs) { tab($0).id($0.id) }
                     }
-                    .padding(.leading, 10)
+                    .padding(.horizontal, 2)
                 }
                 .onAppear { proxy.scrollTo(session.sessionID) }
                 .onChange(of: session.sessionID) { _, id in withAnimation { proxy.scrollTo(id) } }
             }
+
             Button {
                 tick()
                 remote.keyboard(false)
                 creating = true
             } label: {
                 Image(systemName: "plus")
-                    .font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: 44, height: 40)
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.85))
+                    .frame(width: 34, height: 36)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .padding(.trailing, 6)
             .accessibilityLabel("新建终端")
+
+            moreMenu
         }
-        .frame(height: 48)
+        .padding(.horizontal, 6)
+        .frame(height: 44)
+        .background(TerminalTheme.background)
+    }
+
+    private var moreMenu: some View {
+        Menu {
+            Button { remote.view?.paste(nil) } label: {
+                Label("粘贴", systemImage: "doc.on.clipboard")
+            }
+            Menu {
+                Button {
+                    if typing { resumeTypingAfterPicker = true; remote.keyboard(false) }
+                    pickingPhotos = true
+                } label: { Label("照片或视频", systemImage: "photo.on.rectangle") }
+                Button {
+                    if typing { resumeTypingAfterPicker = true; remote.keyboard(false) }
+                    pickingFiles = true
+                } label: { Label("文件", systemImage: "doc") }
+            } label: {
+                Label("传文件", systemImage: "paperclip")
+            }
+            Toggle(isOn: $remote.mouse) {
+                Label("触摸点击", systemImage: "hand.draw")
+            }
+            Menu {
+                if remote.cols > 0 {
+                    Text("当前一行 \(remote.cols) 个字符")
+                }
+                ForEach(TerminalFont.allCases) { f in
+                    Button {
+                        fontSize = f.rawValue
+                    } label: {
+                        if TerminalFont.from(fontSize) == f {
+                            Label(f.title, systemImage: "checkmark")
+                        } else {
+                            Text(f.title)
+                        }
+                    }
+                }
+            } label: {
+                Label("字号", systemImage: "textformat.size")
+            }
+            if let d = model.preferredDisplay(model.snapshot?.displays ?? []) {
+                Divider()
+                Button {
+                    remote.keyboard(false)
+                    model.streaming = .desktop(d)
+                } label: {
+                    Label("看整个桌面", systemImage: "display")
+                }
+            }
+            Divider()
+            Button(role: .destructive) {
+                if ended { end() } else { ending = true }
+            } label: {
+                Label("结束终端", systemImage: "xmark.circle")
+            }
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(.white.opacity(0.85))
+                .frame(width: 34, height: 36)
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel("终端选项")
     }
 
     private func tab(_ t: TerminalTab) -> some View {
@@ -196,16 +326,23 @@ struct TerminalScreen: View {
             tick()
             go(t.session)
         } label: {
-            HStack(spacing: 6) {
-                if let status { Circle().fill(status.color).frame(width: 7, height: 7) }
-                Text(t.name).font(.system(size: 15, weight: on ? .semibold : .medium)).lineLimit(1)
+            HStack(spacing: 5) {
+                if let status { Circle().fill(status.color).frame(width: 6, height: 6) }
+                Text(t.name).font(.system(size: 13, weight: on ? .semibold : .medium)).lineLimit(1)
             }
-            .foregroundStyle(on ? .white : .white.opacity(0.7))
-            .padding(.horizontal, 14)
-            .frame(minWidth: 64, maxWidth: 180)
-            .frame(height: 38)
-            .background(on ? Color.white.opacity(0.24) : Color.white.opacity(0.08), in: Capsule())
-            .contentShape(Capsule())
+            .foregroundStyle(on ? .white : .white.opacity(0.55))
+            .padding(.horizontal, 11)
+            .frame(minWidth: 52, maxWidth: 160)
+            .frame(height: 30)
+            .background(
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(on ? Color.white.opacity(0.14) : Color.white.opacity(0.04))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .strokeBorder(Color.white.opacity(on ? 0.14 : 0), lineWidth: 0.5)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
         }
         .buttonStyle(.plain)
         .fixedSize(horizontal: true, vertical: false)
@@ -223,71 +360,45 @@ struct TerminalScreen: View {
             VoiceBar(voice: voice, target: .agent(live))
         } else {
             keyRow
-            if !typing {
-                HStack(spacing: 0) {
-                    button("chevron.left", "返回") { leave() }
-                    button("square.grid.2x2", "切换", on: panel == .terminals) { panel = panel == .terminals ? nil : .terminals }
-                    if canSpeak { button("mic", "说话") { speak() } }
-                    button("hand.tap", "操作", on: panel == .actions) { panel = panel == .actions ? nil : .actions }
-                    button("keyboard", "键盘") {
-                        panel = nil
-                        remote.keyboard(true)
-                    }
-                }
-                .padding(.horizontal, 6)
-                .frame(height: controlRowHeight)
-                .barGlass(Capsule())
-                .padding(.horizontal, 8)
-                .padding(.vertical, 6)
-            }
         }
     }
 
     private func speak() {
-        panel = nil
-        voice.start(model)
+        voice.start(model, rawAudio: live?.voice == .audio)
     }
 
-    private func button(_ symbol: String, _ name: String, on: Bool = false, action: @escaping () -> Void) -> some View {
-        Button {
-            tick()
-            action()
-        } label: {
-            BarButton(symbol: symbol, name: name, on: on)
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(name)
-        .accessibilityAddTraits(on ? .isSelected : [])
-    }
-
-    /// The keys a phone's keyboard lacks, the commonest ones in view; the rest are swiped to.
+    /// Single unified bar of keys a phone keyboard lacks, plus voice and keyboard toggle on the right.
     private var keyRow: some View {
-        HStack(spacing: 0) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
-                    key("Esc") { remote.send("\u{1b}") }
-                    key("Tab") { remote.send("\t") }
-                    key("Ctrl", on: remote.control) { remote.control.toggle() }
-                    arrow("arrow.left", "左", "D")
-                    arrow("arrow.up", "上", "A")
-                    arrow("arrow.down", "下", "B")
-                    arrow("arrow.right", "右", "C")
-                    key("↩\u{FE0E}", says: "回车") { remote.send("\r") }
-                    key("^C", says: "Control C") { remote.send("\u{03}") }
-                    ForEach(["|", "/", "-", "~", ":"], id: \.self) { c in key(c) { remote.type(c) } }
-                    ForEach(Array(TerminalRemote.functionKeys.enumerated()), id: \.offset) { i, seq in
-                        key("F\(i + 1)") { remote.send(seq) }
+        VStack(spacing: 0) {
+            Rectangle().fill(Color.white.opacity(0.08)).frame(height: 0.5)
+            HStack(spacing: 0) {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 5) {
+                        key("Esc") { remote.send("\u{1b}") }
+                        key("Tab") { remote.send("\t") }
+                        key("Ctrl", on: remote.control) { remote.control.toggle() }
+                        arrow("arrow.left", "左", "D")
+                        arrow("arrow.up", "上", "A")
+                        arrow("arrow.down", "下", "B")
+                        arrow("arrow.right", "右", "C")
+                        key("↩\u{FE0E}", says: "回车") { remote.send("\r") }
+                        key("^C", says: "Control C") { remote.send("\u{03}") }
+                        ForEach(["|", "/", "-", "~", ":"], id: \.self) { c in key(c) { remote.type(c) } }
+                        ForEach(Array(TerminalRemote.functionKeys.enumerated()), id: \.offset) { i, seq in
+                            key("F\(i + 1)") { remote.send(seq) }
+                        }
                     }
+                    .padding(.horizontal, 8)
                 }
-                .padding(.horizontal, 8)
-            }
-            if typing {
+                Rectangle().fill(Color.white.opacity(0.08)).frame(width: 0.5, height: 22)
                 if canSpeak { pinned("mic.fill", "说话") { speak() } }
-                pinned("keyboard.chevron.compact.down", "收起键盘") { remote.keyboard(false) }
+                pinned(typing ? "keyboard.chevron.compact.down" : "keyboard", typing ? "收起键盘" : "打开键盘") {
+                    remote.keyboard(!typing)
+                }
             }
+            .frame(height: 42)
+            .background(TerminalTheme.chrome)
         }
-        .frame(height: 48)
-        .background(Color(white: 0.11))
     }
 
     private func key(_ label: String, on: Bool = false, says: String? = nil, action: @escaping () -> Void) -> some View {
@@ -296,11 +407,19 @@ struct TerminalScreen: View {
             action()
         } label: {
             Text(label)
-                .font(.system(size: 15, weight: .medium, design: .rounded))
-                .foregroundStyle(.white)
-                .frame(minWidth: 40)
-                .frame(height: 38)
-                .background(on ? Color.accentColor : Color.white.opacity(0.16), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .font(.system(size: 13, weight: .medium, design: .rounded))
+                .foregroundStyle(.white.opacity(0.92))
+                .padding(.horizontal, 6)
+                .frame(minWidth: 34)
+                .frame(height: 30)
+                .background(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(on ? Color.accentColor : Color.white.opacity(0.09))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .strokeBorder(Color.white.opacity(on ? 0 : 0.08), lineWidth: 0.5)
+                )
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -312,10 +431,17 @@ struct TerminalScreen: View {
     private func arrow(_ symbol: String, _ name: String, _ code: String) -> some View {
         Button { remote.arrow(code) } label: {
             Image(systemName: symbol)
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(.white)
-                .frame(width: 40, height: 38)
-                .background(Color.white.opacity(0.16), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(.white.opacity(0.92))
+                .frame(width: 34, height: 30)
+                .background(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(Color.white.opacity(0.09))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.08), lineWidth: 0.5)
+                )
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -329,9 +455,9 @@ struct TerminalScreen: View {
             action()
         } label: {
             Image(systemName: symbol)
-                .font(.system(size: 18, weight: .medium))
-                .foregroundStyle(.white)
-                .frame(width: 48, height: 48)
+                .font(.system(size: 16, weight: .medium))
+                .foregroundStyle(.white.opacity(0.88))
+                .frame(width: 42, height: 42)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -340,125 +466,11 @@ struct TerminalScreen: View {
 
     private var endedNote: some View {
         Label("这个终端已经结束", systemImage: "info.circle")
+            .font(.footnote.weight(.medium))
             .foregroundStyle(.white)
-            .padding(.horizontal, 16).padding(.vertical, 10)
+            .padding(.horizontal, 14).padding(.vertical, 8)
             .background(.ultraThinMaterial, in: Capsule())
-            .padding(.bottom, 16)
-    }
-
-    // MARK: Panels
-
-    private func panelView(_ p: Panel) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            switch p {
-            case .terminals: terminals
-            case .actions: actions
-            }
-        }
-        .padding(12)
-        .environment(\.inGlassBar, true)
-        .background(Color.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 28, style: .continuous))
-        .barGlass(RoundedRectangle(cornerRadius: 28, style: .continuous))
-        .padding(.horizontal, 8)
-        .padding(.bottom, 8)
-        .transition(.opacity)
-    }
-
-    private func heading(_ name: String) -> some View {
-        Text(name).font(.footnote).foregroundStyle(Color.white.opacity(0.7)).padding(.leading, 4)
-    }
-
-    private func tile(_ symbol: String, _ name: String, on: Bool = false, action: @escaping () -> Void) -> some View {
-        Button {
-            tick()
-            action()
-        } label: {
-            PanelTile(symbol: symbol, name: name, on: on)
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(name)
-        .accessibilityAddTraits(on ? .isSelected : [])
-    }
-
-    /// 切换: every terminal in a line of its own with what its AI is doing, a new one, and the desktop.
-    @ViewBuilder
-    private var terminals: some View {
-        let rows = VStack(spacing: 6) {
-            ForEach(tabs) { t in
-                let on = t.id == session.sessionID
-                Button {
-                    tick()
-                    go(t.session)
-                } label: {
-                    HStack(spacing: 10) {
-                        Image(systemName: "apple.terminal").font(.system(size: 17))
-                        Text(t.name).font(.system(size: 16, weight: .medium)).lineLimit(1)
-                        Spacer(minLength: 8)
-                        if let st = model.status(of: t.session) { AIStatusBadge(status: st) }
-                        if on { Image(systemName: "checkmark").font(.system(size: 15, weight: .semibold)) }
-                    }
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 14)
-                    .frame(height: 50)
-                    .background(Color.white.opacity(on ? 0.24 : 0.1), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(on ? .isSelected : [])
-            }
-        }
-        // Five in view; more are scrolled to.
-        if tabs.count > 5 { ScrollView { rows }.frame(height: 5 * 56 - 6) } else { rows }
-        HStack(spacing: 8) {
-            tile("plus", "新建终端") {
-                panel = nil
-                creating = true
-            }
-            if let d = model.preferredDisplay(model.snapshot?.displays ?? []) {
-                tile("display", "整个桌面") {
-                    panel = nil
-                    model.streaming = .desktop(d)
-                }
-            }
-        }
-    }
-
-    /// 操作: files, the mouse, ending it; and how big the text is.
-    @ViewBuilder
-    private var actions: some View {
-        heading("动作")
-        LazyVGrid(columns: columns, spacing: 8) {
-            // A photo or file onto the computer, its path typed here (for an agent to read).
-            AttachMenu(tile: AnyView(PanelTile(symbol: "paperclip", name: "传文件"))) { urls in
-                panel = nil
-                let to = session.sessionID
-                model.send(files: urls, pasteInto: nil) { paths in
-                    let text = paths.map { "'" + $0.replacingOccurrences(of: "'", with: "'\\''") + "'" }.joined(separator: " ")
-                    // Gone to another terminal meanwhile: not into that one.
-                    if !text.isEmpty, remote.sessionID == to { remote.send(text + " ") }
-                }
-            }
-            tile("doc.on.clipboard", "粘贴") {
-                panel = nil
-                remote.view?.paste(nil)
-            }
-            tile("hand.draw", "触摸点击", on: remote.mouse) { remote.mouse.toggle() }
-                .accessibilityHint("打开时，点按会传给终端里支持鼠标的程序")
-            tile("xmark.circle", "结束终端") {
-                panel = nil
-                if ended { end() } else { ending = true }
-            }
-        }
-        HStack {
-            heading("字号")
-            Spacer()
-            Text("一行 \(remote.cols) 个字符").font(.caption2.monospacedDigit()).foregroundStyle(Color.white.opacity(0.7)).padding(.trailing, 4)
-        }
-        HStack(spacing: 8) {
-            ForEach(TerminalFont.allCases) { f in
-                tile(f.symbol, f.title, on: fontSize == f.rawValue) { fontSize = f.rawValue }
-            }
-        }
+            .padding(.bottom, 14)
     }
 }
 
@@ -506,12 +518,15 @@ extension TerminalView {
         return Self.laidOut(cols: t.cols) ? (t.cols, max(t.rows, 5)) : (80, 24)
     }
 
-    /// The app's terminal: SwiftTerm with its key bar, white on black, Option as Meta. Shared by the
-    /// computer's terminals and SSH servers.
+    /// The app's terminal: SwiftTerm with charcoal dark theme, modern ANSI palette, Option as Meta.
+    /// Shared by the computer's terminals and SSH servers.
     static func anyRemote(delegate: TerminalViewDelegate) -> TerminalView {
         let tv = TerminalView(frame: .zero, font: TerminalFont.saved.font)
-        tv.nativeBackgroundColor = .black
-        tv.nativeForegroundColor = UIColor(white: 0.92, alpha: 1)
+        tv.nativeBackgroundColor = TerminalTheme.backgroundUI
+        tv.nativeForegroundColor = TerminalTheme.foregroundUI
+        tv.caretColor = TerminalTheme.caretUI
+        tv.caretTextColor = TerminalTheme.backgroundUI
+        tv.installColors(TerminalTheme.ansiPalette)
         tv.optionAsMetaKey = true
         tv.terminalDelegate = delegate
         return tv

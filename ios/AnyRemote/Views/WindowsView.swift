@@ -185,7 +185,7 @@ private struct OtherComputersPinned: View {
 }
 
 /// The icon of an app on a computer that may not be connected, as saved when it was.
-private struct SavedAppIcon: View {
+struct SavedAppIcon: View {
     @EnvironmentObject private var model: AppModel
     let link: RemoteAppLink
     @State private var saved: UIImage?
@@ -236,7 +236,7 @@ struct ComputerHeader: View {
 }
 
 /// 窗口 › +: every app with a window open on the computer, a tick on the ones on the page.
-private struct AddWindowsSheet: View {
+struct AddWindowsSheet: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.dismiss) private var dismiss
     @AppStorage(PinnedApps.key) private var pinnedRaw = "[]"
@@ -285,12 +285,12 @@ private struct AddWindowsSheet: View {
     }
 }
 
-private enum WindowSort: String, CaseIterable {
+enum WindowSort: String, CaseIterable {
     case manual = "手动排序", recent = "按最近", name = "按应用名"
 }
 
 /// One app's open windows, as shown in the list (terminal and need-you windows left out).
-private struct AppGroup: Identifiable {
+struct AppGroup: Identifiable {
     let app: AppEntry
     let windows: [WindowInfo]
     var id: String { app.id }
@@ -423,7 +423,7 @@ private struct WindowList: View {
 
 /// An app's row: icon, name, the window's title (or what its AI is doing), and a small still.
 /// Tapping opens that window; a long press has the window's actions.
-private struct AppRow: View {
+struct AppRow: View {
     @EnvironmentObject private var model: AppModel
     let app: AppEntry
     let window: WindowInfo
@@ -469,7 +469,7 @@ private struct AppRow: View {
 }
 
 /// An extra window of an app already shown above: its title and a chevron.
-private struct SubWindowRow: View {
+struct SubWindowRow: View {
     @EnvironmentObject private var model: AppModel
     let app: AppEntry
     let window: WindowInfo
@@ -563,7 +563,7 @@ private struct TerminalAgentRow: View {
     var body: some View {
         Button {
             model.terminalPath = [session]
-            model.tab = .terminals
+            model.tab = .workspace
         } label: {
             HStack(spacing: 12) {
                 Image(systemName: "apple.terminal.fill")
@@ -592,7 +592,7 @@ private struct TerminalAgentRow: View {
 }
 
 /// An AI app on the computer that isn't open: one tap starts it, on the computer or in a terminal.
-private struct IdleAIRow: View {
+struct IdleAIRow: View {
     @EnvironmentObject private var model: AppModel
     let app: AppEntry
 
@@ -648,7 +648,7 @@ private struct Still<Placeholder: View>: View {
 }
 
 /// The computer is locked: a banner atop the list, with the unlock flow behind its button.
-private struct WindowsLockBanner: View {
+struct WindowsLockBanner: View {
     @EnvironmentObject private var model: AppModel
     let host: HostInfo
 

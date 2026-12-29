@@ -5,7 +5,6 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/egoist/mygo/plugins/permissionflow"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -53,12 +52,8 @@ func (a *App) renderHostPermAlert(c *ui.Context) {
 			ui.Textf(c, tr("还没授权 %s"), quoted).FontSize(13.5).Bold().TextColor(t.Danger).SingleLine()
 			ui.Text(c, msg+tr("。在「系统设置 › 隐私与安全性」里打开 AnyRemote 的开关。")).FontSize(12).TextColor(t.Text.Alpha(0.8))
 		})
-		next := permissionflow.ScreenRecording
-		if a.permScreenOK {
-			next = permissionflow.Accessibility
-		}
 		if macButton(c.Key("host-perm-go"), tr("去授权…"), true).Shrink(0).Clicked() {
-			a.triggerPermissionGuide(next)
+			a.triggerMissingPermissionsGuide()
 		}
 		if !a.permScreenOK {
 			// macOS only tells a running app about 屏幕录制 once it is opened again.

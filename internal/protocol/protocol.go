@@ -105,6 +105,7 @@ const (
 	// The computer's sound (远程声音): a client asks for it, and the host sends AAC packets as
 	// binary frames with Codec CodecAAC until asked to stop or the client leaves.
 	MsgAudioStart MessageType = "audio_start" // no payload, client to host
+	MsgMicrophone MessageType = "microphone"  // MicrophonePacket, phone to computer
 	MsgAudioStop  MessageType = "audio_stop"  // no payload, client to host
 
 	// Speaking to the AI agent in a terminal (对 agent 说话).
@@ -164,6 +165,10 @@ type HostInfo struct {
 	WakeReady bool         `json:"wake_ready,omitempty"`
 	// WindowVoice: the computer types speech into windows (AgentVoice with WindowID).
 	WindowVoice bool `json:"window_voice,omitempty"`
+	// Supports sending continuous PCM to a virtual microphone. The driver may be offline.
+	Microphone bool `json:"microphone,omitempty"`
+	// Skydive is available through the Mac's ChatGPT desktop app.
+	Skydive bool `json:"skydive,omitempty"`
 	// InputAck: the computer answers for numbered keys and text (InputEvent.Seq).
 	InputAck bool `json:"input_ack,omitempty"`
 	// Spaces: the computer switches between its desktops (SwitchSpaceRequest).
@@ -571,15 +576,19 @@ type PingPayload struct {
 	ClientTimeMs int64 `json:"client_time_ms"`
 }
 
-// ClipboardPayload is text copied on one side, for the other's clipboard. In the computer's answer
-// to MsgClipboardGet, Off says the computer doesn't share its clipboard (its setting).
+// ClipboardPayload is text or an image (PNG) copied on one side, for the other's clipboard.
+// In the computer's answer to MsgClipboardGet, Off says the computer doesn't share its clipboard (its setting).
 type ClipboardPayload struct {
-	Text string `json:"text"`
-	Off  bool   `json:"off,omitempty"`
+	Text     string `json:"text,omitempty"`
+	ImagePNG []byte `json:"image_png,omitempty"`
+	Off      bool   `json:"off,omitempty"`
 }
 
 // MaxClipboardText is the most text either side takes from, or puts on, a clipboard in one go.
 const MaxClipboardText = 1 << 20
+
+// MaxClipboardImage is the largest PNG image either side syncs over the clipboard in one go.
+const MaxClipboardImage = 8 << 20
 
 // UnlockHostRequest carries a macOS account password sealed end to end for the computer (X25519, plus
 // ML-KEM-768 when the computer offers it, then AES-256-GCM) from the controlling client to wake and
@@ -875,9 +884,28 @@ const (
 // MaxVoiceBytes is the longest recording AgentVoice carries: over ten minutes at the phone's 32 kbit/s.
 const MaxVoiceBytes = 3 << 20
 
+// Skydive actions use the same request/acknowledgement as a spoken prompt, but
+// never specify a session or window. An older host cannot type into another app.
+const (
+	SkydiveOpen = "open"
+	SkydiveSend = "send"
+	SkydiveStop = "stop"
+)
+
+// MicrophonePacket is a separate, ordered audio stream. ID requests an
+// AgentVoiceResult acknowledgement. No packet can type or submit a prompt.
+type MicrophonePacket struct {
+	Stream string `json:"stream"`
+	ID     string `json:"id,omitempty"`
+	Action string `json:"action"` // start, pcm, stop
+	Rate   int    `json:"rate,omitempty"`
+	PCM    []byte `json:"pcm,omitempty"` // mono signed 16-bit little endian
+}
+
 // AgentVoice is something said to the agent in a terminal: the recording (Audio) or, for an agent
 // that can't hear, its text. The computer sends it to the agent as a message.
 type AgentVoice struct {
+	Skydive   string `json:"skydive,omitempty"`
 	ID        string `json:"id"` // names the answer
 	SessionID string `json:"session_id"`
 	Audio     []byte `json:"audio,omitempty"`
@@ -895,12 +923,13 @@ type AgentVoice struct {
 // AgentVoiceResult answers AgentVoice. NeedText: the agent can't hear; send the text. For a window,
 // Submitted: Enter was pressed too; Unsure: nothing was typed, send again with Force to do so.
 type AgentVoiceResult struct {
-	ID        string `json:"id"`
-	OK        bool   `json:"ok"`
-	NeedText  bool   `json:"need_text,omitempty"`
-	Submitted bool   `json:"submitted,omitempty"`
-	Unsure    bool   `json:"unsure,omitempty"`
-	Error     string `json:"error,omitempty"`
+	MicrophoneRoute string `json:"microphone_route,omitempty"`
+	ID              string `json:"id"`
+	OK              bool   `json:"ok"`
+	NeedText        bool   `json:"need_text,omitempty"`
+	Submitted       bool   `json:"submitted,omitempty"`
+	Unsure          bool   `json:"unsure,omitempty"`
+	Error           string `json:"error,omitempty"`
 }
 
 type TermKillRequest struct {

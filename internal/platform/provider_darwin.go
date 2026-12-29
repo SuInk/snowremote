@@ -40,6 +40,8 @@ type darwinProvider struct {
 	freeBuffer          func(ptr uintptr)
 	readClipboard       func(lastChange int64, outChange *int64) uintptr
 	writeClipboard      func(text string) int64
+	readClipboardImage  func(lastChange int64, outChange *int64, outLen *int64) uintptr
+	writeClipboardImage func(data uintptr, length int64) int64
 	writeClipboardFiles func(paths string) int64
 	listWindowsJSON     func() uintptr
 	listDisplaysJSON    func() uintptr
@@ -71,6 +73,11 @@ type darwinProvider struct {
 	windowThumbnail     func(windowID uint32, maxWidth int32, outW *uint32, outH *uint32, outLen *int32) uintptr
 	appIcon             func(path string, size int32, outLen *int32) uintptr
 	focusedTextInput    func(windowID uint32, rx, ry float64) int32
+	micOpen             func(int32) uintptr
+	micWrite            func(unsafe.Pointer, int32) int32
+	micClose            func()
+	skyAvailable        func() int32
+	skyAction           func(action, text string) uintptr
 	typingTarget        func(windowID uint32) int32 // nil: an older library
 	aiStatus            func(windowID uint32) int32
 	bonjourRegister     func(name, regtype string, port int32, txt string) int64
@@ -146,8 +153,18 @@ func NewProvider() (Provider, error) {
 		purego.RegisterLibFunc(&p.switchSpace, cachedLib, "ar_switch_space")
 		purego.RegisterLibFunc(&p.listAppsJSON, cachedLib, "ar_list_apps_json")
 	}
+	if _, err := purego.Dlsym(cachedLib, "ar_skydive"); err == nil {
+		purego.RegisterLibFunc(&p.skyAvailable, cachedLib, "ar_skydive_available")
+		purego.RegisterLibFunc(&p.skyAction, cachedLib, "ar_skydive")
+	}
 	if _, err := purego.Dlsym(cachedLib, "ar_typing_target"); err == nil {
 		purego.RegisterLibFunc(&p.typingTarget, cachedLib, "ar_typing_target")
+	}
+	if _, err := purego.Dlsym(cachedLib, "ar_read_clipboard_image"); err == nil {
+		purego.RegisterLibFunc(&p.readClipboardImage, cachedLib, "ar_read_clipboard_image")
+	}
+	if _, err := purego.Dlsym(cachedLib, "ar_write_clipboard_image"); err == nil {
+		purego.RegisterLibFunc(&p.writeClipboardImage, cachedLib, "ar_write_clipboard_image")
 	}
 	purego.RegisterLibFunc(&p.aiStatus, cachedLib, "ar_ai_status")
 	purego.RegisterLibFunc(&p.bonjourRegister, cachedLib, "ar_bonjour_register")
@@ -328,6 +345,39 @@ func (p *darwinProvider) WriteClipboard(text string) error {
 	return nil
 }
 
+func (p *darwinProvider) ReadClipboardImage(lastChange int64) ([]byte, int64, bool) {
+	if p.readClipboardImage == nil {
+		return nil, lastChange, false
+	}
+	var cur, n int64
+	ptr := p.readClipboardImage(lastChange, &cur, &n)
+	if ptr == 0 || n <= 0 {
+		if ptr != 0 {
+			p.freeBuffer(ptr)
+		}
+		return nil, cur, false
+	}
+	defer p.freeBuffer(ptr)
+	if cur == p.lastLocalClipWrite.Load() {
+		return nil, cur, false
+	}
+	out := make([]byte, n)
+	copy(out, unsafe.Slice((*byte)(unsafe.Pointer(ptr)), n))
+	return out, cur, true
+}
+
+func (p *darwinProvider) WriteClipboardImage(pngData []byte) error {
+	if p.writeClipboardImage == nil || len(pngData) == 0 {
+		return errors.New("clipboard image write unavailable")
+	}
+	chg := p.writeClipboardImage(uintptr(unsafe.Pointer(&pngData[0])), int64(len(pngData)))
+	if chg == 0 {
+		return errors.New("could not put the image on the clipboard")
+	}
+	p.lastLocalClipWrite.Store(chg)
+	return nil
+}
+
 // AdvertiseService registers a Bonjour service with the system's mDNSResponder.
 func (p *darwinProvider) AdvertiseService(name, regtype string, port int, txt map[string]string) (func(), error) {
 	keys := make([]string, 0, len(txt))
@@ -375,6 +425,21 @@ func (p *darwinProvider) TextInputAt(windowID uint32, rx, ry float64) (editable,
 		return false, true
 	}
 	return false, false
+}
+
+func (p *darwinProvider) HasSkydive() bool {
+	return p.skyAvailable != nil && p.skyAvailable() != 0
+}
+
+func (p *darwinProvider) Skydive(action, text string) error {
+	if p.skyAction == nil {
+		return errors.New("请更新 Mac 上的 AnyRemote")
+	}
+	if ptr := p.skyAction(action, text); ptr != 0 {
+		defer p.freeBuffer(ptr)
+		return errors.New(string(cStringBytes(ptr)))
+	}
+	return nil
 }
 
 // TypingTarget says what typing into windowID would go into now.
@@ -815,3 +880,26 @@ func (e *darwinH264Encoder) Encode(bgra []byte, width, height, stride, quality, 
 }
 
 func (e *darwinH264Encoder) Close() { e.p.h264Free(e.handle) }
+
+func (p *darwinProvider) OpenMicrophone(rate int) error {
+	if p.micOpen == nil {
+		return errors.New("请更新 Mac 上的 AnyRemote 音频组件")
+	}
+	if msg := p.micOpen(int32(rate)); msg != 0 {
+		defer p.freeBuffer(msg)
+		return errors.New(string(cStringBytes(msg)))
+	}
+	return nil
+}
+
+func (p *darwinProvider) WriteMicrophone(data []byte) error {
+	if len(data) == 0 || p.micWrite == nil || p.micWrite(unsafe.Pointer(&data[0]), int32(len(data))) != 0 {
+		return errors.New("AnyRemote Mic 不可用，请检查 Mac 音频设备")
+	}
+	return nil
+}
+func (p *darwinProvider) CloseMicrophone() {
+	if p.micClose != nil {
+		p.micClose()
+	}
+}

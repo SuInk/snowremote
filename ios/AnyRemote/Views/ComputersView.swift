@@ -67,6 +67,7 @@ struct ComputerList: View {
 
     /// Looks for computers afresh; the spinner turns for a moment so the pull is seen.
     private func refresh() async {
+        withAnimation(.snappy) { CardSwipes.shared.open = nil }
         model.refreshComputers()
         try? await Task.sleep(for: .seconds(1.2))
     }
@@ -345,8 +346,7 @@ private struct CurrentConnectionRow: View {
     private func menu(_ s: ConnectionState) -> some View {
         if s.phase == .connected {
             Button { open(s) } label: { Label("桌面", systemImage: "display") }
-            Button { model.tab = .windows } label: { Label("窗口", systemImage: "macwindow.on.rectangle") }
-            Button { model.tab = .terminals } label: { Label("终端", systemImage: "apple.terminal") }
+            Button { model.tab = .workspace } label: { Label("工作台", systemImage: "square.grid.2x2") }
             Menu {
                 Button { pickingPhotos = true } label: { Label("照片或视频", systemImage: "photo.on.rectangle") }
                 Button { pickingFiles = true } label: { Label("文件", systemImage: "doc") }
@@ -670,24 +670,30 @@ private struct FailureSheet: View {
                 if !failure.tip.isEmpty {
                     Text(failure.tip).font(.subheadline).foregroundStyle(.secondary).padding(.top, 8)
                 }
-                Button { dismiss(); retry() } label: {
-                    Text("重新连接").font(.headline).frame(maxWidth: .infinity, minHeight: 40)
+                if failure.offerSignIn, model.signedOut {
+                    Button { signingIn = true } label: {
+                        Text("登录账号").font(.headline).frame(maxWidth: .infinity, minHeight: 40)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .padding(.top, 24)
+                    Button { dismiss(); retry() } label: {
+                        Text("重新连接").font(.headline).frame(maxWidth: .infinity, minHeight: 40)
+                    }
+                    .buttonStyle(.bordered)
+                    .padding(.top, 10)
+                } else {
+                    Button { dismiss(); retry() } label: {
+                        Text("重新连接").font(.headline).frame(maxWidth: .infinity, minHeight: 40)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .padding(.top, 24)
                 }
-                .buttonStyle(.borderedProminent)
-                .padding(.top, 24)
                 if failure.offerTailscale, !model.tailnet.running {
                     Button {
                         dismiss()
                         Task { _ = await model.signIn(with: .tailscale) }
                     } label: {
                         Text("用 Tailscale 登录").font(.headline).frame(maxWidth: .infinity, minHeight: 40)
-                    }
-                    .buttonStyle(.bordered)
-                    .padding(.top, 10)
-                }
-                if failure.offerSignIn, model.signedOut {
-                    Button { signingIn = true } label: {
-                        Text("登录").font(.headline).frame(maxWidth: .infinity, minHeight: 40)
                     }
                     .buttonStyle(.bordered)
                     .padding(.top, 10)
@@ -703,6 +709,9 @@ private struct FailureSheet: View {
         .presentationDetents([.height(height)])
         .presentationDragIndicator(.visible)
         .signInSheet($signingIn)
+        .onChange(of: model.signedIn) { _, signedIn in
+            if signedIn { dismiss() }
+        }
     }
 }
 
@@ -895,6 +904,14 @@ struct CardSwipe: ViewModifier {
     /// doesn't start moving a card when the finger later strays.
     static func sideways(_ t: CGSize) -> Bool { abs(t.width) > abs(t.height) * 1.5 }
 
+    /// Whether a pan gesture should begin for this card. Vertical pulls return false before UIKit
+    /// claims the touch, so List scrolling and pull-to-refresh work anywhere over the computer cards.
+    static func shouldBegin(velocity v: CGPoint, translation t: CGPoint, isOpen: Bool) -> Bool {
+        let delta = (v.x != 0 || v.y != 0) ? CGSize(width: v.x, height: v.y) : CGSize(width: t.x, height: t.y)
+        guard sideways(delta) else { return false }
+        return isOpen || delta.width < 0
+    }
+
     /// Where the card is: `rest` is where it was before the drag, `open` how far its buttons need.
     static func shift(rest: CGFloat, drag: CGFloat, open: CGFloat) -> CGFloat {
         min(0, max(-open - 30, rest + drag))
@@ -907,33 +924,15 @@ struct CardSwipe: ViewModifier {
         return shift < -open / 2
     }
 
-    private struct Drag: Equatable {
-        var sideways: Bool?
-        var start: CGFloat = 0 // the finger's way before the drag counted
-        var x: CGFloat = 0
-
-        mutating func move(_ t: CGSize) {
-            if sideways == nil {
-                sideways = CardSwipe.sideways(t)
-                start = t.width
-            }
-            if sideways == true { x = t.width - start }
-        }
-    }
-
     let actions: [CardAction]
     @State private var id = UUID()
-    /// Goes back to nothing by itself when the drag ends, also when the list takes it over: then
-    /// onEnded never comes, and a card kept in @State stayed half open.
-    @GestureState(resetTransaction: Transaction(animation: .snappy)) private var drag = Drag()
-    /// The same drag for onEnded, where `drag` is already back to nothing; `from` tells drags apart.
-    @State private var last = Drag()
-    @State private var from: CGPoint?
+    @State private var dragX: CGFloat = 0
+    @State private var dragging = false
     private var width: CGFloat { Self.width }
     private var gap: CGFloat { Self.gap }
     private var open: CGFloat { CGFloat(actions.count) * (width + gap) }
     private var isOpen: Bool { CardSwipes.shared.open == id }
-    private var shift: CGFloat { Self.shift(rest: isOpen ? -open : 0, drag: drag.x, open: open) }
+    private var shift: CGFloat { Self.shift(rest: isOpen ? -open : 0, drag: dragX, open: open) }
 
     func body(content: Content) -> some View {
         content
@@ -966,40 +965,115 @@ struct CardSwipe: ViewModifier {
                 .accessibilityHidden(!isOpen)
             }
             // The card became another (connected, let go): its buttons are others, so it closes.
-            .onChange(of: actions.map(\.id)) { if isOpen { CardSwipes.shared.open = nil } }
-            .onChange(of: drag.sideways) { _, now in
-                if now != nil, !isOpen { withAnimation(.snappy) { CardSwipes.shared.open = nil } }
-                CardSwipes.shared.dragging = now == true
+            .onChange(of: actions.map(\.id)) {
+                if isOpen { CardSwipes.shared.open = nil }
+                dragX = 0
             }
             .onDisappear {
                 if isOpen { CardSwipes.shared.open = nil }
-                if drag.sideways == true { CardSwipes.shared.dragging = false }
+                if dragging {
+                    dragging = false
+                    CardSwipes.shared.dragging = false
+                }
             }
-            .simultaneousGesture(
-                DragGesture(minimumDistance: 16)
-                    .updating($drag) { v, d, _ in d.move(v.translation) }
-                    .onChanged { v in
-                        if from != v.startLocation {
-                            from = v.startLocation
-                            last = Drag()
-                        }
-                        last.move(v.translation)
-                        if last.sideways == true { CardSwipe.lastSwipe = Date() }
-                    }
-                    .onEnded { v in
-                        guard from == v.startLocation, last.sideways == true else { return }
+            .gesture(
+                CardSwipePanGesture(
+                    enabled: !actions.isEmpty,
+                    isOpen: isOpen,
+                    onBegan: {
+                        if !isOpen { withAnimation(.snappy) { CardSwipes.shared.open = nil } }
+                        dragging = true
+                        CardSwipes.shared.dragging = true
                         CardSwipe.lastSwipe = Date()
-                        let at = Self.shift(rest: isOpen ? -open : 0, drag: last.x, open: open)
-                        let stay = Self.staysOpen(shift: at, flick: v.predictedEndTranslation.width - v.translation.width, open: open)
+                    },
+                    onChanged: { tx in
+                        CardSwipe.lastSwipe = Date()
+                        dragX = tx
+                    },
+                    onEnded: { tx, vx in
+                        CardSwipe.lastSwipe = Date()
+                        let at = Self.shift(rest: isOpen ? -open : 0, drag: tx, open: open)
+                        let stay = Self.staysOpen(shift: at, flick: vx * 0.2, open: open)
+                        dragging = false
+                        CardSwipes.shared.dragging = false
                         withAnimation(.snappy) {
+                            dragX = 0
                             if stay { CardSwipes.shared.open = id } else if isOpen { CardSwipes.shared.open = nil }
                         }
                     },
-                including: actions.isEmpty ? .subviews : .all // nothing to show: the card stays put
+                    onCancelled: {
+                        dragging = false
+                        CardSwipes.shared.dragging = false
+                        withAnimation(.snappy) { dragX = 0 }
+                    }
+                )
             )
     }
 
     private func close() { withAnimation(.snappy) { CardSwipes.shared.open = nil } }
+}
+
+/// UIKit pan gesture that rejects vertical drags in `gestureRecognizerShouldBegin` so the hosting
+/// `List` keeps unobstructed scrolling and pull-to-refresh anywhere over computer cards.
+private struct CardSwipePanGesture: UIGestureRecognizerRepresentable {
+    let enabled: Bool
+    let isOpen: Bool
+    let onBegan: () -> Void
+    let onChanged: (CGFloat) -> Void
+    let onEnded: (CGFloat, CGFloat) -> Void
+    let onCancelled: () -> Void
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        var enabled = true
+        var isOpen = false
+
+        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            guard enabled, let pan = gestureRecognizer as? UIPanGestureRecognizer else { return false }
+            let ref = pan.view?.superview ?? pan.view
+            return CardSwipe.shouldBegin(velocity: pan.velocity(in: ref), translation: pan.translation(in: ref), isOpen: isOpen)
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+            false
+        }
+    }
+
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator {
+        let c = Coordinator()
+        c.enabled = enabled
+        c.isOpen = isOpen
+        return c
+    }
+
+    func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
+        let pan = UIPanGestureRecognizer()
+        pan.delegate = context.coordinator
+        return pan
+    }
+
+    func updateUIGestureRecognizer(_ recognizer: UIPanGestureRecognizer, context: Context) {
+        context.coordinator.enabled = enabled
+        context.coordinator.isOpen = isOpen
+        recognizer.isEnabled = enabled
+    }
+
+    func handleUIGestureRecognizerAction(_ recognizer: UIPanGestureRecognizer, context: Context) {
+        let ref = recognizer.view?.superview ?? recognizer.view
+        let tx = recognizer.translation(in: ref).x
+        switch recognizer.state {
+        case .began:
+            onBegan()
+            onChanged(tx)
+        case .changed:
+            onChanged(tx)
+        case .ended:
+            onEnded(tx, recognizer.velocity(in: ref).x)
+        case .cancelled, .failed:
+            onCancelled()
+        default:
+            break
+        }
+    }
 }
 
 extension View {

@@ -48,6 +48,8 @@ struct AnyRemoteApp: App {
 
 struct RootView: View {
     @EnvironmentObject private var model: AppModel
+    @State private var showAnyRemoteSignIn = false
+    @AppStorage(WorkspacePrefs.showWindowsKey) private var showWindows = true
 
     var body: some View {
         TabView(selection: $model.tab) {
@@ -59,14 +61,10 @@ struct RootView: View {
                 .ignoresSafeArea(.keyboard)
                 .tabItem { Label("电脑", systemImage: "laptopcomputer") }
                 .tag(AppModel.Tab.computers)
-            WindowsView()
-                .tabItem { Label("窗口", systemImage: "macwindow") }
-                .badge(model.windowsNeedingYou) // only what wants you: a yes/no, or a finished task
-                .tag(AppModel.Tab.windows)
-            TerminalsView()
-                .tabItem { Label("终端", systemImage: "apple.terminal") }
-                .badge(model.terminalsNeedingYou)
-                .tag(AppModel.Tab.terminals)
+            WorkspaceView()
+                .tabItem { Label("工作台", systemImage: "square.grid.2x2") }
+                .badge(model.terminalsNeedingYou + (showWindows ? model.windowsNeedingYou : 0))
+                .tag(AppModel.Tab.workspace)
             MeView()
                 .tabItem { Label("我的", systemImage: "person.crop.circle") }
                 .badge(model.approvals.count)
@@ -118,6 +116,23 @@ struct RootView: View {
         } message: {
             Text(model.signInNote ?? "")
         }
+        .alert("Tailscale 已登录，顺便登录 AnyRemote 吗？", isPresented: Binding(
+            get: { model.tailnetRemindAnyRemote && !model.signedIn && !showAnyRemoteSignIn },
+            set: { if !$0 { model.tailnetRemindAnyRemote = false; model.tailnetRemindDismissed = true } }
+        )) {
+            Button("登录 AnyRemote") {
+                model.tailnetRemindAnyRemote = false
+                model.tailnetRemindDismissed = true
+                showAnyRemoteSignIn = true
+            }
+            Button("暂不", role: .cancel) {
+                model.tailnetRemindAnyRemote = false
+                model.tailnetRemindDismissed = true
+            }
+        } message: {
+            Text("登录同一个 AnyRemote 账号后，你的电脑和手机会自动互信，连接时免认证、无需配对。")
+        }
+        .signInSheet($showAnyRemoteSignIn)
         .modifier(ApprovalAlert())
     }
 }

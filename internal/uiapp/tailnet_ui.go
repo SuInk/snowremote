@@ -15,13 +15,15 @@ import (
 
 // tailnetUI is what the Tailscale settings section and the computers list's login card keep between frames.
 type tailnetUI struct {
-	status    tailnet.Status
-	unwatch   func()
-	wantLogin bool   // 登录 was pressed: open the sign-in page once it comes
-	opened    string // the sign-in page already opened
-	ctrlDraft string
-	editing   bool // the control server field is showing
-	err       string
+	status          tailnet.Status
+	unwatch         func()
+	wantLogin       bool   // 登录 was pressed: open the sign-in page once it comes
+	opened          string // the sign-in page already opened
+	remindAnyRemote bool   // Tailscale just finished signing in: offer AnyRemote account for auth-free connections
+	remindDismissed bool
+	ctrlDraft       string
+	editing         bool // the control server field is showing
+	err             string
 }
 
 // tailnetAutoStart: New brings the node up when the settings say so (they do by default). Tests turn
@@ -41,7 +43,7 @@ func (a *App) tailnetDir() string {
 func (a *App) startTailnet() {
 	if a.tn.unwatch == nil {
 		a.tn.unwatch = tailnet.Watch(func(st tailnet.Status) {
-			a.runUI(func() { a.tn.status = st })
+			a.runUI(func() { a.noteTailnetStatus(st) })
 		})
 	}
 	name := devname.Get()
@@ -250,14 +252,54 @@ func (a *App) renderTailnetPeers(c *ui.Context, st tailnet.Status) {
 	})
 }
 
+// noteTailnetStatus records the latest Tailscale status and, once a Tailscale sign-in completes,
+// offers to sign in to AnyRemote so devices on the same account connect without auth prompts.
+func (a *App) noteTailnetStatus(st tailnet.Status) {
+	a.tn.status = st
+	if a.tn.wantLogin && st.State == tailnet.StateRunning {
+		a.tn.wantLogin = false
+		if !a.signedIn() && !a.tn.remindDismissed {
+			a.tn.remindAnyRemote = true
+		}
+	}
+}
+
 // followTailnetLogin opens the sign-in page once Tailscale (or Headscale) hands one out after 登录.
 func (a *App) followTailnetLogin(c *ui.Context, st tailnet.Status) {
 	if a.tn.wantLogin && st.AuthURL != "" && st.AuthURL != a.tn.opened {
 		a.tn.opened = st.AuthURL
 		c.OpenURL(st.AuthURL)
 	}
-	if st.State == tailnet.StateRunning {
+	if a.tn.wantLogin && st.State == tailnet.StateRunning {
 		a.tn.wantLogin = false
+		if !a.signedIn() && !a.tn.remindDismissed {
+			a.tn.remindAnyRemote = true
+		}
+	}
+}
+
+// renderTailnetAnyRemoteRemindDialog reminds the user to also sign in to AnyRemote right after
+// signing in to Tailscale, so devices on the same account connect automatically without auth prompts.
+func (a *App) renderTailnetAnyRemoteRemindDialog(c *ui.Context) {
+	open := a.tn.remindAnyRemote
+	macDialog(c, &open, tr("Tailscale 已登录，顺便登录 AnyRemote 吗？"),
+		tr("登录同一个 AnyRemote 账号后，你的电脑和手机会自动互信，连接时免认证、无需配对。"), func() {
+			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Spacer(c)
+				if macButton(c.Key("tailnet-remind-later"), tr("暂不"), false).Clicked() {
+					a.tn.remindAnyRemote = false
+					a.tn.remindDismissed = true
+				}
+				if macButton(c.Key("tailnet-remind-signin"), tr("登录 AnyRemote"), true).Clicked() {
+					a.tn.remindAnyRemote = false
+					a.tn.remindDismissed = true
+					a.openSignIn()
+				}
+			})
+		})
+	if !open && a.tn.remindAnyRemote {
+		a.tn.remindAnyRemote = false
+		a.tn.remindDismissed = true
 	}
 }
 

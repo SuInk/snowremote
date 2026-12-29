@@ -122,3 +122,36 @@ func TestWindowVoiceAcrossAIApps(t *testing.T) {
 		t.Fatalf("generic window should ask when unsure: res=%+v got=%+v", resGeneric, macGeneric.got)
 	}
 }
+
+// Desktop labels can change with the app's language. Match the installed app
+// by bundle ID and preserve dictation in the language the speaker used.
+func TestWindowVoiceLanguages(t *testing.T) {
+	reg := catalog.NewRegistry()
+	for _, app := range []struct {
+		name, bundle, mode string
+	}{
+		{"ChatGPT", "com.openai.codex", protocol.WindowVoiceSubmit},
+		{"Claude", "com.anthropic.claudefordesktop", protocol.WindowVoiceSubmit},
+		{"Antigravity", "com.google.antigravity", protocol.WindowVoiceType},
+		{"Cursor", "com.todesktop.230313mzl4w4u92", protocol.WindowVoiceType},
+		{"TextEdit", "com.apple.TextEdit", ""},
+	} {
+		t.Run(app.name, func(t *testing.T) {
+			mac := &typingMac{target: platform.TypingTextBox, windows: []protocol.WindowInfo{
+				{WindowID: 11, AppName: app.name, BundleID: app.bundle, Title: "新对话 · New chat"},
+			}}
+			s := &Server{plat: mac, catalog: reg}
+			if got := s.windowVoiceMode(11); got != app.mode {
+				t.Fatalf("got mode %q, want %q", got, app.mode)
+			}
+			submit := app.mode == protocol.WindowVoiceSubmit
+			for _, text := range []string{"请总结这个窗口。", "Describe this window.", "把 Preview 翻译成日文：プレビュー 🍎"} {
+				mac.got = nil
+				res := s.windowVoice(protocol.AgentVoice{WindowID: 11, Text: text, Submit: submit})
+				if !res.OK || res.Submitted != submit || len(mac.got) != 1 || mac.got[0].Text != text || mac.got[0].WindowID != 11 {
+					t.Fatalf("result %+v, events %+v", res, mac.got)
+				}
+			}
+		})
+	}
+}

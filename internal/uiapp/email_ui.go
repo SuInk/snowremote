@@ -204,7 +204,7 @@ func (a *App) emailTitle() (title, note string) {
 	case a.emailMode == "forgot":
 		return tr("重设密码"), tr("填写注册时的邮箱，我们会发一个设置新密码的链接。")
 	}
-	return tr("登录 AnyRemote"), tr("同一账号里的电脑和手机连接时不用配对码。")
+	return tr("登录 AnyRemote"), tr("同一账号里的电脑和手机会自动互相认识，无需配对就能直接连接。")
 }
 
 // renderEmailForm is the email way's fields, button and links (the title is the caller's).

@@ -62,6 +62,14 @@ class TailnetModel(private val core: Core?, private val prefs: SharedPreferences
     private var wantLogin = false
     private var opened = ""
     private var context: Context? = null
+    var remindAnyRemote by mutableStateOf(false)
+        private set
+    private var remindDismissed = false
+
+    fun dismissAnyRemoteRemind() {
+        remindAnyRemote = false
+        remindDismissed = true
+    }
 
     init {
         // Android denies Go the netlink socket net.Interfaces needs: list them from Java instead.
@@ -142,11 +150,15 @@ class TailnetModel(private val core: Core?, private val prefs: SharedPreferences
     fun changed(payload: String): Boolean {
         val st = runCatching { json.decodeFromString(TailnetStatus.serializer(), payload) }.getOrNull() ?: return false
         val wasRunning = status.running
+        val wasWantLogin = wantLogin
         status = st
         if (st.running) {
             loggedIn = true
             wantLogin = false
             context = null
+            if (wasWantLogin && !remindDismissed) {
+                remindAnyRemote = true
+            }
         }
         openIfReady()
         return st.running && !wasRunning

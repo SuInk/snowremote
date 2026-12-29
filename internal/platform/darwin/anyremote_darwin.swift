@@ -2736,6 +2736,50 @@ public func ar_write_clipboard(_ cText: UnsafePointer<CChar>?) -> Int64 {
     return Int64(pb.changeCount)
 }
 
+@_cdecl("ar_read_clipboard_image")
+public func ar_read_clipboard_image(
+    _ lastChange: Int64,
+    _ outChange: UnsafeMutablePointer<Int64>?,
+    _ outLen: UnsafeMutablePointer<Int64>?
+) -> UnsafeMutableRawPointer? {
+    let pb = NSPasteboard.general
+    let cur = Int64(pb.changeCount)
+    outChange?.pointee = cur
+    outLen?.pointee = 0
+    if cur == lastChange {
+        return nil
+    }
+    var pngData: Data? = pb.data(forType: .png)
+    if pngData == nil, let tiff = pb.data(forType: .tiff),
+       let rep = NSBitmapImageRep(data: tiff) {
+        pngData = rep.representation(using: .png, properties: [:])
+    }
+    guard let data = pngData, !data.isEmpty else {
+        return nil
+    }
+    guard let buf = malloc(data.count) else {
+        return nil
+    }
+    data.copyBytes(to: buf.assumingMemoryBound(to: UInt8.self), count: data.count)
+    outLen?.pointee = Int64(data.count)
+    return buf
+}
+
+@_cdecl("ar_write_clipboard_image")
+public func ar_write_clipboard_image(_ raw: UnsafeRawPointer?, _ len: Int64) -> Int64 {
+    guard let raw, len > 0 else { return 0 }
+    let data = Data(bytes: raw, count: Int(len))
+    let pb = NSPasteboard.general
+    pb.clearContents()
+    let item = NSPasteboardItem()
+    item.setData(data, forType: .png)
+    if let img = NSImage(data: data), let tiff = img.tiffRepresentation {
+        item.setData(tiff, forType: .tiff)
+    }
+    pb.writeObjects([item])
+    return Int64(pb.changeCount)
+}
+
 /// Puts files on the clipboard (paths separated by newlines), as Finder does when copying them:
 /// each a file URL, an image also as image data, so apps that take a pasted picture (chat boxes)
 /// get the picture. Returns the pasteboard's change count.
@@ -4558,3 +4602,392 @@ public func ar_vdec_reset() {
     defer { arVideoDecoderLock.unlock() }
     arVideoDecoder.reset()
 }
+
+// MARK: - Skydive
+
+// The floating composer belongs to a separate process. Work only with its
+// named controls, even when the app underneath it has the keyboard focus.
+private enum Skydive {
+    static let chatID = "com.openai.codex"
+    static let skyID = "com.openai.sky.dive"
+
+    static func running(_ id: String) -> NSRunningApplication? {
+        let apps = NSRunningApplication.runningApplications(withBundleIdentifier: id)
+        return apps.count == 1 ? apps.first : nil
+    }
+
+    static func attr(_ element: AXUIElement, _ key: String) -> CFTypeRef? {
+        var result: CFTypeRef?
+        AXUIElementCopyAttributeValue(element, key as CFString, &result)
+        return result
+    }
+
+    static func nodes(_ element: AXUIElement, _ key: String = "AXChildren") -> [AXUIElement] {
+        attr(element, key) as? [AXUIElement] ?? []
+    }
+
+    static func find(_ roots: [AXUIElement], role: String, labels: Set<String>) -> AXUIElement? {
+        var queue = roots, index = 0
+        while index < min(queue.count, 1500) {
+            let node = queue[index]
+            index += 1
+            if axString(node, "AXRole") == role {
+                if ["AXDescription", "AXTitle"].contains(where: { labels.contains(axString(node, $0) ?? "") }) {
+                    return node
+                }
+            } else {
+                queue += nodes(node)
+            }
+        }
+        return nil
+    }
+
+    static func press(_ item: AXUIElement) -> Bool {
+        !isScreenLockedNow() && AXUIElementPerformAction(item, kAXPressAction as CFString) == .success
+    }
+
+    static func wait(_ seconds: Double, until ready: () -> Bool) -> Bool {
+        let deadline = ProcessInfo.processInfo.systemUptime + seconds
+        repeat {
+            if ready() { return true }
+            usleep(80_000)
+        } while ProcessInfo.processInfo.systemUptime < deadline
+        return false
+    }
+
+    // ChatGPT starts Skydive with the signed-in account and workspace.
+    static func launch() -> Bool {
+        if running(chatID) == nil, let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: chatID) {
+            NSWorkspace.shared.openApplication(at: url, configuration: .init(), completionHandler: nil)
+        }
+        guard wait(5, until: { running(chatID)?.isFinishedLaunching == true }),
+              let chat = running(chatID) else { return false }
+        let app = AXUIElementCreateApplication(chat.processIdentifier)
+        AXUIElementSetMessagingTimeout(app, 0.35)
+        enableAppAX(chat.processIdentifier, app)
+        // Some ChatGPT builds expose the native window before the sidebar's
+        // accessibility tree has loaded.
+        AXUIElementSetAttributeValue(app, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
+        var button: AXUIElement?
+        guard wait(10, until: {
+            button = find(nodes(app, "AXWindows"), role: "AXButton",
+                          labels: ["Open Skydive", "打开 Skydive", "開啟 Skydive"])
+            return button != nil || running(skyID) != nil
+        }) else { return false }
+        if running(skyID) == nil {
+            guard let button, press(button) else { return false }
+        }
+        return wait(6) { running(skyID)?.isFinishedLaunching == true }
+    }
+
+    static func menu(_ app: AXUIElement, _ labels: Set<String>) -> AXUIElement? {
+        guard let bar = attr(app, "AXMenuBar"), CFGetTypeID(bar) == AXUIElementGetTypeID() else { return nil }
+        for section in nodes(bar as! AXUIElement) {
+            guard ["Session", "会话", "會話", "工作階段"].contains(axString(section, "AXTitle") ?? "") else { continue }
+            for menu in nodes(section) {
+                for item in nodes(menu) where labels.contains(axString(item, "AXTitle") ?? "") {
+                    if attr(item, "AXEnabled") as? Bool == true { return item }
+                }
+            }
+        }
+        return nil
+    }
+
+    static func stopItem(_ app: AXUIElement) -> AXUIElement? {
+        menu(app, ["Stop Skydive", "停止 Skydive"])
+            ?? menu(app, ["Stop Skydive and Hide Composer", "停止 Skydive 并隐藏输入框"])
+    }
+
+    static func launcher(_ app: AXUIElement) -> [AXUIElement] {
+        let windows = nodes(app, "AXWindows").filter { axString($0, "AXTitle") == "Skydive Launcher" }
+        return windows.count == 1 ? windows : []
+    }
+
+    static func editor(_ app: AXUIElement) -> AXUIElement? {
+        find(launcher(app), role: "AXTextArea", labels: ["Instructions", "指令", "说明", "說明"])
+    }
+
+    static func paused(_ app: AXUIElement) -> Bool {
+        find(launcher(app), role: "AXButton", labels: ["Continue", "继续", "繼續"]) != nil
+    }
+
+    static func perform(_ action: String, _ text: String) -> String? {
+        guard AXIsProcessTrusted() else { return "请在 Mac 的辅助功能中允许 AnyRemote" }
+        guard !isScreenLockedNow() else { return "请先解锁 Mac" }
+        if action == "open", running(skyID) == nil, !launch() {
+            return "请在 ChatGPT 侧栏打开 Skydive，完成首次设置后再试"
+        }
+        guard let sky = running(skyID) else { return "未找到 Skydive，请先在 ChatGPT 中打开" }
+        let pid = sky.processIdentifier
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.35)
+        switch action {
+        case "stop":
+            // Working can appear almost a second before the Session menu
+            // enables Stop. Wait for that item, but never press it twice.
+            var stop: AXUIElement?
+            guard wait(1.6, until: {
+                stop = stopItem(app)
+                return stop != nil
+            }), let stop, press(stop) else {
+                return "未找到可用的停止按钮，请查看桌面并手动停止"
+            }
+            guard wait(2, until: {
+                sky.isTerminated || (stopItem(app) == nil &&
+                    menu(app, ["Hide Composer", "Show Composer", "显示输入框", "隐藏输入框"]) != nil)
+            }) else {
+                return "已请求停止，请在桌面确认 Skydive 是否已停止"
+            }
+            return nil
+        case "open":
+            var showed = false
+            let ready = wait(4) {
+                if stopItem(app) != nil { return true } // a task is already running
+                if !showed, let show = menu(app, ["Show Composer", "显示输入框"]) {
+                    showed = press(show)
+                    return false
+                }
+                // Opening the controls must not interrupt a live voice session.
+                if menu(app, ["Stop Voice", "停止语音"]) != nil { return true }
+                return editor(app) != nil
+            }
+            if paused(app) { return "Skydive 已暂停，请在 Mac 上确认是否继续" }
+            return ready ? nil : "请展开 Skydive，切换到打字模式并完成设置"
+        case "send":
+            if paused(app) { return "Skydive 已暂停，请在 Mac 上确认是否继续" }
+            guard stopItem(app) == nil, menu(app, ["Stop Voice", "停止语音"]) == nil else {
+                return "Skydive 正在运行或聆听，请先停止"
+            }
+            guard let field = editor(app) else { return "请在 Skydive 中展开文字输入框" }
+            guard axString(field, "AXValue") == "" else { return "Skydive 有草稿或无法读取，请先检查输入框" }
+            // Stop can leave focus on the launcher window. Restore its editor
+            // locally, without activating Skydive over the Mac user's app.
+            if attr(field, "AXFocused") as? Bool != true,
+               let window = attr(field, "AXWindow"), let focus = attr(app, "AXFocusedUIElement"),
+               CFEqual(window, focus) {
+                AXUIElementSetAttributeValue(field, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+            }
+            func focused(_ expected: String) -> Bool {
+                guard !sky.isTerminated, !isScreenLockedNow(), let current = editor(app),
+                      CFEqual(field, current), attr(current, "AXFocused") as? Bool == true,
+                      let window = attr(current, "AXWindow"), let key = attr(app, "AXFocusedWindow"),
+                      CFEqual(window, key) else { return false }
+                return axString(current, "AXValue") == expected
+            }
+            guard wait(0.6, until: { focused("") }) else { return "请点一下 Skydive 的空白输入框再发送" }
+            // A newly focused composer may show an AX edit without processing
+            // it as keyboard input. Start it with a real, PID-only text event.
+            guard let first = text.unicodeScalars.first else { return "指令为空" }
+            let prefix = String(first)
+            postUnicodeText(prefix, pid: pid, toPIDOnly: true)
+            guard wait(0.8, until: { focused(prefix) }) else {
+                return "Skydive 没有接收键盘输入，未发送，请检查输入框"
+            }
+            let rest = String(text.unicodeScalars.dropFirst())
+            // Filling an empty composer can transiently enable Stop before
+            // Return. Only the verified draft and focus tell us it is ready.
+            guard rest.isEmpty || AXUIElementSetAttributeValue(field, kAXSelectedTextAttribute as CFString, rest as CFString) == .success,
+                  wait(0.8, until: { focused(text) }), focused(text) else {
+                return "未能核对 Skydive 草稿，没有按回车，请检查输入框"
+            }
+            for down in [true, false] {
+                postKeyEvent(pid: pid, toPIDOnly: true, code: 36, down: down, isRepeat: false, flags: [])
+            }
+            guard wait(2, until: {
+                if let current = editor(app) { return axString(current, "AXValue") == "" }
+                return stopItem(app) != nil
+            }) else {
+                return "无法确认是否发出，请先查看桌面，避免重复发送"
+            }
+            if paused(app) { return "指令已提交，Skydive 暂停中，请在 Mac 上确认继续，勿重复发送" }
+            return nil
+        default: return "未知的 Skydive 操作"
+        }
+    }
+}
+
+@_cdecl("ar_skydive_available")
+public func ar_skydive_available() -> Int32 {
+    guard #available(macOS 26, *),
+          let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: Skydive.chatID) else { return 0 }
+    return FileManager.default.fileExists(atPath: url.appendingPathComponent("Contents/Resources/Skydive.app").path) ? 1 : 0
+}
+
+@_cdecl("ar_skydive")
+public func ar_skydive(_ action: UnsafePointer<CChar>, _ text: UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar>? {
+    autoreleasepool {
+        Skydive.perform(String(cString: action), String(cString: text)).flatMap(allocCString)
+    }
+}
+
+// MARK: - Continuous phone microphone
+// Bind the output AUHAL to the loopback UID explicitly. Never use the default
+// output, including during setup, device removal or a routing change.
+import CoreAudio
+import AudioToolbox
+
+private final class MicrophoneBuffer {
+    private let lock = NSLock()
+    private var samples: [Float]
+    private var read = 0, count = 0
+    private let prefill: Int
+    private var priming = true
+    private let step: Double
+    private var position = 0.0
+    private var previous: Float?
+
+    init(source: Double, output: Double) {
+        samples = Array(repeating: 0, count: Int(output * 0.24))
+        prefill = Int(output * 0.05)
+        step = source / output
+    }
+
+    // One producer. Resample across packet boundaries, preserving fractional phase.
+    func push(_ bytes: UnsafeRawPointer, _ length: Int) {
+        var frame = [Float]()
+        frame.reserveCapacity(Int(Double(length / 2) / step) + 2)
+        for i in stride(from: 0, to: length, by: 2) {
+            let x = Float(Int16(littleEndian: bytes.loadUnaligned(fromByteOffset: i, as: Int16.self))) / 32768
+            if let last = previous {
+                while position < 1 {
+                    frame.append(last + (x - last) * Float(position))
+                    position += step
+                }
+                position -= 1
+            }
+            previous = x
+        }
+        lock.lock()
+        defer { lock.unlock() }
+        for sample in frame {
+            if count == samples.count {
+                read = (read + 1) % samples.count
+                count -= 1
+            }
+            samples[(read + count) % samples.count] = sample
+            count += 1
+        }
+    }
+
+    // Real-time callback. Never wait for the network, allocate, or repeat stale audio.
+    func render(_ output: UnsafeMutablePointer<Float>, frames: Int) {
+        output.update(repeating: 0, count: 2 * frames)
+        guard lock.try() else { return }
+        defer { lock.unlock() }
+        if priming && count < prefill { return }
+        let n = min(count, frames)
+        for i in 0..<n {
+            let sample = samples[read]
+            output[2 * i] = sample
+            output[2 * i + 1] = sample
+            read = (read + 1) % samples.count
+        }
+        count -= n
+        priming = n < frames
+    }
+}
+
+private final class VirtualMicrophone {
+    let buffer: MicrophoneBuffer
+    let unit: AudioUnit
+    let device: AudioDeviceID
+    let sampleRate: Double
+
+    static func property<T>(_ id: AudioObjectID, _ key: AudioObjectPropertySelector, _ initial: T) -> T {
+        var address = AudioObjectPropertyAddress(mSelector: key, mScope: kAudioObjectPropertyScopeGlobal,
+                                                 mElement: kAudioObjectPropertyElementMain)
+        var size = UInt32(MemoryLayout<T>.size), result = initial
+        return withUnsafeMutablePointer(to: &result) { ptr -> Bool in
+            AudioObjectGetPropertyData(id, &address, 0, nil, &size, ptr) == noErr
+        } ? result : initial
+    }
+
+    static func lookup() -> AudioDeviceID {
+        var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyTranslateUIDToDevice,
+                                                 mScope: kAudioObjectPropertyScopeGlobal,
+                                                 mElement: kAudioObjectPropertyElementMain)
+        var uid = "dev.anyremote.mic.device" as CFString
+        var id = AudioDeviceID(0), size = UInt32(MemoryLayout<AudioDeviceID>.size)
+        let status = withUnsafePointer(to: &uid) {
+            AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address,
+                UInt32(MemoryLayout<CFString>.size), $0, &size, &id)
+        }
+        return status == noErr ? id : 0
+    }
+
+    struct Failure: Error { let message: String }
+    init(rate: Int32) throws {
+        var id = Self.lookup()
+        guard id != 0 else { throw Failure(message: "请在 Mac 的 AnyRemote 设置 → 这台 Mac 中安装「AnyRemote Mic」，然后重启 Mac") }
+        let hz = Self.property(id, kAudioDevicePropertyNominalSampleRate, 0.0)
+        guard (8000...192000).contains(hz), (8000...96000).contains(rate) else {
+            throw Failure(message: "虚拟麦克风采样率不可用")
+        }
+        device = id
+        sampleRate = hz
+        buffer = MicrophoneBuffer(source: Double(rate), output: hz)
+        var desc = AudioComponentDescription(componentType: kAudioUnitType_Output,
+            componentSubType: kAudioUnitSubType_HALOutput, componentManufacturer: kAudioUnitManufacturer_Apple,
+            componentFlags: 0, componentFlagsMask: 0)
+        var instance: AudioUnit?
+        guard let component = AudioComponentFindNext(nil, &desc),
+              AudioComponentInstanceNew(component, &instance) == noErr, let au = instance else {
+            throw Failure(message: "无法创建 Mac 音频输出")
+        }
+        unit = au
+        func check(_ status: OSStatus) throws {
+            if status != noErr { throw Failure(message: "AnyRemote Mic 启动失败（\(status)）") }
+        }
+        try check(AudioUnitSetProperty(au, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global,
+                                       0, &id, UInt32(MemoryLayout.size(ofValue: id))))
+        var fmt = AudioStreamBasicDescription(mSampleRate: hz, mFormatID: kAudioFormatLinearPCM,
+            mFormatFlags: kAudioFormatFlagsNativeFloatPacked, mBytesPerPacket: 8, mFramesPerPacket: 1,
+            mBytesPerFrame: 8, mChannelsPerFrame: 2, mBitsPerChannel: 32, mReserved: 0)
+        try check(AudioUnitSetProperty(au, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Input,
+                                       0, &fmt, UInt32(MemoryLayout.size(ofValue: fmt))))
+        var cb = AURenderCallbackStruct(inputProc: { ref, _, _, _, frames, list in
+            guard let list, list.pointee.mNumberBuffers == 1,
+                  list.pointee.mBuffers.mDataByteSize >= frames * 8,
+                  let output = list.pointee.mBuffers.mData else { return kAudio_ParamError }
+            Unmanaged<MicrophoneBuffer>.fromOpaque(ref).takeUnretainedValue()
+                .render(output.assumingMemoryBound(to: Float.self), frames: Int(frames))
+            return noErr
+        }, inputProcRefCon: Unmanaged.passUnretained(buffer).toOpaque())
+        try check(AudioUnitSetProperty(au, kAudioUnitProperty_SetRenderCallback, kAudioUnitScope_Input,
+                                       0, &cb, UInt32(MemoryLayout.size(ofValue: cb))))
+        try check(AudioUnitInitialize(au))
+        try check(AudioOutputUnitStart(au))
+    }
+
+    var available: Bool {
+        Self.property(device, kAudioDevicePropertyDeviceIsAlive, UInt32(0)) != 0 &&
+        Self.property(device, kAudioDevicePropertyNominalSampleRate, 0.0) == sampleRate
+    }
+
+    deinit {
+        AudioOutputUnitStop(unit)
+        AudioUnitUninitialize(unit)
+        AudioComponentInstanceDispose(unit)
+    }
+}
+
+// Access is serialized by the host's microphone lease.
+private var phoneMic: VirtualMicrophone?
+
+@_cdecl("ar_phone_mic_open")
+public func ar_phone_mic_open(_ rate: Int32) -> UnsafeMutablePointer<CChar>? {
+    guard phoneMic == nil else { return allocCString("虚拟麦克风正在使用中") }
+    do { phoneMic = try VirtualMicrophone(rate: rate); return nil }
+    catch let e as VirtualMicrophone.Failure { return allocCString(e.message) }
+    catch { return allocCString(error.localizedDescription) }
+}
+
+@_cdecl("ar_phone_mic_write")
+public func ar_phone_mic_write(_ bytes: UnsafeRawPointer, _ length: Int32) -> Int32 {
+    guard let mic = phoneMic, mic.available, length > 0, length <= 32768, length % 2 == 0 else { return -1 }
+    mic.buffer.push(bytes, Int(length))
+    return 0
+}
+
+@_cdecl("ar_phone_mic_close")
+public func ar_phone_mic_close() { phoneMic = nil }

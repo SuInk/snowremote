@@ -24,6 +24,8 @@ struct HostInfo: Codable, Equatable {
     var wakeReady = false
     /// It types speech into windows, into the text box with the focus.
     var windowVoice = false
+    var microphone = false
+    var skydive = false
     /// It goes between its desktops (Spaces) when asked, and lists its installed apps.
     var spaces = false
     var appList = false
@@ -38,7 +40,7 @@ struct HostInfo: Codable, Equatable {
         case resizedWindows = "resized_windows"
         case power, wake
         case wakeReady = "wake_ready", windowVoice = "window_voice"
-        case spaces, appList = "app_list"
+        case microphone, skydive, spaces, appList = "app_list"
     }
 
     init() {}
@@ -52,6 +54,8 @@ struct HostInfo: Codable, Equatable {
         wake = try c.decodeIfPresent([WakeTarget].self, forKey: .wake) ?? []
         wakeReady = try c.decodeIfPresent(Bool.self, forKey: .wakeReady) ?? false
         windowVoice = try c.decodeIfPresent(Bool.self, forKey: .windowVoice) ?? false
+        microphone = try c.decodeIfPresent(Bool.self, forKey: .microphone) ?? false
+        skydive = try c.decodeIfPresent(Bool.self, forKey: .skydive) ?? false
         spaces = try c.decodeIfPresent(Bool.self, forKey: .spaces) ?? false
         appList = try c.decodeIfPresent(Bool.self, forKey: .appList) ?? false
         hasGUI = try c.decodeIfPresent(Bool.self, forKey: .hasGUI) ?? false
@@ -822,7 +826,7 @@ struct ConnectFailure: Identifiable, Equatable {
         switch s.errorCode {
         case MobilecoreErrCodeNotOnAccount:
             label = "需登录"
-            reason = "这部手机和电脑不在同一个账号，电脑没让它连。"
+            reason = signedOut ? "这部手机还没登录账号，电脑没让它连。" : "这部手机和电脑不在同一个账号，电脑没让它连。"
             tip = (signedOut ? "手机和电脑登录同一个账号，就能连上。" : "在这台电脑的 AnyRemote 里登录你的账号，就能连上。") + lan
             offerSignIn = signedOut
             answered = true
@@ -837,12 +841,19 @@ struct ConnectFailure: Identifiable, Equatable {
         default:
             var t = s.errorMessage
             for p in ["连不上：", "连接失败："] where t.hasPrefix(p) { t.removeFirst(p.count) }
-            label = "连不上"
-            reason = t
             let self_ = s.errorCode == MobilecoreErrCodeSelf
+            let reachedHost = t.contains("没在运行")
             offerTailscale = !self_ && !onTailscale
-            tip = self_ ? "" : "看看电脑有没有开机、联网，AnyRemote 是不是开着。" + (offerTailscale ? "人在外面的话，推荐手机和电脑都登录 Tailscale：直接连上，比经过中继快得多。" : "")
-            offerSignIn = false
+            offerSignIn = !self_ && signedOut
+            if !self_ && signedOut && !reachedHost {
+                label = "未登录"
+                reason = "当前未登录账号，无法从当前网络连上电脑。"
+                tip = "未登录时只能在同一个 Wi-Fi 下连接；人在外面的话，登录 AnyRemote 账号或 Tailscale 即可远程连接。如果已在同一个 Wi-Fi 下，请检查电脑是否开机、联网并运行 AnyRemote。"
+            } else {
+                label = "连不上"
+                reason = t
+                tip = self_ ? "" : "看看电脑有没有开机、联网，AnyRemote 是不是开着。" + (offerTailscale ? "人在外面的话，推荐手机和电脑都登录 Tailscale：直接连上，比经过中继快得多。" : "")
+            }
             answered = false
         }
     }

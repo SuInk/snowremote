@@ -28,6 +28,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -94,6 +96,30 @@ fun Root(model: AppModel) {
     if (model.account.recoveryToShow == null) model.account.approvals.firstOrNull()?.let { ApprovalDialog(model.account, it) }
     UnlockHost(model)
     PortForwardHost(model)
+
+    var signInFromTailnet by remember { mutableStateOf(false) }
+    if (model.tailnet.remindAnyRemote && !model.account.signedIn && !signInFromTailnet) {
+        AlertDialog(
+            onDismissRequest = { model.tailnet.dismissAnyRemoteRemind() },
+            title = { Text("Tailscale 已登录，顺便登录 AnyRemote 吗？") },
+            text = { Text("登录同一个 AnyRemote 账号后，你的电脑和手机会自动互信，连接时免认证、无需配对。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    model.tailnet.dismissAnyRemoteRemind()
+                    signInFromTailnet = true
+                }) { Text("登录 AnyRemote") }
+            },
+            dismissButton = {
+                TextButton(onClick = { model.tailnet.dismissAnyRemoteRemind() }) { Text("暂不") }
+            },
+        )
+    }
+    if (signInFromTailnet) {
+        val close = { model.account.error = null; signInFromTailnet = false }
+        Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+            SignInScreen(model, close)
+        }
+    }
 
     model.alert?.let { msg ->
         AlertDialog(

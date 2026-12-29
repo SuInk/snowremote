@@ -116,8 +116,12 @@ extension AppModel {
         tailnet = st
         if st.running {
             UserDefaults.standard.set(true, forKey: Self.tailnetLoggedInKey)
+            let wasWantLogin = tailnetWantLogin
             if tailnetWantLogin { tailnetWebAuth.cancel() }
             tailnetWantLogin = false
+            if wasWantLogin && !signedIn && !tailnetRemindDismissed {
+                tailnetRemindAnyRemote = true
+            }
             core?.startDiscovery() // look for computers on the tailnet now
         }
         openTailnetLoginIfReady()

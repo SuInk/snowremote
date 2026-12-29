@@ -3,21 +3,26 @@ import Foundation
 import SwiftUI
 import UIKit
 
+/// Local-only clipboard sync preference for this iPhone/iPad.
+enum ClipboardPrefs {
+    static let autoSyncKey = "clipboard.autoSync"
+
+    static var autoSync: Bool {
+        UserDefaults.standard.object(forKey: autoSyncKey) as? Bool ?? true
+    }
+}
+
 /// The clipboard shared with the connected computer, plain text only.
 ///
-/// Computer → phone: as the phone connects or comes back to the front (and while a window streams,
-/// whenever the computer copies), what the computer copied is put on the phone's clipboard. Writing
-/// asks nothing of the user; only text not seen before is put there, so the phone's own newer copy
-/// isn't overwritten by an old one each time the app comes back.
-/// Phone → computer: only when the user taps 粘贴到电脑, the system's paste button, which hands over
-/// the copied text without iOS asking the user about it; nothing else reads the phone's clipboard.
-/// The text itself is never logged or saved; only a hash of the last text from the computer is kept.
+/// Computer → phone: when this device's local autoSync switch is on, what the computer copied is
+/// put on the phone's clipboard (writing asks nothing of the user; deduped by hash).
+/// Phone → computer: only when the user taps a native PasteButton (zero iOS "allow paste" prompt).
 extension AppModel {
     private static let lastClipKey = "clipboard.lastFromComputer"
 
     /// Asks the computer what it has copied; the answer comes as EventClipboard.
     func requestComputerClipboard() {
-        guard connection.phase == .connected else { return }
+        guard ClipboardPrefs.autoSync, connection.phase == .connected else { return }
         core?.requestClipboard()
     }
 
@@ -25,6 +30,7 @@ extension AppModel {
         guard let r = try? JSONDecoder().decode([String: String].self, from: data),
               let text = r["text"], !text.isEmpty else { return }
         chat.arrived(text, from: connection.host.hostID)
+        guard ClipboardPrefs.autoSync else { return }
         let h = Self.clipHash(text)
         let d = UserDefaults.standard
         guard d.string(forKey: Self.lastClipKey) != h else { return }

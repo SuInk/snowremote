@@ -16,6 +16,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -45,6 +47,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -52,11 +55,13 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -70,6 +75,29 @@ import mobilecore.Core
 import java.io.File
 import java.util.Locale
 import java.util.UUID
+
+enum class VoiceLanguage(val tag: String, val title: String) {
+    ZH_HANS("zh-CN", "简体中文"),
+    EN_US("en-US", "English");
+
+    val next: VoiceLanguage get() = if (this == ZH_HANS) EN_US else ZH_HANS
+
+    companion object {
+        private const val KEY = "voiceLanguage"
+
+        fun defaultForLocale(): VoiceLanguage =
+            if (Locale.getDefault().language.equals("en", ignoreCase = true)) EN_US else ZH_HANS
+
+        fun load(prefs: SharedPreferences): VoiceLanguage {
+            val raw = prefs.getString(KEY, null) ?: return defaultForLocale()
+            return entries.firstOrNull { it.tag == raw } ?: defaultForLocale()
+        }
+
+        fun save(prefs: SharedPreferences, lang: VoiceLanguage) {
+            prefs.edit().putString(KEY, lang.tag).apply()
+        }
+    }
+}
 
 /// 对 AI 说话: records audio (for audio-capable agents like Codex) or recognizes speech on the phone
 /// and sends/types it into any AI coding window, terminal agent, or SSH terminal.
@@ -95,6 +123,29 @@ class VoiceController(
 
     var phase by mutableStateOf<Phase>(Phase.Idle)
         private set
+
+    var audioLevel by mutableFloatStateOf(0f)
+        private set
+
+    var language by mutableStateOf(VoiceLanguage.defaultForLocale())
+        private set
+
+    fun loadLanguage(prefs: SharedPreferences) {
+        language = VoiceLanguage.load(prefs)
+    }
+
+    fun switchLanguage(prefs: SharedPreferences?, target: Target) {
+        val next = language.next
+        language = next
+        if (prefs != null) VoiceLanguage.save(prefs, next)
+        if (phase is Phase.Recording && recognizer != null) {
+            destroyRecognizer()
+            savedText = null
+            liveTranscript = ""
+            audioLevel = 0f
+            startSpeechRecognizer()
+        }
+    }
 
     private var recorder: MediaRecorder? = null
     private var audioFile: File? = null
@@ -163,7 +214,10 @@ class VoiceController(
             sr.setRecognitionListener(object : RecognitionListener {
                 override fun onReadyForSpeech(params: Bundle?) {}
                 override fun onBeginningOfSpeech() {}
-                override fun onRmsChanged(rmsdB: Float) {}
+                override fun onRmsChanged(rmsdB: Float) {
+                    val norm = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f)
+                    audioLevel = audioLevel * 0.45f + norm * 0.55f
+                }
                 override fun onBufferReceived(buffer: ByteArray?) {}
                 override fun onEndOfSpeech() {}
                 override fun onEvent(eventType: Int, params: Bundle?) {}
@@ -192,7 +246,7 @@ class VoiceController(
                             phase = Phase.Failed("没听到说话", canRetry = false)
                         } else {
                             savedText = finalWords
-                            dispatchText(finalWords, target, core, force = false)
+                            dispatchText(finalWords, target, core, force = true)
                         }
                     } else if (finalWords.isNotEmpty()) {
                         savedText = finalWords
@@ -211,7 +265,7 @@ class VoiceController(
                         pendingSendTarget = null
                         pendingCore = null
                         savedText = fallback
-                        dispatchText(fallback, target, core, force = false)
+                        dispatchText(fallback, target, core, force = true)
                         return
                     }
                     if (fallback.isNotEmpty()) {
@@ -226,8 +280,9 @@ class VoiceController(
                     phase = Phase.Failed(msg, canRetry = false)
                 }
             })
-            val intent = recognizerIntent()
+            val intent = recognizerIntent(language.tag)
             recognizer = sr
+            audioLevel = 0f
             phase = Phase.Recording(started)
             sr.startListening(intent)
             true
@@ -248,10 +303,10 @@ class VoiceController(
             return
         }
         savedText = clean
-        dispatchText(clean, target, core, force = false)
+        dispatchText(clean, target, core, force = true)
     }
 
-    fun stopAndSend(target: Target, core: Core?, force: Boolean = false) {
+    fun stopAndSend(target: Target, core: Core?, force: Boolean = true) {
         if (phase is Phase.Working) return
         if (core == null) {
             phase = Phase.Failed("还没有连接电脑", canRetry = false)
@@ -343,17 +398,12 @@ class VoiceController(
                         val res = withContext(Dispatchers.IO) {
                             core.sendVoiceToWindow(target.windowId, words, target.submit, force)
                         }
-                        when (res) {
-                            "unsure" -> phase = Phase.Unsure(words)
-                            "sent" -> {
-                                savedText = null
-                                phase = Phase.Sent(words)
-                                autoDismissSent()
-                            }
-                            else -> {
-                                savedText = null
-                                phase = Phase.Typed(words)
-                            }
+                        if (res == "unsure" && !force) {
+                            phase = Phase.Unsure(words)
+                        } else {
+                            savedText = null
+                            phase = Phase.Sent(words)
+                            autoDismissSent()
                         }
                     }
                     is Target.Ssh -> {
@@ -385,7 +435,7 @@ class VoiceController(
 
     private suspend fun autoDismissSent() {
         val shown = phase
-        delay(2800)
+        delay(1600)
         if (phase == shown) {
             phase = Phase.Idle
         }
@@ -400,6 +450,7 @@ class VoiceController(
         cleanupMedia()
         savedText = null
         liveTranscript = ""
+        audioLevel = 0f
         phase = Phase.Idle
     }
 
@@ -428,15 +479,20 @@ class VoiceController(
             runCatching { it.destroy() }
         }
         recognizer = null
+        audioLevel = 0f
     }
 
     companion object {
-        fun recognizerIntent(): Intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
-            putExtra(RecognizerIntent.EXTRA_PROMPT, "对 AI 说话")
-        }
+        fun recognizerIntent(languageTag: String = Locale.getDefault().toLanguageTag()): Intent =
+            Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, languageTag)
+                putExtra(RecognizerIntent.EXTRA_PROMPT, "听写")
+            }
+
+        @Suppress("UNUSED_PARAMETER")
+        fun recognizerIntent(context: Context): Intent = recognizerIntent()
 
         fun autoSubmit(prefs: SharedPreferences, app: AppEntry): Boolean {
             val key = "voiceAutoSubmit.${app.id}"
@@ -461,6 +517,195 @@ fun rememberVoiceController(): VoiceController {
     // The microphone never stays on behind another app.
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { vc.cancelRecording() }
     return vc
+}
+
+@Composable
+fun DictationBar(
+    voice: VoiceController,
+    target: VoiceController.Target,
+    core: Core?,
+    prefs: SharedPreferences? = null,
+    onAutoSubmitChanged: () -> Unit = {},
+    onRestart: () -> Unit = {},
+    modifier: Modifier = Modifier,
+) {
+    val p = voice.phase
+    if (p is VoiceController.Phase.Idle) return
+
+    val toggleAppId = (target as? VoiceController.Target.Window)?.toggleAppId
+    val toggleOn = (target as? VoiceController.Target.Window)?.submit == true
+    val accent = MaterialTheme.colorScheme.primary
+
+    Column(
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = modifier
+            .fillMaxWidth()
+            .background(Color(0xFF111113))
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+    ) {
+            when (p) {
+                is VoiceController.Phase.Idle -> Unit
+
+                is VoiceController.Phase.Recording -> {
+                    Row(
+                        verticalAlignment = Alignment.Top,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = p.partial.ifEmpty { "正在听…" },
+                            color = if (p.partial.isEmpty()) Color.White.copy(alpha = 0.62f) else Color.White,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        ListeningDots(
+                            level = voice.audioLevel,
+                            color = accent,
+                            modifier = Modifier.padding(top = 4.dp),
+                        )
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        SideIconButton("取消", Icons.Filled.Close) { voice.cancel() }
+                        FilledTonalIconButton(
+                            onClick = { voice.stopAndSend(target, core, force = true) },
+                            shape = CircleShape,
+                            colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                containerColor = accent.copy(alpha = 0.28f),
+                            ),
+                            modifier = Modifier.size(44.dp),
+                        ) {
+                            Box(
+                                Modifier
+                                    .size(14.dp)
+                                    .clip(RoundedCornerShape(3.5.dp))
+                                    .background(accent),
+                            )
+                        }
+                        FilledTonalButton(
+                            onClick = { voice.switchLanguage(prefs, target) },
+                            shape = RoundedCornerShape(50),
+                            contentPadding = PaddingValues(horizontal = 16.dp),
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = Color.White.copy(alpha = 0.16f),
+                                contentColor = Color.White,
+                            ),
+                            modifier = Modifier.height(44.dp),
+                        ) {
+                            Text(voice.language.title, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                        }
+                        if (toggleAppId != null && prefs != null) {
+                            AutoSubmitPill(isOn = toggleOn) {
+                                VoiceController.setAutoSubmit(prefs, toggleAppId, !toggleOn)
+                                onAutoSubmitChanged()
+                            }
+                        }
+                    }
+                }
+
+                is VoiceController.Phase.Working -> {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+                        Text(p.label, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+                        SideIconButton("取消", Icons.Filled.Close) { voice.cancel() }
+                    }
+                }
+
+                is VoiceController.Phase.Sent -> {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Icon(Icons.Filled.CheckCircle, null, tint = Color(0xFF30D158), modifier = Modifier.size(18.dp))
+                        Text(p.summary, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+
+                is VoiceController.Phase.Typed -> {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Icon(Icons.Filled.CheckCircle, null, tint = Color(0xFF30D158), modifier = Modifier.size(18.dp))
+                        Text(p.text, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+
+                is VoiceController.Phase.Unsure -> {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(p.text, color = Color.White, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                        SideIconButton("取消", Icons.Filled.Close) { voice.cancel() }
+                    }
+                }
+
+                is VoiceController.Phase.Failed -> {
+                    Text(
+                        p.reason,
+                        color = Color.White.copy(alpha = 0.9f),
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        SideIconButton("取消", Icons.Filled.Close) { voice.cancel() }
+                        if (p.canRetry) {
+                            SideIconButton("重试", Icons.Filled.Refresh) { voice.stopAndSend(target, core, force = true) }
+                        }
+                        Button(
+                            onClick = onRestart,
+                            shape = RoundedCornerShape(50),
+                            contentPadding = PaddingValues(horizontal = 16.dp),
+                            modifier = Modifier.height(44.dp),
+                        ) {
+                            Icon(Icons.Filled.Mic, null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("再说一次", fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+            }
+        }
+}
+
+@Composable
+private fun ListeningDots(level: Float, color: Color, modifier: Modifier = Modifier) {
+    val weights = remember { floatArrayOf(0.45f, 0.7f, 0.9f, 1.0f, 0.85f, 0.65f, 0.45f) }
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = modifier.height(20.dp),
+    ) {
+        weights.forEach { w ->
+            val active = (level * w).coerceIn(0f, 1f)
+            Box(
+                Modifier
+                    .width(4.5.dp)
+                    .height((5f + active * 14f).dp)
+                    .clip(CircleShape)
+                    .background(color.copy(alpha = 0.55f + active * 0.45f)),
+            )
+        }
+    }
 }
 
 @Composable

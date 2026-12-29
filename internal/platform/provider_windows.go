@@ -83,6 +83,7 @@ var (
 type winRect struct{ Left, Top, Right, Bottom int32 }
 
 type winProvider struct {
+	desktopMic
 	inputMu                    sync.Mutex
 	scrollCarryX, scrollCarryY float64
 
@@ -225,6 +226,7 @@ func (p *winProvider) SetPreventSleep(enable bool) error {
 }
 
 func (p *winProvider) Close() error {
+	p.CloseMicrophone()
 	return p.SetPreventSleep(false)
 }
 

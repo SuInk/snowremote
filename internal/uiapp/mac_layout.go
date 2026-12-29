@@ -112,9 +112,9 @@ func (a *App) renderMacSubpageNav(c *ui.Context) {
 	a.renderComputerTabs(c, "top-sub", true, func(pg navPage) { a.page = pg })
 }
 
-// renderComputerTabs is a computer's pages, 终端 / 聊天 / 文件 / 端口转发, in one switcher: atop each of
-// them, and atop the computer's own page, where none is chosen. The dot and the count are the
-// connected computer's (live).
+// renderComputerTabs is a computer's pages, 概览 / 窗口 / 终端 / 文件 / 端口转发, in one switcher:
+// atop each of them, and atop the computer's own overview page. 聊天/剪贴板 lives in the collapsible
+// right drawer instead of duplicating as a tab.
 func (a *App) renderComputerTabs(c *ui.Context, key string, live bool, open func(navPage)) {
 	t := c.Theme()
 	type tab struct {
@@ -122,13 +122,11 @@ func (a *App) renderComputerTabs(c *ui.Context, key string, live bool, open func
 		label string
 	}
 	tabs := []tab{
+		{navDevices, tr("概览")},
+		{navWindows, tr("窗口")},
 		{navTerminals, tr("终端")},
-		{navChat, tr("聊天")},
 		{navFiles, tr("文件")},
 		{navPorts, tr("端口转发")},
-	}
-	if a.page == navWindows {
-		tabs = append(tabs, tab{navWindows, tr("窗口")})
 	}
 	ui.Row(c.Key(key)).Height(28).Padding(2).Radius(8).Gap(2).Shrink(0).AlignItems(ui.Center).Background(t.Text.Alpha(0.055)).Children(func() {
 		for _, tb := range tabs {
@@ -153,8 +151,8 @@ func (a *App) renderComputerTabs(c *ui.Context, key string, live bool, open func
 				}
 				ui.Text(c, tb.label).FontSize(12).FontWeight(weight).TextColor(col).SingleLine()
 				switch {
-				case live && tb.pg == navChat && !active && a.chatUnread > 0:
-					ui.Box(c).Size(6, 6).Radius(3).Shrink(0).Background(t.Danger)
+				case live && tb.pg == navTerminals && len(a.snapshot.Sessions) > 0:
+					ui.Text(c, fmt.Sprint(len(a.snapshot.Sessions))).FontSize(11).FontFeatures("tnum").TextColor(t.TextMuted).SingleLine()
 				case live && tb.pg == navPorts && a.forwardCount() > 0:
 					ui.Text(c, fmt.Sprint(a.forwardCount())).FontSize(11).FontFeatures("tnum").TextColor(t.TextMuted).SingleLine()
 				}
@@ -346,8 +344,8 @@ func (a *App) selfStatus(c *ui.Context) (string, ui.Color) {
 		return tr("正在启动…"), t.TextMuted
 	case len(a.hostPermsMissing()) > 0:
 		return tr("需要授权，其他设备才能看到和操作这台电脑"), t.Danger
-	case !a.tailnetSignedIn():
-		return tr("登录 Tailscale 后，同一账号的设备可以控制这台电脑"), t.TextMuted
+	case !a.signedIn() && !a.tailnetSignedIn():
+		return tr("登录同一 AnyRemote 账号或同一 Tailscale 账号的设备，不用配对就能互相连接。"), t.TextMuted
 	}
 	if n := len(a.localHost.ActiveClients()); n > 0 {
 		return fmt.Sprintf(tr("%d 台设备正在连接"), n), t.Success

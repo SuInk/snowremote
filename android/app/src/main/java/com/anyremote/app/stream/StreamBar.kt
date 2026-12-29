@@ -1,6 +1,6 @@
 package com.anyremote.app.stream
 
-/// Something 编辑布局 orders, hides and adds back. The ids are what the phone keeps; the iPhone app
+/// Something 定制工具栏 orders, hides and adds back. The ids are what the phone keeps; the iPhone app
 /// has the same ones and the same rules (StreamBar.swift).
 interface EditableItem {
     val id: String
@@ -11,51 +11,83 @@ interface EditableItem {
     val startsHidden: Boolean
 }
 
-/// A button of the row under a remote screen (StreamScreen). 返回 isn't one: it always stays.
+/// A button of the row under a remote screen (StreamScreen). 返回 and 更多 aren't: they always stay.
 enum class StreamBarItem(
     override val id: String, override val title: String, override val note: String? = null, override val startsHidden: Boolean = false,
 ) : EditableItem {
-    // In the order the row has until it is edited.
-    APPS("apps", "切换"),
-    DISPLAY("display", "显示"),
-    MOUSE("mouse", "鼠标", "看整个桌面时才有"),
+    // In the order the row has until it is edited. Those that start hidden are in 更多 until then.
+    APPS("apps", "应用"),
+    DISPLAY("display", "屏幕"),
+    MOUSE("mouse", "鼠标", null, true),
     KEYS("keys", "快捷键"),
-    SPLIT("split", "分屏"),
+    SPLIT("split", "分屏", null, true),
     FILES("files", "传文件"),
-    VOICE("voice", "说话", "电脑支持时才有"),
+    SKYDIVE("skydive", "Skydive"),
+    MICROPHONE("microphone", "说话", null, true),
+    VOICE("voice", "听写"),
     KEYBOARD("keyboard", "键盘"),
     // Not in the row until added.
-    PASTE("paste", "粘贴", "把手机剪贴板粘贴到电脑", true),
     ENTER("enter", "回车", null, true),
-    RIGHT_CLICK("rightClick", "右键", "看整个桌面时才有", true),
+    RIGHT_CLICK("rightClick", "右键", null, true),
     QUALITY("quality", "画质", null, true),
+    PIP("pip", "画中画", null, true),
     SOUND("sound", "声音", null, true),
-    PRIVACY("privacy", "隐私屏保", "看整个桌面时才有", true),
-    HOME("home", "主屏幕", "看单个窗口时才有", true),
-    SHARE("share", "分享", "看单个窗口时才有", true),
+    NETWORK("network", "网络状态", null, true),
+    PRIVACY("privacy", "隐私屏保", null, true),
+    HOME("home", "主屏幕", null, true),
+    SHARE("share", "分享", null, true);
+
+    val group: BarGroup
+        get() = when (this) {
+            DISPLAY, QUALITY, PIP -> BarGroup.SCREEN
+            APPS, SPLIT, HOME, SHARE -> BarGroup.WINDOW
+            MOUSE, RIGHT_CLICK, KEYS, KEYBOARD, VOICE, FILES, SKYDIVE, MICROPHONE, ENTER -> BarGroup.CONTROL
+            PRIVACY -> BarGroup.SAFETY
+            SOUND, NETWORK -> BarGroup.SOUND_AND_NETWORK
+        }
 }
 
-/// A choice in 显示. The iPhone has two more ways for the picture to lie: 掌机半屏 and 90° 满屏.
-enum class DisplayItem(override val id: String, override val title: String, val kind: Kind, override val note: String? = null) : EditableItem {
-    REFLOW("reflow", "跟随手机", Kind.SHAPE),
-    COLUMNS("columns", "等高分栏", Kind.SHAPE),
-    FIT_WIDTH("fitWidth", "宽度占满", Kind.SHAPE),
-    QUALITY("quality", "画质", Kind.QUALITY),
-    SOUND("sound", "声音", Kind.TOGGLE),
-    PRIVACY("privacy", "隐私屏保", Kind.TOGGLE, "看整个桌面时才有"),
-    HOME("home", "主屏幕", Kind.WINDOW, "看单个窗口时才有"),
-    SHARE("share", "分享", Kind.WINDOW, "看单个窗口时才有");
+/// What 更多 sorts the buttons by.
+enum class BarGroup(val title: String) {
+    SCREEN("屏幕"), WINDOW("窗口"), CONTROL("操作"), SAFETY("安全"), SOUND_AND_NETWORK("声音网络");
 
-    /// How the picture lies on the phone, one at a time; its quality; what is on or off; what is
-    /// done with the window. A line in the menu where one ends and the next begins.
-    enum class Kind { SHAPE, QUALITY, TOGGLE, WINDOW }
+    /// A tile of 更多, with the name of its group over the first one. No item: 定制工具栏.
+    data class Cell(val heading: String? = null, val item: StreamBarItem? = null)
 
+    companion object {
+        /// 更多's rows of four: a group begins on the row of the one before where all of it fits there.
+        fun rows(items: List<StreamBarItem>): List<List<Cell>> {
+            val rows = mutableListOf(mutableListOf<Cell>())
+            fun add(cells: List<Cell>) {
+                if (rows.last().size + minOf(cells.size, 4) > 4) rows += mutableListOf<Cell>()
+                cells.forEach {
+                    if (rows.last().size == 4) rows += mutableListOf<Cell>()
+                    rows.last() += it
+                }
+            }
+            entries.forEach { g -> add(items.filter { it.group == g }.mapIndexed { i, item -> Cell(if (i == 0) g.title else null, item) }) }
+            add(listOf(Cell()))
+            return rows
+        }
+    }
+}
+
+/// A choice in 屏幕. The iPhone has one more way for the picture to lie: 掌机半屏.
+enum class DisplayItem(override val id: String, override val title: String) : EditableItem {
+    // How the picture lies on the phone, one of the first two at a time; then the rest of it.
+    REFLOW("reflow", "跟随手机"),
+    FIT_WIDTH("fitWidth", "跟随电脑"),
+    FILL("fill", "铺满"),
+    ROOM("room", "大小"),
+    TURN("turn", "显示方向"),
+    QUALITY("quality", "画质");
+
+    override val note: String? get() = null
     override val startsHidden get() = false
 
     val mode
         get() = when (this) {
             REFLOW -> PortraitMode.REFLOW
-            COLUMNS -> PortraitMode.COLUMNS
             FIT_WIDTH -> PortraitMode.FIT_WIDTH
             else -> null
         }
@@ -86,6 +118,18 @@ data class EditableLayout<T : EditableItem>(val all: List<T>, val order: List<T>
         return arrange(shown)
     }
 
+    /// Puts some of the shown ones in this order, in the places they have among them: the others, those
+    /// with nothing to do on this screen, stay where they are.
+    fun rearrange(some: List<T>): EditableLayout<T> {
+        val set = some.toSet()
+        if (set.size != some.size || !visible.containsAll(set)) return this
+        val next = some.iterator()
+        return copy(order = order.map { if (it in set) next.next() else it })
+    }
+
+    /// Shows one, after all the others.
+    fun append(item: T) = copy(order = order - item + item, hidden = hidden - item)
+
     fun hide(item: T) = copy(hidden = hidden + item)
     fun show(item: T) = copy(hidden = hidden - item)
 
@@ -112,24 +156,6 @@ data class EditableLayout<T : EditableItem>(val all: List<T>, val order: List<T>
             }
             return EditableLayout(all, order, hidden)
         }
-    }
-}
-
-/// 大按钮: the row under a remote screen with wider buttons and larger names, in as many lines as they
-/// take. The same rules as the iPhone app's (StreamBar.swift).
-object BigBar {
-    const val KEY = "streamBigButtons"
-    const val NOTE = "底部的按钮更大，放不下就排成两行"
-
-    /// The least width of a button, and how tall a line is, in dp.
-    const val CELL = 60f
-    const val LINE = 60f
-
-    /// How many buttons go in a line: as even as can be, so that the last isn't left with one.
-    fun columns(count: Int, width: Float): Int {
-        val fit = maxOf(1, (width / CELL).toInt())
-        val lines = maxOf(1, (count + fit - 1) / fit)
-        return maxOf(1, (count + lines - 1) / lines)
     }
 }
 

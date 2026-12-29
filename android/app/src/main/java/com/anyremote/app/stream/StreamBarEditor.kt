@@ -19,8 +19,10 @@ import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.RemoveCircle
 import androidx.compose.material.icons.outlined.AddToHomeScreen
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.AdsClick
 import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.ContentPaste
@@ -70,6 +72,8 @@ import androidx.compose.ui.zIndex
 val StreamBarItem.icon: ImageVector
     get() = when (this) {
         StreamBarItem.APPS -> Icons.Outlined.GridView
+        StreamBarItem.SKYDIVE -> Icons.Outlined.AutoAwesome
+        StreamBarItem.MICROPHONE -> Icons.Filled.GraphicEq
         StreamBarItem.VOICE -> Icons.Filled.Mic
         StreamBarItem.QUALITY -> Icons.Outlined.HighQuality
         StreamBarItem.SOUND -> Icons.AutoMirrored.Outlined.VolumeUp

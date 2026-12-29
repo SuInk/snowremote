@@ -155,7 +155,7 @@ func TestDeviceMenus(t *testing.T) {
 	// a narrow window; each leads to its page.
 	for _, w := range []int{1280, 760} {
 		tt.SetSize(w, 800)
-		for label, pg := range map[string]navPage{"聊天": navChat, "文件": navFiles, "端口转发": navPorts} {
+		for label, pg := range map[string]navPage{"窗口": navWindows, "终端": navTerminals, "文件": navFiles, "端口转发": navPorts} {
 			a.page = navDevices
 			for _, sc := range a.sidebarComputers() {
 				a.deviceSel = pcKey(sc)
