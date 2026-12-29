@@ -2,7 +2,7 @@
   "name": "AnyRemote",
   "slug": "anyremote",
   "identifier": "dev.anyremote.app",
-  "version": "0.2.18",
+  "version": "0.2.19",
   "copyright": "Copyright © 2026 AnyRemote",
   "license": "LicenseRef-SuInk-Limited-Redistribution",
   "main": "./cmd/anyremote",

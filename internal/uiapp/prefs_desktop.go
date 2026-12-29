@@ -112,6 +112,7 @@ func (a *App) renderDesktopPrefs(c *ui.Context) {
 		a.renderSignInHistory(c)
 	case "about":
 		prefsRows(c, append([]func(*ui.Context){a.versionRow}, a.updateRows()...)...)
+		prefsRows(c, a.activityRow, a.privacyPolicyRow)
 		prefsRows(c, func(c *ui.Context) {
 			if prefsLinkRow(c, "prefs-feedback", tr("反馈问题或建议"), "") {
 				a.prefsSub = "feedback"
@@ -127,6 +128,21 @@ func (a *App) renderDesktopPrefs(c *ui.Context) {
 		a.renderFeedbackPrefs(c)
 	default:
 		a.renderGeneralPrefs(c)
+	}
+}
+
+func (a *App) activityRow(c *ui.Context) {
+	macSettingRow(c, tr("匿名使用统计"), tr("用随机安装标识统计活跃量，发送平台、版本和登录状态"), func() {
+		on := !a.activityOff
+		if macSwitch(c.Key("pref-activity"), &on).Label(tr("匿名使用统计")).Changed() {
+			a.setActivityEnabled(on)
+		}
+	})
+}
+
+func (a *App) privacyPolicyRow(c *ui.Context) {
+	if prefsLinkRow(c, "prefs-privacy-policy", tr("隐私政策"), "") {
+		c.OpenURL(strings.TrimRight(a.accountService(), "/") + "/privacy")
 	}
 }
 
