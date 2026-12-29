@@ -60,6 +60,7 @@ import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.Laptop
 import androidx.compose.material.icons.outlined.PhoneAndroid
 import androidx.compose.material.icons.outlined.PhoneIphone
+import com.anyremote.app.core.ACCOUNT_SERVICE
 import com.anyremote.app.core.AccountDevice
 import com.anyremote.app.core.Computer
 import androidx.compose.material.icons.outlined.Info
@@ -174,6 +175,14 @@ fun SettingsScreen(model: AppModel) {
                 }
                 up.statusMessage?.let { Note(it) }
                 Note("全程端到端加密")
+                val uri = LocalUriHandler.current
+                Group("") {
+                    SwitchRow("匿名使用统计", "用随机安装标识统计活跃量，发送平台、版本和登录状态", model.anonymousActivity) {
+                        model.changeAnonymousActivity(it)
+                    }
+                    Divider()
+                    Row2("隐私政策", "查看", onClick = { uri.openUri("$ACCOUNT_SERVICE/privacy") })
+                }
             }
         }
     }

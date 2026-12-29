@@ -68,3 +68,69 @@ func TestConsoleLoginHandoff(t *testing.T) {
 		now = now.Add(sessionPoll)
 	}
 }
+
+func TestLoginTrackerFollowsConsoleAfterRDPSwitch(t *testing.T) {
+	var tracker loginTracker
+	now := time.Now()
+	users := map[string]string{"alice": "app", "bob": "other"}
+	allowed := true
+	authorized := func(sid, app string) bool { return allowed && users[sid] == app }
+	check := func(label string, console uint32, sessions map[uint32]adminSession, want loginRoute) {
+		t.Helper()
+		got := tracker.route(now, console, sessions, users, authorized)
+		if got != want {
+			t.Fatalf("%s: got %+v, want %+v", label, got, want)
+		}
+		now = now.Add(sessionPoll)
+	}
+	none := loginRoute{}
+	active := map[uint32]adminSession{7: {sid: "alice", rdp: true}}
+	disconnected := map[uint32]adminSession{7: {sid: "alice", disconnected: true}}
+	check("RDP still active", 2, active, none)
+	check("enumeration failed", ^uint32(0), nil, none)
+	check("token temporarily unavailable", 2, map[uint32]adminSession{}, none)
+	check("console changing", ^uint32(0), disconnected, none)
+	check("protocol already cleared", 2, disconnected, loginRoute{7, 2, "alice", "app"})
+	check("new console", 3, disconnected, loginRoute{7, 3, "alice", "app"})
+	allowed = false
+	check("authorization withdrawn", 3, disconnected, none)
+	allowed = true
+	check("RDP reconnected", 3, active, none)
+	check("signed in locally", 7, map[uint32]adminSession{7: {sid: "alice", local: true}}, none)
+	check("fast user switch", 3, disconnected, none)
+	check("new RDP", 2, active, none)
+	check("different user reused ID", 2, map[uint32]adminSession{7: {sid: "bob", disconnected: true}}, none)
+	check("old origin invalidated", 2, disconnected, none)
+	check("RDP again", 2, active, none)
+	now = now.Add(sessionSwitchGrace)
+	check("stale after prolonged absence", 2, disconnected, none)
+	check("service restarted with positive protocol", 2, map[uint32]adminSession{
+		7: {sid: "alice", disconnected: true, rdp: true},
+	}, loginRoute{7, 2, "alice", "app"})
+	check("two eligible sources", 2, map[uint32]adminSession{
+		7: disconnected[7], 8: {sid: "bob", disconnected: true, rdp: true},
+	}, none)
+	check("second token temporarily missing", 2, disconnected, none)
+	check("second user has reconnected", 2, map[uint32]adminSession{
+		7: disconnected[7], 8: {sid: "bob", rdp: true},
+	}, loginRoute{7, 2, "alice", "app"})
+}
+
+func TestRepeatedRDPDisconnectDropsPreviousLoginPipes(t *testing.T) {
+	var closed int
+	cache := winSessionCache{leaveLogin: func() { closed++ }}
+	now := time.Now()
+	screen := loginDisplay{0, 0, 3840, 2160}
+	poll := func(a winAttachment) winAttachment {
+		now = now.Add(sessionPoll)
+		return cache.current(now, func() winAttachment { return a }, func() loginDisplay { return screen }).attachment
+	}
+	for i := 1; i <= 2; i++ {
+		if poll(winDisconnected) != winConsoleLogin || poll(winDisconnected) != winConsoleLogin || closed != i-1 {
+			t.Fatalf("round %d: closed an active login helper", i)
+		}
+		if poll(winRDP) != winRDP || poll(winRDP) != winRDP || closed != i {
+			t.Fatalf("round %d: old login pipes closed %d times", i, closed)
+		}
+	}
+}

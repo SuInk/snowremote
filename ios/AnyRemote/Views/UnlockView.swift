@@ -77,7 +77,7 @@ struct UnlockSheet: View {
 /// renderMacLockOverlayContent): the lock, the computer's name, and the password typed right here;
 /// one button when it is saved.
 struct LockPage: View {
-    static let sessionHelp = "请用同一账号在本机登录或重新连接 RDP。要结束 RDP 并继续控制，请在 Windows 端 AnyRemote 的「设置 › 通用」中选择「交回本机」。"
+    static let sessionHelp = "请稍候，登录界面可用后会自动显示。若一直未显示，请用原账号登录本机或重连 RDP，在 Windows 端 AnyRemote「设置 › 通用」中开启或更新「控制管理员窗口和锁屏」。"
     @EnvironmentObject private var model: AppModel
     /// The pane being operated: its password box takes the keyboard at once.
     let asks: Bool

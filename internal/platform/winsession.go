@@ -27,9 +27,10 @@ const sessionPoll = 250 * time.Millisecond
 
 // Share WTS queries between streams, input and the host's lock watcher.
 type winSessionCache struct {
-	mu      sync.Mutex
-	next    time.Time
-	session winSession
+	mu         sync.Mutex
+	next       time.Time
+	session    winSession
+	leaveLogin func()
 }
 
 func (c *winSessionCache) current(now time.Time, query func() winAttachment, probe func() loginDisplay) winSession {
@@ -49,6 +50,9 @@ func (c *winSessionCache) current(now time.Time, query func() winAttachment, pro
 			}
 		}
 		if a != winUnknown && (a != c.session.attachment || login != c.session.login) {
+			if c.session.attachment == winConsoleLogin && a != winConsoleLogin && c.leaveLogin != nil {
+				c.leaveLogin()
+			}
 			c.session = winSession{a, login, c.session.generation + 1}
 		}
 	}

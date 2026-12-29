@@ -38,10 +38,15 @@ type adminUI struct {
 
 // AskAdminControl asks whether to turn it on, once for each computer.
 func (a *App) AskAdminControl() {
-	if a.settings.AdminAsked || !mygo.App.IsPackaged() || mygo.IsDev() {
+	if !mygo.App.IsPackaged() || mygo.IsDev() {
 		return
 	}
-	a.readAdmin(func() { a.admin.ask = a.admin.state == platform.AdminOff })
+	a.readAdmin(a.offerAdminControl)
+}
+
+func (a *App) offerAdminControl() {
+	a.admin.ask = (a.admin.state == platform.AdminOff && !a.settings.AdminAsked) ||
+		(a.admin.state == platform.AdminUpdate && !a.settings.AdminRDPUpdateAsked)
 }
 
 // readAdmin asks the system for the state, which takes a moment, and then has then run.
@@ -125,7 +130,10 @@ func (a *App) adminRow(c *ui.Context) {
 // answerAdminAsk closes the question for good, however it was answered.
 func (a *App) answerAdminAsk() {
 	a.admin.ask = false
-	if !a.settings.AdminAsked {
+	if a.admin.state == platform.AdminUpdate && !a.settings.AdminRDPUpdateAsked {
+		a.settings.AdminRDPUpdateAsked = true
+		a.saveSettings()
+	} else if !a.settings.AdminAsked {
 		a.settings.AdminAsked = true
 		a.saveSettings()
 	}
@@ -138,16 +146,20 @@ func (a *App) adminAskShows() bool {
 
 func (a *App) renderAdminAsk(c *ui.Context) {
 	open := true
-	macDialog(c, &open, tr("要让远程也能操作管理员窗口吗？"),
+	title, later, accept := tr("要让远程也能操作管理员窗口吗？"), tr("不开启"), tr("开启")
+	if a.admin.state == platform.AdminUpdate {
+		title, later, accept = tr("更新服务以便 RDP 断开后自动切回登录界面？"), tr("暂不更新"), tr("更新服务")
+	}
+	macDialog(c, &open, title,
 		tr("连上的设备可以操作管理员程序、确认框和锁屏。RDP 断开后，还可以在本机登录界面输入密码。登录后，现场的人也能看到和操作桌面。"), func() {
 			ui.Text(c, tr("Windows 会问一次，点「是」。")).
 				FontSize(12.5).LineHeight(1.45).TextColor(c.Theme().TextMuted)
 			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 				ui.Spacer(c)
-				if macButton(c.Key("admin-later"), tr("不开启"), false).Clicked() {
+				if macButton(c.Key("admin-later"), later, false).Clicked() {
 					open = false
 				}
-				if macButton(c.Key("admin-on"), tr("开启"), true).Clicked() {
+				if macButton(c.Key("admin-on"), accept, true).Clicked() {
 					open = false
 					a.turnAdmin(true)
 				}

@@ -6,7 +6,8 @@ import tempfile
 from pathlib import Path
 
 BUNDLE_ID = "net.0oq.anyremote"
-MANIFEST = Path(__file__).resolve().parents[1] / "ios/AnyRemote/PrivacyInfo.xcprivacy"
+IOS_DIR = Path(__file__).resolve().parents[1] / "ios"
+MANIFEST = IOS_DIR / "AnyRemote/PrivacyInfo.xcprivacy"
 
 
 def require(condition, message):
@@ -30,6 +31,10 @@ def verify(app, channel, version, build):
     if channel == "sideload":
         require("Signature=adhoc" in signature and not profile.exists(), "expected a sideload signature")
         return
+    key = "ITSAppUsesNonExemptEncryption"
+    declared = plistlib.loads((IOS_DIR / "Info.plist").read_bytes()).get(key)
+    require(isinstance(declared, bool), f"review export compliance and set {key} in ios/Info.plist")
+    require(info.get(key) is declared, f"missing or mismatched {key} in App Store IPA")
     require("Authority=Apple Distribution:" in signature, "missing Apple Distribution signature")
     require(profile.is_file(), "missing App Store profile")
     data = plistlib.loads(subprocess.check_output(["security", "cms", "-D", "-i", str(profile)]))

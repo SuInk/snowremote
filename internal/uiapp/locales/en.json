@@ -1450,6 +1450,8 @@
   "连上的设备可以操作管理员程序、确认框和锁屏。RDP 断开后，还可以在本机登录界面输入密码。登录后，现场的人也能看到和操作桌面。": "Connected devices can control administrator programs, prompts and the lock screen. After RDP disconnects, they can enter a password at the console. Anyone nearby can see and use the desktop after sign-in.",
   "更新服务后，RDP 断开时可在 Windows 登录界面远程解锁。": "Update the service to sign in remotely on the Windows sign-in screen after RDP disconnects.",
   "更新服务": "Update service",
+  "更新服务以便 RDP 断开后自动切回登录界面？": "Update the service to show the Windows sign-in screen automatically after RDP disconnects?",
+  "暂不更新": "Not now",
   "Windows 会问一次，点「是」。": "Windows asks once; click Yes.",
   "Windows 防火墙现在挡着它们。": "Windows Firewall is blocking them now.",
   "它不在你的账号上。允许后，它能看到并操作这台电脑。": "It isn't on your account. Once allowed, it can see and control this computer.",

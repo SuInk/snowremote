@@ -832,10 +832,7 @@ func (s *winStream) next(ctx context.Context, o StreamOptions, login loginDispla
 		if login.valid() {
 			w, h = login.w, login.h
 			pix, err = loginPicture.grabSecure(login.x, login.y, w, h, o.ShowCursor)
-			if err != nil {
-				// A working pipe alone doesn't mean GDI can read this console.
-				loginRetryAfter.Store(time.Now().Add(5 * time.Second).UnixMilli())
-			} else {
+			if err == nil {
 				sum = maphash.Bytes(pictureSeed, pix)
 			}
 		} else {

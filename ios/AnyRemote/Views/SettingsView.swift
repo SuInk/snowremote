@@ -568,6 +568,7 @@ struct WireGuardSettingsView: View {
 
 /// 设置 › 关于: the version, this phone's ID, and how the connection is kept private.
 struct AboutView: View {
+    @AppStorage("anonymousActivity") private var anonymousActivity = true
     @EnvironmentObject private var model: AppModel
 
     var body: some View {
@@ -591,6 +592,11 @@ struct AboutView: View {
                 }
             } footer: {
                 Text("全程端到端加密")
+            }
+            Section {
+                Toggle("匿名使用统计", isOn: $anonymousActivity)
+            } footer: {
+                Text("用随机安装标识统计活跃量，发送平台、版本和登录状态。不含账号或远程操作内容。")
             }
             Section {
                 if let terms = URL(string: AppModel.accountService + "/terms") {
