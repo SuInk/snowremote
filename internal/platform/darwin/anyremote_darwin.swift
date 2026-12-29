@@ -3247,9 +3247,11 @@ public func ar_list_apps_json() -> UnsafeMutablePointer<CChar>? {
     var seen = Set<String>()
     func add(_ path: String) {
         guard let info = NSDictionary(contentsOfFile: path + "/Contents/Info.plist"),
-              let id = info["CFBundleIdentifier"] as? String, id != "dev.anyremote.app", seen.insert(id.lowercased()).inserted else { return }
+              let id = info["CFBundleIdentifier"] as? String, !id.isEmpty, id.lowercased() != "dev.anyremote.app" else { return }
         func on(_ k: String) -> Bool { (info[k] as? NSNumber)?.boolValue ?? ((info[k] as? String).map { $0 == "1" || $0.lowercased() == "true" || $0 == "YES" } ?? false) }
-        if on("LSUIElement") || on("LSBackgroundOnly") { return } // no window to switch to
+        // Menu bar apps (LSUIElement), including Tailscale, can open ordinary
+        // windows. Only background-only bundles are ineligible to present UI.
+        guard !on("LSBackgroundOnly"), seen.insert(id.lowercased()).inserted else { return }
         var name = fm.displayName(atPath: path)
         if name.hasSuffix(".app") { name = String(name.dropLast(4)) }
         out.append(["bundle_id": id, "name": name, "path": path])
