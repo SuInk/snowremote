@@ -83,6 +83,62 @@ final class BounceTests: XCTestCase {
         XCTAssertLessThan(n, 600)
     }
 
+    @MainActor func testFitWidthKeyboardKeepsZoomAndPan() {
+        let v = zoomed()
+        v.pullForTesting(CGPoint(x: 90, y: 175))
+        v.letGoForTesting()
+        rest(v)
+        let before = v.rectForTesting
+        for _ in 0..<2 {
+            v.keyboardUp = true
+            v.frame.size.height = 460
+            v.layoutIfNeeded()
+            XCTAssertLessThan(v.rectForTesting.minY, before.minY) // make room for typing
+            v.keyboardUp = false
+            v.frame.size.height = 800
+            v.layoutIfNeeded()
+            XCTAssertEqual(v.rectForTesting, before)
+        }
+    }
+
+    @MainActor func testFitWidthKeepsGesturesMadeWhileTyping() {
+        let v = zoomed()
+        v.keyboardUp = true
+        v.frame.size.height = 460
+        v.layoutIfNeeded()
+        v.pinchForTesting(1.5, at: CGPoint(x: 200, y: 230))
+        v.pullForTesting(CGPoint(x: 110, y: 550))
+        v.letGoForTesting()
+        rest(v)
+        let adjusted = v.rectForTesting
+        XCTAssertEqual(adjusted.width, 1200)
+        v.frame.size.height = 800
+        v.layoutIfNeeded()
+        v.keyboardUp = false
+        XCTAssertEqual(v.rectForTesting, adjusted.offsetBy(dx: 0, dy: 170))
+    }
+
+    @MainActor func testFitWidthAfterModeChangeKeepsPanThroughKeyboardAnimation() {
+        let v = zoomed()
+        v.mode = .reflow
+        v.mode = .fitWidth
+        v.turned = true
+        v.zoomForTesting(2)
+        v.pullForTesting(CGPoint(x: 130, y: 0))
+        v.letGoForTesting()
+        rest(v)
+        let before = v.rectForTesting
+        NotificationCenter.default.post(name: UIResponder.keyboardWillShowNotification, object: nil)
+        v.keyboardUp = true
+        v.frame.size.height = 250
+        v.layoutIfNeeded()
+        v.keyboardUp = false
+        v.frame.size.height = 800
+        NotificationCenter.default.post(name: UIResponder.keyboardDidHideNotification, object: nil)
+        v.layoutIfNeeded()
+        XCTAssertEqual(v.rectForTesting, before)
+    }
+
     @MainActor func testThePictureComesBackToItsEdge() throws {
         try XCTSkipIf(Bounce.still)
         let v = zoomed()

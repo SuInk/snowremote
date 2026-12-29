@@ -62,11 +62,24 @@ final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
         didSet {
             guard keyboardUp != oldValue else { return }
             stopGiving()
-            keyboardAnchor = keyboardUp ? lastTapFraction : nil
-            if !keyboardUp, wideFill != nil { // stays on the part that was typed into
+            if keyboardUp {
+                keyboardAnchor = (lastTapFraction, offset)
+                layoutImage()
+                return
+            }
+            let before = keyboardAnchor?.offset
+            keyboardAnchor = nil
+            if mode == .fitWidth {
+                // Undo only the automatic shift. A pinch or pan already
+                // cleared the anchor and placed the picture where wanted.
+                if let before { offset = before }
+                layoutImage()
+            } else if wideFill != nil { // stays on the part that was typed into
                 offset.y = 0
                 layoutImage()
-            } else if !keyboardUp { resetView() } else { layoutImage() }
+            } else {
+                resetView()
+            }
         }
     }
 
@@ -86,9 +99,9 @@ final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
     private var zoom: CGFloat = 1
     private var offset: CGPoint = .zero
     private var needsInitialOffset = true
-    /// While the keyboard is up, the point of the picture kept in view (its height fraction), until
-    /// the user moves the picture themselves.
-    private var keyboardAnchor: CGFloat?
+    /// The point kept above the keyboard and the pan before moving it into view.
+    /// Cleared as soon as the user places the picture themselves.
+    private var keyboardAnchor: (fraction: CGFloat, offset: CGPoint)?
     /// Where the last tap was, as a fraction of the picture's height on screen (bottom by default,
     /// where chat apps keep their input box).
     private var lastTapFraction: CGFloat = 0.9
@@ -277,8 +290,9 @@ final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
         if needsInitialOffset, frameSize.width > 0, bounds.width > 0 {
             needsInitialOffset = false
             offset = CGPoint(x: wide ? w : 0, y: 0) // from its left edge
+            keyboardAnchor?.offset = offset // the old mode or picture no longer applies
         }
-        if let a = keyboardAnchor, h > bounds.height {
+        if let a = keyboardAnchor?.fraction, h > bounds.height {
             // Keep the last tapped point two-thirds down the space above the keyboard, as the
             // keyboard slides up and the space shrinks.
             let wantY = bounds.minY + bounds.height * 0.66 - a * h
@@ -288,7 +302,11 @@ final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
         var y = base.midY - h / 2 + offset.y
         if !loose || w <= bounds.width + 1 { x = ScreenDrag.held(x, length: w, from: bounds.minX, to: bounds.maxX) }
         if !loose || h <= bounds.height + 1 { y = ScreenDrag.held(y, length: h, from: bounds.minY, to: bounds.maxY) }
-        offset = CGPoint(x: x - (base.midX - w / 2), y: y - (base.midY - h / 2))
+        // During dismissal the keyboard can still constrain the view. Don't
+        // let these intermediate bounds overwrite the restored pan on iPad.
+        if mode != .fitWidth || keyboardUp || !keyboardThere {
+            offset = CGPoint(x: x - (base.midX - w / 2), y: y - (base.midY - h / 2))
+        }
         return CGRect(x: x, y: y, width: w, height: h)
     }
 
