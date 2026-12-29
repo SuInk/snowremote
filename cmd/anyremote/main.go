@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo"
 
 	"anyremote/internal/platform"
+	"anyremote/internal/terminalmcp"
 	"anyremote/internal/uiapp"
 )
 
@@ -19,6 +20,12 @@ var (
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "mcp" {
+		if err := terminalmcp.Run(os.Args[2:]); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	// Started again by itself for a small job (switching a phone-shaped screen to its Retina mode)?
 	platform.RunHelper(os.Args)
 	uiapp.RunHelper(os.Args)

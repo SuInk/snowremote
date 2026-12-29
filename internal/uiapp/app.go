@@ -128,6 +128,7 @@ type App struct {
 	// prefsSub is the 设置 page open: a key of prefsSubTitles, or beside the sidebar one of
 	// desktopPrefsPage's; "" is the first one.
 	prefsSub  string
+	mcpPrefs  *mcpPreferences
 	services  ui.Services
 	hasSvc    bool
 	authStore *auth.Store
@@ -664,6 +665,8 @@ func (a *App) AttachWindow(win *mygo.Window) {
 		a.stayInMenuBar(win)
 		a.runUI(a.syncTray) // there before the window can be closed
 		a.watchAnnouncements()
+		a.reportActivity()
+		win.OnFocus(func() { a.runUI(a.reportActivity) })
 	}
 	a.discovered = a.scanner.List()
 	a.refreshPermissionsUI()
@@ -909,6 +912,9 @@ func (a *App) View(c *ui.Context) {
 		}
 	}
 drained:
+	if a.page != navPreferences || a.prefsSub != "mcp" {
+		a.mcpPrefs = nil
+	}
 	if windowHidden.Load() && !a.viewer {
 		ui.Box(c) // put away in the menu bar: nothing to draw, nor pictures to fetch for it
 		return

@@ -1,0 +1,209 @@
+package uiapp
+
+import (
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+
+	"github.com/egoist/mygo/ui"
+
+	"anyremote/internal/sshconn"
+	"anyremote/internal/terminalmcp"
+)
+
+type mcpPreferences struct {
+	access  terminalmcp.Access
+	problem string
+	clients map[terminalmcp.Client]*mcpClientState
+}
+
+type mcpClientState struct {
+	busy, registered bool
+	note             string
+}
+
+func (a *App) checkMCPClient(client terminalmcp.Client, state *mcpClientState, install bool) {
+	state.busy = true
+	dir := a.configDir
+	go func() {
+		ok, err := client.Register(dir, install)
+		a.runUI(func() {
+			state.busy, state.registered = false, ok
+			switch {
+			case errors.Is(err, terminalmcp.ErrConflict):
+				state.note = tr("已有同名的 anyremote 服务，已保留原配置。")
+			case err != nil:
+				state.note = tr("无法更新配置，请检查文件格式和读写权限。")
+			case ok:
+				state.note = tr("已写入用户配置。重新打开客户端后生效。")
+			default:
+				state.note = ""
+			}
+		})
+	}()
+}
+
+func (a *App) saveMCPAccess(next terminalmcp.Access) {
+	if err := terminalmcp.SaveAccess(a.configDir, next); err != nil {
+		a.mcpPrefs.problem = tr("无法保存 MCP 权限，仍沿用之前的设置。")
+		return
+	}
+	a.mcpPrefs.access = next
+	a.mcpPrefs.problem = ""
+}
+
+type mcpChoice struct {
+	id, name, detail string
+	checked          bool
+}
+
+func (a *App) mcpChoices(access terminalmcp.Access) (devices, servers []mcpChoice) {
+	pinned := a.authStore.PinnedHosts()
+	for _, d := range a.sidebarComputers() {
+		if name, ok := pinned[d.id]; ok && name == "" {
+			pinned[d.id] = d.name
+		}
+	}
+	for id, name := range pinned {
+		devices = append(devices, mcpChoice{id, firstNonEmpty(name, tr("电脑")), id, slices.Contains(access.Devices, id)})
+	}
+	slices.SortFunc(devices, func(x, y mcpChoice) int { return strings.Compare(x.name+x.id, y.name+y.id) })
+	for _, h := range a.sshHosts() {
+		if h.Proto() == sshconn.KindSSH {
+			servers = append(servers, mcpChoice{h.ID, h.DisplayLabel(), h.Target(), access.SSH[h.ID] == h.Target()})
+		}
+	}
+	return devices, servers
+}
+
+func (a *App) renderMCPPreferences(c *ui.Context) {
+	if a.mcpPrefs == nil {
+		p := &mcpPreferences{clients: make(map[terminalmcp.Client]*mcpClientState)}
+		var err error
+		if p.access, err = terminalmcp.LoadAccess(a.configDir); err != nil {
+			p.problem = tr("无法读取 MCP 权限，已暂停访问。")
+		}
+		for _, client := range []terminalmcp.Client{terminalmcp.Codex, terminalmcp.ClaudeCode} {
+			p.clients[client] = &mcpClientState{}
+			a.checkMCPClient(client, p.clients[client], false)
+		}
+		a.mcpPrefs = p
+	}
+	p := a.mcpPrefs
+	prefsRows(c, func(c *ui.Context) {
+		macSettingRow(c, tr("启用 MCP"), tr("允许本机 AI 读取所选终端的历史并执行命令。双向访问需在两端分别开启。"), func() {
+			next := p.access
+			if macSwitch(c.Key("pref-mcp"), &next.Enabled).Label(tr("MCP 总开关")).Changed() {
+				a.saveMCPAccess(next)
+			}
+		})
+	})
+	if p.problem != "" {
+		ui.Text(c, p.problem).FontSize(12).TextColor(c.Theme().Warning)
+	}
+	devices, servers := a.mcpChoices(p.access)
+	a.mcpChoiceGroup(c, tr("允许访问的设备"), tr("先用 AnyRemote 连接一次要授权的电脑。"), devices, false)
+	a.mcpChoiceGroup(c, tr("允许访问的 SSH 服务器"), tr("在「全部设备」添加 SSH 服务器并验证指纹。"), servers, true)
+	active := func(choice mcpChoice) bool { return choice.checked }
+	ready := p.access.Enabled && (slices.ContainsFunc(devices, active) || slices.ContainsFunc(servers, active))
+	clientRow := func(client terminalmcp.Client) func(*ui.Context) {
+		return func(c *ui.Context) {
+			state := p.clients[client]
+			note := state.note
+			if state.registered && !ready {
+				note = ""
+			}
+			macSettingRow(c, string(client), note, func() {
+				if state.registered {
+					status, color := tr("已接入"), c.Theme().Success
+					if !ready {
+						status, color = tr("已暂停"), c.Theme().TextMuted
+					}
+					statusDot(c, color)
+					ui.Text(c, status).FontSize(13).TextColor(c.Theme().TextMuted)
+					return
+				}
+				b := macButton(c.Key("mcp-add-"+string(client)), tr("一键接入"), ready).Label(fmt.Sprintf(tr("接入 %s"), client)).Disabled(!ready || state.busy)
+				if b.Clicked() && ready && !state.busy {
+					a.checkMCPClient(client, state, true)
+				}
+			})
+		}
+	}
+	prefsSection(c, tr("AI 客户端"), func() {
+		prefsRows(c, clientRow(terminalmcp.Codex), clientRow(terminalmcp.ClaudeCode), a.mcpPromptRow)
+		note := tr("取消勾选会断开对应连接。关闭 MCP 会暂停全部访问，并保留选择。")
+		if !ready {
+			note = tr("开启 MCP 并至少勾选一个目标后，即可接入。")
+			if p.clients[terminalmcp.Codex].registered || p.clients[terminalmcp.ClaudeCode].registered {
+				note = tr("访问已暂停。开启 MCP 并勾选目标后即可恢复，无需重新接入。")
+			}
+		}
+		ui.Text(c, note).FontSize(12).TextColor(c.Theme().TextMuted)
+	})
+}
+
+func (a *App) mcpChoiceGroup(c *ui.Context, title, empty string, choices []mcpChoice, ssh bool) {
+	prefsSection(c, title, func() {
+		groupedCard(c, func() {
+			if len(choices) == 0 {
+				ui.Text(c, empty).TextColor(c.Theme().TextMuted).FontSize(13).Padding(12, 16)
+				return
+			}
+			for i, item := range choices {
+				if i > 0 {
+					macRowDivider(c)
+				}
+				ui.Row(c).FillWidth().MinHeight(42).Padding(8, 16).Gap(12).AlignItems(ui.Center).Children(func() {
+					checked := item.checked
+					key := "mcp-device-"
+					if ssh {
+						key = "mcp-ssh-"
+					}
+					if ui.Checkbox(c.Key(key+item.id), &checked, item.name).Changed() {
+						a.setMCPChoice(item, ssh, checked)
+					}
+					ui.Spacer(c)
+					ui.Text(c, item.detail).FontSize(12).TextColor(c.Theme().TextMuted).SingleLine().TruncateMiddle().MinWidth(0)
+				})
+			}
+		})
+	})
+}
+
+func (a *App) setMCPChoice(item mcpChoice, ssh, checked bool) {
+	next := a.mcpPrefs.access
+	if ssh {
+		next.SSH = maps.Clone(next.SSH)
+		if next.SSH == nil {
+			next.SSH = make(map[string]string)
+		}
+		if checked {
+			next.SSH[item.id] = item.detail
+		} else {
+			delete(next.SSH, item.id)
+		}
+	} else {
+		next.Devices = slices.DeleteFunc(slices.Clone(next.Devices), func(id string) bool { return id == item.id })
+		if checked {
+			next.Devices = append(next.Devices, item.id)
+		}
+	}
+	a.saveMCPAccess(next)
+}
+
+func (a *App) mcpPromptRow(c *ui.Context) {
+	macSettingRow(c, tr("其他客户端"), tr("把提示词粘贴到本机的 AI 客户端，让它帮你配置。"), func() {
+		if macButton(c.Key("mcp-copy-prompt"), tr("复制安装提示词"), false).Clicked() {
+			entry, err := terminalmcp.LaunchJSON(a.configDir)
+			if err != nil {
+				c.Toast(tr("找不到 AnyRemote 程序，请重新打开应用。"))
+				return
+			}
+			c.WriteClipboard(tr("请为当前 AI 客户端安装本机的 AnyRemote MCP 服务，使用当前用户范围和 stdio 传输。按客户端支持的格式添加下面的配置，保留其他设置。若已存在不同的 anyremote 配置，请先告诉我，不要覆盖。不要更改设备授权、读取凭据或自动批准工具。安装后只验证服务能否连接并列出工具，不要打开终端或执行远程命令。") + "\n\n" + entry)
+			c.Toast(tr("已复制"))
+		}
+	})
+}

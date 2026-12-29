@@ -132,6 +132,8 @@ func (a *App) renderMacThisMacPrefs(c *ui.Context) {
 		return
 	}
 	switch a.prefsSub {
+	case "mcp":
+		a.renderMCPPreferences(c)
 	case "general":
 		if isDesktopOS() && !a.simulateMobile {
 			prefsSection(c, tr("启动和关闭"), func() {
@@ -140,6 +142,7 @@ func (a *App) renderMacThisMacPrefs(c *ui.Context) {
 		}
 		prefsSection(c, tr("语言"), func() { prefsRows(c, a.languageRow) })
 		prefsSection(c, tr("更新"), func() { prefsRows(c, append([]func(*ui.Context){a.versionRow}, a.updateRows()...)...) })
+		prefsSection(c, tr("隐私政策"), func() { prefsRows(c, a.activityRow, a.privacyPolicyRow) })
 	case "host":
 		if isDesktopOS() && !a.simulateMobile {
 			rows := []func(*ui.Context){a.awakeRow}
@@ -259,6 +262,10 @@ func (a *App) renderPhonePrefs(c *ui.Context) {
 					macRowDivider(c)
 				}
 				pages(g.keys...)
+				if g.keys[0] == "control" && isDesktopOS() && !a.simulateMobile {
+					macRowDivider(c)
+					pages("mcp")
+				}
 			})
 		}
 		if g.title == "" {
@@ -301,7 +308,7 @@ func (a *App) renderControlPrefs(c *ui.Context) {
 
 // prefsSubTitles names the narrow layout's pages of 设置, by prefsSub.
 func prefsSubTitles() map[string]string {
-	return map[string]string{"general": tr("通用"), "host": tr("权限和共享"), "control": tr("声音和服务器"),
+	return map[string]string{"mcp": "MCP", "general": tr("通用"), "host": tr("权限和共享"), "control": tr("声音和服务器"),
 		"tailscale": "Tailscale", "wireguard": "WireGuard", "creds": tr("凭证"), "connlog": tr("连接记录"),
 		"tailnet-account": tr("Tailscale 账号"), "tailnet-add": tr("自建服务器"), "feedback": tr("反馈")}
 }

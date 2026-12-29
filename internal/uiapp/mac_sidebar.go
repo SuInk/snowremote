@@ -310,6 +310,7 @@ func (a *App) renderSidebarSettings(c *ui.Context) {
 			"account":     {"person.crop.circle", svgUser, tr("账号 登录 退出登录 昵称 头像 登录方式 登录记录 控制服务器 在线设备") + " Tailscale Headscale WireGuard AnyRemote " + tr("自己的网络")},
 			"general":     {"gearshape", svgGear, tr("被控制 远程控制 权限 保持唤醒 合盖 开机时打开 菜单栏 关闭窗口 语言") + " " + thisComputerName()},
 			"connections": {"laptopcomputer.and.iphone", svgLaptop, tr("局域网 陌生设备 请求连接 连接记录 有设备连上、收到消息或文件时通知 本机地址")},
+			"mcp":         {"apple.terminal", svgTerminal, "Codex Claude Code SSH AI " + tr("终端")},
 			"about":       {"info.circle", svgInfo, tr("版本 检查更新 自动安装更新 测试版 反馈 意见 建议 问题")},
 		}
 		shown := 0

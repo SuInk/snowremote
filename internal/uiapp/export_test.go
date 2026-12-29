@@ -4,4 +4,7 @@ package uiapp
 // address to type in: it connects to the account's computers from their rows).
 func (a *App) ConnectTo(endpoint string) { a.connectToEndpoint(endpoint) }
 
-func init() { tailnetAutoStart = false }
+func init() {
+	tailnetAutoStart = false
+	activityAutoReport = false
+}
