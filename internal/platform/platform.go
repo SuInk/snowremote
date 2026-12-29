@@ -175,6 +175,12 @@ type StreamController interface {
 	Update(opts StreamOptions)
 }
 
+// CaptureWaiter is a StreamController whose capture ends asynchronously. After cancellation,
+// CaptureDone closes once the capture has released the display for the next stream.
+type CaptureWaiter interface {
+	CaptureDone() <-chan struct{}
+}
+
 // FileClipboard is a Provider that can put files on the clipboard, for pasting into a window.
 type FileClipboard interface {
 	WriteClipboardFiles(paths []string) error

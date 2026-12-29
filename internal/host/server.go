@@ -2215,6 +2215,9 @@ func (c *clientConn) startStream(req protocol.StartWindowStreamRequest, reqID st
 		c.stopStream()
 	}
 
+	if c.isClosed() {
+		return // disconnected while the previous capture was stopping
+	}
 	c.preferRTC.Store(req.PreferRTC)
 	c.abr.SetEnabled(req.AdaptiveABR)
 	c.abr.SetMaxWidthCap(req.MaxWidth)
@@ -2270,6 +2273,9 @@ func (c *clientConn) startStream(req protocol.StartWindowStreamRequest, reqID st
 	ws.sent = initOpts
 	c.optsMu.Unlock()
 	onFrame := func(cf platform.CapturedFrame) {
+		if ctx.Err() != nil {
+			return // a picture from the previous capture
+		}
 		c.noteMade(cf)
 		if protocol.IsVideo(cf.Codec) {
 			c.sendH264(ws, cf)

@@ -60,31 +60,37 @@ func (p *fitProvider) wait(t *testing.T, what string, done func() bool) {
 	t.Fatalf("%s: starts %+v, fits %v", what, p.starts, p.fits)
 }
 
-// A phone that asks for a display shaped like its screen gets the host to show the display through
-// a virtual screen of that shape, reshaped as the phone turns; a window's stream never is.
-func TestDisplayStreamCarriesThePhonesShape(t *testing.T) {
-	plat := &fitProvider{}
+func connectDisplay(t *testing.T, plat platform.Provider, callbacks clientconn.Callbacks) *clientconn.Client {
+	t.Helper()
 	srv, err := host.NewServer(host.Config{ListenAddr: "127.0.0.1:0", ConfigDir: t.TempDir(), FixedPIN: "246810", Platform: plat})
 	if err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	t.Cleanup(cancel)
 	if err := srv.Start(ctx); err != nil {
 		t.Fatal(err)
 	}
-	defer srv.Shutdown()
+	t.Cleanup(func() { srv.Shutdown() })
 	store, err := auth.LoadOrCreateStore(t.TempDir(), "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	cli, _, err := clientconn.Connect(clientconn.ConnectOptions{
-		Endpoint: fmt.Sprintf("127.0.0.1:%d", srv.Port()), PIN: "246810", Store: store, ForceTCP: true,
+		Endpoint: fmt.Sprintf("127.0.0.1:%d", srv.Port()), PIN: "246810", Store: store, ForceTCP: true, Callbacks: callbacks,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer cli.Close()
+	t.Cleanup(func() { cli.Close() })
+	return cli
+}
+
+// A phone that asks for a display shaped like its screen gets the host to show the display through
+// a virtual screen of that shape, reshaped as the phone turns; a window's stream never is.
+func TestDisplayStreamCarriesThePhonesShape(t *testing.T) {
+	plat := &fitProvider{}
+	cli := connectDisplay(t, plat, clientconn.Callbacks{})
 
 	cli.SetDisplayFit(393, 852)
 	if err := cli.StartWindowStreamEx(fakeDisplay, 30, 1200, 80, false, false); err != nil {
@@ -116,4 +122,75 @@ func TestDisplayStreamCarriesThePhonesShape(t *testing.T) {
 	plat.wait(t, "the display as it is", func() bool {
 		return len(plat.starts) == 3 && plat.starts[2].FitWidth == 0 && plat.starts[2].FitHeight == 0
 	})
+}
+
+// A cancelled capture still owns the phone-shaped display until the native stop finishes.
+type releasingDisplay struct {
+	fitProvider
+	stopping, released, overlap chan struct{}
+}
+
+type releasingCtrl struct {
+	platform.StreamController
+	done <-chan struct{}
+}
+
+func (c releasingCtrl) CaptureDone() <-chan struct{} { return c.done }
+
+func (p *releasingDisplay) StartWindowStream(ctx context.Context, opts platform.StreamOptions, send func(platform.CapturedFrame)) (platform.StreamController, error) {
+	ctrl, err := p.fitProvider.StartWindowStream(ctx, opts, send)
+	if opts.FitWidth > 0 {
+		context.AfterFunc(ctx, func() { close(p.stopping) })
+		send(platform.CapturedFrame{WindowID: opts.WindowID, Width: 393, Height: 852, Codec: protocol.CodecJPEG, Data: []byte("phone")})
+		return releasingCtrl{ctrl, p.released}, err
+	}
+	select {
+	case <-p.released:
+	default:
+		close(p.overlap)
+		return ctrl, err
+	}
+	send(platform.CapturedFrame{WindowID: opts.WindowID, Width: 1920, Height: 1080, Codec: protocol.CodecJPEG, Data: []byte("desktop")})
+	return ctrl, err
+}
+
+func TestDisplayStreamWaitsForPhoneScreenRelease(t *testing.T) {
+	plat := &releasingDisplay{stopping: make(chan struct{}), released: make(chan struct{}), overlap: make(chan struct{})}
+	frames := make(chan protocol.VideoFrame, 1)
+	cli := connectDisplay(t, plat, clientconn.Callbacks{OnVideoFrame: func(f protocol.VideoFrame) { frames <- f }})
+	start := func(w, h int) {
+		cli.SetDisplaySize(w, h)
+		if err := cli.StartWindowStreamEx(fakeDisplay, 30, 1920, 80, false, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	picture := func(w, h uint32) {
+		t.Helper()
+		select {
+		case <-plat.overlap:
+			t.Fatal("capturing the desktop before releasing the phone screen")
+		case f := <-frames:
+			if f.WindowID != fakeDisplay || f.Width != w || f.Height != h {
+				t.Fatalf("want %dx%d, got %+v", w, h, f)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatalf("no %dx%d picture", w, h)
+		}
+	}
+	start(393, 852)
+	picture(393, 852)
+	start(0, 0)
+	select {
+	case <-plat.stopping:
+	case <-time.After(3 * time.Second):
+		t.Fatal("phone capture was not stopped")
+	}
+	// Hold the old display while the worker has a chance to start the next capture.
+	select {
+	case <-plat.overlap:
+		t.Fatal("capturing the desktop before releasing the phone screen")
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(plat.released)
+	picture(1920, 1080)
 }

@@ -596,10 +596,13 @@ func (p *winProvider) WindowThumbnail(windowID uint32, maxWidth int) ([]byte, in
 }
 
 type winStreamCtrl struct {
+	done    chan struct{}
 	mu      sync.Mutex
 	opts    StreamOptions
 	wantKey atomic.Bool
 }
+
+func (c *winStreamCtrl) CaptureDone() <-chan struct{} { return c.done }
 
 // RequestKeyframe has the next picture decodable on its own.
 func (c *winStreamCtrl) RequestKeyframe() { c.wantKey.Store(true) }
@@ -650,9 +653,10 @@ func (p *winProvider) StartWindowStream(ctx context.Context, opts StreamOptions,
 	if _, _, _, _, err := targetRect(opts.WindowID); err != nil {
 		return nil, err
 	}
-	ctrl := &winStreamCtrl{opts: normalizeStream(opts)}
+	ctrl := &winStreamCtrl{opts: normalizeStream(opts), done: make(chan struct{})}
 	display := protocol.IsDisplayStream(opts.WindowID)
 	mfThread(func() {
+		defer close(ctrl.done)
 		var seq uint64
 		s := winStream{ctrl: ctrl, send: func(cf CapturedFrame) {
 			seq++
@@ -764,6 +768,7 @@ func (s *winStream) close() {
 	s.view.close()
 	if s.line != nil {
 		close(s.line.jobs)
+		<-s.line.done
 		s.line = nil
 	}
 }
@@ -772,16 +777,12 @@ func (s *winStream) close() {
 // delay. Wait for the old encoder to finish before reusing the send callback
 // (and its sequence counter) or asking for the next keyframe.
 func (s *winStream) reset() {
-	line := s.line
 	if t := s.view.tap; t != nil {
 		t.mu.Lock()
 		t.dead = true // other streams must also reopen this shared duplication
 		t.mu.Unlock()
 	}
 	s.close()
-	if line != nil {
-		<-line.done
-	}
 	o := s.ctrl.get()
 	*s = winStream{ctrl: s.ctrl, send: s.send, video: protocol.IsVideo(o.Codec) || o.Codec == protocol.CodecHEVC444}
 	s.ctrl.RequestKeyframe()

@@ -188,6 +188,19 @@ func (c *clientConn) stopWindowStream(winID uint32) {
 	for _, s := range stop {
 		s.cancel()
 	}
+	// A new capture of the physical display can only undo mirroring once the old
+	// one has released its phone screen. Wait on the stream worker, outside streamMu.
+	for _, s := range stop {
+		if !protocol.IsDisplayStream(s.winID) {
+			continue
+		}
+		if capture, ok := c.control(s).(platform.CaptureWaiter); ok {
+			select {
+			case <-capture.CaptureDone():
+			case <-c.closed:
+			}
+		}
+	}
 	if len(stop) > 0 {
 		c.srv.syncSleepAssertion()
 	}

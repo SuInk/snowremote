@@ -626,23 +626,34 @@ type darwinStreamCtrl struct {
 	prov   *darwinProvider
 	handle uint64
 	fps    *atomic.Int32
+	done   chan struct{}
 
 	fitMu sync.Mutex // one reshape at a time: each takes the Mac a moment
 	phone bool       // the display shows through a phone-shaped screen
 }
 
+func (c *darwinStreamCtrl) CaptureDone() <-chan struct{} { return c.done }
+
+func (c *darwinStreamCtrl) stop() {
+	c.fitMu.Lock()
+	defer c.fitMu.Unlock()
+	c.phone = false // ignore any late reshape of this screen
+	c.prov.streamStop(c.handle)
+	close(c.done)
+}
+
 // SetDisplayFit gives the phone-shaped screen the shape of a device screen of width × height points
 // (the phone turned), or with exact that very size. A stream that shows its display as it is stays so.
 func (c *darwinStreamCtrl) SetDisplayFit(width, height int, exact bool) {
-	if !c.phone {
-		return
-	}
 	w, h := FitScreenSize(width, height, exact)
 	if w == 0 {
 		return
 	}
 	c.fitMu.Lock()
 	defer c.fitMu.Unlock()
+	if !c.phone {
+		return
+	}
 	if c.prov.streamFit(c.handle, int32(w), int32(h)) != 1 {
 		log.Printf("phone screen: could not turn to %d×%d: %s", w, h, c.prov.takeLastError())
 	}
@@ -774,8 +785,11 @@ func (p *darwinProvider) StartWindowStream(ctx context.Context, opts StreamOptio
 	liveFPS := &atomic.Int32{}
 	liveFPS.Store(int32(fps))
 
+	ctrl := &darwinStreamCtrl{
+		prov: p, handle: handle, fps: liveFPS, phone: phone, done: make(chan struct{}),
+	}
 	go func() {
-		defer p.streamStop(handle)
+		defer ctrl.stop()
 		var lastSeq uint64
 		// Poll at 4ms (~250Hz) so new 60fps SCStream frames are picked up within ~2ms of arrival!
 		ticker := time.NewTicker(4 * time.Millisecond)
@@ -788,7 +802,7 @@ func (p *darwinProvider) StartWindowStream(ctx context.Context, opts StreamOptio
 			case <-ticker.C:
 				if h264 {
 					// Every H.264 picture matters (each builds on the last): take them all, in order.
-					for {
+					for ctx.Err() == nil {
 						var seq, tsUs uint64
 						var w, h uint32
 						var key, codec, length int32
@@ -830,12 +844,7 @@ func (p *darwinProvider) StartWindowStream(ctx context.Context, opts StreamOptio
 		}
 	}()
 
-	return &darwinStreamCtrl{
-		prov:   p,
-		handle: handle,
-		fps:    liveFPS,
-		phone:  phone,
-	}, nil
+	return ctrl, nil
 }
 
 // takeLastError is the native side's last error message, "" if none.
