@@ -215,3 +215,9 @@ func marshal(v any) (string, error) {
 	b, err := json.Marshal(v)
 	return string(b), err
 }
+
+// ReportActivity is called only when the app's anonymous statistics switch
+// is enabled. Only the boolean sign-in state leaves the session.
+func (c *Core) ReportActivity(service, version string) {
+	account.ReportActivity(c.store.Dir(), service, accountPlatform(), version, c.account().SignedIn())
+}

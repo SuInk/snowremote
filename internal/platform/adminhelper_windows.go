@@ -363,6 +363,9 @@ func (l *adminLink) dial() bool {
 	pipe := adminPipe(ownSession())
 	if l.loginOnly {
 		pipe = loginPipe(ownSession())
+		// The login helper is created on demand, usually just after the
+		// first probe. Retry as soon as the session cache is refreshed.
+		l.next = time.Now().Add(sessionPoll)
 	}
 	conn, err := winio.DialPipeAccess(ctx, pipe, adminPipeUse)
 	if err != nil {
@@ -499,8 +502,13 @@ func (l *adminLink) grabSecure(x, y, w, h int, showCursor bool) ([]byte, error) 
 	if showCursor {
 		cur = 1
 	}
-	pix, ok, _ := l.do(adminGrab, adminInts(x, y, w, h, cur))
+	pix, ok, there := l.do(adminGrab, adminInts(x, y, w, h, cur))
 	if !ok || len(pix) != w*h*4 {
+		// A broken pipe is expected while the supervisor changes helpers.
+		// Back off only if a live helper actually rejected the capture.
+		if l.loginOnly && there {
+			loginRetryAfter.Store(time.Now().Add(5 * time.Second).UnixMilli())
+		}
 		return nil, errors.New("截不到 Windows 的确认框或锁屏")
 	}
 	return pix, nil

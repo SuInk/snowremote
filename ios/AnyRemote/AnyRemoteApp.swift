@@ -6,6 +6,7 @@ struct AnyRemoteApp: App {
     @StateObject private var inbox = AppLinkInbox.shared
     @StateObject private var announcements = AnnouncementsModel()
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
+    @AppStorage("anonymousActivity") private var anonymousActivity = true
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some Scene {
@@ -14,6 +15,14 @@ struct AnyRemoteApp: App {
                 .environmentObject(model)
                 .environmentObject(announcements)
                 .task { await announcements.refresh() }
+                .onChange(of: scenePhase == .active && anonymousActivity, initial: true) { _, enabled in
+                    if enabled { model.core?.reportActivity(AppModel.accountService, version: MeView.version) }
+                }
+                .onChange(of: model.signedIn) { _, signedIn in
+                    if anonymousActivity && signedIn && scenePhase == .active {
+                        model.core?.reportActivity(AppModel.accountService, version: MeView.version)
+                    }
+                }
                 .onOpenURL { url in
                     if url.isFileURL { // shared from another app: send it to the computer
                         model.incomingFiles = [url]

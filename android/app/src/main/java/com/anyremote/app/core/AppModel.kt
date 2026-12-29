@@ -110,6 +110,20 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     val announcements = AnnouncementsModel(prefs, viewModelScope)
     /// 应用内自动检查更新与 APK 下载安装 (AppUpdater.kt).
     val updater = AppUpdater(app, viewModelScope)
+    var anonymousActivity by mutableStateOf(prefs.getBoolean("anonymousActivity", true))
+        private set
+    private val activityVersion by lazy { app.packageManager.getPackageInfo(app.packageName, 0).versionName.orEmpty() }
+
+    fun changeAnonymousActivity(enabled: Boolean) {
+        anonymousActivity = enabled
+        prefs.edit().putBoolean("anonymousActivity", enabled).apply()
+        reportActivity()
+    }
+
+    private fun reportActivity() {
+        if (active && anonymousActivity) core?.reportActivity(ACCOUNT_SERVICE, activityVersion)
+    }
+
     private var pendingEndpoints = ""
     /// What ran on each computer when it was last connected, by host ID.
     var savedTerminals by mutableStateOf<Map<String, List<SavedTerminal>>>(emptyMap())
@@ -146,6 +160,9 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         tailnet = TailnetModel(core, prefs, viewModelScope)
         wireguard = WireGuardModel(core, prefs, File(app.filesDir, "wireguard.conf"), viewModelScope)
         account = AccountModel(core, prefs, viewModelScope)
+        viewModelScope.launch {
+            snapshotFlow { account.signedIn }.collect { if (it) reportActivity() }
+        }
         ssh = SshModel(core, viewModelScope)
         unlock = UnlockModel(core, this)
         forwards = PortForwardModel(core)
@@ -187,6 +204,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         tailnet.startIfOn()
         account.becameActive()
         announcements.refresh()
+        reportActivity()
         startDiscovery()
         when (connection.phase) {
             ConnectionState.PHASE_CONNECTED -> {

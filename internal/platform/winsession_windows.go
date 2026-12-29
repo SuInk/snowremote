@@ -13,7 +13,7 @@ import (
 var (
 	errSessionDisconnected      = errors.New("Windows 会话已断开，请使用同一账号登录本机或重新连接 RDP")
 	pWTSQuerySessionInformation = windows.NewLazySystemDLL("wtsapi32.dll").NewProc("WTSQuerySessionInformationW")
-	desktopSession              winSessionCache
+	desktopSession              = winSessionCache{leaveLogin: closeConsoleLogin}
 )
 
 const (

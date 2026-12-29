@@ -38,6 +38,28 @@ final class ConnectWayTests: XCTestCase {
         XCTAssertEqual(FoundService.strangers([screen, shell, nas], computers: [(["miku"], [])], servers: ["NAS.local"]), [])
     }
 
+    func testComputerAndServerBadgesMatch() {
+        typealias Badge = ScreenThumb.Badge
+        XCTAssertEqual(Badge.computer(.lan).text, say("局域网", "Local network"))
+        let online = say("在线", "Online")
+        XCTAssertEqual(Badge.computer(.tailscale).text, online)
+        XCTAssertEqual(Computer.Reach.tailscale.text, online)
+        XCTAssertEqual(Badge.server(.online, route: .tailscale).text, online)
+        XCTAssertEqual(Badge.server(.online, route: .tailscale).color, .green)
+        XCTAssertEqual(Badge.server(.online, route: .lan).text, ServerRoute.lan.label)
+        XCTAssertEqual(Badge.server(.online, route: .remote).text, online)
+        XCTAssertEqual(Badge.computer(.looking).text, say("查找中", "Searching"))
+        XCTAssertEqual(Badge.computer(.looking).color, .orange)
+        XCTAssertEqual(Badge.computer(.offline).text, say("离线", "Offline"))
+        XCTAssertEqual(Badge.computer(.offline).color, .gray)
+        for route in ServerRoute.allCases {
+            XCTAssertEqual(Badge.server(.looking, route: route).text, Badge.computer(.looking).text)
+            XCTAssertEqual(Badge.server(.offline, route: route).text, Badge.computer(.offline).text)
+        }
+        XCTAssertEqual(Badge.server(.unknown, route: .tailscale).text, "Tailscale")
+        XCTAssertEqual(Badge.server(.unknown, route: .tailscale).color, .blue)
+    }
+
     func testServerRouteClassification() {
         XCTAssertEqual(ServerRoute.of("192.168.1.20"), .lan)
         XCTAssertEqual(ServerRoute.of("10.0.0.5"), .lan)

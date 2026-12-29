@@ -151,7 +151,7 @@ private fun SwitchRow(label: String, on: Boolean, enabled: Boolean, set: (Boolea
     }
 }
 
-private const val sessionHelp = "请用同一账号在本机登录或重新连接 RDP。要结束 RDP 并继续控制，请在 Windows 端 AnyRemote 的「设置 › 通用」中选择「交回本机」。"
+private const val sessionHelp = "请稍候，登录界面可用后会自动显示。若一直未显示，请用原账号登录本机或重连 RDP，在 Windows 端 AnyRemote「设置 › 通用」中开启或更新「控制管理员窗口和锁屏」。"
 
 /// The lock state where it matters: what's happening, and the way to unlock.
 @Composable

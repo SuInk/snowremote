@@ -344,7 +344,8 @@ extension Computer.Reach {
     /// In a computer's section header.
     var text: String {
         switch self {
-        case .lan, .tailscale: return "在线"
+        case .lan: return "局域网"
+        case .tailscale: return say("在线", "Online")
         case .looking: return "正在查找…"
         case .offline: return "离线"
         }
@@ -996,46 +997,46 @@ struct AppMonogram: View {
     }
 }
 
-/// Shown on the windows and terminals tabs before a computer is connected.
+/// Keep the workspace icon in place while an automatic connection is in progress.
 struct NotConnectedView: View {
     @EnvironmentObject private var model: AppModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    // The connection can succeed before the first workspace snapshot arrives.
+    private var waiting: Bool {
+        model.connection.isConnecting || model.connection.phase == .connected
+    }
+
+    private var title: String {
+        if model.connection.phase == .connected { return say("正在加载工作台…", "Loading workspace…") }
+        guard model.connection.isConnecting else { return say("未连接电脑", "No Computer Connected") }
+        let name = model.dialing.name
+        return name.isEmpty ? say("正在连接电脑…", "Connecting…")
+            : say("正在连接「\(name)」…", "Connecting to \(name)…")
+    }
 
     var body: some View {
-        VStack(spacing: 14) {
-            if model.connection.isConnecting {
-                ProgressView()
-                    .controlSize(.regular)
-                    .accessibilityLabel("正在连接")
-            } else {
-                Image(systemName: "laptopcomputer")
-                    .font(.system(size: 38, weight: .light))
-                    .foregroundStyle(.secondary.opacity(0.65))
+        ContentUnavailableView {
+            Label {
+                Text(title)
+            } icon: {
+                Image(systemName: "laptopcomputer.and.iphone")
+                    .symbolRenderingMode(.hierarchical)
+                    .foregroundStyle(.tint)
+                    .symbolEffect(.pulse, isActive: waiting && !reduceMotion)
             }
-
-            VStack(spacing: 4) {
-                Text(model.connection.isConnecting ? "正在连接电脑…" : "还没连接电脑")
-                    .font(.headline)
-                    .foregroundStyle(.primary)
-                Text("连接电脑后，常用应用和终端会出现在这里")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: 240)
-            }
-
-            Button {
+        } description: {
+            Text(say("连接后，可以在这里打开应用和终端。", "Connect to open apps and terminals here."))
+        } actions: {
+            let choose = Button(say("选择电脑", "Choose Computer")) {
                 model.showComputers = true
-            } label: {
-                Text("选择电脑")
-                    .font(.subheadline.weight(.medium))
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 2)
             }
+            .controlSize(.large)
             .glassProminentButtonStyle()
-            .padding(.top, 2)
+
+            // Reserve the button's space so the icon and title stay put.
+            if waiting { choose.hidden() } else { choose }
         }
-        .padding(.horizontal, 32)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 

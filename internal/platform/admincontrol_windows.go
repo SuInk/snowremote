@@ -33,11 +33,12 @@ import (
 // not run with the system's rights.
 
 const (
-	adminService = "AnyRemoteAdmin"
-	adminVersion = 2 // console sign-in requires explicit authorization of the new service
-	adminExe     = "AnyRemoteAdmin.exe"
-	adminKey     = `SOFTWARE\AnyRemote\AdminControl` // a key for each user (SID) that turned it on
-	adminGone    = 10 * time.Minute                  // an app missing for as long was uninstalled
+	adminService      = "AnyRemoteAdmin"
+	adminVersion      = 3 // service follows session changes through transient WTS failures
+	adminLoginVersion = 2 // first registration explicitly authorizing console sign-in
+	adminExe          = "AnyRemoteAdmin.exe"
+	adminKey          = `SOFTWARE\AnyRemote\AdminControl` // a key for each user (SID) that turned it on
+	adminGone         = 10 * time.Minute                  // an app missing for as long was uninstalled
 )
 
 // RunHelper does what the app was started again to do, and quits, when its arguments ask for that.
@@ -353,34 +354,23 @@ func adminUsers() map[string]string {
 
 // adminKeeper keeps a helper running in every session of a user it is on for.
 type adminKeeper struct {
-	job          windows.Handle // the helpers end with the service
-	helpers      map[uint32]adminChild
-	rdp          map[uint32]string // last active transport by session and SID, before WTS clears it
-	login        loginRoute
-	loginProcess windows.Handle
-	missing      map[string]time.Time // apps that aren't where they were, since when
+	helpers    map[uint32]adminChild
+	tracker    loginTracker
+	login      loginRoute
+	loginChild adminChild
+	missing    map[string]time.Time // apps that aren't where they were, since when
 }
 
 type adminChild struct {
-	sid     string
-	process windows.Handle
+	sid          string
+	process, job windows.Handle
 }
 
 func (k *adminKeeper) Execute(_ []string, asks <-chan svc.ChangeRequest, state chan<- svc.Status) (bool, uint32) {
 	state <- svc.Status{State: svc.StartPending}
 	k.helpers, k.missing = map[uint32]adminChild{}, map[string]time.Time{}
-	if job, err := windows.CreateJobObject(nil, nil); err == nil {
-		k.job = job
-		in := windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION{}
-		in.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
-		if _, err := windows.SetInformationJobObject(job, windows.JobObjectExtendedLimitInformation, uintptr(unsafe.Pointer(&in)), uint32(unsafe.Sizeof(in))); err != nil {
-			windows.CloseHandle(job)
-			k.job = 0
-		}
-	}
 	state <- svc.Status{State: svc.Running, Accepts: svc.AcceptStop | svc.AcceptShutdown | svc.AcceptSessionChange}
-	t := time.NewTicker(2 * time.Second)
-	defer t.Stop()
+	var switchingUntil time.Time
 	for {
 		if !k.keep() {
 			k.end()
@@ -394,10 +384,18 @@ func (k *adminKeeper) Execute(_ []string, asks <-chan svc.ChangeRequest, state c
 			cleanAdmin()
 			return false, 0
 		}
+		// Session notifications often arrive before the new desktop is
+		// ready. Reconcile quickly during a switch, then resume supervision.
+		delay := 2 * time.Second
+		if time.Now().Before(switchingUntil) {
+			delay = sessionPoll
+		}
 		select {
-		case <-t.C:
+		case <-time.After(delay):
 		case r := <-asks:
 			switch r.Cmd {
+			case svc.SessionChange:
+				switchingUntil = time.Now().Add(sessionSwitchGrace)
 			case svc.Interrogate:
 				state <- r.CurrentStatus
 			case svc.Stop, svc.Shutdown:
@@ -414,17 +412,20 @@ func (k *adminKeeper) end() {
 	for id := range k.helpers {
 		k.stop(id)
 	}
-	if k.job != 0 {
-		windows.CloseHandle(k.job)
-	}
 }
 
 func (k *adminKeeper) stop(session uint32) {
-	c := k.helpers[session]
-	_ = windows.TerminateProcess(c.process, 0)
+	k.helpers[session].stop()
+	delete(k.helpers, session)
+}
+
+func (c adminChild) stop() {
+	if c.process == 0 {
+		return
+	}
+	windows.CloseHandle(c.job) // KILL_ON_JOB_CLOSE also covers a service crash
 	_, _ = windows.WaitForSingleObject(c.process, 2000)
 	windows.CloseHandle(c.process)
-	delete(k.helpers, session)
 }
 
 // keep has the helpers match the sessions. It is false once nobody uses it any more: the app was
@@ -445,7 +446,7 @@ func (k *adminKeeper) keep() bool {
 		}
 	}
 	want := map[uint32]string{}
-	sessions := userSessions()
+	sessions := userSessions(users)
 	for id, s := range sessions {
 		if users[s.sid] != "" {
 			want[id] = s.sid
@@ -462,17 +463,15 @@ func (k *adminKeeper) keep() bool {
 			continue
 		}
 		if p, err := startAdminHelper(id, sid, users[sid], 0); err == nil {
-			if k.job != 0 {
-				_ = windows.AssignProcessToJobObject(k.job, p)
-			}
-			k.helpers[id] = adminChild{sid, p}
+			k.helpers[id] = p
 		}
 	}
 	return len(users) > 0
 }
 
-// userSessions are the sessions somebody is signed in to, with who.
-func userSessions() map[uint32]adminSession {
+// userSessions identifies every signed-in user, including a new occupant of
+// a previous RDP session ID. Only registered users need a transport query.
+func userSessions(users map[string]string) map[uint32]adminSession {
 	var list *windows.WTS_SESSION_INFO
 	var n uint32
 	if windows.WTSEnumerateSessions(0, 0, 1, &list, &n) != nil {
@@ -481,30 +480,44 @@ func userSessions() map[uint32]adminSession {
 	defer windows.WTSFreeMemory(uintptr(unsafe.Pointer(list)))
 	out := map[uint32]adminSession{}
 	for _, s := range unsafe.Slice(list, n) {
-		if sid := sessionSID(s.SessionID); sid != "" {
-			out[s.SessionID] = adminSession{sid, s.State}
+		sid := sessionSID(s.SessionID)
+		if sid == "" {
+			continue
+		}
+		if users[sid] == "" {
+			out[s.SessionID] = adminSession{sid: sid}
+			continue
+		}
+		proto, ok := wtsValue[uint16](s.SessionID, wtsClientProtocolType)
+		// The station name from enumeration can still identify RDP when
+		// the separate protocol query races with a disconnect.
+		station := windows.UTF16PtrToString(s.WindowStationName)
+		remote := (ok && proto == 2) || strings.HasPrefix(strings.ToUpper(station), "RDP-TCP#")
+		out[s.SessionID] = adminSession{
+			sid: sid, rdp: remote, disconnected: s.State == windows.WTSDisconnected,
+			local: s.State == windows.WTSActive && strings.EqualFold(station, "Console"),
 		}
 	}
 	return out
 }
 
 // startAdminHelper starts the helper on a session's screen with the service's own rights.
-func startAdminHelper(session uint32, sid, app string, source uint32) (windows.Handle, error) {
+func startAdminHelper(session uint32, sid, app string, source uint32) (adminChild, error) {
 	exe, err := os.Executable()
 	if err != nil {
-		return 0, err
+		return adminChild{}, err
 	}
 	var own, tok windows.Token
 	if err := windows.OpenProcessToken(windows.CurrentProcess(), windows.TOKEN_DUPLICATE|windows.TOKEN_QUERY, &own); err != nil {
-		return 0, err
+		return adminChild{}, err
 	}
 	defer own.Close()
 	if err := windows.DuplicateTokenEx(own, windows.MAXIMUM_ALLOWED, nil, windows.SecurityIdentification, windows.TokenPrimary, &tok); err != nil {
-		return 0, err
+		return adminChild{}, err
 	}
 	defer tok.Close()
 	if err := windows.SetTokenInformation(tok, windows.TokenSessionId, (*byte)(unsafe.Pointer(&session)), 4); err != nil {
-		return 0, err
+		return adminChild{}, err
 	}
 	args, desktop := []string{exe, "-admin-helper", sid, app}, `winsta0\default`
 	if source != 0 {
@@ -514,12 +527,36 @@ func startAdminHelper(session uint32, sid, app string, source uint32) (windows.H
 	line := windows.ComposeCommandLine(args)
 	si := windows.StartupInfo{Desktop: windows.StringToUTF16Ptr(desktop)}
 	si.Cb = uint32(unsafe.Sizeof(si))
-	var pi windows.ProcessInformation
-	const noWindow = 0x08000000
-	if err := windows.CreateProcessAsUser(tok, windows.StringToUTF16Ptr(exe), windows.StringToUTF16Ptr(line), nil, nil, false,
-		noWindow, nil, windows.StringToUTF16Ptr(filepath.Dir(exe)), &si, &pi); err != nil {
-		return 0, err
+	// A job is bound to its first process's Windows session. Winlogon and
+	// the disconnected user therefore cannot share a job. Start suspended
+	// so the helper never serves a request without lifetime supervision.
+	job, err := windows.CreateJobObject(nil, nil)
+	if err != nil {
+		return adminChild{}, err
 	}
-	windows.CloseHandle(pi.Thread)
-	return pi.Process, nil
+	var limits windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+	limits.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+	if _, err = windows.SetInformationJobObject(job, windows.JobObjectExtendedLimitInformation,
+		uintptr(unsafe.Pointer(&limits)), uint32(unsafe.Sizeof(limits))); err != nil {
+		windows.CloseHandle(job)
+		return adminChild{}, err
+	}
+	var pi windows.ProcessInformation
+	if err := windows.CreateProcessAsUser(tok, windows.StringToUTF16Ptr(exe), windows.StringToUTF16Ptr(line), nil, nil, false,
+		windows.CREATE_NO_WINDOW|windows.CREATE_SUSPENDED, nil, windows.StringToUTF16Ptr(filepath.Dir(exe)), &si, &pi); err != nil {
+		windows.CloseHandle(job)
+		return adminChild{}, err
+	}
+	defer windows.CloseHandle(pi.Thread)
+	child := adminChild{sid: sid, process: pi.Process, job: job}
+	if err := windows.AssignProcessToJobObject(job, pi.Process); err != nil {
+		_ = windows.TerminateProcess(pi.Process, 1)
+		child.stop()
+		return adminChild{}, err
+	}
+	if _, err := windows.ResumeThread(pi.Thread); err != nil {
+		child.stop()
+		return adminChild{}, err
+	}
+	return child, nil
 }

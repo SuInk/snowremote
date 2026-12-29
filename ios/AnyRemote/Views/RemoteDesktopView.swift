@@ -12,7 +12,6 @@ private struct DesktopResult: Decodable {
     var message = ""
     var width = 0
     var height = 0
-    var hasPassword = false
 
     init(code: String, message: String) { self.code = code; self.message = message }
 
@@ -23,10 +22,9 @@ private struct DesktopResult: Decodable {
         message = try c.decodeIfPresent(String.self, forKey: .message) ?? ""
         width = try c.decodeIfPresent(Int.self, forKey: .width) ?? 0
         height = try c.decodeIfPresent(Int.self, forKey: .height) ?? 0
-        hasPassword = try c.decodeIfPresent(Bool.self, forKey: .hasPassword) ?? false
     }
 
-    enum CodingKeys: String, CodingKey { case ok, code, message, width, height, hasPassword }
+    enum CodingKeys: String, CodingKey { case ok, code, message, width, height }
 }
 
 /// Takes the core's pictures for one attempt; an older attempt's are dropped.
@@ -70,10 +68,6 @@ final class RemoteDesktopSession: ObservableObject, TypingTarget {
 
     @Published var phase: Phase = .connecting
     @Published var passwordSaveFailed = false
-    @Published var hasPassword = false
-    @Published var autoUnlock: Bool
-    @Published var passwordNotice: String?
-    private var autoUnlockKey: String { "desktopAutoUnlock:\(host.id)" }
     // Frames go straight to the layer. Keep the first even if it precedes the connection result.
     var frame: CGImage? { didSet { if let frame { onFrame?(frame) } } }
     var onFrame: ((CGImage) -> Void)?
@@ -92,31 +86,6 @@ final class RemoteDesktopSession: ObservableObject, TypingTarget {
     init(host: SSHHost, core: MobilecoreCore?) {
         self.host = host
         self.core = core
-        self.autoUnlock = UserDefaults.standard.bool(forKey: "desktopAutoUnlock:\(host.id)")
-    }
-
-    func setAutoUnlock(_ on: Bool) {
-        autoUnlock = on
-        UserDefaults.standard.set(on, forKey: autoUnlockKey)
-    }
-
-    @discardableResult
-    func typePassword(submit: Bool = true) -> Bool {
-        guard phase == .connected, let core else { return false }
-        let ok = core.desktopTypePassword(submit)
-        if ok {
-            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-            showNotice(submit ? "已输入密码并回车" : "已填入密码")
-        }
-        return ok
-    }
-
-    private func showNotice(_ text: String) {
-        passwordNotice = text
-        let shown = text
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
-            if self?.passwordNotice == shown { self?.passwordNotice = nil }
-        }
     }
 
     func connect(password: String = "", remember: Bool = false) {
@@ -152,7 +121,6 @@ final class RemoteDesktopSession: ObservableObject, TypingTarget {
                             self.passwordSaveFailed = true
                         }
                     }
-                    self.hasPassword = r.hasPassword
                     self.phase = .connected
                 } else if r.code == "need-password" || r.code == "auth" {
                     self.phase = .needPassword(error: r.code == "auth" ? r.message : nil)
@@ -263,8 +231,6 @@ struct RemoteDesktopScreen: View {
     @StateObject private var session: RemoteDesktopSession
     @State private var typing = false
     @State private var remember = false
-    @State private var showUnlockPrompt = false
-    @State private var autoUnlockedThisAttempt = false
 
     init(host: SSHHost, core: MobilecoreCore?) {
         _session = StateObject(wrappedValue: RemoteDesktopSession(host: host, core: core))
@@ -276,53 +242,7 @@ struct RemoteDesktopScreen: View {
         NavigationStack {
             if session.phase == .connected {
                 VStack(spacing: 0) {
-                    ZStack(alignment: .top) {
-                        DesktopSurface(session: session, typing: typing)
-                        VStack(spacing: 8) {
-                            if showUnlockPrompt, session.hasPassword {
-                                HStack(spacing: 8) {
-                                    Button {
-                                        showUnlockPrompt = false
-                                        session.typePassword(submit: true)
-                                    } label: {
-                                        Label("点击输入密码解锁", systemImage: "key.fill")
-                                            .font(.subheadline.weight(.medium))
-                                            .foregroundStyle(.white)
-                                    }
-                                    .buttonStyle(.plain)
-                                    Button {
-                                        withAnimation { showUnlockPrompt = false }
-                                    } label: {
-                                        Image(systemName: "xmark")
-                                            .font(.caption.weight(.semibold))
-                                            .foregroundStyle(.white.opacity(0.75))
-                                            .frame(width: 24, height: 24)
-                                            .contentShape(Rectangle())
-                                    }
-                                    .buttonStyle(.plain)
-                                    .accessibilityLabel("关闭解锁提示")
-                                }
-                                .padding(.leading, 14)
-                                .padding(.trailing, 8)
-                                .padding(.vertical, 8)
-                                .background(.ultraThinMaterial, in: Capsule())
-                                .overlay(Capsule().strokeBorder(.white.opacity(0.18), lineWidth: 0.5))
-                                .transition(.move(edge: .top).combined(with: .opacity))
-                            }
-                            if let notice = session.passwordNotice {
-                                Text(notice)
-                                    .font(.caption.weight(.medium))
-                                    .foregroundStyle(.white)
-                                    .padding(.horizontal, 12)
-                                    .padding(.vertical, 6)
-                                    .background(.ultraThinMaterial, in: Capsule())
-                                    .transition(.opacity)
-                            }
-                        }
-                        .padding(.top, 10)
-                        .animation(.snappy, value: showUnlockPrompt)
-                        .animation(.easeInOut(duration: 0.2), value: session.passwordNotice)
-                    }
+                    DesktopSurface(session: session, typing: typing)
                     DesktopControls(session: session, typing: $typing, back: { dismiss() })
                         .background {
                             DirectTyping(session: session, active: $typing).frame(width: 1, height: 1).opacity(0.01)
@@ -346,26 +266,7 @@ struct RemoteDesktopScreen: View {
             Button("好", role: .cancel) {}
         }
         .onChange(of: session.phase) { _, phase in
-            if phase != .connected {
-                typing = false
-                session.command = false
-                showUnlockPrompt = false
-                autoUnlockedThisAttempt = false
-            } else if host.kind == "vnc", session.hasPassword {
-                if session.autoUnlock {
-                    if !autoUnlockedThisAttempt {
-                        autoUnlockedThisAttempt = true
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-                            if session.phase == .connected { session.typePassword(submit: true) }
-                        }
-                    }
-                } else {
-                    showUnlockPrompt = true
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 10.0) {
-                        withAnimation { showUnlockPrompt = false }
-                    }
-                }
-            }
+            if phase != .connected { typing = false; session.command = false }
         }
         .onAppear {
             session.onFirstFrame = { [weak model, id = host.id] img in

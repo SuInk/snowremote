@@ -3,6 +3,19 @@ import XCTest
 
 // The same cases as the Android app's ListOrderTest.kt.
 final class ListOrderTests: XCTestCase {
+    @MainActor func testGroupingMenuOnlyChangesWithItsVisibleOptions() {
+        func menu(_ mode: WorkspaceGroupBy = .custom, urgent: Bool = true, canSelect: Bool = true) -> WorkspaceGroupingMenu {
+            WorkspaceGroupingMenu(grouping: mode, showUrgent: urgent, canSelect: canSelect,
+                                  setGrouping: { _ in }, setUrgent: { _ in }, arrange: {})
+        }
+        let shown = menu()
+        // Each snapshot supplies new closures, even if the menu is still the same.
+        XCTAssertEqual(shown, menu())
+        XCTAssertNotEqual(shown, menu(.byComputer))
+        XCTAssertNotEqual(shown, menu(urgent: false))
+        XCTAssertNotEqual(shown, menu(canSelect: false))
+    }
+
     func testWorkspaceDeleteSkipsLiveTerminalsAndKeepsHostIdentity() throws {
         let session = try JSONDecoder().decode(TermSession.self, from: Data(#"{"session_id":"s","title":"Job","running":true}"#.utf8))
         let live = WorkspaceItem.liveTerminal(session, hostID: "a", hostName: "Mac")

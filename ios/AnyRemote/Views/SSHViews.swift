@@ -12,9 +12,9 @@ enum ServerRoute: String, CaseIterable {
 
     var label: String {
         switch self {
-        case .lan: return "局域网"
+        case .lan: return say("局域网", "Local network")
         case .tailscale: return "Tailscale"
-        case .remote: return "远程"
+        case .remote: return say("远程", "Remote")
         }
     }
 
@@ -42,6 +42,7 @@ enum ServerRoute: String, CaseIterable {
 }
 
 enum ServerReach: Equatable {
+    case looking
     case online
     case unknown
     case offline
@@ -50,19 +51,27 @@ enum ServerReach: Equatable {
 /// Lightweight TCP reachability probe for RDP / VNC / SSH hosts in the devices list.
 @MainActor
 final class ServerProber: ObservableObject {
-    @Published private(set) var states: [String: ServerReach] = [:]
+    @Published private var states: [String: ServerReach] = [:]
     private var generation = 0
     private static let queue = DispatchQueue(label: "net.0oq.anyremote.serverprobe", qos: .utility)
+
+    /// Show a pending badge even before onAppear starts the first probe.
+    func reach(of host: SSHHost) -> ServerReach {
+        states[host.id] ?? .looking
+    }
 
     func probe(_ hosts: [SSHHost], onTailscale: Bool) {
         generation += 1
         let gen = generation
         let ids = Set(hosts.map(\.id))
-        states = states.filter { ids.contains($0.key) }
+        var next = states.filter { ids.contains($0.key) }
         for host in hosts {
             let addr = host.addr.trimmingCharacters(in: .whitespacesAndNewlines)
             let portNum = host.port > 0 ? host.port : SSHHostEditor.defaultPort(host.kind)
-            guard !addr.isEmpty, let nwPort = NWEndpoint.Port(rawValue: UInt16(clamping: portNum)) else { continue }
+            guard !addr.isEmpty, let nwPort = NWEndpoint.Port(rawValue: UInt16(clamping: portNum)) else {
+                next[host.id] = .unknown
+                continue
+            }
             let route = ServerRoute.of(addr)
             let hostID = host.id
             Self.checkTCP(host: addr, port: nwPort, timeout: 0.6) { [weak self] ok in
@@ -79,6 +88,7 @@ final class ServerProber: ObservableObject {
                 }
             }
         }
+        states = next
     }
 
     private nonisolated static func checkTCP(host: String, port: NWEndpoint.Port, timeout: TimeInterval, done: @escaping (Bool) -> Void) {
@@ -246,24 +256,14 @@ struct ServerRow: View {
         ServerMenu(host: host, open: { screens.opened = host }, edit: { screens.editing = host }, delete: { screens.deleting = host })
     }
 
-    private var route: ServerRoute { ServerRoute.of(host.addr) }
-
-    private var badge: ScreenThumb.Badge {
-        switch reach {
-        case .online:
-            return .init(text: route.label, color: .green)
-        case .offline:
-            return .init(text: "离线", color: .gray)
-        case .unknown:
-            return .init(text: route.label, color: route == .tailscale ? .blue : .secondary)
-        }
-    }
-
     var body: some View {
-        Button { if !HoldGate.justHeld { screens.opened = host } } label: {
+        Button {
+            if !CardSwipe.justSwiped, !HoldGate.justHeld { screens.opened = host }
+        } label: {
             HStack(spacing: 14) {
                 ScreenThumb(image: host.isDesktop ? model.cardPicture(host.id) : nil,
-                            badge: badge, dim: reach == .offline, server: !host.isDesktop)
+                            badge: .server(reach, route: ServerRoute.of(host.addr)),
+                            dim: reach == .offline, server: !host.isDesktop)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(host.displayTitle)
                         .font(.body.weight(.semibold))
@@ -282,13 +282,9 @@ struct ServerRow: View {
         }
         .buttonStyle(.bouncyCard)
         .modifier(ServerRowMenu(dots: dots, name: host.displayTitle) { menu })
-        .cardRow()
         .onAppear { if host.isDesktop { model.loadScreenStill(host.id) } }
-        .swipeActions {
-            // A destructive swipe animates the row away before the user confirms.
-            Button("删除") { screens.deleting = host }.tint(.red)
-            Button("编辑") { screens.editing = host }.tint(.gray)
-        }
+        .cardSwipe(CardAction.manage(edit: { screens.editing = host }, delete: { screens.deleting = host }))
+        .cardRow()
     }
 }
 

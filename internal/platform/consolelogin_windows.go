@@ -12,11 +12,6 @@ import (
 	"golang.org/x/sys/windows/registry"
 )
 
-type adminSession struct {
-	sid   string
-	state uint32
-}
-
 func sessionSID(id uint32) string {
 	var tok windows.Token
 	if id == 0 || windows.WTSQueryUserToken(id, &tok) != nil {
@@ -39,7 +34,7 @@ func loginAuthorized(sid, app string) bool {
 	}
 	defer key.Close()
 	version, _, err := key.GetIntegerValue("Protocol")
-	if err != nil || version != adminVersion {
+	if err != nil || version < adminLoginVersion || version > adminVersion {
 		return false
 	}
 	path, _, err := key.GetStringValue("App")
@@ -64,59 +59,32 @@ func emptyConsole(id uint32) bool {
 }
 
 func (k *adminKeeper) stopLogin() {
-	if k.loginProcess != 0 {
-		_ = windows.TerminateProcess(k.loginProcess, 0)
-		_, _ = windows.WaitForSingleObject(k.loginProcess, 2000)
-		windows.CloseHandle(k.loginProcess)
-		k.loginProcess = 0
-	}
+	k.loginChild.stop()
+	k.loginChild = adminChild{}
 	k.login = loginRoute{}
 }
 
 // Called on session changes and on the service timer. The normal, same-session
 // helpers stay in place so they can take over immediately after sign-in.
 func (k *adminKeeper) keepLogin(sessions map[uint32]adminSession, users map[string]string) {
-	rdp := make(map[uint32]string)
-	var eligible []loginCandidate
-	for id, s := range sessions {
-		app := users[s.sid]
-		if app == "" {
-			continue
-		}
-		proto, ok := wtsValue[uint16](id, wtsClientProtocolType)
-		remote := ok && proto == 2
-		if s.state != windows.WTSActive || !ok {
-			remote = remote || k.rdp[id] == s.sid
-		}
-		if remote {
-			rdp[id] = s.sid
-		}
-		if s.state == windows.WTSDisconnected && loginAuthorized(s.sid, app) {
-			eligible = append(eligible, loginCandidate{id, s.sid, app, remote})
-		}
-	}
-	k.rdp = rdp
-	next := chooseLoginRoute(windows.WTSGetActiveConsoleSessionId(), eligible)
+	next := k.tracker.route(time.Now(), windows.WTSGetActiveConsoleSessionId(), sessions, users, loginAuthorized)
 	if next.source != 0 && !emptyConsole(next.console) {
 		next = loginRoute{}
 	}
-	if k.loginProcess != 0 {
-		if state, err := windows.WaitForSingleObject(k.loginProcess, 0); err == nil && state == uint32(windows.WAIT_TIMEOUT) && k.login == next {
+	if k.loginChild.process != 0 {
+		if state, err := windows.WaitForSingleObject(k.loginChild.process, 0); err == nil && state == uint32(windows.WAIT_TIMEOUT) && k.login == next {
 			return
 		}
 		k.stopLogin()
 	}
-	if next.source == 0 || k.job == 0 {
+	if next.source == 0 {
 		return
 	}
-	process, err := startAdminHelper(next.console, next.sid, next.app, next.source)
+	child, err := startAdminHelper(next.console, next.sid, next.app, next.source)
 	if err != nil {
 		return
 	}
-	k.login, k.loginProcess = next, process
-	if windows.AssignProcessToJobObject(k.job, process) != nil {
-		k.stopLogin()
-	}
+	k.login, k.loginChild = next, child
 }
 
 func loginPipe(source uint32) string { return fmt.Sprintf(`\\.\pipe\AnyRemoteLogin-%d`, source) }
@@ -139,6 +107,17 @@ func probeConsoleLogin() loginDisplay {
 		}
 	}
 	return loginDisplay{}
+}
+
+// Each handoff starts a new helper. Discard all three pipes together, even
+// when the console ID and resolution haven't changed since the last login.
+func closeConsoleLogin() {
+	for _, link := range []*adminLink{&loginProbe, &loginPicture, &loginInput} {
+		link.mu.Lock()
+		link.drop()
+		link.next = time.Time{}
+		link.mu.Unlock()
+	}
 }
 
 var pGetThreadDesktop = user32.NewProc("GetThreadDesktop")

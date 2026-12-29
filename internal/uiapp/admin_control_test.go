@@ -121,3 +121,33 @@ func TestAdminServiceUpdateForConsoleLogin(t *testing.T) {
 		t.Fatalf("update: %+v", app.admin)
 	}
 }
+
+func TestAdminOfferRDPUpgradeOnce(t *testing.T) {
+	for _, accept := range []bool{false, true} {
+		f := &fakeAdmin{}
+		f.state.Store(int32(platform.AdminUpdate))
+		f.install(t)
+		app, tt := adminApp(t)
+		app.settings.AdminAsked = true
+		app.admin.state = platform.AdminUpdate
+		app.offerAdminControl()
+		button := "暂不更新"
+		if accept {
+			button = "更新服务"
+		}
+		if !pump(t, tt, 3*time.Second, func() bool { return tt.HasText(button) }) || f.calls.Load() != 0 {
+			t.Fatal("expected an explicit service update offer")
+		}
+		if err := tt.Click(button); err != nil {
+			t.Fatal(err)
+		}
+		if !pump(t, tt, 3*time.Second, func() bool { return !app.admin.ask && !app.admin.busy }) ||
+			!app.settings.AdminRDPUpdateAsked || (f.calls.Load() == 1) != accept {
+			t.Fatalf("accept=%v: %+v, calls=%d", accept, app.admin, f.calls.Load())
+		}
+		app.offerAdminControl()
+		if app.admin.ask {
+			t.Fatal("repeated service update offer")
+		}
+	}
+}

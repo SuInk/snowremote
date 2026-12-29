@@ -184,7 +184,7 @@ struct ComputerList: View {
                                     }
                                     ForEach(servers) { h in
                                         // CardMenu fades its dots in place. Switching menu types would rebuild the row.
-                                        ServerRow(host: h, dots: q.isEmpty, reach: serverProber.states[h.id] ?? .unknown)
+                                        ServerRow(host: h, dots: q.isEmpty, reach: serverProber.reach(of: h))
                                             .modifier(ArrangeCard(
                                                 on: arranging, name: h.displayTitle, picked: pickedServers.contains(h.id),
                                                 draggable: false,
@@ -232,7 +232,7 @@ struct ComputerList: View {
                         if !groupServers.isEmpty {
                             Section {
                                 ForEach(groupServers) { h in
-                                    ServerRow(host: h, dots: q.isEmpty, reach: serverProber.states[h.id] ?? .unknown)
+                                    ServerRow(host: h, dots: q.isEmpty, reach: serverProber.reach(of: h))
                                 }
                             } header: {
                                 Text("\(label) \(groupServers.count)").font(.subheadline.weight(.semibold)).foregroundStyle(Color.secondary)
@@ -241,12 +241,12 @@ struct ComputerList: View {
                     }
                 } else {
                     let lanComputers = all.filter { $0.reach == .lan }
-                    let lanServers = allServers.filter { ServerRoute.of($0.addr) == .lan && (serverProber.states[$0.id] ?? .unknown) != .offline }
+                    let lanServers = allServers.filter { ServerRoute.of($0.addr) == .lan && serverProber.reach(of: $0) != .offline }
                     let tsComputers = all.filter { $0.reach == .tailscale }
-                    let tsServers = allServers.filter { ServerRoute.of($0.addr) == .tailscale && (serverProber.states[$0.id] ?? .unknown) != .offline }
-                    let remoteServers = allServers.filter { ServerRoute.of($0.addr) == .remote && (serverProber.states[$0.id] ?? .unknown) != .offline }
+                    let tsServers = allServers.filter { ServerRoute.of($0.addr) == .tailscale && serverProber.reach(of: $0) != .offline }
+                    let remoteServers = allServers.filter { ServerRoute.of($0.addr) == .remote && serverProber.reach(of: $0) != .offline }
                     let offComputers = all.filter { $0.reach == .offline || $0.reach == .looking }
-                    let offServers = allServers.filter { (serverProber.states[$0.id] ?? .unknown) == .offline }
+                    let offServers = allServers.filter { serverProber.reach(of: $0) == .offline }
                     let netGroups: [(String, [Computer], [SSHHost])] = [
                         ("局域网", lanComputers, lanServers),
                         ("Tailscale", tsComputers, tsServers),
@@ -270,7 +270,7 @@ struct ComputerList: View {
                                 }
                                 if extraHere { CurrentConnectionRow(editing: $editing).cardRow() }
                                 ForEach(srvs) { h in
-                                    ServerRow(host: h, dots: q.isEmpty, reach: serverProber.states[h.id] ?? .unknown)
+                                    ServerRow(host: h, dots: q.isEmpty, reach: serverProber.reach(of: h))
                                 }
                             } header: {
                                 Text("\(label) \(cnt)").font(.subheadline.weight(.semibold)).foregroundStyle(Color.secondary)
@@ -835,8 +835,9 @@ private struct ComputerRow: View {
         .onAppear { model.loadScreenStill(computer.id) }
         .cardSwipe(
             (model.canWake(computer) ? [CardAction("唤醒", "power", .orange) { model.wake(computer) }] : [])
-                + [CardAction("编辑", "pencil", .gray) { editing = EditedComputer(id: computer.id, name: computer.name) }]
-                + (computer.saved != nil ? [CardAction("删除", "trash", .red) { deleting = true }] : [])
+                + CardAction.manage(
+                    edit: { editing = EditedComputer(id: computer.id, name: computer.name) },
+                    delete: computer.saved != nil ? { deleting = true } : nil)
         )
         .accessibilityHint(model.failure(computer) == nil ? "" : "查看连不上的原因")
         .modifier(DeleteComputer(computer: computer, asking: $deleting))
@@ -880,21 +881,9 @@ private struct ComputerRow: View {
         return f
     }
 
-    private var badge: ScreenThumb.Badge? {
+    private var badge: ScreenThumb.Badge {
         if let f = shownFailure { return .init(text: f.label, color: .orange) }
-        switch computer.reach {
-        case .lan: return .init(text: say("局域网", "Local network"), color: .green)
-        case .tailscale: return .init(text: "在线", color: .green)
-        case .looking, .offline: return nil
-        }
-    }
-
-    private var dotColor: Color {
-        switch computer.reach {
-        case .lan: return .green
-        case .tailscale: return .teal
-        case .looking, .offline: return Color(uiColor: .systemGray3)
-        }
+        return .computer(computer.reach)
     }
 
     private var subtitle: String {
@@ -923,10 +912,35 @@ struct ScreenThumb: View {
     struct Badge {
         var text: String
         var color: Color
+
+        private static let looking = Self(text: say("查找中", "Searching"), color: .orange)
+        private static let offline = Self(text: say("离线", "Offline"), color: .gray)
+
+        private static func online(_ route: ServerRoute) -> Self {
+            .init(text: route == .lan ? route.label : say("在线", "Online"), color: .green)
+        }
+
+        static func computer(_ reach: Computer.Reach) -> Self {
+            switch reach {
+            case .lan: return .online(.lan)
+            case .tailscale: return .online(.tailscale)
+            case .looking: return .looking
+            case .offline: return .offline
+            }
+        }
+
+        static func server(_ reach: ServerReach, route: ServerRoute) -> Self {
+            switch reach {
+            case .looking: return .looking
+            case .offline: return .offline
+            case .online: return .online(route)
+            case .unknown: return .init(text: route.label, color: route == .tailscale ? .blue : .secondary)
+            }
+        }
     }
 
     var image: UIImage?
-    var badge: Badge?
+    var badge: Badge
     var dim = false
     var server = false
     @Environment(\.arrangingCards) private var arranging
@@ -957,15 +971,13 @@ struct ScreenThumb: View {
                 Rectangle()
                     .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
             )
-            if let badge {
-                HStack(spacing: 4) {
-                    Circle().fill(badge.color).frame(width: 6, height: 6)
-                    Text(badge.text).font(.system(size: 10, weight: .semibold)).foregroundStyle(.white)
-                }
-                .padding(.horizontal, 6).padding(.vertical, 2)
-                .background(.black.opacity(0.55), in: Capsule())
-                .padding(5)
+            HStack(spacing: 4) {
+                Circle().fill(badge.color).frame(width: 6, height: 6)
+                Text(badge.text).font(.system(size: 10, weight: .semibold)).foregroundStyle(.white)
             }
+            .padding(.horizontal, 6).padding(.vertical, 2)
+            .background(.black.opacity(0.55), in: Capsule())
+            .padding(5)
         }
         .frame(width: width, height: 86)
     }
@@ -1361,6 +1373,13 @@ struct CardAction: Identifiable {
         self.symbol = symbol
         self.color = color
         self.run = run
+    }
+
+    /// Device cards share the same actions. Each row presents its own deletion confirmation.
+    static func manage(edit: @escaping () -> Void, delete: (() -> Void)?) -> [Self] {
+        var actions = [Self("编辑", "pencil", .gray, run: edit)]
+        if let delete { actions.append(Self("删除", "trash", .red, run: delete)) }
+        return actions
     }
 }
 
