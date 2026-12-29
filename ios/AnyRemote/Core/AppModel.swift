@@ -2242,7 +2242,7 @@ final class AppModel: ObservableObject {
     // MARK: - Account
     //
     // Username and password on the AnyRemote account service. The Go core signs with this phone's key and
-    // keeps the account's device list, so computers on the same account need no code, only 允许 there once.
+    // keeps the account's device list, so computers on the same account connect without a code or a separate approval.
 
     static let accountService = "https://anyremote.0oq.net"
 

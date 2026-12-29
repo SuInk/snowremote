@@ -139,9 +139,8 @@ func (s *Server) keepChainFresh(ctx context.Context, sess AccountSession, wake c
 	}
 }
 
-// SetAccountChain gives this computer its account's device chain (from the account service, once the
-// computer is let in): devices active on it may ask to connect, and come in once allowed here. See
-// auth/account_chain.go.
+// SetAccountChain updates the verified device list from the account service.
+// Active devices can connect automatically when account access is enabled.
 func (s *Server) SetAccountChain(accountID string, recs []devicechain.Record) error {
 	if err := s.auth.SetAccountChain(accountID, recs); err != nil {
 		return err

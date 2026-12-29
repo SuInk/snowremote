@@ -21,7 +21,6 @@ type lanAsk struct {
 	answer     chan bool // buffered: the first answer counts
 	open       bool
 	account    bool // on this computer's Tailscale account
-	onAccount  bool // on this computer's AnyRemote account
 }
 
 func (q *lanAsk) say(ok bool) {
@@ -33,7 +32,7 @@ func (q *lanAsk) say(ok bool) {
 
 // askLANDevice asks the person here whether to let a device in (host.PairingApprover, called by the host).
 func (a *App) askLANDevice(ctx context.Context, req host.PairingRequest) bool {
-	q := &lanAsk{name: askerName(req.DeviceName), code: req.Code, answer: make(chan bool, 1), open: true, account: req.SameAccount, onAccount: req.OnAccount}
+	q := &lanAsk{name: askerName(req.DeviceName), code: req.Code, answer: make(chan bool, 1), open: true, account: req.SameAccount}
 	a.runUI(func() {
 		a.lanAsk = q
 		a.bringForward()
@@ -72,10 +71,7 @@ func (a *App) renderLANAskSheet(c *ui.Context) {
 	}
 	t := c.Theme()
 	note := tr("它不在你的账号上。允许后，它能看到并操作这台电脑。")
-	switch {
-	case q.onAccount:
-		note = tr("它登录了你的账号。允许后，它能看到并操作这台电脑。不是你的设备，就点不允许，并在账号里移除它。")
-	case q.account:
+	if q.account {
 		note = tr("它登录了同一个 Tailscale 账号。允许后，它能看到并操作这台电脑。")
 	}
 	macDialog(c, &q.open, fmt.Sprintf(tr("允许“%s”控制这台电脑吗？"), q.name),

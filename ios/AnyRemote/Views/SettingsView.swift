@@ -805,7 +805,7 @@ private struct AccountDevicesSection: View {
             } header: {
                 Text("登录的设备")
             } footer: {
-                Text("踢出后，该设备会立即退出登录；下次连接需重新登录或在电脑上点允许。")
+                Text("踢出后，该设备会退出账号。重新登录同一账号后，可直接连接，无需在电脑上点「允许」。")
             }
             .alert("踢出「\(kicking.map { let t = model.title($0); return t.isEmpty ? "设备" : t } ?? "")」？",
                    isPresented: Binding(get: { kicking != nil }, set: { if !$0 { kicking = nil } })) {
@@ -814,7 +814,7 @@ private struct AccountDevicesSection: View {
                     if let d = kicking { Task { await model.removeFromAccount(d) } }
                 }
             } message: {
-                Text("该设备会立即退出 AnyRemote 账号，之后再连接需要重新登录。")
+                Text("该设备会退出 AnyRemote 账号。重新登录同一账号后，仍可直接连接。")
             }
         }
     }

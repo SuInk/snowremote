@@ -9,18 +9,11 @@ import (
 	"anyremote/internal/devicechain"
 )
 
-// The devices on one account know each other through its device chain (devicechain): a signed, hash-linked
-// list this device checks itself. Whoever signs in to the account can put a device of theirs on it, and
-// so could the account service, so being listed is not enough to control a computer: it lets a device ask
-// the person there. A computer lets in on its own (account_access.go) a device that
-//
-//   - the person at the computer allowed when it asked (TrustAllowed), or
-//   - was put on the list by this computer itself, or
-//   - was listed already when a version that asked nobody (up to 0.2.10) last wrote the list here.
-//
-// Never because another device vouches for it, not even an allowed one: whoever got one device in could
-// bring the next. And it stays in until a device let in here, or this computer, removes it: a stranger on
-// the account can't take it off. The service is not asked for any of this, so it works offline.
+// The host allows active devices on its verified account chain to connect when
+// account access is enabled. A device joining on its own must be confirmed by
+// the account service. Peers can only extend the chain under the stricter
+// signer rules in ExtendAccountChain. See account_access.go for which devices
+// may change access and which approvals survive loss of the account chain.
 //
 // The chain is pinned: once this device holds its account's chain (SetAccountChain), only records that
 // extend it are taken, so nobody can swap in another account's chain or roll it back to before a
@@ -159,7 +152,7 @@ func (s *Store) ChainWants(seq uint64, head string) bool {
 }
 
 // IsChainPeer reports whether a device is active, with this key, on the account chain this device holds,
-// while this device is active on it too. That lets it ask, not in (IsAccountPeer).
+// while this device is active on it too. This is independent of saved approvals.
 func (s *Store) IsChainPeer(deviceID, pubKeyB64 string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()

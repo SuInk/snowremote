@@ -176,13 +176,59 @@ func TestOwnRemovalCounts(t *testing.T) {
 			r.start(lan)
 			r.sync()
 			r.out(by+", later", r.phone)
-			r.out(by+", back on its own say", r.old)
+			r.in(by+", signed in again after restart", r.old)
 		}
 	})
 }
 
-// A removal dated in the future counts once, not again after the person allows the device anew.
-func TestAllowedAgainAfterRemoval(t *testing.T) {
+// A new sign-in must reach the computer through the service. An old session or
+// a phone's own claim that it signed in again is not enough.
+func TestAccountSignInAgainWithoutApproval(t *testing.T) {
+	for _, by := range []string{"sign out", "kicked out"} {
+		t.Run(by, func(t *testing.T) {
+			r := newRemoval(t, true)
+			signer := signerOf(t, r.phone)
+			if by == "kicked out" {
+				signer = signerOf(t, r.tablet)
+			}
+			cli, err := connectNoPIN(r.ep, r.phone)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer cli.Close()
+			r.acct.remove(signer, r.phone)
+			r.sync()
+			waitUntil(t, "the old session to close", func() bool { return len(r.srv.ActiveClients()) == 0 })
+			r.out("signed out", r.phone)
+
+			r.acct.add(signerOf(t, r.phone), r.phone)
+			if err := r.phone.SetAccountChain("a", r.acct.records()); err != nil {
+				t.Fatal(err)
+			}
+			r.out("not confirmed by the service", r.phone)
+			records := r.acct.records()
+			r.srv.SetChainRefresh(func() {
+				if err := r.srv.SetAccountChain("a", records); err != nil {
+					t.Error(err)
+				}
+			})
+			r.srv.SetPairingApprover(func(context.Context, host.PairingRequest) bool {
+				t.Error("asked for approval after sign-in")
+				return false
+			})
+			if err := ask(r.ep, r.phone); err != nil {
+				t.Fatalf("signed in again: %v", err)
+			}
+			r.acct.remove(signer, r.phone)
+			r.sync()
+			r.out("removed again", r.phone)
+		})
+	}
+}
+
+// A removal dated in the future counts once, even when a single refresh also
+// delivers the subsequent sign-in.
+func TestSignInAgainInSameRefresh(t *testing.T) {
 	r := newRemoval(t, true)
 	rec, err := r.acct.st.Next(signerOf(t, r.tablet), devicechain.Record{Op: devicechain.OpRemove, DeviceID: r.phone.Identity().DeviceID}, time.Now().AddDate(50, 0, 0).Unix())
 	if err != nil {
@@ -194,12 +240,7 @@ func TestAllowedAgainAfterRemoval(t *testing.T) {
 	r.acct.recs = append(r.acct.recs, rec)
 	r.acct.add(signerOf(t, r.phone), r.phone)
 	r.sync()
-	r.out("removed", r.phone)
-	r.srv.SetPairingApprover(func(context.Context, host.PairingRequest) bool { return true })
-	if err := ask(r.ep, r.phone); err != nil {
-		t.Fatal(err)
-	}
-	r.srv.SetPairingApprover(nil)
+	r.in("signed in again", r.phone)
 	for i := 0; i < 2; i++ {
 		d := newStore(t)
 		r.acct.add(signerOf(t, d), d)
