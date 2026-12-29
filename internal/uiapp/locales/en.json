@@ -523,6 +523,7 @@
   "连接其他电脑": "Connect to Another Computer",
   "连接到远端主机…": "Connect to Remote Host…",
   "连接已断开": "Disconnected",
+  "对方电脑已断开连接": "The remote computer ended the connection.",
   "退出": "Quit",
   "退出 AnyRemote": "Quit AnyRemote",
   "退出登录": "Sign out",

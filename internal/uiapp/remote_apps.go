@@ -235,12 +235,12 @@ func (a *App) startPeek(sc sideComputer) {
 						}
 					})
 				},
-				OnDisconnect: func(error) { fail(false) },
+				OnDisconnect: func(err error) { fail(errors.Is(err, clientconn.ErrHostDisconnected)) },
 			},
 		})
 		if err != nil {
 			var denied *clientconn.ErrPairingDenied
-			fail(errors.Is(err, clientconn.ErrPINRequired) || errors.As(err, &denied) || strings.Contains(err.Error(), "同一账号"))
+			fail(errors.Is(err, clientconn.ErrHostDisconnected) || errors.Is(err, clientconn.ErrPINRequired) || errors.As(err, &denied) || strings.Contains(err.Error(), "同一账号"))
 			return
 		}
 		a.runUI(func() {

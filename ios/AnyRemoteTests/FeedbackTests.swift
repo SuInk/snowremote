@@ -29,7 +29,7 @@ final class FeedbackTests: XCTestCase {
     /// 反馈 is offered where nobody can tell what to do, and not where the panel says it.
     func testOfferedOnlyWhenPuzzling() {
         for (code, offered) in [("network", true), ("wrong_host", true), ("denied", false),
-                                ("not_on_account", false), ("self", false)] {
+                                ("not_on_account", false), ("self", false), ("host_disconnected", false)] {
             let s = try! JSONDecoder().decode(ConnectionState.self, from: Data("""
                 {"phase":"failed","host":{"host_id":"","hostname":""},"p2p":false,"error_code":"\(code)","error_message":"连不上：没有回应"}
                 """.utf8))

@@ -94,9 +94,10 @@ type Server struct {
 
 	chainAgent chainAgent // keeps the account chain fresh from the account service (chain_agent.go)
 
-	clientsMu sync.Mutex
-	clients   map[*clientConn]struct{}
-	connLog   *connLog
+	clientsMu    sync.Mutex
+	clients      map[*clientConn]struct{}
+	disconnected map[string]time.Time // under clientsMu: require a fresh manual connection from these devices
+	connLog      *connLog
 
 	receivedMu sync.Mutex
 	onReceived func(ReceivedFile) // OnFileReceived
@@ -949,20 +950,51 @@ func (s *Server) InUse() bool {
 	return false
 }
 
-// DisconnectClient closes every connection of the controller with deviceID and reports how many it closed.
+// DisconnectClient ends this device's sessions until the user explicitly connects again.
+// Record that decision before closing any socket: a viewer can retry before the others close.
 func (s *Server) DisconnectClient(deviceID string) int {
+	if deviceID == "" {
+		return 0
+	}
 	s.clientsMu.Lock()
+	if s.disconnected == nil {
+		s.disconnected = make(map[string]time.Time)
+	}
+	s.disconnected[deviceID] = time.Now()
 	var list []*clientConn
 	for c := range s.clients {
 		if c.authed && c.deviceID == deviceID {
+			c.authed = false
 			list = append(list, c)
 		}
 	}
 	s.clientsMu.Unlock()
+	// A stalled viewer should not delay stopping the others.
+	var done sync.WaitGroup
 	for _, c := range list {
-		c.close()
+		done.Go(func() { c.closeSession(true) })
 	}
+	done.Wait()
 	return len(list)
+}
+
+// mayResume is checked with clientsMu held, including when publishing a new
+// authenticated connection. Older clients only set AskApproval on a user action.
+func (s *Server) mayResume(hello protocol.HelloRequest, started time.Time) bool {
+	at, stopped := s.disconnected[hello.DeviceID]
+	if !stopped {
+		return true
+	}
+	manual := hello.Intent == protocol.ConnectManual || hello.Intent == "" && hello.AskApproval
+	return manual && !hello.Peek && started.After(at)
+}
+
+func (c *clientConn) refuseResume(reqID string, hello protocol.HelloRequest) {
+	code := protocol.ErrCodeHostDisconnected
+	if hello.Intent == "" {
+		code = protocol.ErrCodePairingDenied // older clients already stop retrying on this code
+	}
+	c.sendSyncError(reqID, code, "对方电脑已断开连接，请手动重新连接")
 }
 
 func (s *Server) broadcastEnvelope(msgType protocol.MessageType, payload any) {
@@ -1201,8 +1233,8 @@ type clientConn struct {
 	deviceID    string
 	deviceName  string
 	devicePub   string
-	logRec      *ConnRecord // its stay in the connection log
-	viaAccount  bool        // let in because the device is on this host's account, not by pairing
+	logRec      atomic.Pointer[ConnRecord] // its stay in the connection log
+	viaAccount  bool                       // let in because the device is on this host's account, not by pairing
 	connectedAt time.Time
 	closed      chan struct{}
 	closeOne    sync.Once
@@ -1320,7 +1352,7 @@ func (s *Server) serveWSConn(ws *websocket.Conn) {
 
 	for {
 		mt, raw, err := cc.sec.ReadMessage()
-		if err != nil {
+		if err != nil || cc.isClosed() {
 			return
 		}
 		_ = ws.SetReadDeadline(time.Now().Add(wsReadTimeout))
@@ -1336,7 +1368,8 @@ func (s *Server) serveWSConn(ws *websocket.Conn) {
 }
 
 func (c *clientConn) performHandshake() bool {
-	_ = c.ws.SetReadDeadline(time.Now().Add(20 * time.Second))
+	started := time.Now()
+	_ = c.ws.SetReadDeadline(started.Add(20 * time.Second))
 	id := c.srv.auth.Identity()
 	sec, err := securechan.Server(c.ws, id, wsWriteTimeout)
 	if err != nil {
@@ -1366,6 +1399,13 @@ func (c *clientConn) performHandshake() bool {
 	}
 	if hello.DeviceID != sec.PeerID || hello.PublicKey != sec.PeerKey {
 		c.sendSyncError(env.RequestID, "invalid_hello", "device identity does not match TLS certificate")
+		return false
+	}
+	c.srv.clientsMu.Lock()
+	resume := c.srv.mayResume(hello, started)
+	c.srv.clientsMu.Unlock()
+	if !resume {
+		c.refuseResume(env.RequestID, hello)
 		return false
 	}
 
@@ -1562,6 +1602,12 @@ func (c *clientConn) performHandshake() bool {
 	c.srv.auth.PinPQ(hello.DeviceID)
 
 	c.srv.clientsMu.Lock()
+	if !c.srv.mayResume(hello, started) {
+		c.srv.clientsMu.Unlock()
+		c.refuseResume(authEnv.RequestID, hello)
+		return false
+	}
+	delete(c.srv.disconnected, hello.DeviceID)
 	c.deviceID = hello.DeviceID
 	c.deviceName = hello.DeviceName
 	c.devicePub = hello.PublicKey
@@ -1571,7 +1617,12 @@ func (c *clientConn) performHandshake() bool {
 	c.authed = true
 	c.srv.clientsMu.Unlock()
 	if !hello.Peek { // a device page's screen still: not a visit worth logging or telling
-		c.logRec = c.srv.connLog.begin(hello.DeviceID, hello.DeviceName, c.ws.RemoteAddr().String())
+		c.logRec.Store(c.srv.connLog.begin(hello.DeviceID, hello.DeviceName, c.ws.RemoteAddr().String()))
+		// The device can be disconnected even from begin's notification callback.
+		if c.isClosed() {
+			c.endRecord()
+			return false
+		}
 	}
 	ackEnv, _ := protocol.NewEnvelope(protocol.MsgHelloAck, authEnv.RequestID, protocol.HelloAck{
 		Trusted:    true,
@@ -2591,7 +2642,7 @@ func (c *clientConn) handleUnlockHost(req protocol.UnlockHostRequest, reqID stri
 // injectInput plays a click, key or text on the computer, from the control channel or the direct
 // (WebRTC) one, and after a click tells the phone whether it landed in a text box.
 func (c *clientConn) injectInput(ev protocol.InputEvent) {
-	if !c.takesInput(ev) {
+	if c.isClosed() || !c.takesInput(ev) {
 		return
 	}
 	if ev.Seq > 0 && ev.Typist != "" && ev.Typed() {
@@ -2860,13 +2911,28 @@ func (c *clientConn) writeRawSync(msgType int, data []byte) error {
 }
 
 func (c *clientConn) close() {
+	c.closeSession(false)
+}
+
+func (c *clientConn) endRecord() {
+	if rec := c.logRec.Swap(nil); rec != nil {
+		c.srv.connLog.end(rec)
+	}
+}
+
+func (c *clientConn) closeSession(byHost bool) {
 	c.closeOne.Do(func() {
 		close(c.closed)
-		c.srv.mic.release(c)
-		if c.logRec != nil {
-			c.srv.connLog.end(c.logRec)
+		if byHost {
+			// Bound the wait for a busy media writer. If the encrypted notice is
+			// lost, the next handshake still refuses automatic reconnection.
+			cutoff := time.AfterFunc(100*time.Millisecond, func() { _ = c.ws.Close() })
+			c.sendSyncError("", protocol.ErrCodeHostDisconnected, "对方电脑已断开连接")
+			cutoff.Stop()
 		}
 		_ = c.ws.Close()
+		c.srv.mic.release(c)
+		c.endRecord()
 		c.stopStream()
 		c.stopAudio()
 		c.closeUploads()

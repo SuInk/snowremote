@@ -1004,9 +1004,12 @@ drained:
 	})
 }
 
-// renderBanners shows the unlock, error and new-popup strips under the top bar.
+// renderBanners shows notices that stay under the top bar across pages.
 func (a *App) renderBanners(c *ui.Context) {
 	t := c.Theme()
+	if !a.sideShown() {
+		a.renderControlled(c)
+	}
 	a.renderHostPermAlert(c)
 	a.renderTopUnlockBanners(c)
 	a.renderAnnouncement(c)
@@ -1546,7 +1549,14 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 				},
 				OnDisconnect: func(err error) {
 					a.runUI(func() {
-						if a.conn == nil || seq != a.reconnectSeq {
+						if seq != a.reconnectSeq {
+							return
+						}
+						if errors.Is(err, clientconn.ErrHostDisconnected) {
+							a.hostDisconnected()
+							return
+						}
+						if a.conn == nil {
 							return
 						}
 						a.keepRecordsNow()
@@ -1592,13 +1602,14 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 			Context:             dialCtx,
 			// Only for a computer the user picked, never for a connection the app makes by itself.
 			// With a Tailscale address left to try, that comes first: the computer may know this device there.
-			AskApproval: mayAsk && overlayFallback(cands, ep) == "",
-			OnApproval:  onApproval,
+			UserInitiated: mayAsk,
+			AskApproval:   mayAsk && overlayFallback(cands, ep) == "",
+			OnApproval:    onApproval,
 		})
 		if err != nil && dialCtx.Err() == nil {
 			a.trail.Tried(ep, time.Since(began), err)
 		}
-		if err != nil && !errors.Is(err, clientconn.ErrSelfConnect) && dialCtx.Err() == nil {
+		if err != nil && !errors.Is(err, clientconn.ErrSelfConnect) && !errors.Is(err, clientconn.ErrHostDisconnected) && dialCtx.Err() == nil {
 			fb := overlayFallback(cands, ep)
 			if fb == "" && errors.Is(err, securechan.ErrHostIDMismatch) {
 				// Another computer has this address now (or pretends to): the one picked may be at another.
@@ -1638,6 +1649,10 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 			a.connecting = false
 			a.askingCode = ""
 			if err != nil {
+				if errors.Is(err, clientconn.ErrHostDisconnected) {
+					a.hostDisconnected()
+					return
+				}
 				if errors.Is(err, clientconn.ErrSelfConnect) {
 					// Not something a retry fixes: this endpoint is this device's own host.
 					a.reconnecting = false
@@ -2054,6 +2069,17 @@ func (a *App) videoDecodeWorker() {
 				a.noteFrame(img.Width, img.Height, n)
 			})
 		}
+	}
+}
+
+func (a *App) hostDisconnected() {
+	a.disconnectRemote()
+	clientconn.ForgetTyped(a.desiredHost)
+	a.wantDesktop, a.wantStayOnDevice = false, false
+	a.streamStats = protocol.StreamStats{}
+	a.errorBanner = tr("对方电脑已断开连接")
+	if a.onComputerPage() {
+		a.page = navDevices
 	}
 }
 

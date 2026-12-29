@@ -79,13 +79,14 @@ const (
 
 // Error codes of a failed connection, StateEvent.ErrorCode.
 const (
-	ErrCodeSelf         = "self"              // the endpoint is this device's own host
-	ErrCodeNotOnAccount = "not_on_account"    // the computer takes neither this device's AnyRemote account nor its Tailscale account
-	ErrCodeNotOnTailnet = ErrCodeNotOnAccount // the older name
-	ErrCodeDenied       = "denied"            // the person at the computer said no, or nobody answered
-	ErrCodeWrongHost    = "wrong_host"        // another computer answered than the one picked
-	ErrCodeNetwork      = "network"           // anything else
-	ErrCodeLost         = "lost"              // a connection that was up dropped
+	ErrCodeSelf             = "self"                           // the endpoint is this device's own host
+	ErrCodeNotOnAccount     = "not_on_account"                 // the computer takes neither this device's AnyRemote account nor its Tailscale account
+	ErrCodeNotOnTailnet     = ErrCodeNotOnAccount              // the older name
+	ErrCodeDenied           = "denied"                         // the person at the computer said no, or nobody answered
+	ErrCodeWrongHost        = "wrong_host"                     // another computer answered than the one picked
+	ErrCodeNetwork          = "network"                        // anything else
+	ErrCodeLost             = "lost"                           // a connection that was up dropped
+	ErrCodeHostDisconnected = protocol.ErrCodeHostDisconnected // the host ended it; wait for a tap
 )
 
 // StateEvent is the connection's state.
@@ -270,6 +271,23 @@ func (c *Core) emit(kind string, v any) {
 
 func (c *Core) setState(s StateEvent) {
 	c.mu.Lock()
+	c.state = s
+	c.mu.Unlock()
+	c.emit(EventState, s)
+}
+
+// A host ending the session also ends input replay. Network drops keep it for the next dial.
+func (c *Core) failConnection(seq uint64, s StateEvent) {
+	c.mu.Lock()
+	if c.seq != seq {
+		c.mu.Unlock()
+		return
+	}
+	c.cli = nil
+	if s.ErrorCode == ErrCodeHostDisconnected {
+		clientconn.ForgetTyped(c.typingTo)
+		c.typingTo = ""
+	}
 	c.state = s
 	c.mu.Unlock()
 	c.emit(EventState, s)
@@ -460,17 +478,23 @@ func (c *Core) dial(ctx context.Context, seq uint64, endpoint string, cands []st
 	fallback := tailnetFallback(cands, endpoint)
 	// With a Tailscale address left to try, that comes first: the computer may know the device there.
 	// Over Tailscale it asks too: the first time, a device on the computer's own account needs a yes.
-	ask := c.askToConnect.Load() && fallback == ""
+	picked := c.askToConnect.Load()
+	ask := picked && fallback == ""
 	began := time.Now()
 	dialTimeout, tcpTimeout := clientconn.Patience(endpoint, len(clientconn.DedupeEndpoints(cands)) > 1, preConn != nil)
 	if refusedAt != "" {
 		dialTimeout = refusedWait
 	}
+	// The reader starts before Connect returns. Publish the initial state before
+	// processing even an immediate disconnect from the host.
+	ready := make(chan struct{})
+	defer close(ready)
 	cli, snap, err := clientconn.Connect(clientconn.ConnectOptions{
 		Context:        ctx,
 		DialTimeout:    dialTimeout,
 		TCPTimeout:     tcpTimeout,
 		AskApproval:    ask,
+		UserInitiated:  picked,
 		ExpectedHostID: expect,
 		OnApproval: func(code string, h protocol.HostInfo) {
 			if c.current(seq) {
@@ -589,30 +613,32 @@ func (c *Core) dial(ctx context.Context, seq uint64, endpoint string, cands []st
 				}
 			},
 			OnRTCState: func(connected bool) {
-				if !c.current(seq) {
+				c.mu.Lock()
+				if c.seq != seq || c.state.Phase != PhaseConnected {
+					c.mu.Unlock()
 					return
 				}
-				c.mu.Lock()
+				c.state.P2P = connected
 				s := c.state
 				c.mu.Unlock()
-				if s.Phase == PhaseConnected {
-					s.P2P = connected
-					c.setState(s)
-				}
+				c.emit(EventState, s)
 			},
 			OnDisconnect: func(err error) {
+				<-ready
 				if !c.current(seq) {
 					return
 				}
-				c.mu.Lock()
-				s := c.state
-				c.cli = nil
-				c.mu.Unlock()
-				if err != nil {
-					log.Printf("[mobilecore] connection to %s lost: %v", endpoint, err) // no words for the user
+				s := StateEvent{Phase: PhaseFailed, Endpoint: endpoint, Host: c.host()}
+				if errors.Is(err, clientconn.ErrHostDisconnected) {
+					s.ErrorCode, s.ErrorMessage = classify(err)
+				} else {
+					if err != nil {
+						log.Printf("[mobilecore] connection to %s lost: %v", endpoint, err) // no words for the user
+					}
+					c.trail.Lost(s.Host.HostID, endpoint, err)
+					s.ErrorCode, s.ErrorMessage = ErrCodeLost, "连接已断开"
 				}
-				c.trail.Lost(s.Host.HostID, endpoint, err)
-				c.setState(StateEvent{Phase: PhaseFailed, Endpoint: endpoint, Host: s.Host, ErrorCode: ErrCodeLost, ErrorMessage: "连接已断开"})
+				c.failConnection(seq, s)
 			},
 		},
 	})
@@ -665,12 +691,17 @@ func (c *Core) dial(ctx context.Context, seq uint64, endpoint string, cands []st
 			}
 			endpoint, code, msg = refusedAt, ErrCodeDenied, "Tailscale 连不通；局域网里，电脑还没允许这部手机"
 		}
-		c.setState(StateEvent{Phase: PhaseFailed, Endpoint: endpoint, Host: snap.Host, ErrorCode: code, ErrorMessage: msg})
+		c.failConnection(seq, StateEvent{Phase: PhaseFailed, Endpoint: endpoint, Host: snap.Host, ErrorCode: code, ErrorMessage: msg})
 		return
 	}
 	log.Printf("[mobilecore] signed in to %s after %d ms", endpoint, time.Since(began).Milliseconds())
 	c.trail.Connected(endpoint, snap.Host.HostID, "", time.Since(began))
 	c.mu.Lock()
+	if c.seq != seq {
+		c.mu.Unlock()
+		_ = cli.Close()
+		return
+	}
 	c.cli = cli
 	c.typingTo = snap.Host.HostID
 	c.mu.Unlock()
@@ -700,6 +731,8 @@ func classify(err error) (code, message string) {
 	var denied *clientconn.ErrPairingDenied
 	msg := err.Error()
 	switch {
+	case errors.Is(err, clientconn.ErrHostDisconnected):
+		return ErrCodeHostDisconnected, clientconn.ErrHostDisconnected.Error()
 	case errors.Is(err, clientconn.ErrSelfConnect):
 		return ErrCodeSelf, "这是本机自己，不能连接并控制本机"
 	case errors.Is(err, securechan.ErrLegacy):

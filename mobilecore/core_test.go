@@ -56,6 +56,7 @@ func (r *recorder) last() StateEvent {
 func TestClassify(t *testing.T) {
 	cases := map[error]string{
 		clientconn.ErrSelfConnect:                 ErrCodeSelf,
+		clientconn.ErrHostDisconnected:            ErrCodeHostDisconnected,
 		clientconn.ErrPINRequired:                 ErrCodeNotOnAccount,
 		&clientconn.ErrPairingDenied{Reason: "x"}: ErrCodeDenied,
 		errors.New("这台电脑只让同一账号的设备连接"):             ErrCodeNotOnAccount,

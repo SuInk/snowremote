@@ -32,6 +32,9 @@ var ErrPINRequired = errors.New("pairing PIN required by host")
 // ErrSelfConnect means the endpoint is this device's own host: a device cannot connect to and control itself.
 var ErrSelfConnect = errors.New("不能连接并控制本机自己")
 
+// ErrHostDisconnected ends automatic retries, including when the host refused a resume.
+var ErrHostDisconnected = errors.New("对方电脑已断开连接")
+
 const (
 	clientHandshakeTimeout = 15 * time.Second
 	clientReadTimeout      = 8 * time.Second
@@ -162,6 +165,8 @@ type ConnectOptions struct {
 	// AskApproval (with no PIN) asks a computer that doesn't trust this device yet to have its person
 	// allow it instead of wanting a code. A computer that can't answers ErrPINRequired as before.
 	AskApproval bool
+	// UserInitiated also covers a manual dial for which approval isn't requested on this route.
+	UserInitiated bool
 	// OnApproval is told the six digits to show while the computer's person decides (the computer
 	// shows the same ones), and which computer it is. Called from the connecting goroutine.
 	OnApproval func(code string, host protocol.HostInfo)
@@ -336,6 +341,10 @@ func connect(opts ConnectOptions, tail []devicechain.Record, preConn net.Conn, p
 		return nil, protocol.StateSnapshot{}, err
 	}
 	chainSeq, chainHead := opts.Store.AccountChainHead()
+	intent := protocol.ConnectAuto
+	if (opts.UserInitiated || opts.AskApproval) && !opts.Peek {
+		intent = protocol.ConnectManual
+	}
 	helloEnv, _ := protocol.NewEnvelope(protocol.MsgHello, "init-1", protocol.HelloRequest{
 		DeviceID:    id.DeviceID,
 		DeviceName:  id.DeviceName,
@@ -345,6 +354,7 @@ func connect(opts ConnectOptions, tail []devicechain.Record, preConn net.Conn, p
 		ChainHead:   chainHead,
 		ChainTail:   tail,
 		AskApproval: opts.AskApproval && strings.TrimSpace(opts.PIN) == "",
+		Intent:      intent,
 		Peek:        opts.Peek,
 		CodeVersion: protocol.ApprovalCodeVersion,
 	})
@@ -370,6 +380,9 @@ func connect(opts ConnectOptions, tail []devicechain.Record, preConn net.Conn, p
 		_ = ws.Close()
 		if epErr.Code == protocol.ErrCodeSelfConnect {
 			return nil, protocol.StateSnapshot{}, ErrSelfConnect
+		}
+		if epErr.Code == protocol.ErrCodeHostDisconnected {
+			return nil, protocol.StateSnapshot{}, ErrHostDisconnected
 		}
 		if refusedByAnother(opts.Context, wsURL, strings.TrimSpace(opts.ExpectedHostID)) {
 			return nil, protocol.StateSnapshot{}, securechan.ErrHostIDMismatch
@@ -481,6 +494,9 @@ func connect(opts ConnectOptions, tail []devicechain.Record, preConn net.Conn, p
 		var epErr protocol.ErrorPayload
 		_ = json.Unmarshal(ackEnv.Payload, &epErr)
 		_ = ws.Close()
+		if epErr.Code == protocol.ErrCodeHostDisconnected {
+			return nil, protocol.StateSnapshot{Host: chal.Host}, ErrHostDisconnected
+		}
 		if epErr.Code == protocol.ErrCodePairingDenied {
 			return nil, protocol.StateSnapshot{Host: chal.Host}, &ErrPairingDenied{Reason: epErr.Message}
 		}
@@ -1653,7 +1669,14 @@ func (c *Client) readLoop() {
 			}
 		case protocol.MsgError:
 			var epErr protocol.ErrorPayload
-			if json.Unmarshal(env.Payload, &epErr) == nil && c.cb.OnError != nil {
+			if json.Unmarshal(env.Payload, &epErr) != nil {
+				continue
+			}
+			if epErr.Code == protocol.ErrCodeHostDisconnected {
+				exitErr = ErrHostDisconnected
+				return
+			}
+			if c.cb.OnError != nil {
 				c.cb.OnError(epErr.Code, epErr.Message)
 			}
 		}

@@ -352,6 +352,9 @@ data class ConnectFailure(
 ) {
     companion object {
         fun of(s: ConnectionState, signedOut: Boolean, onTailscale: Boolean = false): ConnectFailure = when (s.errorCode) { // the core says why in Chinese
+            Mobilecore.ErrCodeHostDisconnected -> ConnectFailure(
+                say("已断开", "Disconnected"), say("对方电脑已断开连接。", "The remote computer ended the connection."), "", answered = true,
+            )
             Mobilecore.ErrCodeNotOnAccount -> ConnectFailure(
                 say("需登录", "Sign in"), if (signedOut) say("手机和电脑要登录同一个账号。", "Sign in to the same account on both.") else say("这台电脑没登录你的账号。", "This computer isn't signed in to your account."), "",
                 offerSignIn = signedOut, answered = true,

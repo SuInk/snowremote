@@ -691,6 +691,12 @@ final class AppModel: ObservableObject {
                     scheduleReconnect() // not back yet: try again in a while
                 } else {
                     stopReconnecting()
+                    if s.errorCode == MobilecoreErrCodeHostDisconnected {
+                        autoDialed = false
+                        openDesktopNext = false
+                        restoreDesktopOn = ""
+                        streaming = nil
+                    }
                     if let w = wantedPlace, waking[w.hostID] == nil { wantedPlace = nil } // its card says why
                     // One being woken is tried a few times before it answers.
                     if let w = wantedTerminal, waking[w.hostID] == nil {
@@ -1274,7 +1280,7 @@ final class AppModel: ObservableObject {
             restoreDesktopOn = link.hostID
             return
         }
-        open(app: link)
+        open(app: link, restoring: true)
         restoringLastOpen = pendingApp != nil
     }
 
@@ -1531,8 +1537,8 @@ final class AppModel: ObservableObject {
 
     /// Opens one app of a computer full screen: connects to that computer if it isn't the one
     /// connected, launches the app if it has no window, then shows its window.
-    func open(app link: RemoteAppLink) {
-        restoringLastOpen = false
+    func open(app link: RemoteAppLink, restoring: Bool = false) {
+        restoringLastOpen = restoring
         pendingApp = (link, Date(), false, false)
         let here = connection.phase == .connected && (link.hostID.isEmpty || connection.host.hostID == link.hostID)
         if here {
@@ -1545,7 +1551,7 @@ final class AppModel: ObservableObject {
         let all = computers.mine + computers.nearbyOnly
         if let c = all.first(where: { $0.id == link.hostID }) {
             pendingApp?.dialed = true
-            connect(c)
+            connect(c, ask: !restoring)
         } else {
             pendingApp = nil
             alert = "没找到\(link.hostName.isEmpty ? "这台电脑" : link.hostName)，先在「电脑」里连上它"
@@ -1557,7 +1563,7 @@ final class AppModel: ObservableObject {
         if !p.link.hostID.isEmpty, s.host.hostID != p.link.hostID {
             if p.dialed { return } // the old computer's last news; the app's one is on its way
             pendingApp = nil
-            open(app: p.link) // connected to another computer: go to the app's one
+            open(app: p.link, restoring: restoringLastOpen) // connected to another computer: go to the app's one
             return
         }
         // Putting back what was open: an app closed since stays closed.

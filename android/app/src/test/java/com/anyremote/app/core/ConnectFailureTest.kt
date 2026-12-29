@@ -9,7 +9,7 @@ class ConnectFailureTest {
     @Test fun feedbackOnlyWhenPuzzling() {
         for ((code, offered) in listOf(
             Mobilecore.ErrCodeNetwork to true, Mobilecore.ErrCodeWrongHost to true, Mobilecore.ErrCodeDenied to false,
-            Mobilecore.ErrCodeNotOnAccount to false, Mobilecore.ErrCodeSelf to false,
+            Mobilecore.ErrCodeNotOnAccount to false, Mobilecore.ErrCodeSelf to false, Mobilecore.ErrCodeHostDisconnected to false,
         )) {
             val s = ConnectionState(phase = ConnectionState.PHASE_FAILED, errorCode = code, errorMessage = "连不上：没有回应")
             assertEquals(code, offered, ConnectFailure.of(s, signedOut = false).offerFeedback)

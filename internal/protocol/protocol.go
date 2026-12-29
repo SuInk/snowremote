@@ -325,6 +325,11 @@ type DisplayInfo struct {
 }
 
 // Authentication Handshake Payloads
+const (
+	ConnectManual = "manual"
+	ConnectAuto   = "auto"
+)
+
 type HelloRequest struct {
 	DeviceID   string `json:"device_id"`
 	DeviceName string `json:"device_name"`
@@ -341,6 +346,9 @@ type HelloRequest struct {
 	// AskApproval asks a computer that doesn't trust this device yet to ask the person at it instead of
 	// wanting a pairing code. HelloChallenge.Approval says whether it will.
 	AskApproval bool `json:"ask_approval,omitempty"`
+	// Intent distinguishes a computer the user picked from an automatic reconnect.
+	// Older clients omit it. It never grants access or replaces authentication.
+	Intent string `json:"intent,omitempty"`
 	// CodeVersion is ApprovalCodeVersion: how the device makes the code both screens show. A computer
 	// asks its person only for a device that makes it the same way.
 	CodeVersion int `json:"code_version,omitempty"`
@@ -496,6 +504,9 @@ type PortClose struct {
 // ErrCodeSelfConnect is the error a host answers a client that has the host's own identity: a device
 // cannot connect to and control itself.
 const ErrCodeSelfConnect = "self_connect"
+
+// ErrCodeHostDisconnected ends a session at the host's request. Don't resume it automatically.
+const ErrCodeHostDisconnected = "host_disconnected"
 
 type ErrorPayload struct {
 	Code    string `json:"code"`

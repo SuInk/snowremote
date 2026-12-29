@@ -108,7 +108,7 @@ func (a *App) renderSidebarCard(c *ui.Context, barH float32) {
 			})
 		})
 		a.renderSidebarAnnouncement(c)
-		a.renderSidebarControlled(c)
+		a.renderControlled(c)
 		if a.page == navPreferences && a.mode != modeWindowStream {
 			return // 我的设备 at the top goes back, and 关于 has the version
 		}

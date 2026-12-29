@@ -6,9 +6,8 @@ import (
 
 // MARK: - 正在控制这台电脑
 //
-// While a device watches a window or the desktop of this computer, the bottom of the sidebar says which
-// one, with a button that disconnects it. The menu of the icon in the menu bar or notification area
-// does too (tray.go). Nothing is put on the desktop.
+// Keep the device and its disconnect button in the sidebar, or under the top bar when
+// there's no sidebar. Neither belongs in the scrolling part of a page.
 
 // controller is a device that watches this computer.
 type controller struct{ id, name string }
@@ -29,10 +28,14 @@ func (a *App) controllers() (out []controller) {
 	return out
 }
 
-func (a *App) renderSidebarControlled(c *ui.Context) {
+func (a *App) renderControlled(c *ui.Context) {
 	t := c.Theme()
 	for _, d := range a.controllers() {
-		ui.Row(c.Key("controlled-"+d.id)).FillWidth().Shrink(0).Padding(6, sideInset+4, 8, sideInset+8).Gap(8).AlignItems(ui.Center).Children(func() {
+		row := ui.Row(c.Key("controlled-"+d.id)).FillWidth().Shrink(0).Padding(6, sideInset+4, 8, sideInset+8).Gap(8).AlignItems(ui.Center)
+		if !a.sideShown() {
+			row.Background(t.Success.Alpha(0.10))
+		}
+		row.Children(func() {
 			ui.Box(c).Size(7, 7).Radius(3.5).Shrink(0).Background(t.Success)
 			ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(1).Children(func() {
 				ui.Text(c, d.name).FontSize(12.5).FontWeight(600).SingleLine()

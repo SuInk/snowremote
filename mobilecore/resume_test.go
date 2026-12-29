@@ -25,6 +25,51 @@ func TestWasAway(t *testing.T) {
 	}
 }
 
+// The apps retry "lost" and "network". A host disconnect, even when its first
+// notice was missed and the phone tried again, must stop those retries.
+func TestHostDisconnectWaitsForTap(t *testing.T) {
+	srv, err := host.NewServer(host.Config{ListenAddr: "127.0.0.1:0", ConfigDir: t.TempDir(), FixedPIN: "24681357", Platform: &fakeMac{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Shutdown()
+	r := &recorder{}
+	c, err := NewCore(t.TempDir(), "iPhone", r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Disconnect()
+	ep := fmt.Sprintf("127.0.0.1:%d", srv.Port())
+	trustOn(t, c, ep, "24681357")
+	wait := func(phase, code string) {
+		t.Helper()
+		for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+			if s := r.last(); s.Phase == phase && s.ErrorCode == code {
+				return
+			}
+		}
+		t.Fatalf("want %s/%s, got %+v", phase, code, r.last())
+	}
+	c.Connect(ep)
+	wait(PhaseConnected, "")
+	srv.DisconnectClient(c.DeviceID())
+	wait(PhaseFailed, ErrCodeHostDisconnected)
+	c.mu.Lock()
+	typingTo := c.typingTo
+	c.mu.Unlock()
+	if typingTo != "" {
+		t.Fatal("still accepting input for the ended session")
+	}
+	c.Connect(ep)
+	wait(PhaseFailed, ErrCodeHostDisconnected)
+	c.SetAskToConnect(true)
+	c.Connect(ep)
+	wait(PhaseConnected, "")
+}
+
 // freezableProxy carries connections to the address to until frozen is set: from then on nothing
 // gets through and nobody is told, as with a phone whose connection died in the background.
 func freezableProxy(t *testing.T, to string, frozen *atomic.Bool) string {

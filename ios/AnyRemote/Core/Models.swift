@@ -916,6 +916,13 @@ struct ConnectFailure: Identifiable, Equatable {
 
     init(_ s: ConnectionState, signedOut: Bool, onTailscale: Bool = false) {
         switch s.errorCode {
+        case MobilecoreErrCodeHostDisconnected:
+            label = say("已断开", "Disconnected")
+            reason = say("对方电脑已断开连接。", "The remote computer ended the connection.")
+            tip = ""
+            offerSignIn = false
+            answered = true
+            offerTailscale = false
         case MobilecoreErrCodeNotOnAccount:
             label = say("需登录", "Sign in")
             reason = signedOut ? say("手机和电脑要登录同一个账号。", "Sign in to the same account on both.")

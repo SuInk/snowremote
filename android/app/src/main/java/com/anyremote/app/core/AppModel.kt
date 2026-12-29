@@ -335,6 +335,11 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                                 // Refused: no use waiting in front of the last picture.
                                 stopReconnecting()
                                 streaming = null
+                                if (s.errorCode == Mobilecore.ErrCodeHostDisconnected) {
+                                    autoConnecting = false
+                                    forgetLastOpen()
+                                    saveLastOpen() // No stream left to restore on the next launch.
+                                }
                                 // One being woken is tried a few times before it answers.
                                 if (wantedHost !in tools.waking) { wantedTerminal = null; wantedPlace = null }
                             }
