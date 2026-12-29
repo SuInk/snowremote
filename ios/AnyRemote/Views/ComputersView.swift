@@ -282,7 +282,7 @@ struct ComputerList: View {
                 if model.signedOut, q.isEmpty {
                     Section {
                         Button { signingIn = true } label: {
-                            Text(say("登录，在外面也能连", "Sign in to connect from anywhere")).font(.footnote).foregroundStyle(Color.accentColor)
+                            Text(say("登录账号，跨网直连同账号设备", "Sign in to connect your devices across networks")).font(.footnote).foregroundStyle(Color.accentColor)
                                 .frame(maxWidth: .infinity)
                         }
                         .padding(.horizontal, 4)
