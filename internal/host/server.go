@@ -159,8 +159,6 @@ type PairingRequest struct {
 	Code string
 	// SameAccount: it is on this computer's Tailscale account, and hasn't been allowed here yet.
 	SameAccount bool
-	// OnAccount: it is signed in to this computer's AnyRemote account, and hasn't been allowed here yet.
-	OnAccount bool
 }
 
 // PairingApprover asks the person at this computer whether to let a device in, and answers when they
@@ -245,7 +243,9 @@ func (s *Server) trustedNow(deviceID, pub string) bool {
 	if s.isLANAsking() && s.auth.IsAllowedPeer(deviceID, pub) {
 		return true
 	}
-	chainOK := !s.auth.RemovedFromAccount(deviceID) && s.auth.IsChainPeer(deviceID, pub)
+	// Removal ends the old session. Once the verified chain lists this key
+	// again, the new sign-in has the same access as any other active device.
+	chainOK := s.auth.IsChainPeer(deviceID, pub)
 	if s.isAccountOnly() {
 		return account && (s.auth.IsAccountPeer(deviceID, pub) || chainOK || s.isTailnetPeer(deviceID, pub) && s.auth.IsPairedPeer(deviceID, pub))
 	}
@@ -1442,7 +1442,7 @@ func (c *clientConn) performHandshake() bool {
 			log.Printf("[anyremoted] %s is this computer's WireGuard peer %s", hello.DeviceName, peer)
 		}
 	}
-	firstTime := false // on this computer's AnyRemote or Tailscale account, but not allowed here yet
+	firstTime := false // same Tailscale account, but not allowed here yet
 	if !trusted {
 		if peer, ok := c.srv.tailnetOwner(context.Background(), c.remoteAddr()); ok {
 			who = peer.Login
@@ -1454,11 +1454,9 @@ func (c *clientConn) performHandshake() bool {
 			}
 		}
 	}
-	// On the AnyRemote account by its own say, for whoever signs in is: the person here says yes once.
-	account, _ := c.srv.access()
-	onAccount := !trusted && account && c.srv.auth.IsChainPeer(hello.DeviceID, hello.PublicKey)
-	if onAccount {
-		firstTime = true
+	// The account refresh may have finished during the network lookups.
+	if !trusted && c.srv.trustedNow(hello.DeviceID, hello.PublicKey) {
+		trusted, firstTime = true, false
 	}
 	// Anyone else only with the fixed pairing code a headless computer was started with, or by asking
 	// the person at this computer (when it can ask).
@@ -1579,7 +1577,7 @@ func (c *clientConn) performHandshake() bool {
 		if err := c.writeRawSync(websocket.TextMessage, mustJSON(codeEnv)); err != nil {
 			return false
 		}
-		ok, why := c.srv.askPairing(PairingRequest{DeviceID: hello.DeviceID, DeviceName: hello.DeviceName, Code: code, OnAccount: onAccount, SameAccount: firstTime && !onAccount}, func() bool {
+		ok, why := c.srv.askPairing(PairingRequest{DeviceID: hello.DeviceID, DeviceName: hello.DeviceName, Code: code, SameAccount: firstTime}, func() bool {
 			return c.ws.WriteControl(websocket.PingMessage, nil, time.Now().Add(time.Second)) == nil
 		})
 		if !ok {
@@ -1590,7 +1588,7 @@ func (c *clientConn) performHandshake() bool {
 			c.sendSyncError(authEnv.RequestID, "auth_failed", err.Error())
 			return false
 		}
-		if firstTime && !onAccount {
+		if firstTime {
 			c.srv.noteTailnetPeer(hello.DeviceID, hello.PublicKey)
 		}
 	} else if trusted && !c.srv.auth.IsAccountPeer(hello.DeviceID, hello.PublicKey) && c.srv.auth.IsChainPeer(hello.DeviceID, hello.PublicKey) {

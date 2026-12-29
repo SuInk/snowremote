@@ -40,7 +40,7 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 // The AnyRemote account (username and password). The Go core does the signing and keeps the account's
-// device list, so phones and computers on one account need no pairing code, only 允许 at the computer once.
+// device list, so phones and computers on one account connect without a pairing code or a separate approval.
 
 const val ACCOUNT_SERVICE = "https://anyremote.0oq.net"
 
