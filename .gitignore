@@ -37,3 +37,9 @@ android/.kotlin/
 # Official unmodified Windows drivers, fetched and pinned by the desktop build.
 /internal/winmic/bundle/*.zip
 /internal/winvdd/bundle/*.zip
+
+# Local demo scaffolding, Gradle state and debug signing material
+/demos/mygo-home/.mygo/
+/demos/nsgo-home/.nsgo/
+# Temporary copies left by the video encoder
+/assets/demo-video/*.mp4.sb-*
