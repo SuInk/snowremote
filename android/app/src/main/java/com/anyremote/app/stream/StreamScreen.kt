@@ -381,9 +381,13 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
         when (item) {
             // The computer's desktops, every open window, and the apps to open.
             StreamBarItem.APPS -> RowButton(
-                cell, item.icon, "应用，正在看${if (isDesktop) "整个桌面" else target.title}", label = item.title, on = over == Over.APPS,
+                cell, item.icon, "切换，正在看${if (isDesktop) "整个桌面" else target.title}", label = item.title, on = over == Over.APPS,
                 face = { on -> BarFace(model, target, on) },
-            ) { toggle(Over.APPS) }
+            ) {
+                // Everything in one sheet. The picture turned, a sheet would come up sideways to who
+                // holds the phone: the open apps show above the row instead, turned with it.
+                if (barTurned) toggle(Over.APPS) else { typing = false; over = null; switching = true }
+            }
             StreamBarItem.DISPLAY -> RowButton(cell, item.icon, "屏幕：${mode.title}", label = item.title, on = over == Over.DISPLAY) { toggle(Over.DISPLAY) }
             // 鼠标 or 触摸, and the clicks a single tap can't give.
             StreamBarItem.MOUSE -> RowButton(
@@ -682,7 +686,7 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
             }
         }
         if (over == Over.APPS && appAsked == null && quiet) Panel(overPanel, panelMax) {
-            PanelTitle("应用", "全部" to { switching = true }, "收起", close)
+            PanelTitle("切换", "全部" to { switching = true }, "收起", close)
             AppTiles(model, target, onApp = { appAsked = it }, close)
         }
         if (over == Over.MORE && voice.isIdle && !skydive) Panel(overPanel, panelMax) {
@@ -738,7 +742,7 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
         }
         if (over == Over.APPS && quiet) model.snapshot?.apps?.firstOrNull { it.id == appAsked }?.let { app ->
             Panel(overPanel, panelMax) {
-                PanelTitle("${app.name} · ${app.windows.size} 个窗口", "应用" to { appAsked = null }, "收起", close)
+                PanelTitle("${app.name} · ${app.windows.size} 个窗口", "切换" to { appAsked = null }, "收起", close)
                 app.windows.forEach { w ->
                     val here = !isDesktop && w.windowId == target.windowId
                     Row(

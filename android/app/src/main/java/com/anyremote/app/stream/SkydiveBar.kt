@@ -94,6 +94,9 @@ internal fun SkydiveBar(model: AppModel, close: () -> Unit) {
     LaunchedEffect(Unit) { run("open") }
     BackHandler { close() }
     DisposableEffect(Unit) { onDispose { model.sound.listening = false } }
+    LaunchedEffect(voice.heard) {
+        if (voice.phase is VoiceController.Phase.Recording && voice.heard.isNotEmpty()) notice = voice.heard
+    }
     LaunchedEffect(voice.phase) {
         model.sound.listening = !voice.isIdle
         when (val phase = voice.phase) {

@@ -38,7 +38,7 @@ import com.anyremote.app.core.WindowInfo
 import com.anyremote.app.core.appLinks
 import com.anyremote.app.ui.AppIcon
 
-/// 应用 in full, over a remote screen: the computer's screens and desktops, every open window (minimized
+/// 切换, over a remote screen: the computer's screens and desktops, every open window (minimized
 /// ones and those on another desktop too), and its installed apps to open. While the whole desktop
 /// is watched, a pick comes to the front there; on a window, the picture goes to it.
 @OptIn(ExperimentalMaterial3Api::class)
@@ -71,7 +71,7 @@ fun SwitcherSheet(model: AppModel, target: StreamTarget, onDismiss: () -> Unit) 
         model.requestInstalledApps()
     }
     ModalBottomSheet(onDismissRequest = onDismiss) {
-        Text("应用", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(start = 20.dp, bottom = 8.dp))
+        Text("切换", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(start = 20.dp, bottom = 8.dp))
         SearchBar(query, "搜索应用或窗口") { query = it }
         LazyColumn(Modifier.fillMaxWidth().padding(top = 8.dp)) {
             if (q.isEmpty()) {

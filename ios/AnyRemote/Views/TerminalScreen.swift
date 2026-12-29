@@ -245,7 +245,7 @@ struct TerminalScreen: View {
 
     private func speak() {
         panel = nil
-        voice.start(model)
+        voice.start(model, hears: live?.voice == .audio)
     }
 
     private func button(_ symbol: String, _ name: String, on: Bool = false, action: @escaping () -> Void) -> some View {

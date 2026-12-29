@@ -16,6 +16,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -24,8 +25,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.CheckCircle
@@ -53,9 +56,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
@@ -68,7 +73,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import mobilecore.Core
 import java.io.File
-import java.util.Locale
 import java.util.UUID
 
 /// 对 AI 说话: records audio (for audio-capable agents like Codex) or recognizes speech on the phone
@@ -86,7 +90,7 @@ class VoiceController(
 
     sealed interface Phase {
         data object Idle : Phase
-        data class Recording(val startedAtMs: Long, val partial: String = "") : Phase
+        data class Recording(val startedAtMs: Long) : Phase
         data class Working(val label: String) : Phase
         data class Sent(val summary: String) : Phase
         data class Typed(val text: String) : Phase
@@ -97,15 +101,26 @@ class VoiceController(
     var phase by mutableStateOf<Phase>(Phase.Idle)
         private set
 
+    /// What has been said so far, as it is being said.
+    var heard by mutableStateOf("")
+        private set
+
+    private var level = 0f
+
     private var recorder: MediaRecorder? = null
     private var audioFile: File? = null
     private var recognizer: SpeechRecognizer? = null
-    private var liveTranscript: String = ""
+    /// The stretches before the last pause: the recognizer ends at each one and is started again.
+    private var settled = ""
     private var savedText: String? = null
     private var pendingSendTarget: Target? = null
     private var pendingCore: Core? = null
     private var sendJob: Job? = null
     private var waitingFinal = false
+
+    /// How loud it is now, 0 to 1: from the recording, or as the recognizer says.
+    fun currentLevel(): Float =
+        recorder?.let { r -> runCatching { r.maxAmplitude / 12000f }.getOrDefault(0f).coerceIn(0f, 1f) } ?: level
 
     val isIdle: Boolean get() = phase is Phase.Idle
 
@@ -119,7 +134,9 @@ class VoiceController(
         if (phase is Phase.Recording || phase is Phase.Working) return true
         cleanupMedia()
         savedText = null
-        liveTranscript = ""
+        settled = ""
+        heard = ""
+        level = 0f
         waitingFinal = false
 
         val wantsRawAudio = target is Target.Agent && target.session.voice == "audio"
@@ -160,11 +177,18 @@ class VoiceController(
     private fun startSpeechRecognizer(): Boolean {
         return try {
             val sr = SpeechRecognizer.createSpeechRecognizer(context)
-            val started = System.currentTimeMillis()
+            var began = System.currentTimeMillis()
+            val intent = recognizerIntent()
+            // It stops listening at a pause: on with the next stretch, until the user taps.
+            fun goOn() {
+                settled = heard
+                began = System.currentTimeMillis()
+                sr.startListening(intent)
+            }
             sr.setRecognitionListener(object : RecognitionListener {
                 override fun onReadyForSpeech(params: Bundle?) {}
                 override fun onBeginningOfSpeech() {}
-                override fun onRmsChanged(rmsdB: Float) {}
+                override fun onRmsChanged(rmsdB: Float) { level = ((rmsdB + 2) / 12).coerceIn(0f, 1f) }
                 override fun onBufferReceived(buffer: ByteArray?) {}
                 override fun onEndOfSpeech() {}
                 override fun onEvent(eventType: Int, params: Bundle?) {}
@@ -172,16 +196,18 @@ class VoiceController(
                 override fun onPartialResults(partialResults: Bundle?) {
                     val part = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim().orEmpty()
                     if (part.isNotEmpty()) {
-                        liveTranscript = part
-                        if (phase is Phase.Recording) {
-                            phase = Phase.Recording(started, part)
-                        }
+                        heard = joinWords(settled, part)
                     }
                 }
 
                 override fun onResults(results: Bundle?) {
                     val best = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim().orEmpty()
-                    val finalWords = best.ifEmpty { liveTranscript }
+                    if (best.isNotEmpty()) heard = joinWords(settled, best)
+                    val finalWords = heard
+                    if (pendingSendTarget == null && phase is Phase.Recording) {
+                        goOn()
+                        return
+                    }
                     destroyRecognizer()
                     val target = pendingSendTarget
                     val core = pendingCore
@@ -195,16 +221,18 @@ class VoiceController(
                             savedText = finalWords
                             dispatchText(finalWords, target, core, force = false)
                         }
-                    } else if (finalWords.isNotEmpty()) {
-                        savedText = finalWords
-                        // Recognizer ended on silence before user tapped send: keep ready to send on tap.
-                        phase = Phase.Recording(started, finalWords)
                     }
                 }
 
                 override fun onError(error: Int) {
+                    val silence = error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
+                    // Nothing said for a while. At once means it isn't listening at all.
+                    if (silence && pendingSendTarget == null && phase is Phase.Recording && System.currentTimeMillis() - began > 1000) {
+                        goOn()
+                        return
+                    }
                     destroyRecognizer()
-                    val fallback = liveTranscript.trim()
+                    val fallback = heard.trim()
                     val target = pendingSendTarget
                     val core = pendingCore
                     waitingFinal = false
@@ -227,9 +255,8 @@ class VoiceController(
                     phase = Phase.Failed(msg, canRetry = false)
                 }
             })
-            val intent = recognizerIntent()
             recognizer = sr
-            phase = Phase.Recording(started)
+            phase = Phase.Recording(began)
             sr.startListening(intent)
             true
         } catch (e: Exception) {
@@ -291,7 +318,7 @@ class VoiceController(
                 sr.stopListening()
             } catch (_: Exception) {
                 destroyRecognizer()
-                val words = liveTranscript.trim()
+                val words = heard.trim()
                 if (words.isNotEmpty()) {
                     savedText = words
                     dispatchText(words, target, core, force)
@@ -301,7 +328,7 @@ class VoiceController(
             }
             return
         }
-        val words = (savedText ?: liveTranscript).trim()
+        val words = (savedText ?: heard).trim()
         if (words.isNotEmpty()) {
             savedText = words
             dispatchText(words, target, core, force)
@@ -404,7 +431,8 @@ class VoiceController(
         waitingFinal = false
         cleanupMedia()
         savedText = null
-        liveTranscript = ""
+        settled = ""
+        heard = ""
         phase = Phase.Idle
     }
 
@@ -436,10 +464,24 @@ class VoiceController(
     }
 
     companion object {
+        /// A space between words of Latin script, none in Chinese.
+        fun joinWords(a: String, b: String): String =
+            if (a.isEmpty() || b.isEmpty()) a + b else if (a.last().code in 33..127 && b.first().code in 33..127) "$a $b" else a + b
+
+        /// Chinese when it is among the phone's languages, though the phone itself be in English: that
+        /// is what one who uses this app speaks, and it takes English words too.
+        fun spoken(languages: List<String>): String =
+            languages.firstOrNull { it.startsWith("zh") || it.startsWith("yue") } ?: languages.firstOrNull() ?: "zh-CN"
+
+        private fun phoneLanguages(): List<String> {
+            val l = android.content.res.Resources.getSystem().configuration.locales
+            return List(l.size()) { l[it].toLanguageTag() }
+        }
+
         fun recognizerIntent(): Intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, spoken(phoneLanguages()))
             putExtra(RecognizerIntent.EXTRA_PROMPT, "对 AI 说话")
         }
 
@@ -508,10 +550,18 @@ fun VoiceBar(
     val toggleAppId = (target as? VoiceController.Target.Window)?.toggleAppId
     val toggleOn = (target as? VoiceController.Target.Window)?.submit == true
 
+    // Over the picture: a taller bar would have the computer reshape its window or screen.
+    val words = when (p) {
+        is VoiceController.Phase.Recording -> voice.heard.ifEmpty { "正在听，请说…" }
+        is VoiceController.Phase.Working -> voice.heard
+        else -> ""
+    }
+    Box(modifier, propagateMinConstraints = true) {
+    if (words.isNotEmpty()) VoiceWords(words, faint = voice.heard.isEmpty())
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = modifier
+        modifier = Modifier
             .fillMaxWidth()
             .background(Color.Black)
             .padding(horizontal = 12.dp, vertical = 6.dp),
@@ -548,12 +598,9 @@ fun VoiceBar(
                     val mm = elapsedSec / 60
                     val ss = elapsedSec % 60
                     val clock = "%d:%02d".format(mm, ss)
-                    val label = if (p.partial.isNotEmpty()) {
-                        "$clock · ${p.partial}"
-                    } else {
-                        "$clock  ${if (toWindowTypeOnly) "点一下填入" else "点一下发送"}"
-                    }
-                    Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
+                    VoiceLevel(voice)
+                    Spacer(Modifier.width(8.dp))
+                    Text("$clock  ${if (toWindowTypeOnly) "点一下填入" else "点一下发送"}", maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
                 }
                 if (toggleAppId != null && prefs != null) {
                     AutoSubmitPill(isOn = toggleOn) {
@@ -656,6 +703,42 @@ fun VoiceBar(
                 SideIconButton("重说", Icons.Filled.Mic) { requestAndStart() }
             }
         }
+    }
+    }
+}
+
+/// What is being said, in large letters above the bar; when it is long, its end.
+@Composable
+private fun VoiceWords(text: String, faint: Boolean) {
+    val scroll = rememberScrollState()
+    LaunchedEffect(text, scroll.maxValue) { scroll.scrollTo(scroll.maxValue) }
+    Text(
+        text, color = Color.White.copy(alpha = if (faint) 0.55f else 1f), style = MaterialTheme.typography.titleLarge,
+        modifier = Modifier
+            .layout { words, bar ->
+                val it = words.measure(Constraints(maxWidth = bar.maxWidth, maxHeight = 160.dp.roundToPx()))
+                layout(bar.minWidth, bar.minHeight) { it.place(0, -it.height - 6.dp.roundToPx()) }
+            }
+            .fillMaxWidth()
+            .padding(horizontal = 8.dp)
+            .background(Color(0xFF1C1C1E), RoundedCornerShape(20.dp))
+            .verticalScroll(scroll)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+    )
+}
+
+/// Bars as high as the voice is loud, the newest at the right.
+@Composable
+private fun VoiceLevel(voice: VoiceController) {
+    var levels by remember { mutableStateOf(List(7) { 0f }) }
+    LaunchedEffect(voice) {
+        while (true) {
+            levels = levels.drop(1) + voice.currentLevel()
+            delay(80)
+        }
+    }
+    Row(Modifier.height(22.dp), Arrangement.spacedBy(2.5.dp), Alignment.CenterVertically) {
+        levels.forEach { Box(Modifier.size(3.dp, (4 + 18 * it).dp).background(Color.White, CircleShape)) }
     }
 }
 
