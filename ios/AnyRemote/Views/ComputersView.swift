@@ -835,8 +835,9 @@ private struct ComputerRow: View {
         .onAppear { model.loadScreenStill(computer.id) }
         .cardSwipe(
             (model.canWake(computer) ? [CardAction("唤醒", "power", .orange) { model.wake(computer) }] : [])
-                + [CardAction("编辑", "pencil", .gray) { editing = EditedComputer(id: computer.id, name: computer.name) }]
-                + (computer.saved != nil ? [CardAction("删除", "trash", .red) { deleting = true }] : [])
+                + CardAction.manage(
+                    edit: { editing = EditedComputer(id: computer.id, name: computer.name) },
+                    delete: computer.saved != nil ? { deleting = true } : nil)
         )
         .accessibilityHint(model.failure(computer) == nil ? "" : "查看连不上的原因")
         .modifier(DeleteComputer(computer: computer, asking: $deleting))
@@ -1361,6 +1362,13 @@ struct CardAction: Identifiable {
         self.symbol = symbol
         self.color = color
         self.run = run
+    }
+
+    /// Device cards share the same actions. Each row presents its own deletion confirmation.
+    static func manage(edit: @escaping () -> Void, delete: (() -> Void)?) -> [Self] {
+        var actions = [Self("编辑", "pencil", .gray, run: edit)]
+        if let delete { actions.append(Self("删除", "trash", .red, run: delete)) }
+        return actions
     }
 }
 

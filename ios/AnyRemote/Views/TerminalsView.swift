@@ -46,6 +46,42 @@ enum WorkspaceGroupBy: String, CaseIterable {
     }
 }
 
+/// Keep the presented menu independent of AppModel's window, thumbnail and latency updates.
+/// The actions write to the same page settings for the lifetime of this toolbar item.
+struct WorkspaceGroupingMenu: View, Equatable {
+    let grouping: WorkspaceGroupBy
+    let showUrgent: Bool
+    let canSelect: Bool
+    let setGrouping: (WorkspaceGroupBy) -> Void
+    let setUrgent: (Bool) -> Void
+    let arrange: () -> Void
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.grouping == rhs.grouping && lhs.showUrgent == rhs.showUrgent && lhs.canSelect == rhs.canSelect
+    }
+
+    var body: some View {
+        Menu {
+            Picker("分组方式", selection: Binding(get: { grouping }, set: setGrouping)) {
+                ForEach(WorkspaceGroupBy.allCases, id: \.self) { mode in
+                    Text(mode.title).tag(mode)
+                }
+            }
+            Divider()
+            Toggle(isOn: Binding(get: { showUrgent }, set: setUrgent)) {
+                Label("待回复提醒", systemImage: showUrgent ? "bell.badge" : "bell.slash")
+            }
+            if canSelect {
+                Divider()
+                Button(action: arrange) { Label("排序和多选", systemImage: "checklist") }
+            }
+        } label: {
+            Image(systemName: "checklist")
+        }
+        .accessibilityLabel("分组、提醒与选择")
+    }
+}
+
 enum WorkspaceLayout {
     static func terminalID(_ session: String, host: String) -> String { "saved:\(host):\(session)" }
 
@@ -311,7 +347,8 @@ struct WorkspaceView: View {
 
     private var page: some View {
         NavigationStack(path: $model.terminalPath) {
-            list
+            let items = flatItems
+            list(items)
                 .environment(\.editMode, .constant(editing ? .active : .inactive))
                 .navigationTitle(editing ? (picked.isEmpty ? "管理工作台" : "已选 \(picked.count) 项") : say("工作台", "Workspace"))
                 .toolbarTitleDisplayMode(editing ? .inline : .inlineLarge)
@@ -322,29 +359,18 @@ struct WorkspaceView: View {
                                 .fontWeight(.semibold)
                         }
                     } else {
-                        ToolbarItemGroup(placement: .topBarTrailing) {
+                        ToolbarItem(id: "workspace.search", placement: .topBarTrailing) {
                             SearchButton(label: "搜索工作台", searching: $searching)
-                            Menu {
-                                Picker("分组方式", selection: $groupByRaw) {
-                                    ForEach(WorkspaceGroupBy.allCases, id: \.rawValue) { mode in
-                                        Text(mode.title).tag(mode.rawValue)
-                                    }
-                                }
-                                Divider()
-                                Toggle(isOn: $showUrgent) {
-                                    Label("待回复提醒", systemImage: showUrgent ? "bell.badge" : "bell.slash")
-                                }
-                                if canSelect {
-                                    Divider()
-                                    Button { setEditing(true) } label: {
-                                        Label("排序和多选", systemImage: "checklist")
-                                    }
-                                }
-                            } label: {
-                                Image(systemName: "checklist")
-                            }
-                            .accessibilityLabel("分组、提醒与选择")
-                            if connected != nil || !model.computers.mine.isEmpty {
+                        }
+                        ToolbarItem(id: "workspace.grouping", placement: .topBarTrailing) {
+                            WorkspaceGroupingMenu(
+                                grouping: groupBy, showUrgent: showUrgent, canSelect: canSelect(items),
+                                setGrouping: { groupByRaw = $0.rawValue }, setUrgent: { showUrgent = $0 },
+                                arrange: { setEditing(true) }
+                            ).equatable()
+                        }
+                        if connected != nil || !model.computers.mine.isEmpty {
+                            ToolbarItem(id: "workspace.add", placement: .topBarTrailing) {
                                 Menu {
                                     if let snap = connected {
                                         let hostName = name(of: snap)
@@ -486,8 +512,8 @@ struct WorkspaceView: View {
         }
     }
 
-    private var canSelect: Bool {
-        if !flatItems.isEmpty { return true }
+    private func canSelect(_ items: [WorkspaceItem]) -> Bool {
+        if !items.isEmpty { return true }
         guard showUrgent, let snap = connected else { return false }
         return snap.sessions.contains { $0.running } || workspaceApps.contains { app in
             app.windows.contains { model.status(of: $0)?.needsYou == true }
@@ -577,7 +603,7 @@ struct WorkspaceView: View {
         return result
     }
 
-    private var list: some View {
+    private func list(_ items: [WorkspaceItem]) -> some View {
         let snap = connected
         let q = query.trimmingCharacters(in: .whitespaces)
         let windowsEnabled = showWindows && (snap?.host.hasGUI ?? false)
@@ -586,7 +612,6 @@ struct WorkspaceView: View {
         let urgentWins: [(AppEntry, WindowInfo)] = apps.flatMap { app in
             app.windows.filter { model.status(of: $0)?.needsYou == true }.map { (app, $0) }
         }.filter { match($0.0.name, $0.1.title) }
-        let items = flatItems
         let hereName = snap.map(name(of:)) ?? ""
         let here = snap?.host.hostID ?? ""
         let reminders = reminderItems(urgentSessions, urgentWins, host: here, name: hereName, excluding: items)

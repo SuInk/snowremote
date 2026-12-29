@@ -260,7 +260,9 @@ struct ServerRow: View {
     }
 
     var body: some View {
-        Button { if !HoldGate.justHeld { screens.opened = host } } label: {
+        Button {
+            if !CardSwipe.justSwiped, !HoldGate.justHeld { screens.opened = host }
+        } label: {
             HStack(spacing: 14) {
                 ScreenThumb(image: host.isDesktop ? model.cardPicture(host.id) : nil,
                             badge: badge, dim: reach == .offline, server: !host.isDesktop)
@@ -282,13 +284,9 @@ struct ServerRow: View {
         }
         .buttonStyle(.bouncyCard)
         .modifier(ServerRowMenu(dots: dots, name: host.displayTitle) { menu })
-        .cardRow()
         .onAppear { if host.isDesktop { model.loadScreenStill(host.id) } }
-        .swipeActions {
-            // A destructive swipe animates the row away before the user confirms.
-            Button("删除") { screens.deleting = host }.tint(.red)
-            Button("编辑") { screens.editing = host }.tint(.gray)
-        }
+        .cardSwipe(CardAction.manage(edit: { screens.editing = host }, delete: { screens.deleting = host }))
+        .cardRow()
     }
 }
 
