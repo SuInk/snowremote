@@ -2,13 +2,14 @@
   "name": "AnyRemote",
   "slug": "anyremote",
   "identifier": "dev.anyremote.app",
-  "version": "0.2.22",
+  "version": "0.2.23",
   "copyright": "Copyright © 2026 AnyRemote",
   "license": "LicenseRef-SuInk-Limited-Redistribution",
   "main": "./cmd/anyremote",
   "icon": "resources/icon.png",
   "resourcesExclude": [
-    "macos.entitlements"
+    "macos.entitlements",
+    "darwin/WebRTC.framework"
   ],
   "out": "dist",
   "urlSchemes": [
