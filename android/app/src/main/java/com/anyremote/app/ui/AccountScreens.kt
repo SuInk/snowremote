@@ -288,7 +288,7 @@ private fun AccountDevicesGroup(model: AppModel) {
         }
     }
     Text(
-        "踢出后，该设备会立即退出登录；下次连接需重新登录或在电脑上点允许。",
+        "踢出后，该设备会退出账号。重新登录同一账号后，可直接连接，无需在电脑上点「允许」。",
         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
     )
@@ -297,7 +297,7 @@ private fun AccountDevicesGroup(model: AppModel) {
         AlertDialog(
             onDismissRequest = { kicking = null },
             title = { Text("踢出「${model.title(d).ifEmpty { "设备" }}」？") },
-            text = { Text("该设备会立即退出 AnyRemote 账号，之后再连接需要重新登录。") },
+            text = { Text("该设备会退出 AnyRemote 账号。重新登录同一账号后，仍可直接连接。") },
             confirmButton = { TextButton(onClick = { kicking = null; acct.removeDevice(d) }) { Text("踢出登录", color = MaterialTheme.colorScheme.error) } },
             dismissButton = { TextButton(onClick = { kicking = null }) { Text("取消") } },
         )
