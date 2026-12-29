@@ -42,7 +42,9 @@ func TestNarrowWindowLikePhone(t *testing.T) {
 
 	a.localHost = nil // both hosts are on 127.0.0.1 here, which the app refuses while it has its own
 	a.page = navDevices
-	until("电脑", func() bool { return tt.HasText("在线 1") && tt.HasText("miku.local") && tt.HasText("设置") && tt.HasText("工作台") })
+	until("电脑", func() bool {
+		return tt.HasText("在线 1") && tt.HasText("miku.local") && tt.HasText("设置") && tt.HasText("工作台")
+	})
 	snap(t, tt, "phone_computers.png")
 
 	// A card goes into the computer's desktop once connected; 断开连接 in its menu stops that. The
@@ -76,7 +78,7 @@ func TestNarrowWindowLikePhone(t *testing.T) {
 
 	click("工作台")
 	until("工作台, not connected", func() bool {
-		return tt.HasText("连接") && tt.HasText("添加服务器")
+		return a.conn == nil && tt.HasText("在线") && tt.HasText("添加应用") && tt.HasText("连接") && tt.HasText("添加服务器")
 	})
 	snap(t, tt, "phone_terminals_off.png")
 	click("连接")
@@ -114,7 +116,7 @@ func TestNarrowWindowLikePhone(t *testing.T) {
 	// Not connected, it is still listed: one click connects and is back in it, not in the list.
 	id := a.snapshot.Sessions[0].SessionID
 	a.disconnectRemote()
-	until("the terminal from last time", func() bool { return tt.HasText("上次开着") && tt.HasText("连接") })
+	until("the terminal from last time", func() bool { return tt.HasText("添加应用") && tt.HasText("上次开着") && tt.HasText("连接") })
 	snap(t, tt, "phone_terminals_last.png")
 	click("上次开着")
 	until("back in the terminal", func() bool { return a.termConn != nil && a.activeTermID == id && tt.HasText("执行") })
@@ -141,6 +143,7 @@ func TestNarrowWindowLikePhone(t *testing.T) {
 	a.localHost = mine // after the click: its banners move the page
 	until("设置", func() bool { return tt.HasText("手机和当前连接") && tt.HasText("控制别的电脑") })
 	snap(t, tt, "phone_settings.png")
+	tt.Scroll(210, 600, 0, 240) // move the control row clear of the bottom tab bar
 	click("声音和服务器")
 	until("声音和服务器", func() bool { return tt.HasText("画质") && tt.HasText("播放电脑的声音") })
 	click("返回")

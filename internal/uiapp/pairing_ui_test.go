@@ -82,7 +82,7 @@ func TestDevicesPageHasNoAddressOrCode(t *testing.T) {
 	tt.SetScale(2)
 	tt.SetInsets(50, 0, 28, 0)
 	if !pump(t, tt, 2*time.Second, func() bool {
-		return tt.HasText("正在搜索附近的电脑…") && tt.HasText("窗口") && tt.HasText("终端") && !tt.HasText("变更")
+		return tt.HasText("正在搜索附近的电脑…") && tt.HasText("工作台") && tt.HasText("设置") && !tt.HasText("变更")
 	}) {
 		t.Fatalf("devices page; texts: %v", tt.Texts())
 	}
@@ -249,8 +249,13 @@ func TestPreferencesAreFew(t *testing.T) {
 	a.page = navPreferences
 	tt := ui.NewTesterWith(a.View, 1120, 1100, ui.TesterOptions{})
 	tt.SetScale(2)
-	// 设置 opens on 通用 with whether this computer can be controlled and every setting in its group,
-	// nothing folded; the sidebar lists three more pages. 公告 have no switch.
+	// Settings opens on the first sidebar page. Navigate to General before checking its controls.
+	if !pump(t, tt, 2*time.Second, func() bool { return tt.HasText("登录 Tailscale") && tt.HasText("MCP") }) {
+		t.Fatalf("account preferences: %v", tt.Texts())
+	}
+	if err := tt.Click("通用"); err != nil {
+		t.Fatal(err)
+	}
 	stay, _ := closeStaysText()
 	if !pump(t, tt, 2*time.Second, func() bool {
 		for _, w := range []string{"账号", "通用", "保持唤醒", "开机时打开", "语言", "设备连接", "关于", stay} {
@@ -295,27 +300,23 @@ func TestPreferencesAreFew(t *testing.T) {
 	// What opens from a page has a link back to it.
 	click("设备连接", "局域网里的陌生设备可以请求连接", "有设备连上、收到消息或文件时通知", "本机地址", "连接记录", "还没有设备连过这台 Mac")
 	gone("设备连接", "共享剪贴板", "让路由器帮忙直连")
-	flip := func(label string) { // its switch, in the column of 复制 or at the row's end
+	flip := func(label string) {
 		t.Helper()
-		r, ok := tt.Find(label)
+		sw, ok := tt.AccessByRole(ui.RoleSwitch, label)
 		if !ok {
-			t.Fatalf("no %s; texts: %v", label, tt.Texts())
+			t.Fatalf("no switch for %q", label)
 		}
-		w := tt.Image().Bounds().Dx()
-		for x := w; x > int(r.X+r.W); x -= 8 {
-			was := fmt.Sprint(a.settings.ConnectNotifyOff, a.settings.ClipboardShareOff, a.settings.PortMappingOff)
-			tt.ClickAt(float32(x), r.Y+r.H/2)
-			if was != fmt.Sprint(a.settings.ConnectNotifyOff, a.settings.ClipboardShareOff, a.settings.PortMappingOff) {
-				return
-			}
-		}
-		t.Fatalf("%s has no switch", label)
+		r := sw.Bounds
+		tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
 	}
 	flip("有设备连上、收到消息或文件时通知") // one for both
 	if !a.settings.ConnectNotifyOff || !a.settings.FileNotifyOff {
 		t.Error("the notifications are still on")
 	}
 	flip("有设备连上、收到消息或文件时通知")
+	if a.settings.ConnectNotifyOff || a.settings.FileNotifyOff {
+		t.Error("notifications were not restored")
+	}
 	a.settings.ClipboardShareOff, a.settings.PortMappingOff = true, true // by an earlier version: it can be undone
 	click("设备连接", "共享剪贴板", "让路由器帮忙直连")
 	flip("共享剪贴板")
@@ -347,15 +348,21 @@ func TestPreferencesAreFew(t *testing.T) {
 	}
 
 	// Searching finds a page by what is on it.
-	a.prefsSub, a.deviceSearch = "", "测试版"
+	a.prefsSub, a.deviceSearch = "general", "测试版"
 	tt.Frame()
 	gone("a search for 测试版", "账号")
+	if !tt.HasText("关于") {
+		t.Error("测试版 should find 关于")
+	}
 	a.deviceSearch = "剪贴板"
 	tt.Frame()
 	gone("a search for 剪贴板", "账号", "关于")
 	a.deviceSearch = "headscale"
 	tt.Frame()
 	gone("a search for headscale", "关于", "没有符合的设置")
+	if !tt.HasText("账号") {
+		t.Error("headscale should find 账号")
+	}
 }
 
 func TestProxyIP(t *testing.T) {

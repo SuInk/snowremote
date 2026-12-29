@@ -614,7 +614,7 @@ func (a *App) renderAccountPage(c *ui.Context) {
 	}
 	ui.Scroll(c).Grow(1).Basis(0).FillWidth().Children(func() {
 		ui.Column(c).FillWidth().MaxWidth(560).AlignSelf(ui.Center).Padding(8, 16, a.tabBarReserve(bottomSafe), 16).Gap(24).Children(func() {
-			ui.Text(c, tr("新设备第一次连接时，在电脑上点「允许」")).
+			ui.Text(c, tr("登录同一账号的设备可以直接连接")).
 				FontSize(14).LineHeight(1.5).TextColor(t.TextMuted).Padding(0, 4)
 
 			switch {
@@ -764,7 +764,7 @@ func (a *App) renderMacSignIn(c *ui.Context, close func()) {
 		a.acctUserDraft = a.settings.AccountUser
 	}
 	home := a.signInHome(c)
-	title, action, note := tr("登录 AnyRemote"), tr("登录"), tr("新设备第一次连接时，在电脑上点「允许」")
+	title, action, note := tr("登录 AnyRemote"), tr("登录"), tr("登录同一账号的设备可以直接连接")
 	email := a.emailForm()
 	asking := a.askingNewWay()
 	switch {

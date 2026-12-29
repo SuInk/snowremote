@@ -195,7 +195,13 @@ func TestChatWithPhone(t *testing.T) {
 	}
 	write("好的，我带上电脑")
 	take("好的，我带上电脑")
-	until("not said to be there", func() bool { return tt.HasText("已放到手机的剪贴板") })
+	until("outgoing message not marked as sent", func() bool {
+		items := a.chatOf(phone.id)
+		return len(items) == 3 && items[2].kind == chatText && items[2].state == chatDone && tt.HasText("好的，我带上电脑")
+	})
+	if tt.HasText("已放到手机的剪贴板") {
+		t.Error("chat text still shows the obsolete clipboard hint")
+	}
 
 	src := filepath.Join(t.TempDir(), "说明.txt")
 	_ = os.WriteFile(src, []byte("hello"), 0o600)

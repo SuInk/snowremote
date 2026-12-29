@@ -35,7 +35,7 @@ func desktopPrefsPage(sub string) string {
 		return "account"
 	case "connlog":
 		return "connections"
-	case "host":
+	case "host", "control":
 		return "general"
 	}
 	return desktopPrefsPages[0]

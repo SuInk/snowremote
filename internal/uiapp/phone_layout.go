@@ -539,11 +539,20 @@ func (a *App) renderPhoneWorkspace(c *ui.Context) {
 			})
 		}
 
-		listed := map[string]bool{}
+		// Keep the connection actions available before and after a window preview arrives.
+		pending := make(map[string]sideComputer)
+		if q == "" {
+			for _, sc := range online {
+				if !sc.server && !a.sideConnected(sc) {
+					pending[sc.id] = sc
+				}
+			}
+		}
 		found := len(urgentWins) + len(urgentTerms) + len(calmTerms)
 		for _, hc := range comps {
 			hc := hc
-			listed[hc.id] = true
+			sc, canConnect := pending[hc.id]
+			delete(pending, hc.id)
 			wins := homeWindows(hc, q, func(app protocol.AppEntry) bool { return q != "" || a.onHome(app) })
 			if hc.main {
 				kept := wins[:0]
@@ -612,6 +621,9 @@ func (a *App) renderPhoneWorkspace(c *ui.Context) {
 								}
 							}
 						})
+					} else if canConnect {
+						phoneRowDivider(c)
+						a.renderPhoneConnectRows(c, "ph-ws-", sc, a.settings.LastTerminals[sc.id])
 					}
 				})
 				if hasTerms && len(calmTerms)+len(urgentTerms) == 0 && len(wins) == 0 {
@@ -622,8 +634,7 @@ func (a *App) renderPhoneWorkspace(c *ui.Context) {
 		}
 
 		for _, sc := range online {
-			sc := sc
-			if q != "" || listed[sc.id] || a.sideConnected(sc) || sc.server {
+			if _, ok := pending[sc.id]; !ok {
 				continue
 			}
 			a.renderPhoneConnectSection(c, "ph-ws-", sc, a.settings.LastTerminals[sc.id])
@@ -762,22 +773,26 @@ func (a *App) renderPhoneConnectSection(c *ui.Context, key string, sc sideComput
 	ui.Column(c.Key(key + sc.id + sc.ep)).FillWidth().Gap(8).Children(func() {
 		phoneComputerHeader(c, sc.name, tr("在线"), true)
 		groupedCard(c, func() {
-			for _, s := range terms {
-				a.renderSavedTermRow(c, sc, s)
-				phoneRowDivider(c)
-			}
-			label := tr("连接")
-			if a.connecting && a.desiredEndpoint == sc.ep {
-				label = tr("正在连接…")
-			}
-			if phoneActionRow(c, key+"go-"+sc.id, "bolt.horizontal", svgBolt, label).Clicked() {
-				a.connectComputer(sc)
-			}
+			a.renderPhoneConnectRows(c, key, sc, terms)
 		})
 		if f := a.failureAt(sc.ep); f != "" {
 			ui.Text(c, f).FontSize(12.5).TextColor(t.Danger).Padding(0, 16)
 		}
 	})
+}
+
+func (a *App) renderPhoneConnectRows(c *ui.Context, key string, sc sideComputer, terms []SavedTerminal) {
+	for _, s := range terms {
+		a.renderSavedTermRow(c, sc, s)
+		phoneRowDivider(c)
+	}
+	label := tr("连接")
+	if a.connecting && a.desiredEndpoint == sc.ep {
+		label = tr("正在连接…")
+	}
+	if phoneActionRow(c, key+"go-"+sc.id, "bolt.horizontal", svgBolt, label).Clicked() {
+		a.connectComputer(sc)
+	}
 }
 
 // renderPhoneWindowRow is one window: its app's icon and name, the title beneath, what its AI is
