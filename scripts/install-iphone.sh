@@ -60,5 +60,5 @@ xcodebuild -project "$ROOT_DIR/build/ios-xcode/AnyRemote.xcodeproj" \
 
 echo "6/6 正在安装并启动到 iPhone 真机..."
 xcrun devicectl device install app --device "$TARGET_DEVICE" "$ROOT_DIR/build/ios-derived/Build/Products/Release-iphoneos/AnyRemote.app"
-xcrun devicectl device process launch --device "$TARGET_DEVICE" --terminate-existing net.0oq.snowremote || \
+xcrun devicectl device process launch --device "$TARGET_DEVICE" --terminate-existing com.snowremote.app || \
   echo "✓ 已安装完成（若手机当前处于锁屏状态，解锁手机点击桌面 SnowRemote 图标即可打开）。"

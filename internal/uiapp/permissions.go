@@ -158,7 +158,7 @@ func (a *App) triggerPermissionGuides(perms ...permissionflow.Permission) {
 	}()
 }
 
-const appBundleID = "net.0oq.snowremote"
+const appBundleID = "com.snowremote.app"
 
 // resetStaleTCCAndGuide clears stale ad-hoc CDHash entries in macOS TCC.db (which cause System Settings
 // switches to appear ON while still denying a newly compiled build) and triggers a clean authorization guide.

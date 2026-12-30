@@ -5,7 +5,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-BUNDLE_ID = "net.0oq.snowremote"
+BUNDLE_ID = "com.snowremote.app"
 IOS_DIR = Path(__file__).resolve().parents[1] / "ios"
 MANIFEST = IOS_DIR / "AnyRemote/PrivacyInfo.xcprivacy"
 

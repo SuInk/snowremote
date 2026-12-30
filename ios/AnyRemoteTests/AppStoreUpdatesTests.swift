@@ -2,10 +2,10 @@ import XCTest
 @testable import AnyRemote
 
 final class AppStoreUpdatesTests: XCTestCase {
-    private let bundle = "net.0oq.snowremote"
+    private let bundle = "com.snowremote.app"
 
     private func check(_ version: String, installed: String = "0.2.18", id: Int = 12345,
-                       product: String = "net.0oq.snowremote", minimum: String = "18.0",
+                       product: String = "com.snowremote.app", minimum: String = "18.0",
                        date: String = "2020-01-01T00:00:00Z") throws -> AppStoreRelease.Status {
         let json = """
         {"resultCount":1,"results":[{"bundleId":"\(product)","trackId":\(id),"version":"\(version)",

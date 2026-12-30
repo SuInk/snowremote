@@ -598,7 +598,7 @@ func (s *Server) Snapshot() protocol.StateSnapshot {
 }
 
 func isSelfSnowRemoteWindow(w protocol.WindowInfo) bool {
-	return w.BundleID == "net.0oq.snowremote" || w.BundleID == "dev.anyremote.app" || strings.EqualFold(w.AppName, "SnowRemote") || strings.EqualFold(w.AppName, "AnyRemote")
+	return w.BundleID == "com.snowremote.app" || w.BundleID == "dev.anyremote.app" || strings.EqualFold(w.AppName, "SnowRemote") || strings.EqualFold(w.AppName, "AnyRemote")
 }
 
 func isMobilePortraitShrunkBounds(w, h float64) bool {

@@ -22,8 +22,7 @@ import (
 // iOS is excluded from this build tag (ios implies darwin): the phone cannot exec, and its Go core keeps
 // the key in identity.json inside the app sandbox.
 const (
-	keychainService       = "net.0oq.snowremote"
-	legacyKeychainService = "net.0oq.anyremote"
+	keychainService = "com.snowremote.app"
 	keychainAccount       = "device-identity-ed25519"
 	keychainLabel         = "SnowRemote device identity"
 
@@ -49,9 +48,11 @@ func (c keychainStore) load() (ed25519.PrivateKey, error) {
 		return key, err
 	}
 	if c.service == keychainService {
-		if legacy, lerr := loadFromKeychainService(legacyKeychainService, c.account); lerr == nil && legacy != nil {
-			_ = c.save(legacy)
-			return legacy, nil
+		for _, legacySvc := range []string{"net.0oq.snowremote", "net.0oq.anyremote"} {
+			if legacy, lerr := loadFromKeychainService(legacySvc, c.account); lerr == nil && legacy != nil {
+				_ = c.save(legacy)
+				return legacy, nil
+			}
 		}
 	}
 	return nil, nil

@@ -30,7 +30,7 @@ data class AppRelease(
     val notes: List<String>,
 )
 
-/// Checks https://sr.0oq.net/download/releases.json for newer Android APK releases, downloads the
+/// Checks https://snowremote.com/download/releases.json for newer Android APK releases, downloads the
 /// APK into cache/updates/ with live progress, and hands it to Android's package installer.
 class AppUpdater(private val context: Context, private val scope: CoroutineScope) {
     private val prefs = context.getSharedPreferences("anyremote", Context.MODE_PRIVATE)
@@ -236,7 +236,7 @@ class AppUpdater(private val context: Context, private val scope: CoroutineScope
     }
 
     companion object {
-        const val FEED_URL = "https://sr.0oq.net/download/releases.json"
+        const val FEED_URL = "https://snowremote.com/download/releases.json"
         const val MIRROR_BASE = "https://dl.0oq.net/anyremote"
         private const val KEY_LAST_CHECK = "androidUpdateLastCheckMs"
         private const val KEY_SKIPPED = "androidUpdateSkippedVer"

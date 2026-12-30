@@ -3078,7 +3078,7 @@ private func offscreenWindows(shown: Set<UInt32>, apps: [pid_t: NSRunningApplica
               let wid = entry[kCGWindowNumber as String] as? UInt32, !shown.contains(wid),
               let pid = (entry[kCGWindowOwnerPID as String] as? Int).map({ pid_t($0) }), pid != getpid(),
               let app = apps[pid], app.activationPolicy == .regular,
-              app.bundleIdentifier != "net.0oq.snowremote", app.bundleIdentifier != "dev.anyremote.app",
+              app.bundleIdentifier != "com.snowremote.app", app.bundleIdentifier != "dev.anyremote.app",
               let dict = entry[kCGWindowBounds as String] as? NSDictionary else { continue }
         var rect = CGRect.zero
         guard CGRectMakeWithDictionaryRepresentation(dict, &rect), rect.width >= 200, rect.height >= 150 else { continue }
@@ -3255,7 +3255,7 @@ public func ar_list_apps_json() -> UnsafeMutablePointer<CChar>? {
     func add(_ path: String) {
         guard let info = NSDictionary(contentsOfFile: path + "/Contents/Info.plist"),
               let id = info["CFBundleIdentifier"] as? String, !id.isEmpty,
-              id.lowercased() != "net.0oq.snowremote", id.lowercased() != "dev.anyremote.app" else { return }
+              id.lowercased() != "com.snowremote.app", id.lowercased() != "dev.anyremote.app" else { return }
         func on(_ k: String) -> Bool { (info[k] as? NSNumber)?.boolValue ?? ((info[k] as? String).map { $0 == "1" || $0.lowercased() == "true" || $0 == "YES" } ?? false) }
         // Menu bar apps (LSUIElement), including Tailscale, can open ordinary
         // windows. Only background-only bundles are ineligible to present UI.
