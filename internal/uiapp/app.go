@@ -764,7 +764,7 @@ func (a *App) hasAnyShrunkRemoteWindows() bool {
 	}
 	for _, app := range a.snapshot.Apps {
 		for _, w := range app.Windows {
-			if w.BundleID == "dev.snowremote.app" || w.BundleID == "dev.anyremote.app" || strings.EqualFold(w.AppName, "SnowRemote") || strings.EqualFold(w.AppName, "AnyRemote") {
+			if w.BundleID == "net.0oq.snowremote" || w.BundleID == "dev.anyremote.app" || strings.EqualFold(w.AppName, "SnowRemote") || strings.EqualFold(w.AppName, "AnyRemote") {
 				continue
 			}
 			if w.OriginalBounds != nil || (w.Bounds.Width >= 460 && w.Bounds.Width <= 540 && w.Bounds.Height >= 760 && w.Bounds.Height <= 880) {

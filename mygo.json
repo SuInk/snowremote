@@ -1,7 +1,7 @@
 {
   "name": "SnowRemote",
   "slug": "snowremote",
-  "identifier": "dev.snowremote.app",
+  "identifier": "net.0oq.snowremote",
   "version": "0.2.23",
   "copyright": "Copyright © 2026 SnowRemote",
   "license": "LicenseRef-SuInk-Limited-Redistribution",

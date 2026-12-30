@@ -12,7 +12,7 @@ android {
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "com.snowremote.app"
+        applicationId = "net.sr0oq.snowremote"
         minSdk = 26
         targetSdk = 36
         // scripts/build-android.sh release sets these from the version in mygo.json.

@@ -166,14 +166,14 @@ a,b,c=map(int,m.groups()); print(a*1000000+b*1000+c)' "$VERSION")"
   fi
   # sed reads it all: head would leave aapt2 writing into a closed pipe (pipefail).
   BADGING="$("$BUILD_TOOLS/aapt2" dump badging "$APK" | sed -n 1p)"
-  if [[ "$BADGING" != *"name='com.snowremote.app'"* || "$BADGING" != *"versionCode='$VERSION_CODE'"* || "$BADGING" != *"versionName='$VERSION'"* ]]; then
-    echo "$APK is not com.snowremote.app $VERSION ($VERSION_CODE): $BADGING" >&2
+  if [[ "$BADGING" != *"name='net.sr0oq.snowremote'"* || "$BADGING" != *"versionCode='$VERSION_CODE'"* || "$BADGING" != *"versionName='$VERSION'"* ]]; then
+    echo "$APK is not net.sr0oq.snowremote $VERSION ($VERSION_CODE): $BADGING" >&2
     exit 1
   fi
   DEST="${2:-$ROOT_DIR/dist/snowremote.apk}"
   mkdir -p "$(dirname "$DEST")"
   cp "$APK" "$DEST"
-  echo "APK: $DEST (com.snowremote.app $VERSION, $VERSION_CODE, signed by $(sed -n 's/^Signer #1 certificate DN: //p' <<<"$CERTS"))"
+  echo "APK: $DEST (net.sr0oq.snowremote $VERSION, $VERSION_CODE, signed by $(sed -n 's/^Signer #1 certificate DN: //p' <<<"$CERTS"))"
   exit 0
 fi
 
@@ -186,5 +186,5 @@ echo "APK: $APK"
 
 echo "== 安装到 $(adb get-serialno)…"
 adb install -r "$APK" >/dev/null
-adb shell am start -n com.snowremote.app/com.anyremote.app.ui.MainActivity >/dev/null
+adb shell am start -n net.sr0oq.snowremote/com.anyremote.app.ui.MainActivity >/dev/null
 echo "已启动"
