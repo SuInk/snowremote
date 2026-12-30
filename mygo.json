@@ -40,6 +40,9 @@
     }
   },
   "macos": {
-    "entitlements": "resources/macos.entitlements"
+    "entitlements": "resources/macos.entitlements",
+    "notarize": {
+      "keychainProfile": "SnowRemote-Notary"
+    }
   }
 }

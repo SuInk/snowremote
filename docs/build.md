@@ -13,12 +13,22 @@ make check-all    # make check + 编译 iOS 模拟器版 & Android 调试版（�
 ./bin/snowremoted  # 单独运行无界面被控守护进程
 ```
 
-## macOS 发布签名
+## macOS 发布签名与公证
 
 本机执行 `./scripts/package-ci.sh macos "$PWD/dist/signed"`，输出目录需要为空。脚本自动选用钥匙串里唯一有效的 Developer ID Application。存在多张证书时，用 `MACOS_SIGN_IDENTITY` 指定证书全名或 SHA-1 指纹。
 
 主分支只编译 macOS 客户端。推送与 `mygo.json` 版本匹配的 `v主版本.次版本.修订号` 标签时，独立的 macOS 任务使用 GitHub 环境 `macos-release`。该环境仅允许发布标签，保存加密凭据 `MACOS_CERT_P12_BASE64`、`MACOS_CERT_PASSWORD` 和变量 `MACOS_CERT_SHA256`（大写十六进制，无分隔符）。更换证书时同步更新这三项。凭据缺失、证书不匹配或签名校验失败会中止发布。
 
+在同一受限环境中配置 `APPLE_ID`、`APPLE_TEAM_ID` 和 `APPLE_APP_PASSWORD` 三项机密。发布任务将凭据写入临时钥匙串，任务结束时清理。更新 App 专用密码时，需同步更新本机钥匙串和环境机密。
+
+首次发布前，在本机运行以下命令，按提示输入开发者 Apple 账户、团队 ID 和 [App 专用密码](https://support.apple.com/zh-cn/102654)。凭据保存在钥匙串中，配置名称与 `mygo.json` 一致。
+
+```sh
+xcrun notarytool store-credentials SnowRemote-Notary
+./scripts/check-macos-notary.sh
+```
+
+发布时，MyGo 先提交签名后的应用，通过公证并附加票据后再制作磁盘映像。磁盘映像也会单独签名和公证。脚本对两个架构的应用和磁盘映像分别验证票据，任一步失败都会中止发布。日常开发构建无需公证。
 
 ## Android 调试版
 

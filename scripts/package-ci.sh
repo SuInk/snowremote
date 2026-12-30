@@ -39,6 +39,7 @@ case "$platform" in
       : "${MACOS_SIGN_IDENTITY:?missing release identity}"
     fi
     identity="$(./scripts/macos-identity.sh)"
+    ./scripts/check-macos-notary.sh
     MIC_DRIVER_SIGN_IDENTITY="$identity" make build-app-libs
     GOFLAGS="-tags=$(cat scripts/go-build-tags.txt)" CGO_ENABLED=0 \
       go run github.com/egoist/mygo/cmd/mygo@v0.10.0 build \
@@ -60,11 +61,7 @@ case "$platform" in
         verify_identity "$file"
       done
       image="dist/darwin-$arch/snowremote-$version-$arch.dmg"
-      if [[ -n "${APPLE_ID:-}" && -n "${APPLE_TEAM_ID:-}" && -n "${APPLE_APP_PASSWORD:-}" ]]; then
-        xcrun notarytool submit "$image" --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" \
-          --password "$APPLE_APP_PASSWORD" --wait
-        xcrun stapler staple "$image"
-      fi
+      ./scripts/check-macos-notary.sh "dist/darwin-$arch"
       verify_identity "$image"
       hdiutil verify "$image"
       cp "$image" "$out/snowremote-macos-$arch-$version.dmg"

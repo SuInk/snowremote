@@ -3,7 +3,7 @@ GO ?= $(shell if [ -x "$(CURDIR)/.toolchains/go/bin/go" ]; then echo "$(CURDIR)/
 # Keep the embedded tsnet client, without unused Tailscale services and
 # diagnostic tools. MyGo merges GOFLAGS tags with its own production tags.
 APP_TAGS := $(shell cat scripts/go-build-tags.txt)
-MYGO_BUILD = GOFLAGS="$(GOFLAGS) -tags=$(APP_TAGS)" CGO_ENABLED=0 $(GO) run github.com/egoist/mygo/cmd/mygo@v0.10.0 build
+MYGO_BUILD = GOFLAGS="$(GOFLAGS) -tags=$(APP_TAGS)" CGO_ENABLED=0 $(GO) run github.com/egoist/mygo/cmd/mygo@v0.10.0 build -skip-notarize
 
 # The version in the numbers a computer sends with its picture. Not called VERSION: `make release` takes
 # that one being set as a request to change the version.
