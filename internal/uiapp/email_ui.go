@@ -48,7 +48,7 @@ func (a *App) emailForm() bool {
 }
 
 func isEmailLink(raw string) bool {
-	return strings.HasPrefix(strings.ToLower(raw), "anyremote://auth/email")
+	return authLinkPath(raw) == "/email"
 }
 
 // openEmailSignIn is where anyremote://auth/email lands: the email sign-in, ready for the password.

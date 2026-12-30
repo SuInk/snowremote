@@ -65,3 +65,26 @@ func TestSignInBrowserFallback(t *testing.T) {
 		t.Fatal("cancel left a pending login link")
 	}
 }
+
+func TestSignInCallbackLinks(t *testing.T) {
+	for _, scheme := range []string{"snowremote", "anyremote"} {
+		for _, provider := range []string{"apple", "github", "discord", "vercel", "x", "passkey"} {
+			link := scheme + "://auth/" + provider + "?state=abc&code=123"
+			if oauthCallback(link) != provider || isEmailLink(link) {
+				t.Errorf("wrong route for %s", link)
+			}
+		}
+		if !isEmailLink(scheme + "://auth/email?verified=1") {
+			t.Errorf("missing email link for %s", scheme)
+		}
+	}
+	for _, link := range []string{
+		"https://auth/apple", "snowremote://other/apple", "snowremote://user@auth/apple",
+		"anyremote://auth:8080/github", "anyremote://auth/github2", "snowremote://auth/apple/more",
+		"anyremote://auth/email-other", "snowremote://auth/email%2Fmore",
+	} {
+		if oauthCallback(link) != "" || isEmailLink(link) {
+			t.Errorf("unexpected sign-in link %s", link)
+		}
+	}
+}

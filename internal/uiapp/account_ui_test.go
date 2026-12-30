@@ -1,6 +1,7 @@
 package uiapp
 
 import (
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -187,7 +188,7 @@ func TestMacSignInWithApple(t *testing.T) {
 	a.settings.AccountService = "http://127.0.0.1:1"
 	p := &account.GitHubProvider{ClientID: "id", RedirectURI: "http://127.0.0.1:1/cb"}
 	a.oauth.providers = &account.Providers{GitHub: p, Discord: p, Passkey: true, Apple: true,
-		AppleWeb: &account.GitHubProvider{ClientID: "net.0oq.anyremote.signin", RedirectURI: "https://acct.example/v1/auth/apple/callback"},
+		AppleWeb: &account.GitHubProvider{ClientID: "net.0oq.anyremote.signin", RedirectURI: "https://auth.snowremote.com/v1/auth/apple/callback"},
 		Google:   true, GoogleClients: &account.GoogleClients{DesktopClientID: "g"}}
 	a.oauth.providersAt = time.Now()
 	a.page = navAccount
@@ -214,7 +215,10 @@ func TestMacSignInWithApple(t *testing.T) {
 	if len(opened) != 1 || !strings.HasPrefix(opened[0], "https://appleid.apple.com/auth/authorize?") || !strings.Contains(opened[0], "client_id=net.0oq.anyremote.signin") {
 		t.Fatalf("opened %v", opened)
 	}
-	a.HandleOpenURL("anyremote://auth/apple?id_token=x.y.z&state=someone-else")
+	if u, err := url.Parse(opened[0]); err != nil || u.Query().Get("redirect_uri") != a.oauth.providers.AppleWeb.RedirectURI {
+		t.Fatal("Apple must return to the callback advertised by the account service")
+	}
+	a.HandleOpenURL("snowremote://auth/apple?id_token=x.y.z&state=someone-else")
 	tt.Frame()
 	if a.signedIn() || a.oauth.busy != "" {
 		t.Fatalf("a stranger's answer: signed in %v, busy %q", a.signedIn(), a.oauth.busy)

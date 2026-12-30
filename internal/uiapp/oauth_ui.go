@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"reflect"
 	"strings"
 	"time"
@@ -225,13 +226,21 @@ func (a *App) openOAuthPage(c *ui.Context, u string) {
 	})
 }
 
-// oauthCallback says which provider a deep link answers for ("github", "discord"), else "".
+// The HTTPS callback comes from /v1/auth/providers. The link that brings the
+// browser back to the app can use either of our registered schemes.
+func authLinkPath(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "anyremote" && u.Scheme != "snowremote") ||
+		u.User != nil || !strings.EqualFold(u.Host, "auth") {
+		return ""
+	}
+	return strings.ToLower(u.EscapedPath())
+}
+
 func oauthCallback(raw string) string {
-	low := strings.ToLower(raw)
-	for _, p := range []string{"github", "discord", "x", "vercel", "passkey", "apple"} {
-		if strings.HasPrefix(low, "anyremote://auth/"+p) {
-			return p
-		}
+	switch path := authLinkPath(raw); path {
+	case "/github", "/discord", "/x", "/vercel", "/passkey", "/apple":
+		return path[1:]
 	}
 	return ""
 }
