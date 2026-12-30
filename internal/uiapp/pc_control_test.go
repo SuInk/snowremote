@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -85,29 +86,40 @@ func TestShortcutsAreTheComputersOwn(t *testing.T) {
 	}
 }
 
-// A modern controller must not ask for the retired click-to-allow flow,
-// even if an older host still offers it. TestLANAskSheet and TestLANAsking
-// cover the original protocol's allow, deny, and cancellation paths.
+// Manual LAN connections can ask once. A denial must stay final, and a
+// host with requests disabled must show pairing guidance without asking.
 func TestDesktopShowsPairingGuidance(t *testing.T) {
-	srv := startHost(t, host.Config{Platform: newFakeComputer(color.RGBA{40, 90, 160, 255})})
-	srv.SetAccess(true, false)
-	srv.SetAccountOnly(true)
-	srv.SetLANAsking(true)
-	srv.SetPairingApprover(func(context.Context, host.PairingRequest) bool {
-		t.Error("current desktop requested legacy approval")
-		return false
-	})
-	a, err := New(Options{ConfigDir: t.TempDir()})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer a.cleanup()
-	tt := ui.NewTesterWith(a.View, 1280, 820, ui.TesterOptions{Dark: true})
-	a.connectToEndpoint(hostEP(srv))
-	if !pump(t, tt, 5*time.Second, func() bool { return a.failedMsg != "" }) ||
-		!strings.Contains(a.failedMsg, "匹配码") || strings.Contains(a.failedMsg, "TestFlight") ||
-		a.conn != nil || a.askingCode != "" || a.reconnecting {
-		t.Fatalf("expected pairing guidance without an approval prompt or retry, got %q", a.failedMsg)
+	for _, tc := range []struct {
+		name string
+		ask  bool
+		want string
+	}{
+		{"disabled", false, "匹配码"},
+		{"denied", true, "拒绝"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := startHost(t, host.Config{Platform: newFakeComputer(color.RGBA{40, 90, 160, 255})})
+			srv.SetAccess(true, false)
+			srv.SetAccountOnly(true)
+			srv.SetLANAsking(tc.ask)
+			var asked atomic.Int32
+			srv.SetPairingApprover(func(context.Context, host.PairingRequest) bool {
+				asked.Add(1)
+				return false
+			})
+			a := newTestApp(t)
+			a.simulateMobile = false
+			tt := ui.NewTesterWith(a.View, 1280, 820, ui.TesterOptions{Dark: true})
+			a.connectToEndpoint(hostEP(srv))
+			if !pump(t, tt, 5*time.Second, func() bool { return a.failedMsg != "" }) ||
+				!strings.Contains(a.failedMsg, tc.want) || strings.Contains(a.failedMsg, "TestFlight") ||
+				a.conn != nil || a.askingCode != "" || a.reconnecting {
+				t.Fatalf("expected %q without retry, got %q", tc.want, a.failedMsg)
+			}
+			if n := asked.Load(); (n == 1) != tc.ask || n > 1 {
+				t.Fatalf("LAN requests enabled=%v, got %d prompts", tc.ask, n)
+			}
+		})
 	}
 }
 

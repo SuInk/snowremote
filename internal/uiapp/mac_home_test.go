@@ -193,6 +193,11 @@ func TestPasteAndCopyPicture(t *testing.T) {
 		t.Errorf("the kept one: %v", err)
 	}
 
+	// Let the asynchronous copy notification clear before clicking the composer.
+	tt.Frame()
+	tt.Advance(4 * time.Second)
+	tt.Frame()
+
 	// Text beside a picture (cells of a sheet) pastes as text, and files go at once.
 	if err := tt.Click("发给电脑的文字"); err != nil {
 		t.Fatal(err)

@@ -3,6 +3,7 @@ package uiapp
 import (
 	"context"
 	"fmt"
+	"image/color"
 	"image/png"
 	"os"
 	"path/filepath"
@@ -14,6 +15,7 @@ import (
 
 	"anyremote/internal/clientconn"
 	"anyremote/internal/host"
+	"anyremote/internal/protocol"
 )
 
 func pump(t *testing.T, tt *ui.Tester, timeout time.Duration, cond func() bool) bool {
@@ -217,7 +219,12 @@ func TestDesktopLayout(t *testing.T) {
 // The desktop app is a remote control: the sidebar lists the computer's open windows and terminals,
 // and there is no conversation UI.
 func TestDesktopSidebarListsWindows(t *testing.T) {
-	srv := startHost(t, host.Config{FixedPIN: "246810"})
+	// A headless runner has no real desktop windows.
+	desktop := newFakeComputer(color.RGBA{40, 90, 160, 255}, protocol.WindowInfo{
+		WindowID: 701, PID: 9001, AppName: "Antigravity", BundleID: "com.google.antigravity",
+		Title: "sidebar.go", Bounds: protocol.Rect{Width: 1200, Height: 800}, Focused: true,
+	})
+	srv := startHost(t, host.Config{FixedPIN: "246810", Platform: desktop})
 	a := newTestApp(t)
 	a.simulateMobile = false
 	ep := fmt.Sprintf("127.0.0.1:%d", srv.Port())
@@ -228,7 +235,7 @@ func TestDesktopSidebarListsWindows(t *testing.T) {
 	tt.SetScale(2)
 	if !pump(t, tt, 6*time.Second, func() bool {
 		return a.conn != nil && a.page == navWindows && tt.HasText("终端") &&
-			(tt.HasText("AI 编程") || tt.HasText("其他窗口") || tt.HasText("电脑上还没有打开的窗口"))
+			hasPart(tt, "sidebar.go")
 	}) {
 		t.Fatalf("desktop windows sidebar; banner %q; texts: %v", a.errorBanner, tt.Texts())
 	}
@@ -298,7 +305,7 @@ func TestPreferencesAreFew(t *testing.T) {
 		}
 	}
 	// 设备互联 merges device group, Tailscale, WireGuard, LAN incoming permissions, and connection history.
-	click("设备互联", "有设备连上、收到消息或文件时通知", "本机地址", "连接记录", "还没有设备连过这台 Mac")
+	click("设备互联", "有设备连上、收到消息或文件时通知", "本机地址", "连接记录", tr("还没有设备连过这台 Mac"))
 	gone("设备互联", "局域网里的陌生设备可以请求连接", "共享剪贴板", "让路由器帮忙直连")
 	flip := func(label string) {
 		t.Helper()

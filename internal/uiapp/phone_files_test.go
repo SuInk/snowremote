@@ -69,7 +69,9 @@ func (p *testPhone) connect(t *testing.T, port int) *clientconn.Client {
 
 func phoneApp(t *testing.T) (*App, *host.Server, *ui.Tester, func(string, func() bool)) {
 	t.Setenv("ANYREMOTE_UPLOAD_DIR", t.TempDir())
-	a, srv, tt := macApp(t)
+	// A real Linux clipboard rejects writes without a display, and a real
+	// desktop clipboard must not be changed by a test.
+	a, srv, tt := desktopAppWithPlatform(t, newFakeComputer(color.RGBA{A: 255}))
 	a.records = newRecordStore(a.configDir)
 	srv.OnFileReceived(a.noteFileReceived)
 	srv.OnTextReceived(a.noteTextReceived)
