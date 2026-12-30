@@ -117,7 +117,7 @@ a,b,c=map(int,m.groups()); print(a*1000000+b*1000+c)' "$VERSION")"
       python3 scripts/verify-ios-ipa.py "${STORE_IPAS[0]}" appstore "$VERSION" "$BUILD_NUM" --bundle-id "$BUNDLE_ID"
     else
       echo "== 编译仅供侧载的 iOS $VERSION ($BUILD_NUM)…"
-      xcodebuild "${COMMON[@]}" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build | tail -n 6
+      xcodebuild -quiet "${COMMON[@]}" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
       APP="$DERIVED/Build/Products/Release-iphoneos/AnyRemote.app"
     fi
 
