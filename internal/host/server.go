@@ -1539,9 +1539,13 @@ func (c *clientConn) performHandshake() bool {
 			c.sendSyncError(env.RequestID, protocol.ErrCodePairingDenied, "电脑上刚拒绝过连接请求，过半分钟再试")
 			return false
 		}
-		if firstTime && c.srv.canAsk() { // a still of the screen, a connection the app makes by itself, or an older app
+		if firstTime { // A Tailscale identity alone cannot authorize a new device.
 			log.Printf("[snowremoted] %s (%s) is on this computer's account but not allowed here yet", hello.DeviceName, who)
-			c.sendSyncError(env.RequestID, protocol.ErrCodePairingDenied, "还没在那台电脑上点「允许」，请重新连接")
+			reason := "请登录同一账号，或使用匹配码关联设备"
+			if c.srv.canAsk() {
+				reason = "还没在那台电脑上点「允许」，请重新连接"
+			}
+			c.sendSyncError(env.RequestID, protocol.ErrCodePairingDenied, reason)
 			return false
 		}
 		log.Printf("[snowremoted] refused %s from %s (%s): no matching approval or trusted network", hello.DeviceName, c.remoteAddr(), who)

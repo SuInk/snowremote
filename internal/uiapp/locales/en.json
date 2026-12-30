@@ -1620,6 +1620,7 @@
   "本机连接与权限": "Host Connections & Access",
   "设备已加入「设备互联」。在控制端点选电脑，两边显示的连接码一致时，在被控电脑上点「允许」。": "The device is now linked in Devices & Network. Select the computer, compare the connection codes, then click Allow on the computer.",
   "在「设备互联」添加 SSH 服务器并验证指纹。": "Add an SSH server in Devices & Network and verify its fingerprint.",
+  "账号 登录 设备互联 设备组 匹配码 关联设备 控制服务器 在线设备 局域网 连接记录 有设备连上、收到消息或文件时通知 本机地址 剪贴板 隐私屏保 手机麦克风 虚拟显示器": "Account Sign in Devices & Network Device group Pairing code Link devices Control server Online devices LAN Connection history Notifications Local IP address Clipboard Privacy screen Phone microphone Virtual display",
   "设备互联 设备组 匹配码 关联设备 控制服务器 在线设备 局域网 陌生设备 请求连接 连接记录 有设备连上、收到消息或文件时通知 本机地址 剪贴板 隐私屏保 手机麦克风 虚拟显示器": "Devices & Network Device group Pairing code Pair device Control server Online devices LAN Strangers Request connection Connection log Notifications Local IP address Clipboard Privacy screen Phone microphone Virtual display",
   "设备已加入「设备互联」，现在可以直接连接组内的电脑。": "The device is now linked in Devices & Network. You can connect to computers in your group directly.",
   "在另一台设备打开「关联设备」，输入下方匹配码即可完成关联。": "Open Pair Device on the other device and enter the code below to pair.",

@@ -802,7 +802,7 @@ func (a *App) renderMacSignIn(c *ui.Context, close func()) {
 	asking := a.askingNewWay()
 	switch {
 	case asking:
-		title = tr("以前用过 AnyRemote 吗？")
+		title = tr("以前用过 SnowRemote 吗？")
 	case a.acctUseExisting:
 		title = tr("用原来的方式登录")
 	case home:
