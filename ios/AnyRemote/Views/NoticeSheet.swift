@@ -51,9 +51,9 @@ struct FailureSheet: View {
                 if !failure.tip.isEmpty {
                     Text(failure.tip).font(.subheadline).foregroundStyle(.secondary).padding(.top, 8)
                 }
-                if failure.offerSignIn, !model.signedIn {
+                if failure.offerSignIn, !model.grouped {
                     Button { signingIn = true } label: {
-                        Text(say("登录账号", "Sign in")).font(.headline).frame(maxWidth: .infinity, minHeight: 40)
+                        Text(say("关联设备", "Pair device")).font(.headline).frame(maxWidth: .infinity, minHeight: 40)
                     }
                     .buttonStyle(.borderedProminent)
                     .padding(.top, 24)
@@ -72,7 +72,7 @@ struct FailureSheet: View {
                 if failure.offerTailscale, !model.tailnet.running {
                     Button {
                         dismiss()
-                        Task { _ = await model.signIn(with: .tailscale) }
+                        model.tailnetLogin()
                     } label: {
                         Text(say("用 Tailscale 登录", "Sign in with Tailscale")).font(.headline).frame(maxWidth: .infinity, minHeight: 40)
                     }
@@ -86,8 +86,8 @@ struct FailureSheet: View {
             .modifier(PanelContent(height: $height))
         }
         .modifier(BottomPanel(height: height))
-        .signInSheet($signingIn)
-        .onChange(of: model.signedIn) { _, signedIn in
+        .pairSheet($signingIn)
+        .onChange(of: model.grouped) { _, signedIn in
             if signedIn { dismiss() }
         }
         .connectFeedback($feedback, "连不上电脑。")

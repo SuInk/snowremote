@@ -3,6 +3,7 @@ package host
 import (
 	"encoding/json"
 	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"sync"
@@ -59,6 +60,9 @@ func newConnLog(dir string) *connLog {
 
 // via is how a connection from remote (host:port) came.
 func via(remote string) (string, string) {
+	if remote == "relay" {
+		return "relay", "AnyRemote"
+	}
 	host, _, err := net.SplitHostPort(remote)
 	if err != nil {
 		host = remote
@@ -180,4 +184,41 @@ func (s *Server) OnDeviceConnected(fn func(ConnRecord)) {
 		}
 	}
 	s.connLog.mu.Unlock()
+}
+
+// skipPhoneNotice uses only addresses observed on authenticated connections.
+// This is a discovery hint, never an authorization decision. LAN addresses
+// and device names cannot reliably identify a phone on the tailnet.
+func (s *Server) skipPhoneNotice(ip netip.Addr) bool {
+	s.clientsMu.Lock()
+	for c := range s.clients {
+		if !c.authed || c.relayID != "" {
+			continue
+		}
+		if remote, err := netip.ParseAddrPort(c.remoteAddr()); err == nil && remote.Addr().Unmap() == ip {
+			s.clientsMu.Unlock()
+			return true
+		}
+	}
+	s.clientsMu.Unlock()
+
+	addr := ip.String()
+	s.connLog.mu.Lock()
+	var id string
+	for i := len(s.connLog.recs) - 1; i >= 0; i-- {
+		r := s.connLog.recs[i]
+		if r.Via == "tailscale" && r.Addr == addr {
+			id = r.DeviceID
+			break
+		}
+	}
+	s.connLog.mu.Unlock()
+	if id != "" {
+		for _, peer := range s.auth.TrustedPeers() {
+			if peer.DeviceID == id {
+				return true
+			}
+		}
+	}
+	return false
 }

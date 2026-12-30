@@ -1,7 +1,6 @@
 package uiapp
 
 import (
-	"anyremote/internal/account"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -54,10 +53,7 @@ type UserSettings struct {
 	// WireGuardOn: join the WireGuard network in wireguard.conf (wireguard_ui.go).
 	WireGuardOn bool `json:"wireguard_on,omitempty"`
 
-	// SignInProviders is the account service's ways to sign in as last fetched: the sign-in shows
-	// their buttons at once, and the fresh answer replaces them (usually with the same).
-	SignInProviders *account.Providers `json:"sign_in_providers,omitempty"`
-	BrowserLayout   string             `json:"browser_layout"` // "grid" or "list"
+	BrowserLayout string `json:"browser_layout"` // "grid" or "list"
 
 	// SidebarWidth is the Mac sidebar's width as dragged; 0 is the usual one (mac_side_resize.go).
 	SidebarWidth float32 `json:"sidebar_width,omitempty"`
@@ -66,8 +62,7 @@ type UserSettings struct {
 	HomeChatWidth  float32 `json:"home_chat_width,omitempty"`
 	HomeChatHidden bool    `json:"home_chat_hidden,omitempty"`
 
-	// Who may control this computer: devices on its AnyRemote account or its Tailscale account. The
-	// zero value is the default (they come in).
+	// Preserve the old opt-out for device groups and Tailscale.
 	AccountControlOff bool `json:"account_control_off,omitempty"`
 	// LANAskOff: devices on the local network that are on none of this computer's accounts may not ask to
 	// connect. The zero value is the default: they may, and the person here allows each once (lan_ask_ui.go).
@@ -76,12 +71,8 @@ type UserSettings struct {
 	// launches. It can still connect to others.
 	HostOff bool `json:"host_off,omitempty"`
 
-	// The AnyRemote account (account_ui.go): the devices on it trust each other without pairing codes.
-	// The sign-in itself is in the Keychain, not here.
-	AccountService string `json:"account_service,omitempty"`  // "" is defaultAccountService
-	AccountUser    string `json:"account_user,omitempty"`     // shown while signed out, to sign in again
-	LastSignInWay  string `json:"last_sign_in_way,omitempty"` // "github", …: offered first, as 上次使用
-
+	// Keep the old preference key for the support service URL.
+	AccountService string `json:"account_service,omitempty"` // "" is defaultSupportService
 	// Which apps' windows the 窗口 page shows (remote_apps.go), by app ID: AI apps unless hidden,
 	// any other app once pinned. The same rule as the phones' home page.
 	HomePinned []string `json:"home_pinned,omitempty"`

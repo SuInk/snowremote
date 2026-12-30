@@ -3219,6 +3219,12 @@ enum Spaces {
     }
 }
 
+// Two monitors with one Space apiece have no adjacent desktop.
+@_cdecl("ar_space_count")
+public func ar_space_count() -> Int32 {
+    Int32(Spaces.perDisplay().map { $0.all.count }.max() ?? 1)
+}
+
 /// Goes to the desktop on the left (-1) or right (1), or shows all windows (0, Mission Control).
 /// 0 done, 1 there is no desktop that way, -1 nothing changed (the shortcut is off on this Mac).
 @_cdecl("ar_switch_space")

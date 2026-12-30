@@ -33,17 +33,22 @@ data class HostInfo(
     val skydive: Boolean = false,
     /// It goes between its desktops (Spaces) when asked, and lists its installed apps.
     val spaces: Boolean = false,
+    @SerialName("space_count") val spaceCount: Int = 0,
     @SerialName("app_list") val appList: Boolean = false,
     /// It tells when another window is in front.
     @SerialName("front_window") val frontWindow: Boolean = false,
     /// The window in front when its system lets no mouse or keys through because of it: on Windows,
     /// one that runs as administrator.
+    val version: String = "",
+    @SerialName("device_group") val deviceGroup: Boolean = false,
     @SerialName("input_blocked_by") val inputBlockedBy: String = "",
     /// The power actions the computer can do (PowerAction ids).
     val power: List<String> = emptyList(),
     /// How to wake it over its network when it sleeps or is off (远程唤醒).
     val wake: List<WakeTarget> = emptyList(),
-)
+) {
+    val canStepSpace: Boolean get() = spaces && spaceCount > 1
+}
 
 /// One network interface to send Wake-on-LAN packets to (protocol.WakeTarget).
 @Serializable
@@ -151,6 +156,7 @@ data class ConnectionState(
     /// Through the tailnet: "direct" or "derp" (Tailscale's relay, in region tailnetAddr).
     @SerialName("tailnet_path") val tailnetPath: String = "",
     @SerialName("tailnet_addr") val tailnetAddr: String = "",
+    @SerialName("tailnet_endpoint") val tailnetEndpoint: String = "",
 ) {
     val isRelay: Boolean get() = endpoint.contains("/r/")
     val isForwarded: Boolean get() = endpoint.contains("/f/")
@@ -176,6 +182,7 @@ data class NearbyHost(
     val source: String = "",
     @SerialName("has_gui") val hasGui: Boolean = false,
     val via: String? = null,
+    @SerialName("upgrade_for_pairing") val upgradeForPairing: Boolean = false,
 )
 
 /// What a computer is called here, unless the user named it: what it calls itself now, else what it did
@@ -193,7 +200,14 @@ data class SavedComputer(
     val lastConnected: Long,
     /// How to wake it (远程唤醒), as it said when last connected.
     val wake: List<WakeTarget> = emptyList(),
-)
+    val tailnetEndpoint: String = "",
+    val magicDNS: String = "",
+) {
+    // Discovery asks here first. A hint alone doesn't mark a device online or change its dial order.
+    val discoveryEndpoints: String get() =
+        if (tailnetEndpoint.isBlank() || tailnetEndpoint in endpoints.split(",")) endpoints
+        else listOf(endpoints, tailnetEndpoint).filter { it.isNotBlank() }.joinToString(",")
+}
 
 /// A computer's own settings on this phone (编辑); null follows what the app uses for all of them.
 @Serializable
@@ -255,7 +269,7 @@ data class Computer(
         get() = when (reach) {
             Reach.LAN -> "局域网"
             Reach.TAILSCALE -> "Tailscale"
-            Reach.RELAY -> nearby?.via?.let { "经 $it 转接" } ?: "经其他电脑转接"
+            Reach.RELAY -> if (nearby?.source == "group") "跨网中继" else nearby?.via?.let { "经 $it 转接" } ?: "经其他电脑转接"
             Reach.LOOKING -> "正在查找…"
             Reach.OFFLINE -> "离线"
         }
@@ -277,7 +291,7 @@ class DeletePlan(picked: List<Computer>, current: String, passwords: Set<String>
     val computers = picked.filter { it.saved != null && it.id != current }
     val title = if (computers.isEmpty()) "没有可删除的电脑" else "删除 ${computers.size} 台电脑？"
     val note = if (computers.isEmpty()) "正连着或没存在手机里的电脑不能删。" else (if (computers.any { it.id in passwords }) PASSWORD_TOO else "") +
-        (if (computers.any { it.onAccount }) "账号里的仍会显示。" else "下次要重新连接。") +
+        (if (computers.any { it.onAccount }) "设备组里的仍会显示。" else "下次要重新连接。") +
         (picked.size - computers.size).let { if (it > 0) "另有 $it 台正连着或没存在手机里，不删。" else "" }
 
     companion object {
@@ -285,7 +299,7 @@ class DeletePlan(picked: List<Computer>, current: String, passwords: Set<String>
 
         /// What is said before one computer is deleted.
         fun note(c: Computer, password: Boolean) =
-            (if (password) PASSWORD_TOO else "") + if (c.onAccount) "它在你的账号里，仍会显示。" else "下次要重新连接。"
+            (if (password) PASSWORD_TOO else "") + if (c.onAccount) "它在你的设备组里，仍会显示。" else "下次要重新连接。"
     }
 }
 
@@ -340,7 +354,7 @@ data class ConnectFailure(
     val reason: String,
     /// What to do about it.
     val tip: String,
-    /// The phone is on no AnyRemote account, and that may be why.
+    /// Offer pairing guidance for a phone outside a device group.
     val offerSignIn: Boolean = false,
     /// The computer was reached: it isn't offline, whatever the list knows.
     val answered: Boolean = false,
@@ -352,11 +366,16 @@ data class ConnectFailure(
 ) {
     companion object {
         fun of(s: ConnectionState, signedOut: Boolean, onTailscale: Boolean = false): ConnectFailure = when (s.errorCode) { // the core says why in Chinese
+            Mobilecore.ErrCodeUpgradeRequired -> ConnectFailure(
+                say("需要升级", "Update required"), s.errorMessage,
+                say("更新后再连接，已保存的设备可以保留。", "Reconnect after updating. You can keep your saved devices."),
+                answered = true,
+            )
             Mobilecore.ErrCodeHostDisconnected -> ConnectFailure(
                 say("已断开", "Disconnected"), say("对方电脑已断开连接。", "The remote computer ended the connection."), "", answered = true,
             )
             Mobilecore.ErrCodeNotOnAccount -> ConnectFailure(
-                say("需登录", "Sign in"), if (signedOut) say("手机和电脑要登录同一个账号。", "Sign in to the same account on both.") else say("这台电脑没登录你的账号。", "This computer isn't signed in to your account."), "",
+                say("需要授权", "Approval required"), say("请关联设备并在电脑上允许连接。", "Pair the devices and allow access on the computer."), "",
                 offerSignIn = signedOut, answered = true,
             )
             Mobilecore.ErrCodeWrongHost -> ConnectFailure(
@@ -372,14 +391,18 @@ data class ConnectFailure(
             else -> {
                 val t = s.errorMessage.removePrefix("连不上：").removePrefix("连接失败：")
                 val reachedHost = "没在运行" in t
-                if (signedOut && !reachedHost) {
+                if (s.errorCode == Mobilecore.ErrCodeNetwork && s.endpoint.isEmpty()) {
                     ConnectFailure(
-                        label = say("未登录", "Not signed in"),
-                        reason = say("当前未登录账号，无法从当前网络连上电脑。", "You're not signed in, so this phone can't reach the computer from this network."),
-                        tip = say(
-                            "未登录时只能在同一个 Wi-Fi 下连接；人在外面的话，登录 AnyRemote 账号或 Tailscale 即可远程连接。如果已在同一个 Wi-Fi 下，请检查电脑是否开机、联网并运行 AnyRemote。",
-                            "Without signing in, you can only connect on the same Wi-Fi. Sign in to AnyRemote or Tailscale to connect remotely, or check that the computer is on and running AnyRemote if you're on the same Wi-Fi.",
-                        ),
+                        say("未找到地址", "No address found"),
+                        say("手机还没有这台电脑可用的连接地址。", "This phone has no address for this computer yet."),
+                        say("已用系统 Tailscale 组网？在「电脑」页点「+」→「用 IP 或域名连接」，填入电脑的 Tailscale IP。", "Using the Tailscale app? In Computers, tap +, then Connect by IP or hostname and enter the computer’s Tailscale IP."),
+                        offerSignIn = signedOut, offerTailscale = !onTailscale, offerFeedback = true,
+                    )
+                } else if (signedOut && !reachedHost) {
+                    ConnectFailure(
+                        label = say("无法连接", "Cannot connect"),
+                        reason = say("当前网络无法连接电脑。", "The computer is unreachable."),
+                        tip = say("检查电脑是否在线，或用匹配码关联设备。", "Check the computer is online or pair it with a code."),
                         offerSignIn = true,
                         offerTailscale = !onTailscale,
                         offerFeedback = true,

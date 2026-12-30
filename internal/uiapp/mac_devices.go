@@ -42,7 +42,7 @@ type sideDevice struct {
 	pc      sideComputer
 	ssh     sshconn.Host
 	phone   myPhone
-	offline acctDevice
+	offline groupDevice
 }
 
 func pcKey(sc sideComputer) string {
@@ -53,7 +53,7 @@ func pcKey(sc sideComputer) string {
 }
 
 // offlineSidebarComputers returns computers on the signed-in account that are not currently online.
-func (a *App) offlineSidebarComputers(online []sideComputer) []acctDevice {
+func (a *App) offlineSidebarComputers(online []sideComputer) []groupDevice {
 	onlineIDs := make(map[string]bool, len(online))
 	onlineNames := make(map[string]bool, len(online))
 	norm := func(s string) string { return strings.ToLower(strings.TrimSuffix(strings.TrimSpace(s), ".local")) }
@@ -65,15 +65,15 @@ func (a *App) offlineSidebarComputers(online []sideComputer) []acctDevice {
 			onlineNames[norm(sc.name)] = true
 		}
 	}
-	var out []acctDevice
-	for _, d := range a.accountDevices() {
+	var out []groupDevice
+	for _, d := range a.groupDevices() {
 		if d.IsSelf || !d.isComputer() {
 			continue
 		}
 		if onlineIDs[d.DeviceID] || (d.DeviceName != "" && onlineNames[norm(d.DeviceName)]) {
 			continue
 		}
-		if ep, _ := a.accountDeviceEndpoint(d); ep != "" {
+		if ep, _ := a.groupDeviceEndpoint(d); ep != "" {
 			continue
 		}
 		out = append(out, d)
@@ -212,6 +212,9 @@ func (a *App) deviceRowMeta(c *ui.Context, d sideDevice) (string, ui.Color) {
 			}
 			return route, t.Success
 		}
+		if a.otherConnected(d.pc) {
+			return tr("已连接"), t.Success
+		}
 		if fail := a.failureAt(d.pc.ep); fail != "" {
 			return fail, t.Danger
 		}
@@ -269,6 +272,10 @@ func (a *App) chooseDevice(d sideDevice) {
 		return
 	}
 	a.page = navDevices
+	if d.kind == devPC && a.otherConnected(d.pc) {
+		a.openComputer(d.pc, true)
+		return
+	}
 	a.leaveStreamIfOpen()
 }
 

@@ -49,7 +49,7 @@ type desktopStreamState struct {
 	viewerFrameFitted bool      // viewer window has been sized to the live decoded frame's exact aspect ratio
 	stagePhysW        int       // current physical pixel width of the stream stage on the local monitor
 	stagePhysH        int       // current physical pixel height of the stream stage on the local monitor
-	sentStagePhysW    int       // last stagePhysW pushed to the remote host
+	sentPictureW      int       // picture width used for the last stream size request
 	stageResizeSeq    uint64    // debounce generation for window-resize stream resolution updates
 }
 
@@ -73,9 +73,9 @@ func (a *App) computeInitialStagePhysW(win protocol.WindowInfo) int {
 		return 0
 	}
 	sc := a.localDisplayScale()
-	cw, _ := a.win.ContentSize()
+	cw, ch := a.win.ContentSize()
 	if a.zooming {
-		cw = a.zoomTo.Width
+		cw, ch = a.zoomTo.Width, a.zoomTo.Height
 	}
 	if !a.viewer && a.sideShown() {
 		cw -= int(math.Round(float64(a.sideWidth(float32(cw)))))
@@ -86,10 +86,50 @@ func (a *App) computeInitialStagePhysW(win protocol.WindowInfo) int {
 	if cw < 320 {
 		return 0
 	}
-	pw := (int(math.Round(float64(cw)*sc)) + 1) &^ 1
-	a.stagePhysW = pw
-	a.sentStagePhysW = pw
-	return pw
+	a.stagePhysW = int(math.Round(float64(cw) * sc))
+	a.stagePhysH = 0
+	if a.viewer && ch >= ViewerBarHeight+200 {
+		a.stagePhysH = int(math.Round(float64(ch-ViewerBarHeight) * sc))
+	}
+	a.sentPictureW = a.stagePictureWidth()
+	return a.sentPictureW
+}
+
+func (a *App) windowsDisplay() bool {
+	return a.snapshot.Host.OS == "windows" && a.activeWindow != nil && protocol.IsDisplayStream(a.activeWindow.WindowID)
+}
+
+// A Windows display reports physical pixels. Match the contained picture, excluding
+// the side bars, so Windows scales the desktop once and the viewer can draw it 1:1.
+func (a *App) stagePictureWidth() int {
+	w, h := a.stagePhysW, a.stagePhysH
+	if a.windowsDisplay() && h >= 2 {
+		b := a.activeWindow.Bounds
+		for _, d := range a.snapshot.Displays {
+			if d.DisplayID == a.activeWindow.WindowID {
+				b = d.Bounds
+				break
+			}
+		}
+		if b.Width > 0 && b.Height > 0 {
+			// Fit the aspect ratio into the even sides H.264 needs.
+			fit := float64(h&^1) * b.Width / b.Height
+			return min(w&^1, max(2, 2*int(math.Round(fit/2))))
+		}
+	}
+	return (w + 1) &^ 1
+}
+
+// If rounding the video dimensions left only a pixel or two, center the decoded
+// frame at native size. Stretching even one pixel blends neighboring text strokes.
+// The same box positions the picture, pointer events and input method.
+func nativeFrameBox(w, h, fw, fh int, scale float64) (ui.Rect, bool) {
+	dx, dy := w-fw, h-fh
+	if scale <= 0 || fw <= 0 || fh <= 0 || dx < 0 || dy < 0 || min(dx, dy) > 2 {
+		return ui.Rect{}, false
+	}
+	points := func(px int) float32 { return float32(float64(px) / scale) }
+	return ui.Rect{X: points(dx / 2), Y: points(dy / 2), W: points(fw), H: points(fh)}, true
 }
 
 // chosenDisplay returns the display selected on the device card, falling back to the main display.
@@ -241,11 +281,20 @@ func (a *App) renderDesktopStreamBar(c *ui.Context, rightInset float32) {
 			}
 			win := *a.activeWindow // maybe the tab just chosen
 			ui.Row(c).Gap(2).Shrink(0).AlignItems(ui.Center).Children(func() {
-				barMenu(barIcon(c, "ds-keys", "keyboard", svgKeyboard, tr("快捷键"), false), 200, func(m *ui.Menu) { a.buildShortcutsMenu(m, win) })
-				if barIcon(c, "ds-send", "square.and.arrow.up", svgUpload, tr("传文件"), false).Clicked() {
+				barMenu(barIcon(c, "ds-keys", "keyboard", svgKeyboard, tr("快捷键"), false), 200, func(m *ui.Menu) {
+					v := a.focusedPane()
+					if v.activeWindow != nil {
+						v.buildShortcutsMenu(m, *v.activeWindow)
+					}
+				})
+				if !a.rightFocused && barIcon(c, "ds-send", "square.and.arrow.up", svgUpload, tr("传文件"), false).Clicked() {
 					a.pickAndSendFiles(a.computerChat())
 				}
-				barMenu(barIcon(c, "ds-more", "ellipsis", svgMore, tr("更多"), false), 228, func(m *ui.Menu) { a.buildDesktopStreamMenu(c, m, win) })
+				more := barIcon(c, "ds-more", "ellipsis", svgMore, tr("更多"), false)
+				if more.Clicked() && !a.rightFocused && protocol.IsDisplayStream(win.WindowID) && a.snapshot.Host.Spaces {
+					a.RefreshCurrentHost()
+				}
+				barMenu(more, 228, func(m *ui.Menu) { a.buildDesktopStreamMenu(c, m, win) })
 			})
 		})
 	})
@@ -277,6 +326,23 @@ func (a *App) appOf(win protocol.WindowInfo) (protocol.AppEntry, bool) {
 
 // buildDesktopStreamMenu is the window's ⋯ menu: the picture, then control, the clipboard, and the connection.
 func (a *App) buildDesktopStreamMenu(c *ui.Context, m *ui.Menu, win protocol.WindowInfo) {
+	m.Submenu(tr("跨设备分屏"), a.splitMenu)
+	m.Separator()
+	if v := a.focusedPane(); v != a {
+		if v.conn != nil && v.activeWindow != nil {
+			if m.Item(tr("刷新画面")).Chosen() {
+				_ = v.conn.RequestKeyframe(v.activeWindow.WindowID)
+			}
+			if m.Item(tr("发送剪贴板")).Chosen() {
+				v.PushClipboardToRemote()
+			}
+			m.Separator()
+		}
+		if m.Item(tr("断开连接")).Danger().Chosen() {
+			a.closeSplit(false)
+		}
+		return
+	}
 	m.Submenu(tr("画质"), func(sub *ui.Menu) {
 		presets := []struct {
 			p   qualityPreset
@@ -317,6 +383,25 @@ func (a *App) buildDesktopStreamMenu(c *ui.Context, m *ui.Menu, win protocol.Win
 	if m.Item(tr("刷新画面")).Chosen() && a.conn != nil {
 		_ = a.conn.RequestKeyframe(win.WindowID)
 	}
+	if h := a.snapshot.Host; protocol.IsDisplayStream(win.WindowID) && h.Spaces && !a.settings.ViewOnly && a.conn != nil {
+		overview := tr("所有窗口")
+		if h.OS == "linux" {
+			overview = tr("显示桌面")
+		}
+		if m.Item(overview).Chosen() {
+			_ = a.conn.SwitchSpace(0)
+		}
+		if h.SpaceCount > 1 {
+			m.Submenu(fmt.Sprintf(tr("%d 个桌面"), h.SpaceCount), func(sub *ui.Menu) {
+				if sub.Item(tr("上一个桌面")).Chosen() {
+					_ = a.conn.SwitchSpace(-1)
+				}
+				if sub.Item(tr("下一个桌面")).Chosen() {
+					_ = a.conn.SwitchSpace(1)
+				}
+			})
+		}
+	}
 	if m.Item(tr("在电脑上置于最前")).Chosen() && a.conn != nil {
 		_ = a.conn.FocusWindow(win.WindowID)
 	}
@@ -341,7 +426,12 @@ func (a *App) buildDesktopStreamMenu(c *ui.Context, m *ui.Menu, win protocol.Win
 		a.pushStreamSettings()
 	})
 	check(tr("粘贴时同步剪贴板"), a.settings.AutoClipboardSync, func() { a.settings.AutoClipboardSync = !a.settings.AutoClipboardSync })
-	check(tr("仅观看（不操作）"), a.settings.ViewOnly, func() { a.settings.ViewOnly = !a.settings.ViewOnly })
+	check(tr("仅观看（不操作）"), a.settings.ViewOnly, func() {
+		a.settings.ViewOnly = !a.settings.ViewOnly
+		if a.split != nil {
+			a.split.settings.ViewOnly = a.settings.ViewOnly
+		}
+	})
 	if protocol.IsDisplayStream(win.WindowID) && a.snapshot.Host.OS == "darwin" {
 		check(tr("隐私屏保（那边的屏幕变黑）"), a.settings.PrivacyCurtain, func() {
 			a.settings.PrivacyCurtain = !a.settings.PrivacyCurtain
@@ -373,7 +463,7 @@ func (a *App) renderDesktopStream(c *ui.Context) {
 	win := *a.activeWindow
 	stage := ui.Box(c.Key("ds-stage")).Grow(1).Basis(0).FillWidth().Clip().Background(ui.Hex("#111113")).
 		Focusable().FocusRing(false).Label(tr("远端窗口画面"))
-	if !a.viewer && protocol.IsDisplayStream(win.WindowID) {
+	if !a.viewer && a.split == nil && protocol.IsDisplayStream(win.WindowID) {
 		stage.Transition(deskFlight(a.snapshot.Host.HostID))
 	}
 	if files := stage.DroppedFiles(); len(files) > 0 {
@@ -384,13 +474,23 @@ func (a *App) renderDesktopStream(c *ui.Context) {
 		a.dsFocus = false
 	}
 	b := stage.Bounds()
+	var native ui.Rect
+	var snap bool
 	if a.win != nil && b.W >= 320 && b.H >= 200 && !a.zooming && !stage.Transitioning() {
 		sc := a.localDisplayScale()
-		pw := (int(math.Round(float64(b.W)*sc)) + 1) &^ 1
-		ph := (int(math.Round(float64(b.H)*sc)) + 1) &^ 1
-		a.stagePhysW, a.stagePhysH = pw, ph
-		if diff := pw - a.sentStagePhysW; (diff >= 6 || diff <= -6) && a.conn != nil {
-			a.sentStagePhysW = pw
+		a.stagePhysW = int(math.Round(float64(b.W) * sc))
+		a.stagePhysH = int(math.Round(float64(b.H) * sc))
+		pw := a.stagePictureWidth()
+		threshold := 6
+		if a.windowsDisplay() {
+			threshold = 2
+			if a.streamBitmap != nil {
+				fw, fh := a.streamBitmap.Size()
+				native, snap = nativeFrameBox(a.stagePhysW, a.stagePhysH, fw, fh, sc)
+			}
+		}
+		if diff := pw - a.sentPictureW; (diff >= threshold || diff <= -threshold) && a.conn != nil {
+			a.sentPictureW = pw
 			a.stageResizeSeq++
 			seq := a.stageResizeSeq
 			go func() {
@@ -414,10 +514,15 @@ func (a *App) renderDesktopStream(c *ui.Context) {
 		if rx < 0 {
 			rx, ry = 0.5, 0.5
 		}
-		cx, cy := unmapContainedCoords(rx, ry, b.W, b.H, fw, fh)
-		stage.TextCaret(ui.Rect{X: cx, Y: cy, W: 1, H: 18})
+		box := ui.Rect{W: b.W, H: b.H}
+		if snap {
+			box = native
+		}
+		cx, cy := unmapContainedCoords(rx, ry, box.W, box.H, fw, fh)
+		stage.TextCaret(ui.Rect{X: box.X + cx, Y: box.Y + cy, W: 1, H: 18})
 		stage.HandleInput(func(ev ui.InputEvent) bool {
-			return a.desktopStreamInput(ev, win.WindowID, b.W, b.H, fw, fh)
+			ev.X, ev.Y = ev.X-box.X, ev.Y-box.Y
+			return a.desktopStreamInput(ev, win.WindowID, box.W, box.H, fw, fh)
 		})
 	}
 	locked := a.snapshot.Host.ScreenLocked && !a.settings.ViewOnly
@@ -453,7 +558,12 @@ func (a *App) renderDesktopStream(c *ui.Context) {
 			}
 			return
 		}
-		img := ui.Image(c.Key("ds-picture"), a.streamBitmap).Fit(ui.Contain).Fill()
+		img := ui.Image(c.Key("ds-picture"), a.streamBitmap)
+		if snap {
+			img.Absolute().Left(native.X).Top(native.Y).Size(native.W, native.H).Fit(ui.FillBox)
+		} else {
+			img.Fit(ui.Contain).Fill()
+		}
 		if veil > 0.01 {
 			img.Blur(16 * veil)
 			lockVeil(c, veil)
@@ -496,7 +606,7 @@ func (a *App) desktopStreamInput(ev ui.InputEvent, winID uint32, w, h float32, f
 	}
 	switch ev.Kind {
 	case ui.InputPointerDown:
-		a.dsFocus = true
+		a.focusPane()
 		rx, ry, inside := mapContainedCoords(ev.X, ev.Y, w, h, fw, fh)
 		if !inside {
 			return true

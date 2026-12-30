@@ -65,7 +65,7 @@ func (a *App) watchAnnouncements() {
 	if b, err := os.ReadFile(a.announcePath()); err == nil {
 		_ = json.Unmarshal(b, &a.announceMem)
 	}
-	service := a.accountService()
+	service := a.supportService()
 	go func() {
 		wait := announceFirst
 		for {
@@ -76,7 +76,7 @@ func (a *App) watchAnnouncements() {
 			}
 			wait = announceEvery
 			ctx, cancel := context.WithTimeout(a.scanCtx, 20*time.Second)
-			list, err := (&account.Client{BaseURL: service}).Announcements(ctx, accountPlatform())
+			list, err := (&account.Client{BaseURL: service}).Announcements(ctx, devicePlatform())
 			cancel()
 			if err != nil {
 				continue // offline, or an older service: what was fetched before stays
@@ -238,7 +238,7 @@ func (a *App) announcementOptions(c *ui.Context) *markdown.Options {
 		}
 	}
 	if o.LoadImage == nil {
-		service := a.accountService()
+		service := a.supportService()
 		o.LoadImage = func(addr string) (ui.ImageSource, error) { return announcementImage(service, addr) }
 	}
 	return o

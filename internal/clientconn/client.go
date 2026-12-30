@@ -23,7 +23,7 @@ import (
 	"anyremote/internal/tailnet"
 	"anyremote/internal/transport"
 
-	"anyremote/internal/devicechain"
+	"anyremote/internal/devicegroup"
 	"anyremote/internal/wgnet"
 )
 
@@ -88,7 +88,9 @@ type Client struct {
 	sec        *securechan.Channel // device-to-device TLS, including the hello
 	closed     chan struct{}
 	closeOnce  sync.Once
-	cb         Callbacks
+	owner      atomic.Pointer[Callbacks]
+	peerID     string
+	latest     atomic.Pointer[protocol.StateSnapshot]
 	iceServers []protocol.ICEServer // the host's gateway's first (with TURN credentials), then ours
 	rttMs      atomic.Int64
 	rttOnAsk   bool         // ConnectOptions.RTTOnAsk
@@ -153,12 +155,14 @@ type Client struct {
 }
 
 type ConnectOptions struct {
-	Endpoint   string
-	PIN        string
-	Store      *auth.Store
-	ICEServers []string
-	ForceTCP   bool
-	Callbacks  Callbacks
+	RetainedOnly bool
+	Sessions     *Sessions
+	Endpoint     string
+	PIN          string
+	Store        *auth.Store
+	ICEServers   []string
+	ForceTCP     bool
+	Callbacks    Callbacks
 	// ExpectedHostID, when set, is the host this connection must reach; the handshake fails if the
 	// other end proves a different identity.
 	ExpectedHostID string
@@ -197,6 +201,9 @@ type ErrPairingDenied struct{ Reason string }
 
 func (e *ErrPairingDenied) Error() string { return e.Reason }
 
+// ErrGroupSyncPending means the host has yet to restore its old approvals.
+var ErrGroupSyncPending = errors.New("电脑正在恢复设备授权，请稍后重试")
+
 // ErrHandshakeSealed reports failure to authenticate the pairing exchange.
 var ErrHandshakeSealed = errors.New("pairing code is wrong, or the connection was tampered with")
 
@@ -221,15 +228,6 @@ func normalizeClientWSURL(raw string) (canonicalEP, wsURL string) {
 	}
 	return strings.TrimSpace(raw), u.String()
 }
-
-// chainWanted is connect's answer when the computer asked for a code but holds an older account chain
-// than this device: connecting again with the records it lacks may let this device in without one.
-type chainWanted struct {
-	seq  uint64
-	host protocol.HostInfo
-}
-
-func (e *chainWanted) Error() string { return ErrPINRequired.Error() }
 
 // readApprovalCode takes the computer's part of the approval code, checks it is the one it committed to
 // before it knew this device's, and returns the code to show.
@@ -261,28 +259,29 @@ func readApprovalCode(sec *securechan.Channel, commit, own string) (string, erro
 }
 
 func Connect(opts ConnectOptions) (*Client, protocol.StateSnapshot, error) {
+	if opts.Context != nil && opts.Context.Err() != nil {
+		if opts.PreDialedConn != nil {
+			_ = opts.PreDialedConn.Close()
+		}
+		return nil, protocol.StateSnapshot{}, opts.Context.Err()
+	}
+	if c, s := opts.Sessions.take(opts); c != nil {
+		if opts.PreDialedConn != nil {
+			_ = opts.PreDialedConn.Close()
+		}
+		return c, s, nil
+	}
+	if opts.RetainedOnly {
+		return nil, protocol.StateSnapshot{}, ErrHostDisconnected
+	}
 	pre := opts.PreDialedConn
 	preVia := opts.PreDialedViaTailnet
 	opts.PreDialedConn = nil
 	opts.PreDialedViaTailnet = false
-	cli, snap, err := connect(opts, nil, pre, preVia)
-	var cw *chainWanted
-	if !errors.As(err, &cw) {
-		return cli, snap, err
-	}
-	tail := opts.Store.AccountChainTail(cw.seq)
-	if len(tail) == 0 || len(tail) > protocol.MaxChainTail {
-		return nil, protocol.StateSnapshot{Host: cw.host}, ErrPINRequired
-	}
-	cli, snap, err = connect(opts, tail, nil, false)
-	if errors.As(err, &cw) {
-		err = ErrPINRequired
-	}
-	return cli, snap, err
+	return connect(opts, pre, preVia)
 }
 
-// connect makes one connection; tail is the account chain records the computer asked for, if any.
-func connect(opts ConnectOptions, tail []devicechain.Record, preConn net.Conn, preViaTailnet bool) (*Client, protocol.StateSnapshot, error) {
+func connect(opts ConnectOptions, preConn net.Conn, preViaTailnet bool) (*Client, protocol.StateSnapshot, error) {
 	defer func() {
 		if preConn != nil {
 			_ = preConn.Close()
@@ -325,7 +324,24 @@ func connect(opts ConnectOptions, tail []devicechain.Record, preConn net.Conn, p
 		EnableCompression: false, // TLS records are incompressible
 	}
 	id := opts.Store.Identity()
-	ws, _, err := dialer.Dial(wsURL, nil)
+	var ws *websocket.Conn
+	var err error
+	if target := devicegroup.Target(ep); target != "" {
+		if opts.ExpectedHostID != "" && opts.ExpectedHostID != target {
+			return nil, protocol.StateSnapshot{}, securechan.ErrHostIDMismatch
+		}
+		opts.ExpectedHostID = target
+		ctx := opts.Context
+		if ctx == nil {
+			ctx = context.Background()
+		}
+		ws, err = devicegroup.Dial(ctx, opts.Store, target)
+		if err == nil {
+			heard = &heardConn{Conn: ws.UnderlyingConn(), wait: clientReadTimeout}
+		}
+	} else {
+		ws, _, err = dialer.Dial(wsURL, nil)
+	}
 	if err != nil {
 		return nil, protocol.StateSnapshot{}, err
 	}
@@ -340,19 +356,17 @@ func connect(opts ConnectOptions, tail []devicechain.Record, preConn net.Conn, p
 		_ = ws.Close()
 		return nil, protocol.StateSnapshot{}, err
 	}
-	chainSeq, chainHead := opts.Store.AccountChainHead()
+
 	intent := protocol.ConnectAuto
 	if (opts.UserInitiated || opts.AskApproval) && !opts.Peek {
 		intent = protocol.ConnectManual
 	}
 	helloEnv, _ := protocol.NewEnvelope(protocol.MsgHello, "init-1", protocol.HelloRequest{
-		DeviceID:    id.DeviceID,
-		DeviceName:  id.DeviceName,
-		PublicKey:   id.PublicKeyBase64(),
-		Version:     protocol.ProtocolVersion,
-		ChainSeq:    chainSeq,
-		ChainHead:   chainHead,
-		ChainTail:   tail,
+		DeviceID:   id.DeviceID,
+		DeviceName: id.DeviceName,
+		PublicKey:  id.PublicKeyBase64(),
+		Version:    protocol.ProtocolVersion,
+
 		AskApproval: opts.AskApproval && strings.TrimSpace(opts.PIN) == "",
 		Intent:      intent,
 		Peek:        opts.Peek,
@@ -383,6 +397,9 @@ func connect(opts ConnectOptions, tail []devicechain.Record, preConn net.Conn, p
 		}
 		if epErr.Code == protocol.ErrCodeHostDisconnected {
 			return nil, protocol.StateSnapshot{}, ErrHostDisconnected
+		}
+		if epErr.Code == protocol.ErrCodeGroupSyncPending {
+			return nil, protocol.StateSnapshot{}, ErrGroupSyncPending
 		}
 		if refusedByAnother(opts.Context, wsURL, strings.TrimSpace(opts.ExpectedHostID)) {
 			return nil, protocol.StateSnapshot{}, securechan.ErrHostIDMismatch
@@ -424,8 +441,8 @@ func connect(opts ConnectOptions, tail []devicechain.Record, preConn net.Conn, p
 	}
 	if chal.RequiresPIN && strings.TrimSpace(opts.PIN) == "" {
 		_ = ws.Close()
-		if chal.ChainWanted && tail == nil {
-			return nil, protocol.StateSnapshot{Host: chal.Host}, &chainWanted{seq: chal.ChainSeq, host: chal.Host}
+		if chal.GroupSyncPending {
+			return nil, protocol.StateSnapshot{Host: chal.Host}, ErrGroupSyncPending
 		}
 		return nil, protocol.StateSnapshot{Host: chal.Host}, ErrPINRequired
 	}
@@ -450,14 +467,8 @@ func connect(opts ConnectOptions, tail []devicechain.Record, preConn net.Conn, p
 			return nil, protocol.StateSnapshot{}, err
 		}
 	}
-	var authTail []devicechain.Record
-	if chal.ChainWanted && !chal.RequiresPIN {
-		if t := opts.Store.AccountChainTail(chal.ChainSeq); len(t) <= protocol.MaxChainTail {
-			authTail = t
-		}
-	}
 	authEnv, _ := protocol.NewEnvelope(protocol.MsgHelloAuth, "init-2", protocol.HelloAuth{
-		ChainTail:  authTail,
+
 		CodeNonce:  codeNonce,
 		TakesFiles: opts.Callbacks.OnFileOffer != nil && !opts.Peek,
 	})
@@ -532,7 +543,7 @@ func connect(opts ConnectOptions, tail []devicechain.Record, preConn net.Conn, p
 		ws:               ws,
 		sec:              sec,
 		closed:           make(chan struct{}),
-		cb:               opts.Callbacks,
+		peerID:           sec.PeerID,
 		iceServers:       append(protocol.SafeICEServers(ack.ICEServers), protocol.ICEServersFromURLs(opts.ICEServers)...),
 		rtcKick:          make(chan struct{}, 1),
 		hostUnlockKeyB64: ack.Snapshot.Host.UnlockPublicKey,
@@ -542,6 +553,8 @@ func connect(opts ConnectOptions, tail []devicechain.Record, preConn net.Conn, p
 		inputWake:        make(chan struct{}, 1),
 		termSinks:        make(map[string]func([]byte)),
 	}
+	c.setCallbacks(opts.Callbacks)
+	c.latest.Store(&ack.Snapshot)
 	if c.hostUnlockKeyB64 == "" {
 		c.hostUnlockKeyB64 = chal.Host.UnlockPublicKey
 	}
@@ -588,8 +601,8 @@ func (c *Client) SetForceTCP(force bool) {
 		if peer != nil {
 			go func() { _ = peer.Close() }()
 		}
-		if c.cb.OnRTCState != nil {
-			c.cb.OnRTCState(false)
+		if cb := c.callbacks(); cb.OnRTCState != nil {
+			cb.OnRTCState(false)
 		}
 	} else {
 		c.rtcMu.Lock()
@@ -632,6 +645,9 @@ func (c *Client) Endpoint() string {
 
 // Route is the way this connection goes: "tailnet" through the in-process Tailscale node, else "".
 func (c *Client) Route() string {
+	if c != nil && devicegroup.Target(c.endpoint) != "" {
+		return "relay"
+	}
 	if c != nil && c.viaTailnet {
 		if wgnet.Usable(c.endpoint) {
 			return "wireguard"
@@ -713,7 +729,7 @@ func (c *Client) StartWindowStreamAlongside(windowID uint32, maxFPS, maxWidth, q
 		PreferRTC:    !c.forceTCP.Load(),
 		Codec:        c.StreamCodec(),
 		Boost:        !c.noBoost.Load(),
-		PointerShape: c.cb.OnPointerShape != nil,
+		PointerShape: c.callbacks().OnPointerShape != nil,
 		Add:          true,
 	}.WithFit(c.DisplayFit()).WithFitExact(c.fitExact.Load()).WithPrivacy(c.privacy.Load()))
 }
@@ -734,7 +750,7 @@ func (c *Client) StartWindowStreamEx(windowID uint32, maxFPS, maxWidth, quality 
 		PreferRTC:    !c.forceTCP.Load(),
 		Codec:        c.StreamCodec(),
 		Boost:        !c.noBoost.Load(),
-		PointerShape: c.cb.OnPointerShape != nil,
+		PointerShape: c.callbacks().OnPointerShape != nil,
 	}.WithFit(c.DisplayFit()).WithFitExact(c.fitExact.Load()).WithPrivacy(c.privacy.Load()))
 }
 
@@ -753,7 +769,7 @@ func (c *Client) UpdateWindowStreamEx(windowID uint32, maxFPS, maxWidth, quality
 		PreferRTC:    !c.forceTCP.Load(),
 		Codec:        c.StreamCodec(),
 		Boost:        !c.noBoost.Load(),
-		PointerShape: c.cb.OnPointerShape != nil,
+		PointerShape: c.callbacks().OnPointerShape != nil,
 	}.WithFit(c.DisplayFit()).WithFitExact(c.fitExact.Load()).WithPrivacy(c.privacy.Load()))
 }
 
@@ -844,8 +860,8 @@ func (c *Client) sendFile(uploadID, name, dir string, r io.Reader, size int64, w
 			return protocol.FileResult{}, err
 		}
 		off += int64(n)
-		if c.cb.OnFileProgress != nil {
-			c.cb.OnFileProgress(uploadID, off, size)
+		if cb := c.callbacks(); cb.OnFileProgress != nil {
+			cb.OnFileProgress(uploadID, off, size)
 		}
 		if final {
 			break
@@ -1273,8 +1289,8 @@ func (c *Client) Close() error {
 
 func (c *Client) acknowledgeAndDeliverFrame(vf protocol.VideoFrame) {
 	if protocol.IsAudio(vf.Codec) { // sound isn't paced by acks
-		if c.cb.OnAudio != nil {
-			c.cb.OnAudio(vf)
+		if cb := c.callbacks(); cb.OnAudio != nil {
+			cb.OnAudio(vf)
 		}
 		return
 	}
@@ -1287,13 +1303,13 @@ func (c *Client) acknowledgeAndDeliverFrame(vf protocol.VideoFrame) {
 		SentTsUs:   vf.TimestampUs,
 		ByteLength: len(vf.Data),
 	})
-	if c.cb.OnVideoFrame != nil {
+	if cb := c.callbacks(); cb.OnVideoFrame != nil {
 		// The relay and direct readers run concurrently. Keep the timestamp
 		// check and delivery together so a late delta cannot follow a new key.
 		c.shownMu.Lock()
 		defer c.shownMu.Unlock()
 		if c.inTime(vf) {
-			c.cb.OnVideoFrame(vf)
+			cb.OnVideoFrame(vf)
 		}
 	}
 }
@@ -1380,8 +1396,8 @@ func (c *Client) startWebRTCUpgrade() {
 			c.rtcMu.Lock()
 			current := c.rtc == peer && peer != nil
 			c.rtcMu.Unlock()
-			if current && c.cb.OnDirect != nil {
-				c.cb.OnDirect(r)
+			if cb := c.callbacks(); current && cb.OnDirect != nil {
+				cb.OnDirect(r)
 			}
 		},
 		OnState: func(connected bool) {
@@ -1400,8 +1416,8 @@ func (c *Client) startWebRTCUpgrade() {
 			if !connected {
 				c.kickRTC()
 			}
-			if c.cb.OnRTCState != nil {
-				c.cb.OnRTCState(connected)
+			if cb := c.callbacks(); cb.OnRTCState != nil {
+				cb.OnRTCState(connected)
 			}
 		},
 	})
@@ -1431,8 +1447,8 @@ func (c *Client) readLoop() {
 	var exitErr error
 	defer func() {
 		_ = c.Close()
-		if c.cb.OnDisconnect != nil {
-			c.cb.OnDisconnect(exitErr)
+		if cb := c.callbacks(); cb.OnDisconnect != nil {
+			cb.OnDisconnect(exitErr)
 		}
 	}()
 
@@ -1458,6 +1474,7 @@ func (c *Client) readLoop() {
 		if c.deliverAnswer(env) {
 			continue
 		}
+		cb := c.callbacks()
 		switch env.Type {
 		case protocol.MsgPictureUDP:
 			var p protocol.PictureUDP
@@ -1478,51 +1495,55 @@ func (c *Client) readLoop() {
 					rtt = 0
 				}
 				c.rttMs.Store(rtt)
-				if c.cb.OnRTT != nil && c.timesPings() {
-					c.cb.OnRTT(rtt)
+				if cb.OnRTT != nil && c.timesPings() {
+					cb.OnRTT(rtt)
 				}
 			}
 		case protocol.MsgClipboardSync:
 			var cp protocol.ClipboardPayload
 			if json.Unmarshal(env.Payload, &cp) == nil {
 				switch {
-				case cp.Text != "" && len(cp.Text) <= protocol.MaxClipboardText && c.cb.OnClipboard != nil:
-					c.cb.OnClipboard(cp.Text, cp.Chat)
-				case len(cp.ImagePNG) > 0 && len(cp.ImagePNG) <= protocol.MaxClipboardImage && c.cb.OnClipboardImage != nil:
-					c.cb.OnClipboardImage(cp.ImagePNG)
+				case cp.Text != "" && len(cp.Text) <= protocol.MaxClipboardText && cb.OnClipboard != nil:
+					cb.OnClipboard(cp.Text, cp.Chat)
+				case len(cp.ImagePNG) > 0 && len(cp.ImagePNG) <= protocol.MaxClipboardImage && cb.OnClipboardImage != nil:
+					cb.OnClipboardImage(cp.ImagePNG)
 				}
 			}
 		case protocol.MsgFileOffer:
 			var o protocol.FileOffer
-			if json.Unmarshal(env.Payload, &o) == nil && o.ID != "" && o.Path != "" && c.cb.OnFileOffer != nil {
+			if json.Unmarshal(env.Payload, &o) == nil && o.ID != "" && o.Path != "" && cb.OnFileOffer != nil {
 				c.offeredFrom.Store(&o.Tailnet)
-				c.cb.OnFileOffer(o)
+				cb.OnFileOffer(o)
 			}
 		case protocol.MsgStateSnapshot:
 			var snap protocol.StateSnapshot
 			if json.Unmarshal(env.Payload, &snap) == nil {
+				if snap.Host.HostID != c.peerID {
+					continue
+				}
+				c.latest.Store(&snap)
 				if snap.Host.UnlockPublicKey != "" {
 					c.unlockKeyMu.Lock()
 					c.host = snap.Host
 					c.hostUnlockKeyB64 = snap.Host.UnlockPublicKey
 					c.unlockKeyMu.Unlock()
 				}
-				if c.cb.OnSnapshot != nil {
-					c.cb.OnSnapshot(snap)
+				if cb.OnSnapshot != nil {
+					cb.OnSnapshot(snap)
 				}
 			}
 		case protocol.MsgUnlockHostResult:
 			var res protocol.UnlockHostResult
 			if json.Unmarshal(env.Payload, &res) == nil {
 				c.noteUnlockResult(&res)
-				if c.cb.OnUnlockResult != nil {
-					c.cb.OnUnlockResult(res)
+				if cb.OnUnlockResult != nil {
+					cb.OnUnlockResult(res)
 				}
 			}
 		case protocol.MsgWindowPopupNotice:
 			var notice protocol.WindowPopupNotice
-			if json.Unmarshal(env.Payload, &notice) == nil && c.cb.OnPopup != nil {
-				c.cb.OnPopup(notice)
+			if json.Unmarshal(env.Payload, &notice) == nil && cb.OnPopup != nil {
+				cb.OnPopup(notice)
 			}
 		case protocol.MsgTermOutput:
 			var td protocol.TermDataPayload
@@ -1537,14 +1558,14 @@ func (c *Client) readLoop() {
 		case protocol.MsgTermExit:
 			var notice protocol.TermExitNotice
 			if json.Unmarshal(env.Payload, &notice) == nil {
-				if c.cb.OnTermExit != nil {
-					c.cb.OnTermExit(notice)
+				if cb.OnTermExit != nil {
+					cb.OnTermExit(notice)
 				}
 			}
 		case protocol.MsgWindowThumbnail:
 			var p protocol.WindowThumbnail
-			if json.Unmarshal(env.Payload, &p) == nil && c.cb.OnThumbnail != nil {
-				c.cb.OnThumbnail(p)
+			if json.Unmarshal(env.Payload, &p) == nil && cb.OnThumbnail != nil {
+				cb.OnThumbnail(p)
 			}
 		case protocol.MsgPowerResult:
 			var p protocol.PowerResult
@@ -1582,20 +1603,20 @@ func (c *Client) readLoop() {
 		case protocol.MsgStreamStats:
 			c.pictureAt.Store(time.Now().UnixNano())
 			var p protocol.StreamStats
-			if json.Unmarshal(env.Payload, &p) == nil && c.cb.OnStreamStats != nil {
+			if json.Unmarshal(env.Payload, &p) == nil && cb.OnStreamStats != nil {
 				c.measure(&p, time.Now())
 				c.describeRoute(&p)
-				c.cb.OnStreamStats(p)
+				cb.OnStreamStats(p)
 			}
 		case protocol.MsgTextFocus:
 			var p protocol.TextFocus
-			if json.Unmarshal(env.Payload, &p) == nil && c.cb.OnTextFocus != nil {
-				c.cb.OnTextFocus(p)
+			if json.Unmarshal(env.Payload, &p) == nil && cb.OnTextFocus != nil {
+				cb.OnTextFocus(p)
 			}
 		case protocol.MsgPointerShape:
 			var p protocol.PointerShape
-			if json.Unmarshal(env.Payload, &p) == nil && c.cb.OnPointerShape != nil {
-				c.cb.OnPointerShape(p)
+			if json.Unmarshal(env.Payload, &p) == nil && cb.OnPointerShape != nil {
+				cb.OnPointerShape(p)
 			}
 		case protocol.MsgInputAck:
 			var p protocol.InputAck
@@ -1604,28 +1625,28 @@ func (c *Client) readLoop() {
 			}
 		case protocol.MsgArranging:
 			var p protocol.Arranging
-			if json.Unmarshal(env.Payload, &p) == nil && c.cb.OnArranging != nil {
-				c.cb.OnArranging(p)
+			if json.Unmarshal(env.Payload, &p) == nil && cb.OnArranging != nil {
+				cb.OnArranging(p)
 			}
 		case protocol.MsgWindowGone:
 			var p protocol.WindowGone
-			if json.Unmarshal(env.Payload, &p) == nil && c.cb.OnWindowGone != nil {
-				c.cb.OnWindowGone(p)
+			if json.Unmarshal(env.Payload, &p) == nil && cb.OnWindowGone != nil {
+				cb.OnWindowGone(p)
 			}
 		case protocol.MsgAppList:
 			var p protocol.AppList
-			if json.Unmarshal(env.Payload, &p) == nil && c.cb.OnAppList != nil {
-				c.cb.OnAppList(p)
+			if json.Unmarshal(env.Payload, &p) == nil && cb.OnAppList != nil {
+				cb.OnAppList(p)
 			}
 		case protocol.MsgSystemStats:
 			var p protocol.SystemStats
-			if json.Unmarshal(env.Payload, &p) == nil && c.cb.OnSystemStats != nil {
-				c.cb.OnSystemStats(p)
+			if json.Unmarshal(env.Payload, &p) == nil && cb.OnSystemStats != nil {
+				cb.OnSystemStats(p)
 			}
 		case protocol.MsgAppIcon:
 			var p protocol.AppIcon
-			if json.Unmarshal(env.Payload, &p) == nil && c.cb.OnAppIcon != nil {
-				c.cb.OnAppIcon(p)
+			if json.Unmarshal(env.Payload, &p) == nil && cb.OnAppIcon != nil {
+				cb.OnAppIcon(p)
 			}
 		case protocol.MsgPortOpened:
 			var p protocol.PortOpened
@@ -1676,8 +1697,8 @@ func (c *Client) readLoop() {
 				exitErr = ErrHostDisconnected
 				return
 			}
-			if c.cb.OnError != nil {
-				c.cb.OnError(epErr.Code, epErr.Message)
+			if cb.OnError != nil {
+				cb.OnError(epErr.Code, epErr.Message)
 			}
 		}
 	}
@@ -1727,8 +1748,8 @@ func (c *Client) pingLoop() {
 			if !send() {
 				return
 			}
-			if c.cb.OnBeat != nil {
-				c.cb.OnBeat()
+			if cb := c.callbacks(); cb.OnBeat != nil {
+				cb.OnBeat()
 			}
 		}
 	}

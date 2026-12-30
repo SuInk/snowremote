@@ -171,6 +171,9 @@ func (c *Client) describeRoute(st *protocol.StreamStats) {
 		st.HostIP = host
 	}
 	switch {
+	case c.Route() == "relay":
+		st.Route = "relay"
+		st.HostIP = ""
 	case wgnet.Usable(c.endpoint):
 		st.Route = "wireguard"
 	case tailnet.IsTailnetHost(st.HostIP):

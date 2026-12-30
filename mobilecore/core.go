@@ -1,7 +1,7 @@
 // Package mobilecore is AnyRemote's connection core for the native iOS app, bound to Swift with
 // gomobile (scripts/build-ios-native.sh). It wraps the same packages the desktop app uses —
 // clientconn (the end-to-end encrypted session), auth (this device's identity), discovery and the
-// app's own Tailscale node (tailnet.go) and the AnyRemote account (account.go, oauth.go) — behind an API of strings, numbers and JSON, which is what
+// app's Tailscale node and device group behind an API of strings, numbers and JSON, which is what
 // gomobile can bind.
 //
 // Everything the core reports reaches Swift through Listener.OnEvent, on a goroutine of its own:
@@ -13,7 +13,6 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"log"
 	"net"
 	"net/netip"
@@ -27,11 +26,11 @@ import (
 	"sync/atomic"
 	"time"
 
-	"anyremote/internal/accountsession"
 	"anyremote/internal/auth"
 	"anyremote/internal/clientconn"
 	"anyremote/internal/conntrail"
-	"anyremote/internal/devicechain"
+	"anyremote/internal/devicegroup"
+
 	"anyremote/internal/discovery"
 	"anyremote/internal/protocol"
 	"anyremote/internal/remotedesk"
@@ -47,6 +46,7 @@ const (
 	EventState        = "state"         // StateEvent
 	EventSnapshot     = "snapshot"      // protocol.StateSnapshot
 	EventRTT          = "rtt"           // {"ms": n}
+	EventMagicDNS     = "magic_dns"     // a verified node name for a saved computer
 	EventNearby       = "nearby"        // []NearbyHost, when the list changes
 	EventAppIcon      = "app_icon"      // {"app_id", "path"}: an app's icon, saved as PNG at path
 	EventAppList      = "app_list"      // protocol.AppList: the computer's installed apps (RequestAppList)
@@ -79,11 +79,12 @@ const (
 
 // Error codes of a failed connection, StateEvent.ErrorCode.
 const (
-	ErrCodeSelf             = "self"                           // the endpoint is this device's own host
-	ErrCodeNotOnAccount     = "not_on_account"                 // the computer takes neither this device's AnyRemote account nor its Tailscale account
-	ErrCodeNotOnTailnet     = ErrCodeNotOnAccount              // the older name
-	ErrCodeDenied           = "denied"                         // the person at the computer said no, or nobody answered
-	ErrCodeWrongHost        = "wrong_host"                     // another computer answered than the one picked
+	ErrCodeSelf             = "self"              // the endpoint is this device's own host
+	ErrCodeNotOnAccount     = "not_on_account"    // stable error code for clients that need pairing guidance
+	ErrCodeNotOnTailnet     = ErrCodeNotOnAccount // the older name
+	ErrCodeDenied           = "denied"            // the person at the computer said no, or nobody answered
+	ErrCodeWrongHost        = "wrong_host"        // another computer answered than the one picked
+	ErrCodeUpgradeRequired  = "upgrade_required"
 	ErrCodeNetwork          = "network"                        // anything else
 	ErrCodeLost             = "lost"                           // a connection that was up dropped
 	ErrCodeHostDisconnected = protocol.ErrCodeHostDisconnected // the host ended it; wait for a tap
@@ -111,6 +112,8 @@ type StateEvent struct {
 	Route       string `json:"route,omitempty"`
 	TailnetPath string `json:"tailnet_path,omitempty"`
 	TailnetAddr string `json:"tailnet_addr,omitempty"`
+	// Only from a connected session. This is a discovery hint, not proof of reachability.
+	TailnetEndpoint string `json:"tailnet_endpoint,omitempty"`
 }
 
 // UnlockEvent reports unlocking the computer's screen.
@@ -132,11 +135,12 @@ type UnlockSettings struct {
 
 // NearbyHost is a computer found on the LAN or Tailscale.
 type NearbyHost struct {
-	HostID   string `json:"host_id"`
-	Name     string `json:"name"`
-	Endpoint string `json:"endpoint"`
-	Source   string `json:"source"` // "lan" or "tailscale"
-	HasGUI   bool   `json:"has_gui"`
+	UpgradeForPairing bool   `json:"upgrade_for_pairing,omitempty"`
+	HostID            string `json:"host_id"`
+	Name              string `json:"name"`
+	Endpoint          string `json:"endpoint"`
+	Source            string `json:"source"` // "lan" or "tailscale"
+	HasGUI            bool   `json:"has_gui"`
 }
 
 var stunServers = protocol.DefaultSTUN()
@@ -162,6 +166,10 @@ type AudioSink interface {
 
 // Core is one device's connection to a computer, with its identity.
 type Core struct {
+	sessions  *clientconn.Sessions
+	splitDone chan struct{}
+	splitOnce sync.Once
+	mic       *Microphone
 	// pin is a pairing code sent when connecting (SetPIN), for a computer started with -pin.
 	pin        string
 	expectHost string // the computer the next Connect is for (SetExpectedHost)
@@ -174,14 +182,15 @@ type Core struct {
 	listener   Listener
 	deviceName string
 
-	mu         sync.Mutex
-	cli        *clientconn.Client
-	seq        uint64 // bumped by every Connect and Disconnect; stale dials drop their result
-	dialCancel context.CancelFunc
-	state      StateEvent
-	scanner    *discovery.Scanner
-	scanStop   context.CancelFunc
-	scanLeft   time.Time // when StopDiscovery was last called (resume.go)
+	mu          sync.Mutex
+	cli         *clientconn.Client
+	seq         uint64 // bumped by every Connect and Disconnect; stale dials drop their result
+	dialCancel  context.CancelFunc
+	state       StateEvent
+	scanner     *discovery.Scanner
+	savedRoutes map[string]savedRoute
+	scanStop    context.CancelFunc
+	scanLeft    time.Time // when StopDiscovery was last called (resume.go)
 
 	unlockMu         sync.Mutex
 	unlockBusy       bool      // a password was sent and its answer hasn't come
@@ -198,9 +207,7 @@ type Core struct {
 	frames chan protocol.VideoFrame // holds the newest picture for the sink
 	video  chan protocol.VideoFrame // H.264 pictures, every one in order
 
-	acctOnce  sync.Once
-	acctSess  *accountsession.Session // account.go
-	oauth     oauthPending            // oauth.go
+	group     *devicegroup.Client
 	audioMu   sync.Mutex
 	audioOn   bool // the computer's sound is wanted, on this connection and the next ones
 	audioSink AudioSink
@@ -249,6 +256,9 @@ func NewCore(configDir, deviceName string, listener Listener) (*Core, error) {
 		sshDir: filepath.Join(configDir, "ssh"), tailnets: tailnet.OpenAccounts(filepath.Join(configDir, "tailnet"), tailnet.Hostname(deviceName)),
 		state: StateEvent{Phase: PhaseIdle}, frames: make(chan protocol.VideoFrame, 1), video: make(chan protocol.VideoFrame, 120),
 		audio: make(chan protocol.VideoFrame, 32)}
+	c.initGroup()
+	c.sessions = &clientconn.Sessions{}
+	c.sessions.Changed = func() { c.emit(EventSessions, c.sessions.List()) }
 	go c.pumpAudio()
 	go c.pumpFrames(c.frames)
 	go c.pumpFrames(c.video)
@@ -314,14 +324,21 @@ func (c *Core) Connect(endpoints string) {
 // to authenticate, including when an old address has changed hands.
 func (c *Core) ConnectPreferred(endpoints, preferred string) {
 	cands := clientconn.DedupeEndpoints(splitList(endpoints))
-	if len(cands) == 0 {
-		c.setState(StateEvent{Phase: PhaseFailed, ErrorCode: ErrCodeNetwork, ErrorMessage: "没有可用的地址"})
-		return
-	}
-	seq, ctx := c.begin()
 	c.mu.Lock()
 	expect := c.expectHost
 	c.mu.Unlock()
+	if !c.askToConnect.Load() {
+		cands = clientconn.ResumeEndpoints(cands, expect, c.group)
+	}
+	if len(cands) == 0 {
+		ep := c.sessions.Endpoint(expect)
+		if ep == "" {
+			c.setState(StateEvent{Phase: PhaseFailed, ErrorCode: ErrCodeNetwork, ErrorMessage: "没有可用的地址"})
+			return
+		}
+		cands = []string{ep}
+	}
+	seq, ctx := c.begin()
 	if expect != "" {
 		c.trail.Begin(expect)
 	} else {
@@ -331,7 +348,19 @@ func (c *Core) ConnectPreferred(endpoints, preferred string) {
 	if expect == "" || !slices.Contains(cands, preferred) {
 		preferred = ""
 	}
-	go c.race(ctx, seq, cands, expect, preferred)
+	if c.sessions.Has(expect) {
+		go c.dial(ctx, seq, cands[0], cands, expect, "", nil, false)
+		return
+	}
+	c.mu.Lock()
+	route := c.savedRoutes[expect]
+	c.mu.Unlock()
+	go func() {
+		candidates, first := route.candidates(ctx, cands, preferred, tailnet.ResolveMagicDNS)
+		if ctx.Err() == nil {
+			c.race(ctx, seq, candidates, expect, first)
+		}
+	}()
 }
 
 func warmCandidate(cands []string, preferred string) string {
@@ -395,10 +424,16 @@ func (c *Core) Disconnect() {
 	cancel := c.dialCancel
 	c.dialCancel = nil
 	cli := c.cli
+	mic := c.mic
+	c.mic = nil
 	c.cli = nil
 	left := c.typingTo
 	c.typingTo = ""
 	c.mu.Unlock()
+	if mic != nil {
+		mic.Close()
+	}
+	c.CloseTerminal()
 	clientconn.ForgetTyped(left)
 	if cancel != nil {
 		cancel()
@@ -409,7 +444,8 @@ func (c *Core) Disconnect() {
 	c.setState(StateEvent{Phase: PhaseIdle})
 }
 
-// begin starts a new connection attempt, closing the one before.
+// begin retains an authenticated computer when the user switches targets.
+// A reconnect to the same computer keeps its terminal binding.
 func (c *Core) begin() (uint64, context.Context) {
 	ctx, cancel := context.WithCancel(context.Background())
 	c.mu.Lock()
@@ -419,12 +455,29 @@ func (c *Core) begin() (uint64, context.Context) {
 	c.dialCancel = cancel
 	cli := c.cli
 	c.cli = nil
+	mic := c.mic
+	c.mic = nil
+	switching := c.typingTo != "" && c.typingTo != c.expectHost
+	if switching {
+		c.typingTo = ""
+	}
 	c.mu.Unlock()
 	if oldCancel != nil {
 		oldCancel()
 	}
+	if mic != nil {
+		mic.Close()
+	}
+	if switching {
+		c.CloseTerminal()
+		c.SetAudio(false)
+		c.sinkMu.Lock()
+		c.sinks = nil
+		c.sink = nil
+		c.sinkMu.Unlock()
+	}
 	if cli != nil {
-		_ = cli.Close()
+		c.sessions.Keep(cli)
 	}
 	return seq, ctx
 }
@@ -443,7 +496,7 @@ func tailnetFallback(cands []string, ep string) string {
 		return ""
 	}
 	for _, c := range cands {
-		if c != ep && overlay(c) {
+		if c != ep && devicegroup.Target(c) == "" && overlay(c) {
 			return c
 		}
 	}
@@ -490,6 +543,8 @@ func (c *Core) dial(ctx context.Context, seq uint64, endpoint string, cands []st
 	ready := make(chan struct{})
 	defer close(ready)
 	cli, snap, err := clientconn.Connect(clientconn.ConnectOptions{
+		Sessions:       c.sessions,
+		RetainedOnly:   c.splitDone != nil,
 		Context:        ctx,
 		DialTimeout:    dialTimeout,
 		TCPTimeout:     tcpTimeout,
@@ -513,7 +568,9 @@ func (c *Core) dial(ctx context.Context, seq uint64, endpoint string, cands []st
 				if c.current(seq) {
 					c.noteHost(s.Host)
 					c.emit(EventSnapshot, s)
-					c.maybeAutoUnlock(s.Host)
+					if c.splitDone == nil {
+						c.maybeAutoUnlock(s.Host)
+					}
 				}
 			},
 			OnUnlockResult: func(r protocol.UnlockHostResult) {
@@ -642,6 +699,9 @@ func (c *Core) dial(ctx context.Context, seq uint64, endpoint string, cands []st
 			},
 		},
 	})
+	if cli != nil {
+		endpoint = cli.Endpoint()
+	}
 	if !c.current(seq) {
 		if cli != nil {
 			_ = cli.Close()
@@ -653,7 +713,7 @@ func (c *Core) dial(ctx context.Context, seq uint64, endpoint string, cands []st
 		c.trail.Tried(endpoint, time.Since(began), err)
 		code, msg := classify(err)
 		if ask && !overlay(endpoint) && code == ErrCodeNotOnAccount {
-			msg = "登录同一账号，或在电脑设置里打开「允许局域网设备请求连接」"
+			msg = "用匹配码关联设备，或在电脑设置里打开「允许局域网设备请求连接」"
 		}
 		// Another computer has this address now (or pretends to): the one picked may be at the others.
 		if rest := without(cands, endpoint); code == ErrCodeWrongHost && len(rest) > 0 {
@@ -719,11 +779,20 @@ func (c *Core) dial(ctx context.Context, seq uint64, endpoint string, cands []st
 	c.unlockBusy, c.unlockFailedLock = false, false
 	c.unlockMu.Unlock()
 	st := StateEvent{Phase: PhaseConnected, Endpoint: endpoint, Host: snap.Host, P2P: cli.IsRTCConnected()}
+	st.TailnetEndpoint = systemTailnetEndpoint(snap.Host)
+	if nodeEndpoint(endpoint) && cli.Route() != "wireguard" {
+		st.TailnetEndpoint = endpoint
+	}
 	withRoute(&st, cli)
 	c.emit(EventPointerShape, protocol.PointerShape{}) // the last computer's; an older one never sends its own
 	c.setState(st)
+	if st.TailnetEndpoint != "" {
+		go c.learnMagicDNS(ctx, seq, snap.Host.HostID, st.TailnetEndpoint)
+	}
 	c.emit(EventSnapshot, snap)
-	c.maybeAutoUnlock(snap.Host)
+	if c.splitDone == nil {
+		c.maybeAutoUnlock(snap.Host)
+	}
 }
 
 // classify turns a failed dial into an error code and words for the user.
@@ -731,22 +800,25 @@ func classify(err error) (code, message string) {
 	var denied *clientconn.ErrPairingDenied
 	msg := err.Error()
 	switch {
+	case errors.Is(err, clientconn.ErrGroupSyncPending):
+		return ErrCodeNetwork, err.Error()
 	case errors.Is(err, clientconn.ErrHostDisconnected):
 		return ErrCodeHostDisconnected, clientconn.ErrHostDisconnected.Error()
 	case errors.Is(err, clientconn.ErrSelfConnect):
 		return ErrCodeSelf, "这是本机自己，不能连接并控制本机"
 	case errors.Is(err, securechan.ErrLegacy):
-		return ErrCodeNetwork, securechan.ErrLegacy.Error()
+		return ErrCodeUpgradeRequired, "请升级远端电脑上的 AnyRemote，再重新连接。"
 	case errors.Is(err, clientconn.ErrHandshakeSealed):
 		return ErrCodeDenied, "未能验证配对码，请核对后重试"
 	case errors.Is(err, securechan.ErrHostIDMismatch):
 		return ErrCodeWrongHost, "这个地址上不是你要连的那台电脑，已停止连接"
+	case errors.As(err, &denied) && strings.Contains(denied.Reason, "AnyRemote 太旧"):
+		return ErrCodeUpgradeRequired, denied.Reason
 	case errors.As(err, &denied) && denied.Reason != "":
 		return ErrCodeDenied, denied.Reason
-	case errors.Is(err, clientconn.ErrPINRequired), strings.Contains(msg, "Tailscale"), strings.Contains(msg, "同一账号"), strings.Contains(msg, "AnyRemote 账号"):
-		// It wants a pairing code (an older computer), asks its person, or lets in only devices on its
-		// AnyRemote account or its Tailscale account.
-		return ErrCodeNotOnAccount, "这部手机和电脑不在同一账号，电脑没让它连"
+	case errors.Is(err, clientconn.ErrPINRequired), strings.Contains(msg, "Tailscale"), strings.Contains(msg, "请先用匹配码"), strings.Contains(msg, "同一账号"), strings.Contains(msg, "AnyRemote 账号"):
+		// Older hosts may still describe the failure using the former account wording.
+		return ErrCodeNotOnAccount, "请先用匹配码关联设备，再在电脑上允许连接"
 	}
 	if plain := clientconn.DescribeDialError(err); plain != "" {
 		return ErrCodeNetwork, plain
@@ -756,7 +828,9 @@ func classify(err error) (code, message string) {
 
 // overlay: ep is reached through one of this app's own networks (Tailscale or WireGuard), where a
 // computer knows the phone is the user's own.
-func overlay(ep string) bool { return tailnet.Usable(ep) || wgnet.Usable(ep) }
+func overlay(ep string) bool {
+	return devicegroup.Target(ep) != "" || tailnet.Usable(ep) || wgnet.Usable(ep)
+}
 
 // lanAddress is the computer's address on the local network to ask at when endpoint, which isn't on it,
 // refused the phone: refusedAt, where it was before Tailscale was tried, or one of cands. "" when
@@ -1284,7 +1358,17 @@ func (c *Core) RequestWindowKeyframe(windowID int64) {
 }
 
 func (c *Core) pumpFrames(frames chan protocol.VideoFrame) {
-	for vf := range frames {
+	for {
+		var vf protocol.VideoFrame
+		select {
+		case <-c.splitDone:
+			return
+		case f, ok := <-frames:
+			if !ok {
+				return
+			}
+			vf = f
+		}
 		c.sinkMu.Lock()
 		s := c.sinks[vf.WindowID]
 		if s == nil {
@@ -1365,7 +1449,11 @@ func (c *Core) StopStreamAway() {
 
 // SendInput sends a click, scroll, key or text to the computer: a protocol.InputEvent as JSON,
 // with coordinates relative to the window (0–1).
-func (c *Core) SendInput(eventJSON string) {
+func (c *Core) SendInput(eventJSON string) { c.SendHostInput("", eventJSON) }
+
+// SendHostInput drops a delayed gesture or keystroke if its pane no longer
+// owns the connection, even if the next computer uses the same window ID.
+func (c *Core) SendHostInput(hostID, eventJSON string) {
 	var ev protocol.InputEvent
 	if json.Unmarshal([]byte(eventJSON), &ev) != nil {
 		return
@@ -1373,6 +1461,9 @@ func (c *Core) SendInput(eventJSON string) {
 	c.mu.Lock()
 	cli, host := c.cli, c.typingTo
 	c.mu.Unlock()
+	if hostID != "" && hostID != host {
+		return
+	}
 	if cli != nil {
 		_ = cli.SendInput(ev)
 	} else if host != "" {
@@ -1664,6 +1755,8 @@ func (c *Core) StartDiscovery() {
 		c.resumed(wasAway(left, time.Now()))
 	}
 	sc.Start(ctx, protocol.DefaultPort)
+	c.groupChanged(c.group.State(), nil)
+	go c.group.Run(ctx)
 	self := c.DeviceID()
 	go func() {
 		changes, unsub := sc.Subscribe()
@@ -1673,11 +1766,11 @@ func (c *Core) StartDiscovery() {
 		defer t.Stop()
 		for {
 			var list []NearbyHost
-			for _, h := range sc.List() {
-				if h.Host.HostID == "" || h.Host.HostID == self || time.Since(h.LastSeen) > 15*time.Second {
+			for _, h := range sc.MobileList() {
+				if h.Host.HostID == "" || h.Host.HostID == self {
 					continue
 				}
-				list = append(list, NearbyHost{HostID: h.Host.HostID, Name: h.Host.Hostname, Endpoint: strings.Join(append([]string{h.Endpoint}, h.Others...), ","), Source: h.Source, HasGUI: h.Host.HasGUI})
+				list = append(list, NearbyHost{HostID: h.Host.HostID, Name: h.Host.Hostname, Endpoint: strings.Join(append([]string{h.Endpoint}, h.Others...), ","), Source: h.Source, HasGUI: h.Host.HasGUI, UpgradeForPairing: upgradeForPairing(h.Host, h.Source)})
 			}
 			sort.Slice(list, func(i, j int) bool { return list[i].Name < list[j].Name })
 			if list == nil {
@@ -1813,76 +1906,6 @@ func (c *Core) pinCode() string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.pin
-}
-
-// ---- Account device chain: connecting without a pairing code ----
-//
-// Devices on the same account need no pairing code, only a yes at each computer once. Each keeps its account's
-// device chain (the signed list of the account's devices, devicechain) and checks it itself:
-//
-//  1. Once the account service lets this phone in (its device_status is "active"), fetch the chain
-//     (GET /v1/chain answers {"records": [...]}) and hand it to SetAccountChain. Do it again whenever
-//     the chain may have changed (a device was added or removed), e.g. after approving a device.
-//  2. Connect as usual. A computer on the same account that has this phone on its chain asks the
-//     person there the first time (SetAskToConnect), and lets it in from then on. If the computer's chain is older, the core sends it the missing records on its own.
-//  3. On signing out, call ClearAccountChain.
-//
-// A computer that doesn't know the phone (another account, or none) refuses it (ErrorCode
-// "not_on_account").
-
-// AccountChainInfo is what AccountChainJSON reports.
-type AccountChainInfo struct {
-	AccountID string               `json:"account_id"`
-	Seq       uint64               `json:"seq"`
-	Devices   []AccountChainDevice `json:"devices"`
-}
-
-// AccountChainDevice is a device on the account's chain.
-type AccountChainDevice struct {
-	DeviceID   string `json:"device_id"`
-	DeviceName string `json:"device_name"`
-	Platform   string `json:"platform"`
-	IsSelf     bool   `json:"is_self"`
-}
-
-// SetAccountChain keeps the account's device chain. chainJSON is the account service's GET /v1/chain
-// answer ({"records": [...]}) or the bare records array. It fails when the chain doesn't check out,
-// doesn't have this phone on it (not let in yet), or is behind or forked from the chain kept before.
-func (c *Core) SetAccountChain(accountID, chainJSON string) error {
-	var recs []devicechain.Record
-	if err := json.Unmarshal([]byte(chainJSON), &recs); err != nil {
-		var wrapped struct {
-			Records []devicechain.Record `json:"records"`
-		}
-		if err2 := json.Unmarshal([]byte(chainJSON), &wrapped); err2 != nil {
-			return fmt.Errorf("account chain: %w", err)
-		}
-		recs = wrapped.Records
-	}
-	return c.store.SetAccountChain(accountID, recs)
-}
-
-// ClearAccountChain forgets the account chain (signed out).
-func (c *Core) ClearAccountChain() { c.store.ClearAccountChain() }
-
-// AccountChainJSON is the chain kept now as AccountChainInfo, "" when none.
-func (c *Core) AccountChainJSON() string {
-	acct, recs := c.store.AccountChain()
-	if acct == "" {
-		return ""
-	}
-	st, err := devicechain.Verify(acct, recs)
-	if err != nil {
-		return ""
-	}
-	info := AccountChainInfo{AccountID: acct, Seq: st.Seq, Devices: []AccountChainDevice{}}
-	self := c.store.Identity().DeviceID
-	for _, d := range st.Active {
-		info.Devices = append(info.Devices, AccountChainDevice{DeviceID: d.ID, DeviceName: d.Name, Platform: d.Platform, IsSelf: d.ID == self})
-	}
-	sort.Slice(info.Devices, func(i, j int) bool { return info.Devices[i].DeviceID < info.Devices[j].DeviceID })
-	raw, _ := json.Marshal(info)
-	return string(raw)
 }
 
 // ---- Unlock passwords of every computer, for the 凭证 page ----

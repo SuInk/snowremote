@@ -299,10 +299,11 @@ type AudioCapturer interface {
 	StartAudio(ctx context.Context, onPacket func(AudioPacket)) error
 }
 
-// SpaceSwitcher is a Provider whose computer has several desktops (macOS Spaces): -1 goes to the
-// one on the left, 1 to the right, 0 shows all windows (Mission Control). Errors are in Chinese,
-// for the person at the phone.
+// SpaceSwitcher opens the overview (0, show desktop on X11) or steps left/right (-1/+1).
+// SpaceCount counts virtual desktops independently of monitors. Return 1 if only
+// the overview is known to work, or 0 if none of these actions are available.
 type SpaceSwitcher interface {
+	SpaceCount() int
 	SwitchSpace(way int) error
 }
 

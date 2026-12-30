@@ -15,6 +15,8 @@ import (
 
 func viaLabel(v string) string {
 	switch v {
+	case "relay":
+		return tr("跨网中继")
 	case "tailscale":
 		return "Tailscale"
 	case "lan":

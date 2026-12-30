@@ -182,7 +182,7 @@ func (a *App) resetStaleTCCAndGuide(p permissionflow.Permission) {
 	}()
 }
 
-// relaunchSelf cleanly exits the current PID first (avoiding port :7890 conflicts and duplicate Dock icons)
+// relaunchSelf cleanly exits the current PID first (avoiding listen port conflicts and duplicate Dock icons)
 // and then launches AnyRemote.app fresh so macOS TCC applies newly granted Screen Recording permissions,
 // optionally reopening targetWindowID immediately!
 func (a *App) relaunchSelf(targetWindowID uint32) {

@@ -24,7 +24,7 @@ func TestVerifyRunningAppLiveWindowStream(t *testing.T) {
 	errCh := make(chan string, 4)
 
 	cli, snap, err := clientconn.Connect(clientconn.ConnectOptions{
-		Endpoint: "127.0.0.1:7890",
+		Endpoint: "127.0.0.1:24946",
 		PIN:      store.PIN(),
 		Store:    store,
 		Callbacks: clientconn.Callbacks{

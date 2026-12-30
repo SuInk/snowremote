@@ -58,12 +58,12 @@ const (
 	navHostSharing
 	navPreferences
 	navDevices
-	navSSH      // a server's SSH terminal (ssh_ui.go)
-	navChat     // texts, pictures, files and clipboards to and from the computer (mac_chat.go)
-	navPorts    // the computer's ports carried to this one (mac_ports.go)
-	navSSHCreds // the keys and passwords SSH signs in with (ssh_creds_ui.go)
-	navFiles    // the computer's folders (mac_files.go)
-	navAccount  // the AnyRemote account and its devices (account_ui.go)
+	navSSH         // a server's SSH terminal (ssh_ui.go)
+	navChat        // texts, pictures, files and clipboards to and from the computer (mac_chat.go)
+	navPorts       // the computer's ports carried to this one (mac_ports.go)
+	navSSHCreds    // the keys and passwords SSH signs in with (ssh_creds_ui.go)
+	navFiles       // the computer's folders (mac_files.go)
+	navDeviceGroup // paired devices (group_ui.go)
 )
 
 // App holds the pure mobile-first UI state of AnyRemote:
@@ -71,6 +71,7 @@ const (
 // - 1-Tap Portrait Full-Screen Reflow (auto-resizes remote AI/IDE windows to phone screen & restores on exit)
 // - Native iOS 4-Tab Navigation (窗口 · 终端 · 设备 · 设置)
 type App struct {
+	multiDevice
 	// shownOrder is the sidebar's computers, by host ID, as last drawn: where a dragged one goes.
 	shownOrder []string
 	// groupAsk is the sheet asking a group's name: a new one, or a new name for one.
@@ -109,15 +110,11 @@ type App struct {
 	sshKeyF              sshKeyForm // the 凭证 page's 添加密钥 form
 	micSetup             windowsMicSetup
 	vddSetup             windowsVDDSetup
-	hostAddrOpen         bool       // 本机地址 opened out on the Mac host page
-	signInOpen           bool       // the Mac 登录 dialog
-	signInMore           bool       // the dialog is past its home page, on the password form
-	oauth                oauthState // a sign-in with Apple, GitHub, Google, Discord or Vercel
-	prefsTab             int        // the Mac settings tab: 0 这台 Mac, 1 账号
-	profileState                    // 昵称和头像 (account_profile.go)
-	emailState                      // 邮箱注册和登录 (email_ui.go)
-	accountState                    // sign-in form and the account's devices (account_ui.go)
-	feedbackState                   // 反馈 (feedback_ui.go)
+	hostAddrOpen         bool // 本机地址 opened out on the Mac host page
+	pairDialogOpen       bool // the device pairing dialog
+	prefsTab             int  // the Mac settings tab: 0 这台 Mac, 1 设备组与网络
+	groupUI
+	feedbackState // 反馈 (feedback_ui.go)
 
 	configDir string // where ui_settings.json lives; "" for the default config directory
 	desktop   bool   // this frame uses the sidebar layout (see desktop_ui.go)
@@ -184,9 +181,6 @@ type App struct {
 	removeAskOpen  bool
 	askingCode     string  // the digits shown while the computer being connected to asks its person (lan_ask_ui.go)
 	lanAsk         *lanAsk // a device on the local network asking to connect (lan_ask_ui.go)
-	mergeAsk       bool    // the 合并 question is open (acctMerge)
-	deleteAsk      bool    // the 注销账号 question is open
-	signOutAsk     bool    // the 退出登录 question is open
 	hostOffAsk     bool    // 设置: the 关闭控制 question is open
 	viewerShown    bool    // its picture has been opened
 	viewerQuitting bool
@@ -200,7 +194,7 @@ type App struct {
 
 	// Remote Connection & Seamless Auto-Reconnect State
 	discovered       []discovery.DiscoveredHost
-	heardNames       map[string]string // what computers call themselves, by host ID (accountDevices)
+	heardNames       map[string]string // what computers call themselves, by host ID (groupDevices)
 	endpointInput    string
 	desiredEndpoint  string
 	desiredEndpoints []string
@@ -358,7 +352,7 @@ func New(opts Options) (*App, error) {
 		a.records = newRecordStore(opts.ConfigDir)
 		go a.records.cipher() // the Keychain takes a moment
 	}
-	a.setupAccount()
+	a.setupGroup()
 	// The main app's nodes serve the windows beside it too.
 	if a.settings.TailnetOn && tailnetAutoStart && !opts.Beside && (!opts.Viewer || viewerNeedsTailnet(ep)) {
 		a.startTailnet()
@@ -417,9 +411,7 @@ func (a *App) desiredStreamCodec() string {
 	return "hevc"
 }
 
-// effectiveStreamMaxW caps stream capture width to the exact physical pixel width of the local
-// stage in Auto / HD presets so 1x monitors (e.g. 2560×1440 @ 1x) receive 1:1 native pixels
-// instead of round-tripping through 2x upscale + CPU box-halving blur. Retina preset stays uncapped.
+// effectiveStreamMaxW applies the viewer's size and decoder limits to the selected preset.
 func (a *App) effectiveStreamMaxW(presetMaxW int) int {
 	maxW := a.stageStreamMaxW(presetMaxW)
 	if a.activeWindow != nil {
@@ -465,12 +457,10 @@ func (a *App) stageStreamMaxW(presetMaxW int) int {
 	case qualityRetina, qualityCustom:
 		return presetMaxW
 	default:
-		if a.stagePhysW < presetMaxW {
-			return a.stagePhysW
-		}
-		return presetMaxW
+		return min(presetMaxW, a.stagePictureWidth())
 	}
 }
+
 func (a *App) syncStreamCodec(cli *clientconn.Client) (codec string, changed bool) {
 	codec = a.desiredStreamCodec()
 	changed = codec != a.activeStreamCodec
@@ -659,14 +649,19 @@ func (a *App) AttachWindow(win *mygo.Window) {
 			mygo.App.Quit()
 		}
 	})
-	win.OnFocus(a.claimSound)
+	win.OnFocus(func() { a.focusedPane().claimSound() })
 	win.OnFocus(func() { a.runUI(a.menuBarFollows) })
 	if !a.viewer {
 		a.stayInMenuBar(win)
 		a.runUI(a.syncTray) // there before the window can be closed
 		a.watchAnnouncements()
 		a.reportActivity()
-		win.OnFocus(func() { a.runUI(a.reportActivity) })
+		win.OnFocus(func() {
+			a.runUI(func() {
+				a.loginItem = nil
+				a.reportActivity()
+			})
+		})
 	}
 	a.discovered = a.scanner.List()
 	a.refreshPermissionsUI()
@@ -726,6 +721,8 @@ func (a *App) cleanup() {
 	a.hostKeep = false
 	a.OnAppSuspendOrExit()
 	a.scanStop()
+	a.closeSplit(false)
+	a.retained.Disconnect("")
 	a.stopAllPeeks()
 	a.stopAllForwards()
 	a.disconnectRemote()
@@ -837,18 +834,11 @@ func (a *App) startEmbeddedHost() {
 		a.localHostErr = err.Error()
 		return
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	if err := srv.Start(ctx); err != nil {
-		cancel()
-		a.localHostErr = fmt.Sprintf(tr("端口 %d 已被占用"), protocol.DefaultPort)
-		return
-	}
-	// Devices on this computer's AnyRemote or Tailscale account, each once allowed here.
+	// Keep existing group, Tailscale and LAN access preferences.
 	srv.SetAccess(!a.settings.AccountControlOff, false)
 	srv.SetAccountOnly(true)
 	srv.SetPairingApprover(a.askLANDevice)
 	srv.SetLANAsking(!a.settings.LANAskOff)
-	srv.SetChainRefresh(func() { a.runUI(a.refreshAccount) })
 	srv.SetClipboardSharing(!a.settings.ClipboardShareOff)
 	srv.SetPortMapping(!a.settings.PortMappingOff)
 	srv.SetPrivacyLook(a.privacyLook())
@@ -856,7 +846,21 @@ func (a *App) startEmbeddedHost() {
 	srv.OnFileReceived(a.noteFileReceived)
 	srv.OnTextReceived(a.noteTextReceived)
 	srv.OnDeviceOnline(a.noteDeviceOnline)
+	// Restore access rules before listening, even on an offline restart.
+	srv.SetGroup(a.group.State(), nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	if err := srv.Start(ctx); err != nil {
+		cancel()
+		a.localHostErr = fmt.Sprintf(tr("端口 %d 已被占用"), protocol.DefaultPort)
+		return
+	}
 	a.localHost = srv
+	a.groupHostMu.Lock()
+	a.groupHost.Store(srv)
+	// Catch an update received while the listener was starting.
+	srv.SetGroup(a.group.State(), nil)
+	a.groupHostMu.Unlock()
+	a.group.SetHost(true, srv.Permissions().HasGUI)
 	a.localHostCtx = ctx
 	a.localHostCancel = cancel
 	a.localHostOn = true
@@ -864,6 +868,10 @@ func (a *App) startEmbeddedHost() {
 }
 
 func (a *App) stopEmbeddedHost() {
+	a.groupHost.Store(nil)
+	if a.group != nil {
+		a.group.SetHost(false, false)
+	}
 	if a.localHostCancel != nil {
 		a.localHostCancel()
 		a.localHostCancel = nil
@@ -900,7 +908,7 @@ func (a *App) appIcon(appPath string) *ui.Bitmap {
 
 // MARK: - Pure Mobile-First Root Shell (iOS Top Bar + Content + Bottom 4-Tab Bar)
 
-func (a *App) View(c *ui.Context) {
+func (a *App) drainUI() {
 	for {
 		select {
 		case fn := <-a.pendingUI:
@@ -908,10 +916,16 @@ func (a *App) View(c *ui.Context) {
 				fn()
 			}
 		default:
-			goto drained
+			return
 		}
 	}
-drained:
+}
+
+func (a *App) View(c *ui.Context) {
+	a.drainUI()
+	if a.split != nil {
+		a.split.drainUI()
+	}
 	if a.page != navPreferences || a.prefsSub != "mcp" {
 		a.mcpPrefs = nil
 	}
@@ -920,6 +934,13 @@ drained:
 		return
 	}
 	a.viewerFrame()
+	if a.split != nil {
+		if a.mode != modeWindowStream {
+			a.closeSplit(true)
+		} else {
+			a.split.syncAudio()
+		}
+	}
 	a.syncAudio()
 
 	t := appleMobileTheme(c.Theme())
@@ -1096,8 +1117,8 @@ func (a *App) renderPage(c *ui.Context) {
 		a.renderPhoneWorkspace(c)
 	case navPreferences:
 		a.renderPreferencesPage(c)
-	case navAccount:
-		a.renderAccountPage(c)
+	case navDeviceGroup:
+		a.renderDeviceGroup(c)
 	default:
 		if !a.desktop || a.narrow {
 			a.renderPhoneWorkspace(c)
@@ -1286,6 +1307,10 @@ func (a *App) connectToEndpoint(endpoint string) {
 }
 
 func (a *App) connectToEndpoints(rawCands []string) {
+	a.connectToHost(rawCands, "")
+}
+
+func (a *App) connectToHost(rawCands []string, hostID string) {
 	cands := clientconn.DedupeEndpoints(rawCands)
 	if len(cands) == 0 {
 		return
@@ -1296,10 +1321,13 @@ func (a *App) connectToEndpoints(rawCands []string) {
 		a.page = navDevices
 		return
 	}
-	a.disconnectRemote()
+	a.endRemote(true)
 	a.desiredEndpoint = endpoint
 	a.desiredEndpoints = cands
-	a.desiredHost = a.hostAt(cands)
+	a.desiredHost = hostID
+	if !securechan.IsHostID(a.desiredHost) {
+		a.desiredHost = a.hostAt(cands)
+	}
 	a.connecting = true
 	a.connectingSince = time.Now()
 	if a.win != nil {
@@ -1390,6 +1418,9 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 		takeOffers = nil
 	}
 	expect := a.desiredHost
+	if isAutoResume {
+		cands = clientconn.ResumeEndpoints(cands, expect, a.group)
+	}
 	if expect != "" {
 		a.trail.Begin(expect)
 	} else {
@@ -1398,23 +1429,49 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 	go func() {
 		defer dialCancel()
 		began := time.Now()
-		ep, preConn, preVia := clientconn.RaceEndpoints(dialCtx, cands)
+		ep := endpoint
+		var preConn net.Conn
+		var preVia bool
+		reuse := a.sessions().Has(expect)
+		if !reuse {
+			ep, preConn, preVia = clientconn.RaceEndpoints(dialCtx, cands)
+		}
 		if dialCtx.Err() != nil {
 			if preConn != nil {
 				_ = preConn.Close()
 			}
 			return
 		}
-		if preConn == nil {
+		if !reuse && preConn == nil {
 			a.trail.NoAnswer(cands, time.Since(began))
 		}
 		if ep == "" {
 			ep = endpoint
 		}
+		// A queued event belongs to the pane that owned the session at receipt.
+		post := func(f func()) {
+			a.runUI(func() {
+				if seq == a.reconnectSeq {
+					f()
+				}
+			})
+		}
+		// A host may restart as soon as it sends its first snapshot. Queue
+		// disconnect after the UI has been told which connection it owns.
+		ready := make(chan struct{})
+		defer close(ready)
 		makeCallbacks := func() clientconn.Callbacks {
 			return clientconn.Callbacks{
 				OnSnapshot: func(s protocol.StateSnapshot) {
-					a.runUI(func() {
+					post(func() {
+						if a.splitParent != nil {
+							wasLocked := a.snapshot.Host.ScreenLocked
+							a.snapshot = s
+							if wasLocked && !s.Host.ScreenLocked && a.activeWindow != nil {
+								a.openWindowStream(*a.activeWindow)
+							}
+							return
+						}
 						was := a.snapshot.Host
 						wasLocked := was.ScreenLocked
 						a.noteAIStatus(s)
@@ -1456,7 +1513,7 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 					}
 					if a.useRGBADecode.Load() {
 						// Older host did not recognize "hevc444" and fell back to JPEG: switch to "hevc".
-						a.runUI(func() {
+						post(func() {
 							if !a.cantFullColor {
 								a.cantFullColor = true
 								a.pushStreamSettings()
@@ -1478,40 +1535,40 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 				},
 				OnThumbnail: a.onThumbnail,
 				OnAppIcon: func(ic protocol.AppIcon) {
-					a.runUI(func() {
+					post(func() {
 						a.onViewerIcon(ic)
 						a.onListIcon(a.snapshot.Host.HostID, ic)
 					})
 				},
 				OnAppList: func(l protocol.AppList) {
-					a.runUI(func() { a.onAppList(a.snapshot.Host.HostID, l) })
+					post(func() { a.onAppList(a.snapshot.Host.HostID, l) })
 				},
 				OnSystemStats: func(s protocol.SystemStats) {
-					a.runUI(func() { a.onSystemStats(a.snapshot.Host.HostID, s) })
+					post(func() { a.onSystemStats(a.snapshot.Host.HostID, s) })
 				},
 				OnPopup: func(notice protocol.WindowPopupNotice) {
-					a.runUI(func() {
+					post(func() {
 						cp := notice.PopupWindow
 						a.popupCandidate = &cp
 					})
 				},
 				OnClipboard: func(text string, _ bool) {
-					a.runUI(func() {
+					post(func() {
 						// Sync system clipboard silently without injecting into the transfer/chat feed.
-						if a.noteRemoteClipboard(text) && a.settings.AutoClipboardSync && a.hasSvc {
+						if a.splitParent == nil && a.noteRemoteClipboard(text) && a.settings.AutoClipboardSync && a.hasSvc {
 							a.services.WriteClipboard(text)
 						}
 					})
 				},
 				OnClipboardImage: func(pngData []byte) {
-					a.runUI(func() {
-						if a.noteRemoteClipboardImage(pngData) && a.settings.AutoClipboardSync && a.hasSvc {
+					post(func() {
+						if a.splitParent == nil && a.noteRemoteClipboardImage(pngData) && a.settings.AutoClipboardSync && a.hasSvc {
 							a.services.WriteClipboardData(transfer.New(transfer.NewItem(transfer.Bytes(transfer.PNG, pngData))))
 						}
 					})
 				},
 				OnRTT: func(rttMs int64) {
-					a.runUI(func() {
+					post(func() {
 						wasDirect := a.rttMs <= 55
 						a.rttMs = rttMs
 						a.rttHistory = append(a.rttHistory, rttMs)
@@ -1527,16 +1584,16 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 				},
 				OnStreamStats: func(st protocol.StreamStats) {
 					a.trail.Saw(expect, st.AppVersion)
-					a.runUI(func() { a.noteStreamStats(st) })
+					post(func() { a.noteStreamStats(st) })
 				},
 				OnDirect: a.trail.Direct,
 				OnRTCState: func(connected bool) {
-					a.runUI(func() {
+					post(func() {
 						a.rtcConnected = connected
 					})
 				},
 				OnUnlockResult: func(res protocol.UnlockHostResult) {
-					a.runUI(func() {
+					post(func() {
 						a.handleUnlockResult(res)
 					})
 				},
@@ -1544,7 +1601,7 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 					if code == "audio_unavailable" || code == "audio_start_failed" {
 						return // asked for with every picture, not by the user; only Macs send their sound
 					}
-					a.runUI(func() {
+					post(func() {
 						if code == "stream_start_failed" && a.isControllingLocalMac() {
 							a.streamPermBlocked = true
 							a.errorBanner = ""
@@ -1554,7 +1611,8 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 					})
 				},
 				OnDisconnect: func(err error) {
-					a.runUI(func() {
+					<-ready
+					post(func() {
 						if seq != a.reconnectSeq {
 							return
 						}
@@ -1568,7 +1626,7 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 						a.keepRecordsNow()
 						a.trail.Lost(a.snapshot.Host.HostID, a.desiredEndpoint, err)
 						if a.win != nil {
-							time.AfterFunc(connectStuck, func() { a.runUI(func() {}) })
+							time.AfterFunc(connectStuck, func() { post(func() {}) })
 						}
 						a.conn = nil
 						a.rtcConnected = false
@@ -1595,6 +1653,7 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 		began = time.Now()
 		dialWait, tcpWait := clientconn.Patience(ep, len(clientconn.DedupeEndpoints(cands)) > 1, preConn != nil)
 		cli, snap, err := clientconn.Connect(clientconn.ConnectOptions{
+			Sessions:            a.sessions(),
 			Endpoint:            ep,
 			DialTimeout:         dialWait,
 			TCPTimeout:          tcpWait,
@@ -1642,6 +1701,7 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 			}
 		}
 		if err == nil && dialCtx.Err() == nil {
+			ep = cli.Endpoint()
 			a.trail.Connected(ep, snap.Host.HostID, "", time.Since(began))
 		}
 
@@ -1716,6 +1776,17 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 			a.rttMs, a.rttHistory = 0, nil // the last computer's
 			cli.SetPrivacy(a.settings.PrivacyCurtain)
 			a.snapshot = snap
+			if a.splitParent != nil {
+				a.reconnecting = false
+				a.reconnectAttempt = 0
+				if d, ok := a.chosenDisplay(); ok {
+					a.openWindowStream(displayWindow(d))
+					a.splitParent.focusPane()
+				} else {
+					a.failedMsg = tr("没有可用的显示器")
+				}
+				return
+			}
 			a.menuBarFollows()
 			a.rememberWake(snap.Host)
 			a.rememberTerminals(snap)
@@ -2089,7 +2160,10 @@ func (a *App) hostDisconnected() {
 	}
 }
 
-func (a *App) disconnectRemote() {
+func (a *App) disconnectRemote() { a.endRemote(false) }
+
+func (a *App) endRemote(keep bool) {
+	a.closeSplit(true)
 	if a.dialCancel != nil {
 		a.dialCancel()
 		a.dialCancel = nil
@@ -2105,16 +2179,21 @@ func (a *App) disconnectRemote() {
 	a.closeActiveTermWidget()
 	a.releaseDesktopInput()
 	if a.conn != nil {
-		_ = a.conn.StopWindowStream()
 		c := a.conn
 		a.conn = nil
-		_ = c.Close()
+		if keep {
+			a.sessions().Keep(c)
+		} else {
+			_ = c.Close()
+		}
 	}
 	a.activeWindow = nil
 	a.popupCandidate = nil
 	a.streamBitmap = nil
 	a.rtcConnected = false
 	a.mode = modeBrowser
+	a.viewerTabs, a.viewerStills, a.viewerTab = nil, nil, 0
+	a.letSoundGo()
 }
 
 func (a *App) openWindowStream(win protocol.WindowInfo) {
@@ -2122,7 +2201,7 @@ func (a *App) openWindowStream(win protocol.WindowInfo) {
 		return
 	}
 	delete(a.aiUnseen, windowKey(win.WindowID))
-	if a.viewerSpawns() {
+	if a.split == nil && a.viewerSpawns() {
 		a.spawnViewer(win)
 		return
 	}
@@ -2170,6 +2249,7 @@ func (a *App) pushStreamSettings() {
 }
 
 func (a *App) leaveStreamToBrowser() {
+	a.closeSplit(true)
 	if a.mode == modeWindowStream {
 		a.releaseDesktopInput()
 		if a.conn != nil {

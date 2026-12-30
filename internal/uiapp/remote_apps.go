@@ -662,7 +662,7 @@ func (a *App) openHomeWindow(hc homeComputer, win protocol.WindowInfo, viewOnly 
 	a.stopPeek(p.id)
 	a.selectedHostID = ep
 	a.endpointInput = ep
-	a.connectToEndpoint(ep)
+	a.connectToHost([]string{ep}, p.id)
 	a.autoOpenWinID = win.WindowID
 	a.deviceSel = "pc:" + p.id
 	a.page = navWindows

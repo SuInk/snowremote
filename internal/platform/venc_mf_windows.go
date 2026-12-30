@@ -39,11 +39,6 @@ var (
 const (
 	codecSetValue      = 9
 	sampleToContiguous = 41
-
-	// What the encoder takes, and what every phone decodes.
-	encMinSide = 64
-	encMaxW    = 4096
-	encMaxH    = 2304
 )
 
 // comVariant is a VARIANT holding a number, as on 64-bit Windows.
@@ -87,7 +82,7 @@ func makeEncoder(act uintptr, w, h, bitrate, fps int) (e *mfEncoder, err error) 
 	if err := mfStart(); err != nil {
 		return nil, err
 	}
-	if w < encMinSide || h < encMinSide || w > encMaxW || h > encMaxH || w&1 != 0 || h&1 != 0 {
+	if !validWinVideoSize(w, h) {
 		return nil, fmt.Errorf("no H.264 at %d×%d", w, h)
 	}
 	e = &mfEncoder{w: w, h: h, bitrate: bitrate, fps: fps, began: time.Now(), last: -1}

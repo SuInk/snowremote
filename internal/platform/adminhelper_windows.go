@@ -439,10 +439,15 @@ func (l *adminLink) do(op byte, parts ...[]byte) (out []byte, ok, there bool) {
 // ---- what the rest of the package calls ----
 
 // playInput sends INPUTs, n of size bytes at p.
-func (l *adminLink) playInput(p unsafe.Pointer, n int, size uintptr) {
-	if _, _, there := l.do(adminSend, unsafe.Slice((*byte)(p), n*int(size))); !there && !l.loginOnly {
-		pSendInput.Call(uintptr(n), uintptr(p), size)
+func (l *adminLink) playInput(p unsafe.Pointer, n int, size uintptr) bool {
+	if _, ok, there := l.do(adminSend, unsafe.Slice((*byte)(p), n*int(size))); there {
+		return ok
 	}
+	if l.loginOnly {
+		return false
+	}
+	sent, _, _ := pSendInput.Call(uintptr(n), uintptr(p), size)
+	return sent == uintptr(n)
 }
 
 func (l *adminLink) setCursor(x, y int) {

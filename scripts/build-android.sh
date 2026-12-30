@@ -6,6 +6,7 @@
 #   scripts/build-android.sh build      # only build the APK
 #   scripts/build-android.sh release [OUT.apk]  # the release APK, signed with the release key and
 #                                               # versioned as mygo.json, as OUT.apk (dist/anyremote.apk)
+#   ANYREMOTE_COMPACT=1 scripts/build-android.sh release [OUT.apk]  # slower Zopfli compression
 #   scripts/build-android.sh release-check      # only check that the release key is usable
 #   ANDROID_SERIAL=emulator-5554 scripts/build-android.sh   # pick a device when several are attached
 #
@@ -72,6 +73,13 @@ release_key() {
     echo "Cannot open the key \"$KEY_ALIAS\" in $KEYSTORE: wrong password or alias?" >&2
     return 1
   fi
+  # Re-read the password only for signing, keeping it local to this function.
+  if [[ -n "${1:-}" ]]; then
+    STORE_PASS="$pass" KEY_PASS="${ANDROID_KEY_PASSWORD:-$pass}" \
+      "$BUILD_TOOLS/apksigner" sign --ks "$KEYSTORE" --ks-key-alias "$KEY_ALIAS" \
+      --ks-pass env:STORE_PASS --key-pass env:KEY_PASS --v1-signing-enabled false --v4-signing-enabled false \
+      --out "$1/signed.apk" "$1/aligned.apk"
+  fi
 }
 
 case "$MODE" in
@@ -99,10 +107,11 @@ fi
 # from a prior release AAR, and always for a release.
 if [[ "$MODE" == release ]] || [[ ! -f "$AAR" ]] || \
    [[ "$MODE" != release && "$(unzip -l "$AAR" 2>/dev/null || true)" != *"jni/x86_64/"* ]] || \
+   [[ scripts/go-build-tags.txt -nt "$AAR" || scripts/build-android.sh -nt "$AAR" ]] || \
    [[ -n "$(find mobilecore internal -name '*.go' -newer "$AAR" -print -quit)" ]]; then
   echo "== 打包 Go 核心 (gomobile, $GO_TARGETS)…"
   mkdir -p "$(dirname "$AAR")"
-  gomobile bind -target="$GO_TARGETS" -androidapi 26 -ldflags="-s -w -checklinkname=0" -o "$AAR" ./mobilecore
+  gomobile bind -trimpath -tags="$(cat scripts/go-build-tags.txt)" -target="$GO_TARGETS" -androidapi 26 -ldflags="-s -w -checklinkname=0" -o "$AAR" ./mobilecore
   rm -f "${AAR%.aar}-sources.jar"
 fi
 
@@ -136,6 +145,21 @@ a,b,c=map(int,m.groups()); print(a*1000000+b*1000+c)' "$VERSION")"
     echo "$APK is not signed with the release key:" >&2
     echo "$CERTS" >&2
     exit 1
+  fi
+  # Recompress only a verified release. ZIP changes invalidate APK v2+ signatures,
+  # so sign the aligned result again using the same identity. Never modify Gradle's APK.
+  if [[ "${ANYREMOTE_COMPACT:-0}" == 1 ]]; then
+    PACK_DIR="$(mktemp -d "$OUT_DIR/.compact.XXXXXXXX")"
+    trap 'rm -rf "$PACK_DIR"' EXIT
+    "$BUILD_TOOLS/zipalign" -z -P 16 4 "$APK" "$PACK_DIR/aligned.apk"
+    release_key "$PACK_DIR"
+    "$BUILD_TOOLS/zipalign" -c -P 16 4 "$PACK_DIR/signed.apk"
+    SIGNED_CERTS="$("$BUILD_TOOLS/apksigner" verify --print-certs "$PACK_DIR/signed.apk")"
+    [[ "$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' <<<"$SIGNED_CERTS")" == "$GOT" ]] ||
+      { echo "Compact APK signer mismatch" >&2; exit 1; }
+    if (( $(wc -c < "$PACK_DIR/signed.apk") < $(wc -c < "$APK") )); then
+      APK="$PACK_DIR/signed.apk"
+    fi
   fi
   # sed reads it all: head would leave aapt2 writing into a closed pipe (pipefail).
   BADGING="$("$BUILD_TOOLS/aapt2" dump badging "$APK" | sed -n 1p)"

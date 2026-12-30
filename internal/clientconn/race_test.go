@@ -3,12 +3,26 @@ package clientconn
 import (
 	"context"
 	"net"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"anyremote/internal/auth"
 )
+
+func TestDialAddrDefaultAndExplicitPorts(t *testing.T) {
+	for raw, want := range map[string]string{
+		"mac.local":            "mac.local:24946",
+		"ws://mac.local/ws":    "mac.local:24946",
+		"mac.local:7890":       "mac.local:7890",
+		"wss://relay.local/ws": "relay.local:443",
+	} {
+		if got, ok := DialAddr(raw); !ok || got != want {
+			t.Errorf("DialAddr(%q) = %q, %v, want %q, true", raw, got, ok, want)
+		}
+	}
+}
 
 func TestRaceEndpointsReturnsWinnerImmediatelyAndClosesLosers(t *testing.T) {
 	// Slow blackhole listener: accepts nothing until test ends (or use an unaccepted backlog=0? Better:
@@ -178,4 +192,15 @@ func TestRacePreferredRemembersButFallsBack(t *testing.T) {
 	check(preferred)
 	b.Close()
 	check(live)
+}
+
+func TestResumeAfterPortUpgrade(t *testing.T) {
+	original := []string{"192.168.1.8:7890", "[fd00::2]:7890", "100.64.0.1:1234", "0123456789abcdef.group.invalid:7890", "wss://example.org:7890/ws", "192.168.1.8:24946"}
+	if got := ResumeEndpoints(original, "", nil); !slices.Equal(got, original) {
+		t.Fatal("added endpoints to unpinned dial", got)
+	}
+	want := append(slices.Clone(original), "[fd00::2]:24946")
+	if got := ResumeEndpoints(original, "0123456789abcdef", nil); !slices.Equal(got, want) {
+		t.Fatal(got)
+	}
 }

@@ -17,7 +17,7 @@ const (
 
 // Windows Firewall keeps its rules in the registry, where anyone may read them, each as text:
 //
-//	v2.33|Action=Allow|Active=TRUE|Dir=In|Protocol=6|Profile=Private|LPort=7890|App=C:\…\AnyRemote.exe|Name=…|
+//	v2.33|Action=Allow|Active=TRUE|Dir=In|Protocol=6|Profile=Private|LPort=24946|App=C:\…\AnyRemote.exe|Name=…|
 
 // The networks a rule is for, as INetFwPolicy2 has them. A rule that names none is for all.
 const (

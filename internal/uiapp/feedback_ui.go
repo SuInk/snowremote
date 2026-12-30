@@ -50,7 +50,7 @@ func (a *App) renderFeedbackPrefs(c *ui.Context) {
 			})
 			ui.Column(c).FillWidth().Gap(6).Children(func() {
 				title, hint, label := tr("邮箱（必填）"), tr("我们会回复到这个邮箱"), tr("邮箱")
-				if a.signedIn() || a.fbReport != "" {
+				if a.fbReport != "" {
 					title, hint, label = tr("联系方式（选填）"), tr("邮箱或其他联系方式"), tr("联系方式")
 				}
 				ui.Text(c, title).FontSize(12.5).FontWeight(500)
@@ -70,7 +70,7 @@ func (a *App) renderFeedbackPrefs(c *ui.Context) {
 			}
 
 			ui.Row(c).FillWidth().Gap(14).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, tr("会附带版本、平台和设备 ID（登录后还有账号 ID）")).
+				ui.Text(c, tr("会附带版本、平台和设备 ID")).
 					FontSize(12).TextColor(t.TextMuted).LineHeight(1.45).Grow(1).MinWidth(0)
 				btn := macButton(c.Key("fb-send"), tr("提交反馈"), true)
 				if a.fbBusy {
@@ -90,7 +90,7 @@ func (a *App) submitFeedback() {
 		return
 	}
 	// Whoever comes from a connection that failed is not held up for an address: what happened is in the report.
-	if !feedbackContactOK(a.fbContact, a.signedIn() || a.fbReport != "") {
+	if !feedbackContactOK(a.fbContact, a.fbReport != "") {
 		a.fbErr = tr("请填写正确的邮箱，方便我们回复你")
 		return
 	}
@@ -104,24 +104,21 @@ func (a *App) submitFeedback() {
 		cat = cats[a.fbCategory]
 	}
 
-	var deviceID, acctID string
+	var deviceID string
 	if a.authStore != nil {
 		deviceID = a.authStore.Identity().DeviceID
 	}
-	if a.signedIn() {
-		acctID = a.acctStatus.AccountID
-	}
 
 	f := account.FeedbackView{
-		AccountID: acctID,
-		DeviceID:  deviceID,
-		Platform:  accountPlatform(),
-		Version:   shownVersion(),
-		Category:  cat,
-		Message:   a.feedbackText(),
-		Contact:   a.fbContact,
+
+		DeviceID: deviceID,
+		Platform: devicePlatform(),
+		Version:  shownVersion(),
+		Category: cat,
+		Message:  a.feedbackText(),
+		Contact:  a.fbContact,
 	}
-	service := a.accountService()
+	service := a.supportService()
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()

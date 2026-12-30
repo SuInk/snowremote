@@ -88,30 +88,8 @@ func receivingText(f host.ReceivedFile) string {
 	return fmt.Sprintf(tr("接收 %d%% · %s"), pct, filepath.Base(f.Path))
 }
 
-// phoneIDs is every ID the phone of a row goes by: its row can be the account's or Tailscale's, or one
-// of before it was set up again (myPhones), while what it sends comes under its own.
-func (a *App) phoneIDs(p myPhone) []string {
-	ids := []string{p.id}
-	add := func(id, name string) {
-		if name != "" && sameDeviceName(name, p.name) && !slices.Contains(ids, id) {
-			ids = append(ids, id)
-		}
-	}
-	for _, d := range a.accountDevices() {
-		if !d.IsSelf && !d.isComputer() {
-			add(d.DeviceID, d.DeviceName)
-		}
-	}
-	if a.localHost != nil {
-		for _, tp := range a.localHost.TrustedPeers() {
-			add(tp.DeviceID, tp.DeviceName)
-		}
-		for _, cl := range a.localHost.ActiveClients() {
-			add(cl.DeviceID, cl.DeviceName)
-		}
-	}
-	return ids
-}
+// Device names are display labels. Only the exact key may receive this conversation.
+func (a *App) phoneIDs(p myPhone) []string { return []string{p.id} }
 
 // phoneChat is the conversation with a phone. What is sent goes to the ID it is connected under, else
 // to the one it last was; one only seen on Tailscale has never had AnyRemote here to send to.

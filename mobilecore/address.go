@@ -10,6 +10,22 @@ import (
 	"anyremote/internal/tailnet"
 )
 
+// A phone can't enumerate peers in the system Tailscale app. After an authenticated
+// connection, remember one numeric tailnet address for discovery on the next network.
+// Never turn arbitrary DNS names, LAN addresses or a list of ports into probe targets.
+func systemTailnetEndpoint(h protocol.HostInfo) string {
+	if h.HostID == "" || h.Port < 1 || h.Port > 65535 {
+		return ""
+	}
+	for _, addr := range h.Addresses {
+		ip, err := netip.ParseAddr(addr)
+		if err == nil && tailnet.IsNodeIPv4(ip) {
+			return net.JoinHostPort(addr, strconv.Itoa(h.Port))
+		}
+	}
+	return ""
+}
+
 // AddressEndpoint is where to connect for a computer's address as a person types it: an IP address or
 // a name, with the port if it isn't the usual one. "" when it can't be one.
 func AddressEndpoint(typed string) string {

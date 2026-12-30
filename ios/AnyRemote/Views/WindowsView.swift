@@ -346,6 +346,7 @@ extension Computer.Reach {
         switch self {
         case .lan: return "局域网"
         case .tailscale: return say("在线", "Online")
+        case .relay: return say("跨网中继", "Relay")
         case .looking: return "正在查找…"
         case .offline: return "离线"
         }

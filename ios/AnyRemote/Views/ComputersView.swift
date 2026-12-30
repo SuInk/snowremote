@@ -28,10 +28,11 @@ enum DeviceGroupBy: String, CaseIterable {
 }
 
 /// The computers to pick from: in the 电脑 panel, and on 窗口 while no computer is picked. While
-/// this phone is on neither the AnyRemote account nor Tailscale, a line under them to sign in.
+/// outside a device group or Tailscale, show how to pair.
 struct ComputerList: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var announcements: AnnouncementsModel
+    @EnvironmentObject private var updates: AppStoreUpdates
     @StateObject private var serverProber = ServerProber()
     @AppStorage("computersGroupBy") private var groupByRaw = DeviceGroupBy.custom.rawValue
     private var groupBy: DeviceGroupBy { DeviceGroupBy(rawValue: groupByRaw) ?? .custom }
@@ -48,6 +49,7 @@ struct ComputerList: View {
     /// Where the titles ("g:…") and the cards ("c:…") are in the list, to tell where a dragged card goes.
     @State private var frames = CardFrames()
     @State private var adding = false
+    @State private var byAddress = false
     @State private var showingDiscovery = false
     @State private var selectedNearby: Computer?
     @State private var selectedService: FoundService?
@@ -113,6 +115,9 @@ struct ComputerList: View {
             let sections: [String?] = model.computerGroups.map { Optional($0) } + [nil]
             // The same list in 编辑: a tick and a handle come onto the cards, and nothing moves.
             List {
+                if embedded, q.isEmpty, !searching, !arranging, !active, let release = updates.reminder {
+                    Section { AppStoreUpdateCard(release: release).cardRow() }
+                }
                 if embedded, q.isEmpty, let a = announcements.shown {
                     Section { AnnouncementCard(announcement: a).cardRow() }
                 }
@@ -250,7 +255,7 @@ struct ComputerList: View {
                     let netGroups: [(String, [Computer], [SSHHost])] = [
                         ("局域网", lanComputers, lanServers),
                         ("Tailscale", tsComputers, tsServers),
-                        ("远程", [], remoteServers),
+                        ("远程", all.filter { $0.reach == .relay }, remoteServers),
                         ("离线", offComputers, offServers),
                     ]
                     ForEach(netGroups, id: \.0) { label, comps, srvs in
@@ -279,10 +284,14 @@ struct ComputerList: View {
                     }
                 }
 
-                if model.signedOut, q.isEmpty {
+                if q.isEmpty {
                     Section {
+                        if all.isEmpty && !model.grouped {
+                            Text("在电脑上打开 AnyRemote。两端连接同一 Wi-Fi，或登录同一 Tailscale 账号。通过 Tailscale 首次发现可能需要约一分钟。")
+                                .font(.subheadline).foregroundStyle(.secondary)
+                        }
                         Button { signingIn = true } label: {
-                            Text(say("登录账号，跨网直连同账号设备", "Sign in to connect your devices across networks")).font(.footnote).foregroundStyle(Color.accentColor)
+                            Text(say("用匹配码关联设备", "Pair a device with a code")).font(.footnote).foregroundStyle(Color.accentColor)
                                 .frame(maxWidth: .infinity)
                         }
                         .padding(.horizontal, 4)
@@ -443,14 +452,19 @@ struct ComputerList: View {
                             .accessibilityLabel("分组与排序")
                         }
                         Menu {
-                            Button { adding = true } label: { Label("添加电脑", systemImage: "laptopcomputer") }
+                            Button { byAddress = true } label: {
+                                Label(say("用 IP 或域名连接", "Connect by IP or hostname"), systemImage: "network")
+                            }
+                            Button { adding = true } label: {
+                                Label(say("添加 SSH、VNC 或 RDP", "Add SSH, VNC or RDP"), systemImage: "laptopcomputer")
+                            }
                             Button { model.groupPrompt = GroupPrompt() } label: { Label("新建分组", systemImage: "folder.badge.plus") }
                         } label: { Image(systemName: "plus") }
                             .accessibilityLabel("添加电脑或分组")
                     }
                 }
             }
-            .signInSheet($signingIn)
+            .pairSheet($signingIn)
             .sheet(item: $failure) { f in FailureSheet(name: model.dialing.name, failure: f) { model.retryUnlisted() } }
             .sheet(isPresented: $showingDiscovery, onDismiss: {
                 if let computer = selectedNearby {
@@ -475,6 +489,14 @@ struct ComputerList: View {
                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { adding = true }
                     }
                 )
+            }
+            .sheet(isPresented: $byAddress) {
+                NavigationStack {
+                    OtherNetworkView()
+                        .toolbar {
+                            ToolbarItem(placement: .cancellationAction) { Button("取消") { byAddress = false } }
+                        }
+                }
             }
             .sheet(isPresented: $adding) { SSHHostEditor(host: SSHHost()) }
             .presentsServers()
@@ -667,7 +689,7 @@ struct ComputerMenu: View {
         extras
         let connected = live && model.connection.phase == .connected
         let sections = ComputerMenuItem.sections(
-            live: live, failed: computer.map { model.failure($0) != nil } ?? false, gui: computer?.nearby?.hasGUI != false,
+            live: live || model.retainedHost(id), failed: computer.map { model.failure($0) != nil } ?? false, gui: computer?.nearby?.hasGUI != false,
             power: connected && !model.connection.host.power.isEmpty, wakes: computer.map(model.canWake) ?? false,
             saved: computer?.saved != nil)
         ForEach(Array(sections.enumerated()), id: \.offset) { i, items in
@@ -724,7 +746,9 @@ struct ComputerMenu: View {
             if !id.isEmpty { Button { pick { editing = EditedComputer(id: id, name: name) } } label: { Label("编辑", systemImage: "pencil") } }
         case .group:
             if !id.isEmpty { GroupMenu(ids: [id]) }
-        case .disconnect: Button(role: .destructive) { pick { model.disconnect() } } label: { Label("断开", systemImage: "xmark.circle") }
+        case .disconnect: Button(role: .destructive) { pick {
+            if live { model.disconnect() } else { model.core?.disconnectRetained(id) }
+        } } label: { Label("断开", systemImage: "xmark.circle") }
         case .delete: Button(role: .destructive) { pick(delete) } label: { Label("删除", systemImage: "trash") }
         }
     }
@@ -823,7 +847,7 @@ private struct ComputerRow: View {
         } label: {
             HStack(spacing: 14) {
                 ScreenThumb(image: model.cardPicture(computer.id),
-                            badge: badge, dim: computer.reach == .offline,
+                            badge: badge, dim: computer.reach == .offline && !model.retainedHost(computer.id),
                             server: computer.nearby.map { !$0.hasGUI } == true)
                 row
             }
@@ -869,6 +893,10 @@ private struct ComputerRow: View {
                         .foregroundStyle(Color.secondary)
                     } else if shownFailure == nil {
                         Text(subtitle).font(.subheadline).foregroundStyle(Color.secondary).lineLimit(1)
+                        if model.upgradeForPairing(computer.id) {
+                            Text(say("可直连，升级电脑端后可用匹配码", "Direct connection available. Update the computer to pair by code."))
+                                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        }
                     }
                 }
                 Spacer(minLength: 0)
@@ -882,16 +910,19 @@ private struct ComputerRow: View {
     }
 
     private var badge: ScreenThumb.Badge {
+        if model.retainedHost(computer.id) { return .init(text: say("已连接", "Connected"), color: .green) }
         if let f = shownFailure { return .init(text: f.label, color: .orange) }
         return .computer(computer.reach)
     }
 
     private var subtitle: String {
+        if model.retainedHost(computer.id) { return say("轻点切换", "Tap to switch") }
         // The first computer this phone finds: what to do with it. Where it is, its picture says.
         if model.saved.isEmpty, !computer.onAccount, computer.found { return say("点一下连接", "Tap to connect") }
         var parts: [String] = []
         switch computer.reach {
         case .lan: parts.append("局域网")
+        case .relay: parts.append(say("跨网中继","Relay"))
         case .tailscale: parts.append("Tailscale")
         case .looking: parts.append("正在查找…")
         case .offline:
@@ -923,6 +954,7 @@ struct ScreenThumb: View {
         static func computer(_ reach: Computer.Reach) -> Self {
             switch reach {
             case .lan: return .online(.lan)
+            case .relay: return .online(.remote)
             case .tailscale: return .online(.tailscale)
             case .looking: return .looking
             case .offline: return .offline
@@ -1868,7 +1900,7 @@ private struct NearbyDiscoveryBanner: View {
                         .foregroundStyle(Color.accentColor)
                 }
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("发现 \(count) 台局域网设备")
+                    Text("发现 \(count) 台新设备")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.primary)
                     Text(summary)
@@ -1920,9 +1952,9 @@ private struct NearbyDiscoverySheet: View {
                             Image(systemName: "dot.radiowaves.left.and.right")
                                 .font(.title2)
                                 .foregroundStyle(.secondary)
-                            Text("局域网内暂无未添加设备")
+                            Text("暂时没有发现新设备")
                                 .font(.subheadline.weight(.medium))
-                            Text("请确认电脑与手机在同一局域网内，并已打开 AnyRemote、屏幕共享或 SSH。")
+                            Text("请确认电脑已打开 AnyRemote，两端连接了同一 Wi-Fi 或登录了同一 Tailscale 账号。")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                                 .multilineTextAlignment(.center)
@@ -1943,7 +1975,8 @@ private struct NearbyDiscoverySheet: View {
                                         Text(computer.name)
                                             .font(.body.weight(.medium))
                                             .lineLimit(1)
-                                        Text(computer.nearby?.hasGUI == false ? "AnyRemote · 仅终端" : "AnyRemote · \(computer.reach.text)")
+                                        Text(computer.nearby?.hasGUI == false ? "AnyRemote · 仅终端" :
+                                             computer.reach == .tailscale ? "AnyRemote · Tailscale" : "AnyRemote · \(computer.reach.text)")
                                             .font(.caption)
                                             .foregroundStyle(.secondary)
                                     }
@@ -1993,7 +2026,7 @@ private struct NearbyDiscoverySheet: View {
                     }
                 }
             }
-            .navigationTitle("局域网发现")
+            .navigationTitle("发现设备")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {

@@ -9,6 +9,7 @@
   "icon": "resources/icon.png",
   "resourcesExclude": [
     "macos.entitlements",
+    "darwin/libanyremote_darwin.dylib",
     "darwin/WebRTC.framework"
   ],
   "out": "dist",

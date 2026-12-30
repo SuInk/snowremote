@@ -7,12 +7,14 @@ import (
 	"net"
 	"net/http"
 	"os/exec"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"anyremote/internal/devicegroup"
 	"anyremote/internal/protocol"
 	"anyremote/internal/quietexec"
 	"anyremote/internal/tailnet"
@@ -146,8 +148,9 @@ type Scanner struct {
 	hosts map[string]DiscoveredHost // keyed by HostID
 	// bySource is what each way of finding a computer (local network, Tailscale) found last, so
 	// that one doesn't wipe out the other's addresses: away from home only Tailscale's work.
-	bySource map[string]map[string]DiscoveredHost // HostID → source → entry
-	known    []string                             // see SetKnown
+	bySource   map[string]map[string]DiscoveredHost // HostID → source → entry
+	knownNames map[string]KnownName
+	known      []string // see SetKnown
 
 	subMu  sync.Mutex
 	subs   map[int]chan struct{}
@@ -196,14 +199,21 @@ const staleAfter = 30 * time.Second
 
 // merged is one entry for a computer from what every source found lately: the local network's
 // addresses first (the quickest at home), then Tailscale's.
-func merged(srcs map[string]DiscoveredHost, now time.Time) (DiscoveredHost, bool) {
+func merged(srcs map[string]DiscoveredHost, now time.Time, maxAge time.Duration) (DiscoveredHost, bool) {
 	var out DiscoveredHost
 	var addrs []string
 	seen := map[string]bool{}
 	ok := false
-	for _, src := range []string{"lan", "manual", "tailscale", sourceKnown} {
+	for _, src := range []string{"lan", "manual", "tailscale", sourcePhone, sourceKnown, "group"} {
 		h, has := srcs[src]
-		if !has || (src != "manual" && now.Sub(h.LastSeen) > staleAfter) {
+		if !has {
+			continue
+		}
+		ttl := maxAge
+		if src == sourcePhone {
+			ttl = tailnet.PhoneIdleInterval + 15*time.Second
+		}
+		if src != "manual" && now.Sub(h.LastSeen) > ttl {
 			continue
 		}
 		if !ok {
@@ -211,7 +221,9 @@ func merged(srcs map[string]DiscoveredHost, now time.Time) (DiscoveredHost, bool
 		}
 		if h.LastSeen.After(out.LastSeen) {
 			out.LastSeen = h.LastSeen
-			out.Host = h.Host // the newest description of the computer
+			if src != "group" {
+				out.Host = h.Host
+			} // Direct probes have richer metadata.
 		}
 		for _, a := range append([]string{h.Endpoint}, h.Others...) {
 			if a != "" && !seen[a] {
@@ -224,20 +236,30 @@ func merged(srcs map[string]DiscoveredHost, now time.Time) (DiscoveredHost, bool
 		return out, false
 	}
 	out.Endpoint, out.Others = addrs[0], addrs[1:]
-	if out.Source == sourceKnown {
+	if out.Source == sourceKnown || out.Source == sourcePhone {
 		out.Source = addressSource(out.Endpoint)
 	}
 	return out, true
 }
 
 func (s *Scanner) List() []DiscoveredHost {
+	return s.list(staleAfter)
+}
+
+// MobileList drops old LAN and saved routes promptly, even when the same
+// computer is still reachable via a less frequent phone notice.
+func (s *Scanner) MobileList() []DiscoveredHost {
+	return s.list(15 * time.Second)
+}
+
+func (s *Scanner) list(maxAge time.Duration) []DiscoveredHost {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	now := time.Now()
 	out := make([]DiscoveredHost, 0, len(s.hosts))
 	for id, h := range s.hosts {
 		// Again with the time now: an address not found lately (the home network, once away) drops.
-		if m, ok := merged(s.bySource[id], now); ok {
+		if m, ok := merged(s.bySource[id], now, maxAge); ok {
 			out = append(out, m)
 		} else if h.Source == "manual" {
 			out = append(out, h)
@@ -252,6 +274,10 @@ func (s *Scanner) List() []DiscoveredHost {
 func (s *Scanner) Upsert(h DiscoveredHost) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.upsert(h)
+	s.notify()
+}
+func (s *Scanner) upsert(h DiscoveredHost) {
 	h.LastSeen = time.Now()
 	srcs := s.bySource[h.Host.HostID]
 	if srcs == nil {
@@ -259,15 +285,17 @@ func (s *Scanner) Upsert(h DiscoveredHost) {
 		s.bySource[h.Host.HostID] = srcs
 	}
 	srcs[h.Source] = h
-	if m, ok := merged(srcs, h.LastSeen); ok {
+	if m, ok := merged(srcs, h.LastSeen, staleAfter); ok {
 		s.hosts[h.Host.HostID] = m
 	} else {
 		s.hosts[h.Host.HostID] = h
 	}
-	s.notify()
 }
 
 func (s *Scanner) Start(ctx context.Context, defaultPort int) {
+	if runtime.GOOS == "ios" || runtime.GOOS == "android" {
+		go s.listenForComputers(ctx)
+	}
 	go s.listenAndQueryLAN(ctx)
 	go s.pollTailscaleAndLoopback(ctx, defaultPort)
 	go s.pollKnown(ctx)
@@ -626,4 +654,24 @@ func tailscalePeerIPs() []string {
 		}
 	}
 	return ips
+}
+
+// SetGroup replaces the coordinator's candidates without disturbing LAN and VPN paths.
+func (s *Scanner) SetGroup(state devicegroup.State) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for id, srcs := range s.bySource {
+		delete(srcs, "group")
+		if len(srcs) == 0 {
+			delete(s.bySource, id)
+			delete(s.hosts, id)
+		}
+	}
+	for _, d := range state.Devices {
+		if d.Self || !d.Host || !d.Online {
+			continue
+		}
+		s.upsert(DiscoveredHost{Host: protocol.HostInfo{HostID: d.ID, Hostname: d.Name, OS: d.Platform, HasGUI: d.GUI}, Endpoint: devicegroup.Endpoint(d.ID), Source: "group"})
+	}
+	s.notify()
 }

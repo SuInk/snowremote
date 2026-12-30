@@ -811,6 +811,7 @@ func (s *winStream) next(ctx context.Context, o StreamOptions, login loginDispla
 		s.close()
 	}
 	secure := login.valid() || secureShown()
+	limits := winVideoLimits{maxWidth: o.MaxWidth, limitHeight: s.line != nil && s.line.limitHeight.Load()}
 	var pic nv12Picture
 	var sum uint64
 	if s.video && !secure {
@@ -820,7 +821,7 @@ func (s *winStream) next(ctx context.Context, o StreamOptions, login loginDispla
 		}
 		var nv []byte
 		var ok bool
-		if nv, pic.w, pic.h, sum, ok = s.view.nv12(o.WindowID, o.MaxWidth, o.ShowCursor, wait); ok {
+		if nv, pic.w, pic.h, sum, ok = s.view.nv12(o.WindowID, limits, o.ShowCursor, wait); ok {
 			pic.fill = func(dst []byte) { copy(dst, nv) }
 		}
 	}
@@ -841,7 +842,7 @@ func (s *winStream) next(ctx context.Context, o StreamOptions, login loginDispla
 		if err != nil {
 			return false, err
 		}
-		pic.w, pic.h = evenSize(w, h, o.MaxWidth, encMaxW, encMaxH)
+		pic.w, pic.h = limits.size(w, h)
 		pic.fill = func(dst []byte) {
 			px, stride, lay := scaledPixels(pix, w, h, winLayout, pic.w, pic.h)
 			toNV12(dst, pic.w, px, stride, pic.w, pic.h, lay)
@@ -901,11 +902,12 @@ type videoJob struct {
 // only when done with the last, so what the last was read from is free again by then. Close jobs to
 // end it.
 type videoLine struct {
-	ctrl   *winStreamCtrl
-	jobs   chan videoJob
-	done   chan struct{}
-	onCard atomic.Bool // the graphics card did all of the last picture
-	failed atomic.Bool // no video here: nothing more comes out
+	ctrl        *winStreamCtrl
+	jobs        chan videoJob
+	done        chan struct{}
+	onCard      atomic.Bool // the graphics card did all of the last picture
+	failed      atomic.Bool // no video here: nothing more comes out
+	limitHeight atomic.Bool // retry at the old height before giving up on H.264
 
 	enc    *mfEncoder
 	noCard bool // the graphics card's encoder failed this stream
@@ -920,10 +922,20 @@ func newVideoLine(ctrl *winStreamCtrl, send func(CapturedFrame)) *videoLine {
 			if l.failed.Load() {
 				continue // the taker hasn't noticed yet
 			}
+			if j.pic.h > encShortSide && l.limitHeight.Load() {
+				continue // captured while the previous frame was still being encoded
+			}
 			data, key, err := l.encode(j.o, j.pic)
 			if err != nil {
-				log.Printf("Windows 图形: 编不了视频，改发图片：%v", err)
 				l.dropEncoder()
+				if j.pic.h > encShortSide {
+					log.Printf("Windows 图形: 编不了 %d×%d，改用最高 %d 像素重试：%v", j.pic.w, j.pic.h, encShortSide, err)
+					l.onCard.Store(false)
+					l.limitHeight.Store(true)
+					l.ctrl.RequestKeyframe()
+					continue
+				}
+				log.Printf("Windows 图形: 编不了视频，改发图片：%v", err)
 				l.failed.Store(true)
 				continue
 			}
@@ -960,7 +972,9 @@ func (l *videoLine) encode(o StreamOptions, pic nv12Picture) (data []byte, key b
 		}
 		l.enc.setBitrate(rate)
 		data, key, err = l.enc.encodeNV12(pic.fill, forceKey)
-		if err == nil || !l.enc.onCard() {
+		// A card that rejects a tall picture may still work at the old height.
+		// Retry there without disabling it for other streams.
+		if err == nil || !l.enc.onCard() || pic.h > encShortSide {
 			return data, key, err
 		}
 		log.Printf("Windows 图形: 显卡编不了视频，改用处理器：%v", err)
@@ -998,15 +1012,9 @@ type keybdINPUT struct {
 	Ki   keybdInput
 }
 
-type winKey struct {
-	vk      uint16
-	unicode uint16
-	up      bool
-}
-
-func (input *adminLink) sendKeys(keys []winKey) {
+func (input *adminLink) sendKeys(keys []winKey) bool {
 	if len(keys) == 0 {
-		return
+		return true
 	}
 	in := make([]keybdINPUT, len(keys))
 	for i, k := range keys {
@@ -1023,7 +1031,7 @@ func (input *adminLink) sendKeys(keys []winKey) {
 			in[i].Ki.Flags |= 0x1
 		}
 	}
-	input.playInput(unsafe.Pointer(&in[0]), len(in), unsafe.Sizeof(in[0]))
+	return input.playInput(unsafe.Pointer(&in[0]), len(in), unsafe.Sizeof(in[0]))
 }
 
 func isExtendedVK(vk uint16) bool {

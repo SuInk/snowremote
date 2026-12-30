@@ -37,6 +37,32 @@ const (
 	vkF1      = 0x70
 )
 
+type winKey struct {
+	vk      uint16
+	unicode uint16
+	up      bool
+}
+
+// A partial GUID list is not a usable count. Let the caller try the next registry key.
+func winSpaceCount(ids []byte) int {
+	if len(ids)%16 != 0 {
+		return 0
+	}
+	return len(ids) / 16
+}
+
+func winSpaceShortcut(way int) []winKey {
+	if way == 0 {
+		return []winKey{{vk: vkLWin}, {vk: vkTab}, {vk: vkTab, up: true}, {vk: vkLWin, up: true}}
+	}
+	arrow := uint16(vkLeft)
+	if way > 0 {
+		arrow = vkRight
+	}
+	return []winKey{{vk: vkControl}, {vk: vkLWin}, {vk: arrow},
+		{vk: arrow, up: true}, {vk: vkLWin, up: true}, {vk: vkControl, up: true}}
+}
+
 // winOEMKeys are the US-layout punctuation keys.
 var winOEMKeys = map[rune]uint16{
 	';': 0xBA, '=': 0xBB, ',': 0xBC, '-': 0xBD, '.': 0xBE, '/': 0xBF, '`': 0xC0,

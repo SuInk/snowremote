@@ -42,7 +42,7 @@ func (a *App) phoneBack() func() {
 		}
 	case a.page == navSSH:
 		return to(navTerminals)
-	case a.page == navAccount, a.page == navHostSharing, a.page == navSSHCreds:
+	case a.page == navDeviceGroup, a.page == navHostSharing, a.page == navSSHCreds:
 		return to(navPreferences)
 	case a.page == navPreferences && a.prefsSub != "":
 		up := ""
@@ -74,8 +74,8 @@ func (a *App) phoneTitle() string {
 		return tr("凭证")
 	case navHostSharing:
 		return tr("手机和当前连接")
-	case navAccount:
-		return tr("账号")
+	case navDeviceGroup:
+		return tr("设备组")
 	case navPreferences:
 		if name, ok := prefsSubTitles()[a.prefsSub]; ok {
 			return name
@@ -140,7 +140,7 @@ func (a *App) renderGlassTabBar(c *ui.Context, bottomSafe float32) {
 	}{
 		{navDevices, "laptopcomputer", svgLaptop, tr("电脑"), 0, nil},
 		{navTerminals, "square.grid.2x2", svgGrid, tr("工作台"), wins + terms, []navPage{navWindows, navChat, navFiles, navPorts, navSSH}},
-		{navPreferences, "gearshape", svgGear, tr("设置"), 0, []navPage{navAccount, navHostSharing, navSSHCreds}},
+		{navPreferences, "gearshape", svgGear, tr("设置"), 0, []navPage{navDeviceGroup, navHostSharing, navSSHCreds}},
 	}
 	winW, _ := c.Size()
 	side := float32(16)

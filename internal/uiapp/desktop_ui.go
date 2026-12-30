@@ -98,7 +98,7 @@ func (a *App) renderDesktopShell(c *ui.Context, winW, winH, rightInset, bottomSa
 				// A window open: its picture fills the main area, beside the sidebar.
 				a.renderDesktopStreamBar(c, rightInset)
 				a.renderBanners(c)
-				a.renderDesktopStream(c)
+				a.renderPanes(c)
 				a.renderInputBlocked(c)
 			} else if still := a.openingStill(); still != nil {
 				a.renderOpeningStill(c, still)
@@ -248,6 +248,8 @@ func (a *App) sidebarComputers() (online []sideComputer) {
 		seen[dh.Host.HostID] = true
 		via := tr("局域网")
 		switch dh.Source {
+		case "group":
+			via = tr("跨网中继")
 		case "tailscale":
 			via = "Tailscale"
 		}
@@ -258,6 +260,20 @@ func (a *App) sidebarComputers() (online []sideComputer) {
 			}
 		}
 		online = append(online, sideComputer{id: dh.Host.HostID, name: dh.Host.Hostname, ep: dh.Endpoint, eps: allEps, via: via, server: !dh.Host.HasGUI})
+	}
+	if v := a.split; v != nil && v.conn != nil {
+		h := v.snapshot.Host
+		if !seen[h.HostID] {
+			online = append(online, sideComputer{id: h.HostID, name: h.Hostname, ep: v.conn.Endpoint(), server: !h.HasGUI})
+			seen[h.HostID] = true
+		}
+	}
+	for _, session := range a.retained.List() {
+		h := session.Host
+		if !seen[h.HostID] {
+			online = append(online, sideComputer{id: h.HostID, name: h.Hostname, ep: session.Endpoint, server: !h.HasGUI})
+			seen[h.HostID] = true
+		}
 	}
 	// Found nearby and on the tailnet in no fixed order: by name, so rows keep their places.
 	sort.SliceStable(online, func(i, j int) bool {
@@ -299,7 +315,10 @@ func (a *App) sideConnected(sc sideComputer) bool {
 	if a.conn == nil {
 		return false
 	}
-	return (sc.id != "" && sc.id == a.snapshot.Host.HostID) || (sc.ep != "" && sc.ep == a.conn.Endpoint())
+	if sc.id != "" && a.snapshot.Host.HostID != "" {
+		return sc.id == a.snapshot.Host.HostID
+	}
+	return sc.ep != "" && sc.ep == a.conn.Endpoint()
 }
 
 // buildComputerMenu is what can be done to the connected computer.

@@ -1,6 +1,7 @@
 package uiapp
 
 import (
+	"errors"
 	"log"
 	"runtime"
 	"strings"
@@ -8,21 +9,54 @@ import (
 	"github.com/egoist/mygo"
 )
 
-// OpenAtLoginByDefault turns 开机时打开 on, once: a computer that restarts can then be reached again.
-// Turned off afterwards, in 设置 or in the system's own settings, it stays off.
+type loginSystem interface {
+	OpenAtLogin() bool
+	SetOpenAtLogin(bool) error
+}
+
+// Apply the default only on an installed app's first launch. In particular,
+// login_item_set in 0.2.23 meant "already handled", not "enabled".
 func (a *App) OpenAtLoginByDefault() {
 	if a.settings.LoginItemSet || !mygo.App.IsPackaged() || mygo.IsDev() || !installedAt(runtime.GOOS, runningBundle()) {
 		return
 	}
-	a.settings.LoginItemSet = true
-	a.saveSettings()
-	if mygo.App.OpenAtLogin() {
-		return
-	}
-	if err := mygo.App.SetOpenAtLogin(true); err != nil {
+	if err := a.initLoginItem(mygo.App); err != nil {
 		log.Printf("open at login: %v", err)
 	}
-	a.loginItem = nil // ask the system again
+}
+
+func (a *App) initLoginItem(system loginSystem) error {
+	if a.settings.LoginItemSet {
+		return nil // never undo a decision in system settings
+	}
+	if !system.OpenAtLogin() {
+		return a.changeLoginItem(system, true)
+	}
+	a.settings.LoginItemSet = true
+	a.saveSettings()
+	return nil
+}
+
+// Some systems require a separate approval. Show the effective state even
+// if the registration call succeeded or the user changed it outside the app.
+func (a *App) changeLoginItem(system loginSystem, want bool) error {
+	on := want
+	if system != nil {
+		err := system.SetOpenAtLogin(want)
+		on = system.OpenAtLogin()
+		a.loginItem = &on
+		if err != nil {
+			return err
+		}
+		if on != want {
+			return errors.New(tr("登录启动设置未生效，请检查系统设置"))
+		}
+	} else {
+		a.loginItem = &on // UI preview
+	}
+	a.settings.LoginItemSet = true
+	a.saveSettings()
+	return nil
 }
 
 // installedAt is whether the app is where it stays. On a Mac it also runs from the disk image it came

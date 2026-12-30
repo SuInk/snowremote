@@ -55,6 +55,20 @@ func isTextCursorName(name string) bool {
 	}
 }
 
+func (p *linuxProvider) SpaceCount() int {
+	if p.wl != nil {
+		return 0
+	}
+	x, err := p.session()
+	if err != nil {
+		return 0
+	}
+	if n := x.prop32(x.root, "_NET_NUMBER_OF_DESKTOPS"); len(n) > 0 && n[0] > 0 {
+		return int(n[0])
+	}
+	return 1
+}
+
 // SwitchSpace switches virtual desktops (workspaces) on X11 via EWMH _NET_CURRENT_DESKTOP.
 // way: -1 left, 1 right, 0 toggle desktop/overview.
 func (p *linuxProvider) SwitchSpace(way int) error {

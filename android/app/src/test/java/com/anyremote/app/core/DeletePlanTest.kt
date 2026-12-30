@@ -22,7 +22,7 @@ class DeletePlanTest {
     }
 
     @Test fun onesOnTheAccountStayListed() {
-        assertTrue("账号里的仍会显示。" in DeletePlan(listOf(computer("a", onAccount = true)), "").note)
+        assertTrue("设备组里的仍会显示。" in DeletePlan(listOf(computer("a", onAccount = true)), "").note)
     }
 
     @Test fun savedPasswordsGoWithThem() {
@@ -34,7 +34,7 @@ class DeletePlanTest {
 
     @Test fun oneIsAskedAbout() {
         assertEquals("下次要重新连接。", DeletePlan.note(computer("a"), password = false))
-        assertEquals("开机密码也会删掉。它在你的账号里，仍会显示。", DeletePlan.note(computer("a", onAccount = true), password = true))
+        assertEquals("开机密码也会删掉。它在你的设备组里，仍会显示。", DeletePlan.note(computer("a", onAccount = true), password = true))
     }
 
     @Test fun noneToDeleteSaysWhy() {

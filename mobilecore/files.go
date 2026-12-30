@@ -66,7 +66,7 @@ func (c *Core) TakeOffer(offerID, remotePath, name, localDir string) (string, er
 		name = "file"
 	}
 	dst := filepath.Join(localDir, name)
-	err := cli.SameAccount(context.Background())
+	err := cli.VerifyFileSender(context.Background())
 	if err == nil {
 		err = os.MkdirAll(localDir, 0o755)
 	}

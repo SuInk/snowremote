@@ -26,7 +26,7 @@ func (a *App) computerStatus(c *ui.Context, sc sideComputer, reachable bool) (st
 	switch {
 	case a.connecting && sc.ep != "" && a.desiredEndpoint == sc.ep:
 		return tr("正在连接…"), t.TextMuted
-	case a.sideConnected(sc):
+	case a.sideConnected(sc) || a.otherConnected(sc):
 		return tr("已连接"), t.Success
 	case failed != "":
 		return failed, t.Danger
@@ -51,11 +51,7 @@ func (a *App) openComputer(sc sideComputer, reachable bool) {
 		a.selectedHostID = sc.ep
 		a.endpointInput = sc.ep
 		a.wantStayOnDevice = a.page != navTerminals
-		if len(sc.eps) > 1 {
-			a.connectToEndpoints(sc.eps)
-		} else {
-			a.connectToEndpoint(sc.ep)
-		}
+		a.connectToHost(append([]string{sc.ep}, sc.eps...), sc.id)
 		if a.page != navTerminals {
 			a.page = navDevices
 		}
@@ -104,8 +100,8 @@ func (a *App) selfStatus(c *ui.Context) (string, ui.Color) {
 		return tr("正在启动…"), t.TextMuted
 	case len(a.hostPermsMissing()) > 0:
 		return tr("需要授权，其他设备才能看到和操作这台电脑"), t.Danger
-	case !a.tailnetSignedIn():
-		return tr("登录 Tailscale 后，同一账号的设备可以控制这台电脑"), t.TextMuted
+	case !a.tailnetSignedIn() && !a.grouped():
+		return tr("使用匹配码关联其他设备"), t.TextMuted
 	}
 	if n := len(a.localHost.ActiveClients()); n > 0 {
 		return fmt.Sprintf(tr("%d 台设备正在连接"), n), t.Success
@@ -136,14 +132,14 @@ func (a *App) myPhones() []myPhone {
 		}
 	}
 	// One row a device: the computers listed above aren't again here (a Mac connected to this one as
-	// a client), and one name is one row (a phone set up again after a reinstall has a new ID).
+	// a client), and group members can have identical display names.
 	norm := func(n string) string { return strings.ToLower(strings.TrimSuffix(strings.TrimSpace(n), ".local")) }
 	seen, seenName := map[string]bool{}, map[string]bool{norm(hostDisplayName()): true}
 	for _, sc := range a.sidebarComputers() {
 		seen[sc.id] = true
 		seenName[norm(sc.name)] = true
 	}
-	for _, d := range a.accountDevices() {
+	for _, d := range a.groupDevices() {
 		if d.IsSelf || d.isComputer() {
 			seen[d.DeviceID] = true
 			if d.DeviceName != "" {
@@ -153,7 +149,7 @@ func (a *App) myPhones() []myPhone {
 	}
 	var out []myPhone
 	add := func(id, name, idle string, paired bool) {
-		if seen[id] || (name != "" && seenName[norm(name)]) {
+		if seen[id] || (strings.HasPrefix(id, "ts:") && name != "" && seenName[norm(name)]) {
 			return
 		}
 		seen[id] = true
@@ -169,7 +165,7 @@ func (a *App) myPhones() []myPhone {
 		}
 		out = append(out, p)
 	}
-	for _, d := range a.accountDevices() {
+	for _, d := range a.groupDevices() {
 		if !d.IsSelf && !d.isComputer() {
 			sub := tr("手机")
 			if ago := offlineAgoText(d.LastSeen); ago != "" {

@@ -7,8 +7,7 @@ import (
 )
 
 // A computer's ID is the first 64 bits of its key's hash. That is enough to tell computers apart, but
-// this device keeps the whole key of every computer it has connected to, and takes the account's word
-// for those on its device chain, so an ID made to match isn't enough to pass for one.
+// this device keeps the whole key of every computer it has connected to,  so an ID made to match isn't enough to pass for one.
 
 const hostKeysFile = "host_keys.json"
 
@@ -34,18 +33,15 @@ func (s *Store) HostKeyMatches(hostID, pubKeyB64 string) bool {
 	return !ok || known == pubKeyB64
 }
 
-// KnownHostKey looks up the full device key in the account chain or local pins.
+// KnownHostKey looks up the full device key in local pins.
 func (s *Store) KnownHostKey(hostID string) (string, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.loadChainLocked()
-	if s.chain != nil {
-		if d, ok := s.chain.Active[hostID]; ok {
-			return d.Keys.Ed25519, true
-		}
-	}
 	s.loadHostKeysLocked()
 	known, ok := s.hostKeys[hostID]
+	if !ok {
+		known, ok = s.groupHosts[hostID]
+	}
 	return known, ok
 }
 
@@ -73,12 +69,12 @@ func (s *Store) PinHostKey(hostID, pubKeyB64 string) {
 }
 
 // PinnedHosts lists previously connected computers by ID, with a name when
-// known from pairing or the account. Never use a discovery beacon as a label.
+// known from pairing. Never use a discovery beacon as a label.
 func (s *Store) PinnedHosts() map[string]string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.loadHostKeysLocked()
-	s.loadChainLocked()
+
 	out := make(map[string]string, len(s.hostKeys))
 	for id, key := range s.hostKeys {
 		if key == "" || id == "" || id == s.identity.DeviceID {
@@ -88,11 +84,21 @@ func (s *Store) PinnedHosts() map[string]string {
 		if p := s.peers[id]; p.PublicKey == key {
 			out[id] = p.DeviceName
 		}
-		if s.chain != nil {
-			if device, ok := s.chain.Active[id]; ok && device.Keys.Ed25519 == key && device.Name != "" {
-				out[id] = device.Name
-			}
-		}
+
 	}
 	return out
+}
+
+// SetGroupHosts is only for incoming file offers from a connected host.
+// Never replace an existing key pin with one from the directory.
+func (s *Store) SetGroupHosts(keys map[string]string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.groupHosts = keys
+}
+func (s *Store) IsGroupHost(id, key string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.loadHostKeysLocked()
+	return key != "" && s.groupHosts[id] == key && s.hostKeys[id] == key
 }

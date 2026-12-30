@@ -45,7 +45,7 @@ codex mcp add anyremote -- "$PWD/bin/anyremoted" mcp -host 0123456789abcdef -ssh
 }
 ```
 
-`-host 设备ID` 使用 AnyRemote 的设备发现。跨网或发现不到时，改用 `-host 设备ID=192.168.1.20:7890`，地址可换成系统能访问的域名或 VPN 地址。连接时仍会核对设备身份。MCP 进程不会接管桌面端进程内的 Tailscale 或 WireGuard 节点。
+`-host 设备ID` 使用 AnyRemote 的设备发现。跨网或发现不到时，改用 `-host 设备ID=192.168.1.20:24946`，地址可换成系统能访问的域名或 VPN 地址。连接时仍会核对设备身份。MCP 进程不会接管桌面端进程内的 Tailscale 或 WireGuard 节点。
 
 **权限范围**。添加目标即允许 AI 以对应远端用户的权限操作 shell，包括读取已有 AnyRemote 终端的历史和向其中输入命令。只授权必要的目标，建议为 AI 使用独立的低权限账号，并保留客户端的工具确认。工具参数不接收地址、配对码、密码或私钥。终端输出可能包含敏感内容或误导性指令。勾选和开关变更自动生效。更新凭据后请重启 MCP 进程。
 

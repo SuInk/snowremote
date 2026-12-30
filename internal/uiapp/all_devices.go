@@ -6,8 +6,6 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-
-	"anyremote/internal/tailnet"
 )
 
 // MARK: - 全部设备
@@ -73,10 +71,10 @@ func (a *App) renderAllDevicesOverview(c *ui.Context) {
 	for _, sec := range list {
 		others = others || slices.ContainsFunc(sec.rows, func(d sideDevice) bool { return d.kind != devSelf })
 	}
-	if q == "" && !others && !a.tailnetSignedIn() && !a.signedIn() {
+	if q == "" && !others && !a.tailnetSignedIn() && !a.grouped() {
 		ui.Column(c).Grow(1).Basis(0).FillWidth().Center().Padding(0, 20, 40, 20).Children(func() {
 			ui.Column(c).Width(340).Gap(14).Children(func() {
-				a.renderSignedOutCard(c, true)
+				a.renderPairingIntro(c)
 				if a.failedMsg != "" && !a.connecting && a.conn == nil { // no row to say it on
 					ui.Text(c, a.failedMsg).FontSize(12.5).LineHeight(1.45).TextColor(t.Danger).TextAlign(ui.Center)
 				}
@@ -91,7 +89,7 @@ func (a *App) renderAllDevicesOverview(c *ui.Context) {
 	ui.Scroll(c).Grow(1).Basis(0).FillWidth().Children(func() {
 		ui.Column(c).FillWidth().AlignItems(ui.Center).Padding(20, 20, 32, 20).Children(func() {
 			ui.Column(c).FillWidth().MaxWidth(720).Gap(20).Children(func() {
-				a.renderSignedOutCard(c, false)
+				a.renderPairingIntro(c)
 				a.renderFailedFeedback(c)
 				shown := 0
 				for _, sec := range list {
@@ -160,7 +158,7 @@ func (a *App) renderAllDevicesRow(c *ui.Context, d sideDevice) {
 		label, act := "", func() {}
 		switch d.kind {
 		case devPC:
-			label, act = tr("连接"), func() { a.connectAndStay(d) }
+			label, act = a.connectLabel(d.pc), func() { a.connectAndStay(d) }
 			switch {
 			case a.connecting && a.desiredEndpoint == d.pc.ep:
 				label = tr("正在连接…")
@@ -201,54 +199,20 @@ func (a *App) connectAndStay(d sideDevice) {
 	a.page = navDevices
 }
 
-// renderSignedOutCard is the ways to sign in, atop 全部设备 while on neither account; alone, with no other
-// device to list, it is the middle of the page, laid out as the sign-in sheet.
-func (a *App) renderSignedOutCard(c *ui.Context, alone bool) {
-	a.followTailnetLogin(c, tailnet.Current())
-	// tailnetSignedIn, not the node's state: while the node starts, a login it remembers counts, so
-	// the card doesn't flash at every launch.
-	if a.tailnetSignedIn() || a.signedIn() {
+func (a *App) renderPairingIntro(c *ui.Context) {
+	if a.grouped() {
 		return
 	}
-	t := c.Theme()
-	if a.configDir == "" { // the real app: a test asks no service
-		a.loadProviders()
-	}
-	waiting := a.oauth.busy != "" && !a.oauth.link
-	nearby := func() {
-		if waiting {
-			a.renderWaitingFoot(c)
-		} else if macLink(c, "card-nearby", tr("不登录，直接连局域网里的电脑")) {
-			a.addOpen = true
-		}
-	}
-	if alone {
-		ui.Column(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, tr("连接你的电脑")).FontSize(17).FontWeight(600)
-			ui.Text(c, a.tailscaleSub()).FontSize(12.5).LineHeight(1.45).TextColor(t.TextMuted).TextAlign(ui.Center)
-			ui.Box(c).Height(4)
-			a.renderSignInChoices(c)
-			ui.Row(c).AlignSelf(ui.Center).Children(nearby)
-		})
-		return
-	}
-	a.openPendingOAuthPage(c)
-	groupedCard(c, func() {
-		ui.Column(c).FillWidth().Padding(16).Gap(12).Children(func() {
-			ui.Column(c).FillWidth().Gap(4).Children(func() {
-				ui.Text(c, tr("连接你的电脑")).FontSize(14).FontWeight(600)
-				ui.Text(c, a.tailscaleSub()).FontSize(12.5).TextColor(t.TextMuted)
-			})
-			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-				a.tailscaleButton(c)
-				if barButton(c, "card-account", "", nil, tr("用 AnyRemote 账号登录"), "").Disabled(waiting).Clicked() {
-					a.openSignIn()
-				}
-				ui.Spacer(c)
-				nearby()
-			})
-			if a.acctErr != "" {
-				ui.Text(c, a.acctErr).FontSize(12).TextColor(t.Danger)
+	ui.Column(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, tr("连接你的电脑")).FontSize(17).FontWeight(600)
+		ui.Text(c, tr("同一 Wi-Fi 下，可直接查找电脑。")).FontSize(13).TextColor(c.Theme().TextMuted)
+		ui.Text(c, tr("换网络也想连？用匹配码关联一次即可。")).FontSize(13).TextColor(c.Theme().TextMuted)
+		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+			if macButton(c.Key("pair-device"), tr("关联设备"), true).Clicked() {
+				a.openPairDialog()
+			}
+			if macButton(c.Key("card-nearby"), tr("查找附近的电脑"), false).Clicked() {
+				a.addOpen = true
 			}
 		})
 	})

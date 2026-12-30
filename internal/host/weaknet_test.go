@@ -160,6 +160,10 @@ func TestWeakNetworkThrottledDropAndSeamlessRebind(t *testing.T) {
 		Store:    store,
 		Callbacks: clientconn.Callbacks{
 			OnSnapshot: func(s protocol.StateSnapshot) {
+				// A desktop refresh can arrive before the PTY creation snapshot.
+				if len(s.Sessions) == 0 {
+					return
+				}
 				select {
 				case snapCh <- s:
 				default:
@@ -184,9 +188,7 @@ func TestWeakNetworkThrottledDropAndSeamlessRebind(t *testing.T) {
 	var sid string
 	select {
 	case s := <-snapCh:
-		if len(s.Sessions) > 0 {
-			sid = s.Sessions[0].SessionID
-		}
+		sid = s.Sessions[0].SessionID
 	case <-time.After(6 * time.Second):
 		t.Fatal("timed out waiting for PTY creation over impaired link")
 	}

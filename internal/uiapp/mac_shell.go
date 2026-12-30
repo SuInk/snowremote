@@ -145,20 +145,8 @@ func (a *App) renderMacDialogs(c *ui.Context) {
 	if a.sshForm.open {
 		a.renderSSHDialog(c)
 	}
-	if a.signInOpen {
-		a.renderMacSignInDialog(c)
-	}
-	if a.tn.remindAnyRemote && !a.signedIn() && !a.signInOpen {
-		a.renderTailnetAnyRemoteRemindDialog(c)
-	}
-	if a.signOutAsk {
-		a.renderSignOutSheet(c)
-	}
-	if a.mergeAsk {
-		a.renderMergeSheet(c)
-	}
-	if a.deleteAsk {
-		a.renderDeleteAccountSheet(c)
+	if a.pairDialogOpen {
+		a.renderPairDialog(c)
 	}
 	if a.tn.askOpen {
 		a.renderTailnetAsk(c)
@@ -187,7 +175,7 @@ func (a *App) renderMacDialogs(c *ui.Context) {
 	if a.lanAsk != nil {
 		a.renderLANAskSheet(c)
 	}
-	if a.askingCode != "" && !a.signInOpen { // back once the sign-in is closed, if still asked
+	if a.askingCode != "" && !a.pairDialogOpen { // back once the pairing dialog is closed, if still asked
 		a.renderAskingSheet(c)
 	}
 	if a.announceOpen {
@@ -222,6 +210,8 @@ func (a *App) renderMacAddDialog(c *ui.Context) {
 				dh := dh
 				via := tr("局域网")
 				switch dh.Source {
+				case "group":
+					via = tr("跨网中继")
 				case "tailscale":
 					via = "Tailscale"
 				}
@@ -289,8 +279,8 @@ func (a *App) renderMacAddDialog(c *ui.Context) {
 			}
 		})
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-			if !a.tailnetSignedIn() && !a.signedIn() && macLink(c, "add-tailnet", tr("登录，连接你的其他电脑")) {
-				a.openSignIn()
+			if macLink(c, "add-tailnet", tr("用匹配码关联设备")) {
+				a.openPairDialog()
 			}
 			ui.Spacer(c)
 			if macButton(c.Key("add-cancel"), tr("取消"), false).Clicked() {

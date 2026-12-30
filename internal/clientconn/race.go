@@ -10,7 +10,9 @@ import (
 	"sync/atomic"
 	"time"
 
+	"anyremote/internal/devicegroup"
 	"anyremote/internal/protocol"
+	"anyremote/internal/securechan"
 	"anyremote/internal/tailnet"
 	"anyremote/internal/wgnet"
 )
@@ -58,6 +60,9 @@ func Patience(ep string, raced, connected bool) (dial, tcp time.Duration) {
 
 // DialAddr extracts the TCP host:port that normalizeClientWSURL will dial for raw.
 func DialAddr(raw string) (string, bool) {
+	if devicegroup.Target(raw) != "" {
+		return "", false
+	}
 	_, wsURL := normalizeClientWSURL(raw)
 	u, err := url.Parse(wsURL)
 	if err != nil || u.Host == "" {
@@ -109,6 +114,28 @@ func DedupeEndpoints(cands []string) []string {
 	return out
 }
 
+// ResumeEndpoints also tries the current default for a saved 0.2.23
+// address. Only do this for a reconnect pinned to the original computer.
+// Older hosts and explicit ports keep their original candidates.
+func ResumeEndpoints(routes []string, hostID string, group *devicegroup.Client) []string {
+	if !securechan.IsHostID(hostID) {
+		return routes
+	}
+	if group != nil {
+		routes = group.WithRelay(routes, hostID)
+	}
+	for _, ep := range routes {
+		if devicegroup.Target(ep) != "" || strings.Contains(ep, "://") {
+			continue
+		}
+		host, port, err := net.SplitHostPort(ep)
+		if err == nil && host != "" && port == "7890" {
+			routes = append(routes, net.JoinHostPort(host, strconv.Itoa(protocol.DefaultPort)))
+		}
+	}
+	return DedupeEndpoints(routes)
+}
+
 // RaceEndpoints dials candidate endpoints with Happy-Eyeballs staggering and returns the first
 // live TCP connection so Connect can upgrade it to WebSocket directly without re-dialing TCP.
 // When only one candidate is given (or all probes fail), conn is nil and winnerEP is the best
@@ -139,6 +166,10 @@ func RacePreferred(ctx context.Context, rawCands []string, preferred string) (wi
 		addr    string
 		overlay bool
 	}
+	// The system VPN has no in-process node. A preferred Tailscale route
+	// should lead old VPN addresses without holding up LAN candidates.
+	preferredHost, _, _ := net.SplitHostPort(preferred)
+	preferVPN := tailnet.IsTailnetHost(preferredHost)
 	items := make([]candInfo, 0, len(cands))
 	localCount := 0
 	var first *candInfo
@@ -148,6 +179,10 @@ func RacePreferred(ctx context.Context, rawCands []string, preferred string) (wi
 			continue
 		}
 		ov := isOverlayAddr(addr)
+		if preferVPN {
+			host, _, _ := net.SplitHostPort(addr)
+			ov = ov || tailnet.IsTailnetHost(host)
+		}
 		if !ov {
 			localCount++
 		}
@@ -251,6 +286,11 @@ func RacePreferred(ctx context.Context, rawCands []string, preferred string) (wi
 		}
 	}
 
+	for _, ep := range cands {
+		if devicegroup.Target(ep) != "" {
+			return ep, nil, false
+		}
+	}
 	// None answered the quick race: fall back to an overlay address first (which may need the full
 	// handshake timeout over a distant DERP relay), otherwise the first candidate.
 	for _, it := range items {

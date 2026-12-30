@@ -2,7 +2,7 @@
 // page to open), lists the devices on the tailnet, and with -connect connects to a computer and
 // says which way the connection went.
 //
-//	anyremote-tailnet -connect 100.101.102.103:7890 -pin 12345678
+//	anyremote-tailnet -connect 100.101.102.103:24946 -pin 12345678
 package main
 
 import (

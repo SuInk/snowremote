@@ -13,6 +13,14 @@ import (
 	"anyremote/internal/protocol"
 )
 
+func TestSavedTailnetPortMigration(t *testing.T) {
+	got := KnownEndpoints("100.64.1.2:7890,100.64.1.2:24946,100.66.1.3:54321,192.168.1.2:7890,0123456789abcdef.group.invalid:7890,0123456789abcdef.group.invalid:24946")
+	want := []string{"100.64.1.2:24946", "100.64.1.2:7890", "100.66.1.3:54321", "192.168.1.2:7890"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+}
+
 func TestKnownAddressIsFound(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(protocol.HostInfo{HostID: "mac", Hostname: "Mac"})

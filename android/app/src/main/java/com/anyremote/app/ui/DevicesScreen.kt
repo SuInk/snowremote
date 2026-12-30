@@ -178,6 +178,7 @@ fun DevicesScreen(model: AppModel, arranging: Boolean, arrange: (Boolean) -> Uni
         prefs.edit().putString("computersGroupBy", mode.raw).apply()
     }
     var adding by remember { mutableStateOf(false) }
+    var byAddress by remember { mutableStateOf(false) }
     var newGroup by remember { mutableStateOf(false) }
     // 编辑: computers are dragged by their handles to another place or group, and ticked to be moved or
     // deleted together; 完成 puts the cards back.
@@ -221,7 +222,12 @@ fun DevicesScreen(model: AppModel, arranging: Boolean, arrange: (Boolean) -> Uni
                         var plus by remember { mutableStateOf(false) }
                         IconButton(onClick = { plus = true }) { Icon(Icons.Filled.Add, "添加电脑或分组") }
                         DropdownMenu(expanded = plus, onDismissRequest = { plus = false }) {
-                            DropdownMenuItem(text = { Text("添加电脑") }, leadingIcon = { Icon(Icons.Outlined.Laptop, null) }, onClick = { plus = false; adding = true })
+                            DropdownMenuItem(
+                                text = { Text(say("用 IP 或域名连接", "Connect by IP or hostname")) },
+                                leadingIcon = { Icon(Icons.Outlined.Lan, null) },
+                                onClick = { plus = false; byAddress = true },
+                            )
+                            DropdownMenuItem(text = { Text(say("添加 SSH、VNC 或 RDP", "Add SSH, VNC or RDP")) }, leadingIcon = { Icon(Icons.Outlined.Laptop, null) }, onClick = { plus = false; adding = true })
                             DropdownMenuItem(text = { Text("新建分组") }, leadingIcon = { Icon(Icons.Outlined.Folder, null) }, onClick = { plus = false; newGroup = true })
                         }
                     }
@@ -245,6 +251,7 @@ fun DevicesScreen(model: AppModel, arranging: Boolean, arrange: (Boolean) -> Uni
             }
         }
     }
+    if (byAddress) OtherNetworkPage(model) { byAddress = false }
     if (adding) SshHostSheet(model, null) { adding = false }
     if (newGroup) GroupNameDialog(GroupPrompt(), { newGroup = false }) { model.addGroup(it, emptyList()) }
 }
@@ -307,8 +314,8 @@ fun ComputerList(
     failure?.let { f -> FailureSheet(model, c.host.hostname, f, { failure = null }) { model.connect(model.connection.endpoint, model.dialedHost, ask = true) } }
     var signingIn by remember { mutableStateOf(false) }
     if (signingIn) {
-        val close = { model.account.error = null; signingIn = false }
-        Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) { SignInScreen(model, close) }
+        val close = { signingIn = false }
+        Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) { PairScreen(model, close) }
     }
     var editingServer by remember { mutableStateOf<com.anyremote.app.core.SshHost?>(null) }
     var deletingServer by remember { mutableStateOf<com.anyremote.app.core.SshHost?>(null) }
@@ -452,7 +459,7 @@ fun ComputerList(
                 val netGroups = listOf(
                     Triple("局域网", lanComps, lanSrvs),
                     Triple("Tailscale", tsComps, tsSrvs),
-                    Triple("远程", emptyList(), remoteSrvs),
+                    Triple("远程", all.filter { it.reach == Computer.Reach.RELAY }, remoteSrvs),
                     Triple("离线", offComps, emptyList()),
                 )
                 for ((label, comps, srvs) in netGroups) {
@@ -472,7 +479,12 @@ fun ComputerList(
             model.unlistedFailure?.let { f ->
                 Box(Modifier.clip(RoundedCornerShape(8.dp)).clickable { failure = f }.padding(horizontal = 8.dp, vertical = 12.dp)) { FailureLabel(f.label) }
             }
-            if (model.offAccounts && query.isEmpty()) TextButton(enabled = !arranging, onClick = { signingIn = true }, modifier = Modifier.align(Alignment.CenterHorizontally)) { Text(say("登录账号，跨网直连同账号设备", "Sign in to connect your devices across networks")) }
+            if (query.isEmpty() && all.isEmpty() && !model.group.joined) {
+                Text("在电脑上打开 AnyRemote。两端连接同一 Wi-Fi，或登录同一 Tailscale 账号。通过 Tailscale 首次发现可能需要约一分钟。",
+                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp))
+            }
+            if (query.isEmpty()) TextButton(enabled = !arranging, onClick = { signingIn = true }, modifier = Modifier.align(Alignment.CenterHorizontally)) { Text(say("用匹配码关联设备", "Pair a device with a code")) }
             Spacer(Modifier.height(16.dp))
     }
 }
@@ -608,11 +620,11 @@ private fun ComputerRow(model: AppModel, c: Computer, currentId: String, ask: (G
     }
     Box {
       val haptic = LocalHapticFeedback.current
-      val isOffline = c.reach == Computer.Reach.OFFLINE && !isCurrent
+      val isOffline = c.reach == Computer.Reach.OFFLINE && !isCurrent && !model.retainedHost(c.id)
       val badge: Pair<String, Color>? = when {
           shown != null -> shown.label to Color(0xFFFF9F0A)
           isCurrent && conn.connecting -> say("连接中", "Connecting") to Color(0xFFFF9F0A)
-          isCurrent && conn.connected -> say("已连接", "Connected") to Color(0xFF30D158)
+          (isCurrent && conn.connected) || model.retainedHost(c.id) -> say("已连接", "Connected") to Color(0xFF30D158)
           c.found -> say("在线", "Online") to Color(0xFF30D158)
           else -> null
       }
@@ -651,6 +663,10 @@ private fun ComputerRow(model: AppModel, c: Computer, currentId: String, ask: (G
                         Spacer(Modifier.width(6.dp))
                     }
                     Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                if (!conn.connecting && model.upgradeForPairing(c.id)) {
+                    Text(say("可直连，升级电脑端后可用匹配码", "Direct connection available. Update the computer to pair by code."),
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
             // What holding the card opens, in plain sight.
@@ -711,7 +727,7 @@ private fun ComputerMenu(model: AppModel, c: Computer, open: Boolean, close: () 
             HorizontalDivider()
         }
         val sections = ComputerMenuItem.sections(
-            live = live, failed = model.failure(c) != null, gui = c.nearby?.hasGui != false,
+            live = live || model.retainedHost(c.id), failed = model.failure(c) != null, gui = c.nearby?.hasGui != false,
             power = live && conn.connected && PowerAction.of(conn.host).isNotEmpty(), wakes = model.tools.canWake(c), saved = c.saved != null,
         )
         val pick = { item: ComputerMenuItem ->
@@ -722,7 +738,7 @@ private fun ComputerMenu(model: AppModel, c: Computer, open: Boolean, close: () 
                 ComputerMenuItem.WAKE -> model.tools.wake(c)
                 ComputerMenuItem.EDIT -> edit()
                 ComputerMenuItem.GROUP -> group()
-                ComputerMenuItem.DISCONNECT -> model.disconnect()
+                ComputerMenuItem.DISCONNECT -> if (live) model.disconnect() else model.core?.disconnectRetained(c.id)
                 ComputerMenuItem.FORGET -> deleting = true
                 else -> item.place?.let { model.open(it, c) } ?: Unit
             }
@@ -974,7 +990,7 @@ internal fun AskingSheet(model: AppModel) {
 internal fun FailureSheet(model: AppModel, name: String, f: ConnectFailure, close: () -> Unit, retry: () -> Unit) {
     var signingIn by remember { mutableStateOf(false) }
     if (signingIn) {
-        SignInPage(model) { signingIn = false }
+        PairPage(model) { signingIn = false }
     }
     var feedback by remember { mutableStateOf(false) }
     if (feedback) FeedbackPage(model, message = "连不上电脑。", report = remember { model.connectReport }) { feedback = false; close() }
@@ -989,9 +1005,9 @@ internal fun FailureSheet(model: AppModel, name: String, f: ConnectFailure, clos
                 Text(f.tip, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Spacer(Modifier.height(24.dp))
-            LaunchedEffect(model.account.signedIn) { if (model.account.signedIn && f.offerSignIn) close() }
-            if (f.offerSignIn && !model.account.signedIn) {
-                Button(onClick = { signingIn = true }, modifier = Modifier.fillMaxWidth().height(48.dp)) { Text(say("登录账号", "Sign in")) }
+            LaunchedEffect(model.group.joined) { if (model.group.joined && f.offerSignIn) close() }
+            if (f.offerSignIn && !model.group.joined) {
+                Button(onClick = { signingIn = true }, modifier = Modifier.fillMaxWidth().height(48.dp)) { Text(say("关联设备", "Pair device")) }
                 Spacer(Modifier.height(10.dp))
                 FilledTonalButton(onClick = { close(); retry() }, modifier = Modifier.fillMaxWidth().height(48.dp)) { Text(say("重新连接", "Reconnect")) }
             } else {
@@ -1215,7 +1231,7 @@ private fun NearbyDiscoveryBanner(count: Int, previewNames: List<String>, onClic
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(
-                    "发现 $count 台局域网设备",
+                    "发现 $count 台新设备",
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
@@ -1255,7 +1271,7 @@ private fun NearbyDiscoverySheet(model: AppModel, onDismiss: () -> Unit, onManua
                 .padding(bottom = 20.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
-                Text("局域网发现", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                Text("发现设备", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                 TextButton(onClick = onDismiss) { Text("完成") }
             }
             if (computers.isEmpty() && servers.isEmpty()) {
@@ -1265,10 +1281,10 @@ private fun NearbyDiscoverySheet(model: AppModel, onDismiss: () -> Unit, onManua
                 ) {
                     Icon(Icons.Outlined.WifiTethering, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(32.dp))
                     Spacer(Modifier.height(8.dp))
-                    Text("局域网内暂无未添加设备", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                    Text("暂时没有发现新设备", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        "请确认电脑与手机在同一局域网内，并已打开 AnyRemote、屏幕共享或 SSH。",
+                        "请确认电脑已打开 AnyRemote，两端连接了同一 Wi-Fi 或登录了同一 Tailscale 账号。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,
@@ -1295,7 +1311,11 @@ private fun NearbyDiscoverySheet(model: AppModel, onDismiss: () -> Unit, onManua
                                     Column(Modifier.weight(1f)) {
                                         Text(comp.name, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         Text(
-                                            if (comp.nearby?.hasGui == false) "AnyRemote · 仅终端" else "AnyRemote · ${comp.reachText}",
+                                            when {
+                                                comp.nearby?.hasGui == false -> "AnyRemote · 仅终端"
+                                                comp.reach == Computer.Reach.TAILSCALE -> "AnyRemote · Tailscale"
+                                                else -> "AnyRemote · ${comp.reachText}"
+                                            },
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )

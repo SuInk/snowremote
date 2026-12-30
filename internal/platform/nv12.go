@@ -50,6 +50,30 @@ func toNV12(dst []byte, stride int, src []byte, srcStride, w, h int, lay pixelLa
 	})
 }
 
+// Windows H.264 has the same pixel budget in either orientation. A driver
+// that rejects tall frames can still encode at the old landscape limits.
+const (
+	encMinSide   = 64
+	encShortSide = 2304
+	encLongSide  = 4096
+)
+
+type winVideoLimits struct {
+	maxWidth    int  // requested by the viewer, always on the horizontal axis
+	limitHeight bool // this stream's encoder rejected a frame taller than encShortSide
+}
+
+func (l winVideoLimits) size(w, h int) (int, int) {
+	if h > w && !l.limitHeight {
+		return evenSize(w, h, l.maxWidth, encShortSide, encLongSide)
+	}
+	return evenSize(w, h, l.maxWidth, encLongSide, encShortSide)
+}
+
+func validWinVideoSize(w, h int) bool {
+	return min(w, h) >= encMinSide && min(w, h) <= encShortSide && max(w, h) <= encLongSide && w&1 == 0 && h&1 == 0
+}
+
 // evenSize is the size a picture is sent at as video: within maxW and the largest sides, both even.
 func evenSize(w, h, maxW, mostW, mostH int) (int, int) {
 	dw, dh := fitWidth(w, h, min(max(maxW, 0), mostW))

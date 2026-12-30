@@ -82,7 +82,7 @@ func channelText(st protocol.StreamStats) string {
 		proto = "TCP"
 	}
 	way := map[string]string{
-		"direct": tr("直连"), "tailnet-direct": tr("Tailscale 直连"), "tailnet-relay": tr("Tailscale 中继"),
+		"relay": tr("跨网中继"), "direct": tr("直连"), "tailnet-direct": tr("Tailscale 直连"), "tailnet-relay": tr("Tailscale 中继"),
 		"tailnet": "Tailscale", "wireguard": "WireGuard",
 	}[st.Route]
 	s := proto + " " + way

@@ -1,0 +1,6 @@
+#!/bin/sh
+# MyGo selects solid LZMA in its NSIS script. Set the dictionary before the
+# first installer page is compiled, when an installerInclude would be too late.
+set -eu
+exec "${ANYREMOTE_MAKENSIS:?missing NSIS compiler path}" \
+    '-XSetCompressor /FINAL /SOLID lzma' '-XSetCompressorDictSize 64' "$@"

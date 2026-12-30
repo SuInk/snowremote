@@ -86,8 +86,8 @@ func (c *Client) MeasureRTT() {
 		return
 	}
 	c.rttMs.Store(best)
-	if c.cb.OnRTT != nil {
-		c.cb.OnRTT(best)
+	if cb := c.callbacks(); cb.OnRTT != nil {
+		cb.OnRTT(best)
 	}
 }
 

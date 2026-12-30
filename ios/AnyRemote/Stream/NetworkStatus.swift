@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 
 /// 网络状态: the picture's numbers, all of them on a page, and the short ones over the picture.
@@ -45,7 +46,7 @@ struct NetworkStatus {
 
     private var channel: String? {
         guard let st = stats, let via = st.via, !via.isEmpty else { return nil }
-        let ways = ["direct": "直连", "tailnet-direct": "Tailscale 直连", "tailnet-relay": "Tailscale 中继",
+        let ways = ["relay": "跨网中继", "direct": "直连", "tailnet-direct": "Tailscale 直连", "tailnet-relay": "Tailscale 中继",
                     "tailnet": "Tailscale", "wireguard": "WireGuard"]
         let s = (via == "websocket" ? "TCP " : "UDP ") + (ways[st.route ?? ""] ?? "")
         return st.sealed == true || via == "webrtc" ? s : s + "（未加密）" // WebRTC encrypts by itself

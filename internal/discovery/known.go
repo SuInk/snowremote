@@ -2,6 +2,8 @@ package discovery
 
 import (
 	"context"
+	"errors"
+	"maps"
 	"net"
 	"net/netip"
 	"slices"
@@ -10,16 +12,29 @@ import (
 	"sync"
 	"time"
 
+	"anyremote/internal/devicegroup"
 	"anyremote/internal/protocol"
+	"anyremote/internal/securechan"
+	"anyremote/internal/tailnet"
 )
 
 // SetKnown gives the addresses computers were reached at before. They are asked too, as some are
 // found no other way: over the system's own Tailscale or another VPN on a phone, or on a network that
 // passes no broadcasts. Without this such a computer would look offline and still connect.
 func (s *Scanner) SetKnown(endpoints []string) {
+	s.SetKnownNames(endpoints, nil)
+}
+
+type KnownName struct {
+	HostID string
+	Name   string
+}
+
+func (s *Scanner) SetKnownNames(endpoints []string, names map[string]KnownName) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.known = slices.Clone(endpoints)
+	s.knownNames = maps.Clone(names)
 }
 
 // knownToAsk is the known addresses that no other way of looking found lately.
@@ -56,23 +71,37 @@ func (s *Scanner) pollKnown(ctx context.Context) {
 	asking := map[string]bool{}
 	silent := map[string]silence{}
 	type answer struct {
-		info protocol.HostInfo
-		at   time.Time
+		endpoint string
+		info     protocol.HostInfo
+		at       time.Time
 	}
 	answers := map[string]answer{}
 
 	ask := func(ep string) {
-		info, err := probeHTTPInfo(ctx, ep, overlayProbeTimeout)
+		s.mu.RLock()
+		name := s.knownNames[ep]
+		s.mu.RUnlock()
+		// Reuse a recently verified route while it keeps answering. Resolve
+		// again on failure, on foreground entry and on every actual connection.
+		mu.Lock()
+		last := answers[ep]
+		mu.Unlock()
+		resolve := tailnet.ResolveMagicDNS
+		if name.Name != "" && last.info.HostID == name.HostID && time.Since(last.at) <= knownEvery*3/2 {
+			resolve = func(context.Context, string, string) string { return last.endpoint }
+		}
+		info, reached, err := probeKnown(ctx, ep, name, resolve, probeHTTPInfo)
 		mu.Lock()
 		defer mu.Unlock()
 		delete(asking, ep)
 		if err != nil || info.HostID == "" {
+			delete(answers, ep)
 			silent[ep] = silent[ep].again(time.Now())
 			return
 		}
 		delete(silent, ep)
 		now := time.Now()
-		answers[ep] = answer{info, now}
+		answers[ep] = answer{reached, info, now}
 		// Every address of it that answers, in the order they are known.
 		var eps []string
 		s.mu.RLock()
@@ -80,7 +109,9 @@ func (s *Scanner) pollKnown(ctx context.Context) {
 		s.mu.RUnlock()
 		for _, k := range known {
 			if a, ok := answers[k]; ok && a.info.HostID == info.HostID && now.Sub(a.at) <= staleAfter {
-				eps = append(eps, k)
+				if !slices.Contains(eps, a.endpoint) {
+					eps = append(eps, a.endpoint)
+				}
 			}
 		}
 		if len(eps) == 0 {
@@ -137,8 +168,16 @@ func KnownEndpoints(list string) []string {
 	var out []string
 	for _, ep := range strings.Split(list, ",") {
 		ep = strings.TrimSpace(ep)
-		if ep == "" {
+		if ep == "" || devicegroup.Target(ep) != "" {
 			continue
+		}
+		// A saved system Tailscale peer may have upgraded since the last connection.
+		// Try the new default during discovery only, preserving the original address.
+		if host, port, err := net.SplitHostPort(ep); err == nil && port == "7890" && addressSource(ep) == "tailscale" {
+			current := net.JoinHostPort(host, strconv.Itoa(protocol.DefaultPort))
+			if !slices.Contains(out, current) {
+				out = append(out, current)
+			}
 		}
 		if _, _, err := net.SplitHostPort(ep); err != nil {
 			ep = net.JoinHostPort(strings.Trim(ep, "[]"), strconv.Itoa(protocol.DefaultPort))
@@ -148,4 +187,33 @@ func KnownEndpoints(list string) []string {
 		}
 	}
 	return out
+}
+
+// A name is just a route hint. Don't publish another computer under the
+// saved identity, or probe the same address twice when the IP hasn't changed.
+func probeKnown(ctx context.Context, ep string, name KnownName,
+	resolve func(context.Context, string, string) string,
+	probe func(context.Context, string, time.Duration) (protocol.HostInfo, error),
+) (protocol.HostInfo, string, error) {
+	if name.Name == "" {
+		info, err := probe(ctx, ep, overlayProbeTimeout)
+		return info, ep, err
+	}
+	targets := []string{ep}
+	if dst := resolve(ctx, name.Name, ep); dst != "" && dst != ep {
+		targets = []string{dst, ep}
+	}
+	for _, dst := range targets {
+		if ctx.Err() != nil {
+			return protocol.HostInfo{}, "", ctx.Err()
+		}
+		info, err := probe(ctx, dst, overlayProbeTimeout)
+		if err != nil || info.HostID != name.HostID {
+			continue
+		}
+		if id, err := securechan.HostIDForKey(info.PublicKey); err == nil && id == name.HostID {
+			return info, dst, nil
+		}
+	}
+	return protocol.HostInfo{}, "", errors.New("saved computer did not answer")
 }

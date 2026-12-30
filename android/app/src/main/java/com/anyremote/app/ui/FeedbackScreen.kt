@@ -75,9 +75,8 @@ internal fun FeedbackPage(model: AppModel, message: String = "", report: String 
     var result by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     val version = appVersion()
-    val signedIn = model.account.signedIn
     // Whoever comes from a connection that failed isn't held up for an address: the report says what happened.
-    val contactOptional = signedIn || aboutConnection || went.isNotEmpty()
+    val contactOptional = aboutConnection || went.isNotEmpty()
     fun submit() {
         if (!feedbackContactOk(contact, contactOptional)) {
             result = "请填写正确的邮箱，方便我们回复你"
@@ -90,7 +89,6 @@ internal fun FeedbackPage(model: AppModel, message: String = "", report: String 
                 mapOf(
                     "category" to kinds[kind].first, "message" to feedbackText(message.trim(), sent), "contact" to contact.trim(), "platform" to "android",
                     "version" to version, "device_id" to model.deviceId,
-                    "account_id" to if (signedIn) model.account.status?.accountId.orEmpty() else "",
                 ),
             ).orEmpty()
             when (r) {
@@ -123,7 +121,7 @@ internal fun FeedbackPage(model: AppModel, message: String = "", report: String 
                     )
                 }
             }
-            Note("会附带版本、平台和设备 ID（登录后还有账号 ID）")
+            Note("会附带版本、平台和设备 ID")
         }
         if (went.isNotEmpty()) item {
             Group("") {

@@ -314,7 +314,7 @@ func (a *App) renderHomeLeftActions(c *ui.Context, d sideDevice, connected bool)
 			a.deviceSel, a.page = d.key, navDevices
 		}
 	case d.kind == devPC:
-		if barButton(c, "dev-hdr-conn", "", nil, tr("连接"), "blue").Clicked() {
+		if barButton(c, "dev-hdr-conn", "", nil, a.connectLabel(d.pc), "blue").Clicked() {
 			a.openDevicePage(d, navDevices)
 		}
 		a.deviceMenuButton(c, d, "bar-more")
@@ -451,7 +451,7 @@ func (a *App) renderBarActions(c *ui.Context, d sideDevice, cur navPage) {
 			a.deviceSel, a.page = d.key, navDevices
 		}
 	case cur == navDevices && d.kind == devPC:
-		if barButton(c, "dev-hdr-conn", "", nil, tr("连接"), "blue").Clicked() {
+		if barButton(c, "dev-hdr-conn", "", nil, a.connectLabel(d.pc), "blue").Clicked() {
 			a.openDevicePage(d, navDevices)
 		}
 		a.deviceMenuButton(c, d, "bar-more")
@@ -559,8 +559,8 @@ func (a *App) renderMacTopBar(c *ui.Context, rightInset float32) {
 	case navSSH:
 	case navSSHCreds:
 		title = tr("凭证")
-	case navAccount:
-		title = tr("账号")
+	case navDeviceGroup:
+		title = tr("设备组")
 	case navPreferences: // the page heads itself, in line with its content
 	default:
 		if d := a.chosenDevice(); d.kind != devSelf || a.sideHidden {

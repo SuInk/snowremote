@@ -3,6 +3,8 @@ package platform
 import (
 	"strings"
 	"testing"
+
+	"anyremote/internal/protocol"
 )
 
 func TestLANState(t *testing.T) {
@@ -25,8 +27,9 @@ func TestLANState(t *testing.T) {
 		{"blocked on another network", fwPrivate, []string{rule("Allow", own), rule("Block", "Profile=Public|"+own)}, LANOpen},
 		{"UDP", fwPublic, []string{rule("Allow", `Protocol=17|App=`+app+`|`)}, LANClosed},
 		{"another port", fwPublic, []string{rule("Allow", "LPort=80|"+own)}, LANClosed},
-		{"the port for anyone", fwPublic, []string{rule("Allow", "Protocol=6|LPort=7890|Name=x|")}, LANOpen},
-		{"a range", fwPublic, []string{rule("Allow", "Protocol=6|LPort2_10=7000-8000|Name=x|")}, LANOpen},
+		{"the port for anyone", fwPublic, []string{rule("Allow", "Protocol=6|LPort=24946|Name=x|")}, LANOpen},
+		{"a range", fwPublic, []string{rule("Allow", "Protocol=6|LPort2_10=24000-25000|Name=x|")}, LANOpen},
+		{"old port only", fwPublic, []string{rule("Allow", "Protocol=6|LPort=7890|Name=x|")}, LANClosed},
 		{"another app", fwPublic, []string{rule("Allow", `Protocol=6|App=C:\other.exe|`)}, LANClosed},
 		{"one address", fwPublic, []string{rule("Allow", own+"RA4=192.168.1.9|")}, LANClosed},
 		{"one network card", fwPublic, []string{rule("Allow", own+"IFType=Wireless|")}, LANClosed},
@@ -37,7 +40,7 @@ func TestLANState(t *testing.T) {
 	} {
 		var rules []fwRule
 		for _, s := range c.rules {
-			if r, ok := parseFirewallRule(s, app, 7890, expand); ok {
+			if r, ok := parseFirewallRule(s, app, protocol.DefaultPort, expand); ok {
 				rules = append(rules, r)
 			}
 		}

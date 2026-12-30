@@ -19,6 +19,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.zIndex
 import com.anyremote.app.ui.AppIcon
 import androidx.compose.animation.core.tween
+import androidx.compose.material.icons.outlined.DesktopWindows
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import com.anyremote.app.ui.LockPage
@@ -247,11 +248,24 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
     var switching by remember { mutableStateOf(false) }
     var split by remember(target.windowId) { mutableStateOf<StreamTarget?>(null) }
     var splitActive by remember(target.windowId) { mutableStateOf(false) }
+    var peer by remember(target.windowId) { mutableStateOf<SplitComputer?>(null) }
+    val second = peer
+    val otherActive = splitActive && second != null
+    val keyOS = if (otherActive) second?.snapshot?.host?.os else model.snapshot?.host?.os
+    DisposableEffect(second) { onDispose { second?.close() } }
+    fun closeSplit() {
+        split = null
+        splitActive = false
+        peer = null
+    }
+    LaunchedEffect(second, second?.focusClicks) {
+        if (second != null && second.focusClicks > 0 && splitActive) typing = true
+    }
     // Bumped each time the first window's stream starts (that start replaces all): the second follows it.
     var mainStarts by remember(target.windowId) { mutableIntStateOf(0) }
     var mainResized by remember(target.windowId) { mutableStateOf(false) }
-    val mainInput = remember(target.windowId) { InputSender(model, target.windowId) }
-    val splitInput = remember(split?.windowId) { split?.let { InputSender(model, it.windowId) } }
+    val mainInput = remember(target.windowId, model.connection.host.hostId) { InputSender(model, target.windowId) }
+    val splitInput = remember(split?.windowId, second, model.connection.host.hostId) { split?.let { InputSender(model, it.windowId, second) } }
     val input = if (splitActive && splitInput != null) splitInput else mainInput
     val activeTarget = if (splitActive && split != null) split!! else target
     val activeWindow = activeTarget.windowId
@@ -279,17 +293,17 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
         val words = if (res.resultCode == Activity.RESULT_OK) {
             res.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
         } else null
-        voice.onActivitySpeechResult(words, voiceTarget, model.core)
+        if (!otherActive) voice.onActivitySpeechResult(words, voiceTarget, model.core)
     }
     val micPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted && !voice.start(voiceTarget)) {
+        if (granted && !otherActive && !voice.start(voiceTarget)) {
             runCatching { fallbackSpeechLauncher.launch(VoiceController.recognizerIntent(context)) }
         }
     }
 
     val pickFiles = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
         // 发送文件: pasted into the window shown (a picture lands in a chat box); the whole desktop only saves.
-        val pickedAny = uris.isNotEmpty()
+        val pickedAny = !otherActive && uris.isNotEmpty()
         if (pickedAny) model.files.send(uris, if (isDesktop && !splitActive) null else activeWindow)
         if (pickedAny || resumeTypingAfterFiles) typing = true
         resumeTypingAfterFiles = false
@@ -315,8 +329,10 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
     // In 应用: the app whose windows are listed.
     var appAsked by remember(target.windowId) { mutableStateOf<String?>(null) }
     var picked by remember { mutableStateOf<StreamBarItem?>(null) }
-    fun useful(item: StreamBarItem) = when (item) {
-            StreamBarItem.MOUSE, StreamBarItem.RIGHT_CLICK, StreamBarItem.PRIVACY -> isDesktop
+    fun useful(item: StreamBarItem) = if (otherActive) {
+        item in listOf(StreamBarItem.KEYBOARD, StreamBarItem.KEYS, StreamBarItem.ENTER, StreamBarItem.SPLIT)
+    } else when (item) {
+        StreamBarItem.MOUSE, StreamBarItem.RIGHT_CLICK, StreamBarItem.PRIVACY -> isDesktop
         StreamBarItem.HOME, StreamBarItem.SHARE -> link != null
         StreamBarItem.PIP -> pip != null && pipMode != PipMode.OFF
         StreamBarItem.SKYDIVE -> false
@@ -451,6 +467,16 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
     // An app's window: first among the recent apps, and in the launcher's shortcuts.
     LaunchedEffect(target.windowId) { if (!isDesktop) model.appLinks.noteRecent(target) }
     // ⌘ isn't seen any more, or is the other window's: up again.
+    LaunchedEffect(otherActive) {
+        if (otherActive) {
+            over = null
+            voice.cancelRecording()
+            LiveMicrophone.stop(context)
+            skydive = false
+        }
+        mainInput.command = false
+        splitInput?.command = false
+    }
     LaunchedEffect(typing, over, splitActive) {
         if (!typing && over != Over.KEYS) {
             mainInput.command = false
@@ -473,11 +499,11 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
     val seenClicks = remember { events.textBoxClicked.second }
     LaunchedEffect(events.textBoxClicked) {
         val (w, n) = events.textBoxClicked
-        if (skydive || !voice.isIdle || n == seenClicks) return@LaunchedEffect
+        if (otherActive || skydive || !voice.isIdle || n == seenClicks) return@LaunchedEffect
         if (w == target.windowId) {
             splitActive = false
             typing = true
-        } else if (w == split?.windowId) {
+        } else if (second == null && w == split?.windowId) {
             splitActive = true
             typing = true
         }
@@ -503,7 +529,7 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                     active = split != null && !splitActive,
                     cursor = if (pointer) cursor else null,
                     pointerPicture = events.pointerPicture,
-                    label = target.title,
+                    label = if (second == null) target.title else model.connection.host.hostname,
                     onActivate = { if (split != null) splitActive = false },
                     onStarted = { mainStarts++ },
                     onResized = { mainResized = it },
@@ -514,13 +540,14 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                 )
                 if (!small) split?.let { s ->
                     Spacer(Modifier.height(2.dp))
-                    key2(s.windowId) {
+                    key2(second to s.windowId) {
                         StreamPane(
                             model, s, alongside = true, mode = PortraitMode.FIT_WIDTH,
-                            quality = quality, privacy = privacy, typing = typing, active = splitActive, label = s.title,
+                            quality = quality, privacy = second?.let { model.prefsOf(it.snapshot.host.hostId).privacy ?: prefs.getBoolean("desktopPrivacy", true) } ?: privacy,
+                            typing = typing, active = splitActive, label = s.title, peer = second,
                             onActivate = { splitActive = true },
-                            onClose = { split = null; splitActive = false },
-                            followStarts = mainStarts,
+                            onClose = { closeSplit() },
+                            followStarts = if (second == null) mainStarts else 0,
                             input = splitInput!!,
                         )
                     }
@@ -610,7 +637,7 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
                     ) {
-                    StreamKey.all(model.snapshot?.host?.os).forEach { k -> KeyChip(k.label, barTurned, on = k.isCommand && input.command) { input.press(k) } }
+                    StreamKey.all(keyOS).forEach { k -> KeyChip(k.label, barTurned, on = k.isCommand && input.command) { input.press(k) } }
                     }
                     IconButton({ typing = false }) { Icon(Icons.Outlined.KeyboardHide, "收起键盘", tint = Color.White, modifier = if (barTurned) Modifier.quarterTurned() else Modifier) }
                 }
@@ -663,7 +690,7 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
         // Keys, clicks and how the picture shows stay open: one is tried after another.
         if (over == Over.KEYS && quiet) Panel(overPanel, panelMax) {
             PanelTitle("快捷键", null, "完成", close)
-            StreamKey.all(model.snapshot?.host?.os).chunked(4).forEach { row ->
+            StreamKey.all(keyOS).chunked(4).forEach { row ->
                 PanelRow {
                     row.forEach { k -> KeyTile(k.label, on = k.isCommand && input.command) { input.press(k) } }
                     repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
@@ -703,11 +730,21 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                         }
                     }
                 }
-                if (isDesktop && model.snapshot?.host?.spaces == true) SettingRow("桌面") {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton({ model.switchSpace(-1L) }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "切到左边的桌面") }
-                        TextButton({ model.switchSpace(0L) }) { Text("所有窗口") }
-                        IconButton({ model.switchSpace(1L) }) { Icon(Icons.AutoMirrored.Filled.ArrowForward, "切到右边的桌面") }
+                val host = model.snapshot?.host
+                if (isDesktop && host?.spaces == true) {
+                    LaunchedEffect(host.hostId) { model.refreshState() }
+                    SettingRow(if (host.canStepSpace) "${host.spaceCount} 个桌面" else "桌面") {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (host.canStepSpace) {
+                                IconButton({ model.switchSpace(-1L) }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "切到左边的桌面") }
+                            }
+                            TextButton({ close(); model.switchSpace(0L) }) {
+                                Text(if (host.os == "linux") "显示桌面" else "所有窗口")
+                            }
+                            if (host.canStepSpace) {
+                                IconButton({ model.switchSpace(1L) }) { Icon(Icons.AutoMirrored.Filled.ArrowForward, "切到右边的桌面") }
+                            }
+                        }
                     }
                 }
                 // Which of the computer's monitors is watched, or from a window the whole desktop.
@@ -744,18 +781,40 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
         if (over == Over.SPLIT && quiet) Panel(overPanel, panelMax) {
             PanelTitle(
                 if (split == null) "分屏：下半屏显示" else "下半屏换成",
-                if (split == null) null else "关闭分屏" to { over = null; split = null; splitActive = false }, "完成", close,
+                if (split == null) null else "关闭分屏" to { over = null; closeSplit() }, "完成", close,
             )
             val others = model.snapshot?.apps.orEmpty().flatMap { app -> app.windows.filter { it.windowId != target.windowId }.map { app to it } }
-            if (others.isEmpty()) PanelHeading("没有别的窗口")
+            val computers = model.retained.filter { it.displays.isNotEmpty() }
+            if (computers.isEmpty() && second == null) PanelHeading("先在设备列表连接另一台电脑，即可跨设备分屏")
+            computers.forEach { computer ->
+                val d = computer.displays.firstOrNull { it.main } ?: computer.displays.first()
+                val name = computer.host.hostname
+                Row(
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.fillMaxWidth().height(52.dp).clip(RoundedCornerShape(12.dp)).tapped(name, false) {
+                        val next = model.core?.let { SplitComputer(it, computer) }
+                        over = null
+                        if (next?.core != null) {
+                            peer = next
+                            split = StreamTarget(d.displayId, name, "", d.bounds)
+                            splitActive = true
+                        } else model.alert = "这台电脑已断开，请重新连接"
+                    }.padding(horizontal = 4.dp),
+                ) {
+                    Icon(Icons.Outlined.DesktopWindows, null, tint = Color.White)
+                    Text(name, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                    Text("整个桌面", color = Color.LightGray)
+                }
+            }
             others.forEach { (app, w) ->
                 val name = if (w.title.isEmpty() || w.title == app.name) app.name else "${app.name} · ${w.title}"
-                val here = w.windowId == split?.windowId
+                val here = second == null && w.windowId == split?.windowId
                 Row(
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
                     modifier = Modifier.fillMaxWidth().height(52.dp).clip(RoundedCornerShape(12.dp)).tapped(name, here) {
                         over = null
                         if (w.minimized || w.otherSpace) model.focus(w)
+                        peer = null
                         split = StreamTarget(w.windowId, w.title.ifEmpty { app.name }, app.id, w.bounds)
                         splitActive = true
                     }.padding(horizontal = 4.dp),
@@ -1323,9 +1382,13 @@ private fun ColumnScope.StreamPane(
     network: NetworkStatus? = null,
     networkPinned: Boolean = false,
     pip: PictureInPicture? = null,
+    peer: SplitComputer? = null,
 ) {
     val small = pip?.on == true
-    val core = model.core
+    val core = if (peer == null) model.core else peer.core
+    val connected = peer?.connected ?: model.connection.answers
+    val arranging = peer?.arranging ?: model.arranging
+    val goneWindows = if (peer == null) model.goneWindows else emptySet()
     val haptic = LocalHapticFeedback.current
     var videoSize by remember(target.windowId) { mutableStateOf(IntSize.Zero) }
     // Another window or screen: the last picture stays, in its shape, until the new one's first.
@@ -1439,10 +1502,10 @@ private fun ColumnScope.StreamPane(
         push(restart = true)
     }
     // Unlocked: the picture starts again.
-    val locked = model.snapshot?.host?.screenLocked == true
+    val locked = (peer?.snapshot ?: model.snapshot)?.host?.screenLocked == true
     var wasLocked by remember(target.windowId) { mutableStateOf(locked) }
-    if (!alongside) LaunchedEffect(locked) {
-        if (wasLocked && !locked && model.connection.connected) push(restart = true)
+    if (!alongside || peer != null) LaunchedEffect(locked) {
+        if (wasLocked && !locked && connected) push(restart = true)
         wasLocked = locked
     }
     // The first window's stream started again (it replaces all): this one runs alongside again.
@@ -1891,9 +1954,9 @@ private fun ColumnScope.StreamPane(
     }
 
     // Locked: the lock goes over the picture, which starts again once it is open.
-    val host = model.snapshot?.host
-    val lockShown = model.connection.connected && host != null && (host.sessionDisconnected || host.canUnlock || videoSize == IntSize.Zero && jpeg == null) &&
-        (host.screenLocked || model.unlock.opening)
+    val host = (peer?.snapshot ?: model.snapshot)?.host
+    val lockShown = connected && host != null && (host.sessionDisconnected || host.canUnlock || videoSize == IntSize.Zero && jpeg == null) &&
+        (host.screenLocked || (peer == null && model.unlock.opening))
 
     val upright = remember { booleanArrayOf(true) }
     val app = LocalContext.current
@@ -2037,7 +2100,7 @@ private fun ColumnScope.StreamPane(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier.fillMaxSize().background(Color(0xD90A0E18)).pointerInput(Unit) { detectTapGestures { } }, // not the picture's
             ) {
-                LockPage(model, asks = !alongside)
+                if (peer == null) LockPage(model, asks = !alongside) else Text("电脑已锁定，请切换到这台电脑解锁", color = Color.White)
             }
         }
         // The waiting message covers the old picture and takes touches meant for it.
@@ -2049,16 +2112,16 @@ private fun ColumnScope.StreamPane(
         }
         val busy = when {
             lockShown -> null // the lock says it
-            !model.connection.answers -> if (model.gaveUp) "连接已断开" else model.connectionProgressText
-            target.windowId in model.goneWindows -> null // said below
+            !connected -> if (peer != null || model.gaveUp) "连接已断开" else model.connectionProgressText
+            target.windowId in goneWindows -> null // said below
             videoSize == IntSize.Zero && jpeg == null -> if (switched && !late) null else "正在接收画面…"
-            target.windowId in model.arranging -> "正在调整窗口…"
+            target.windowId in arranging -> "正在调整窗口…"
             else -> null
         }
         val ready = busy == null && !lockShown && (videoSize != IntSize.Zero || jpeg != null)
         LaunchedEffect(ready) { onReady(ready) }
         // Closed on the computer: nothing more comes of it.
-        val gone = !lockShown && model.connection.answers && target.windowId in model.goneWindows
+        val gone = !lockShown && connected && target.windowId in goneWindows
         // Nothing done here reaches the computer. Closed, it is said again the next time.
         val blockedBy = host?.inputBlockedBy.orEmpty()
         var blockedClosed by remember(blockedBy) { mutableStateOf(false) }
@@ -2087,12 +2150,12 @@ private fun ColumnScope.StreamPane(
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.background(Color.Black.copy(alpha = 0.7f), RoundedCornerShape(50)).padding(horizontal = 18.dp, vertical = 12.dp),
                 ) {
-                    if (!model.gaveUp) CircularProgressIndicator(Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
+                    if (connected || (peer == null && !model.gaveUp)) CircularProgressIndicator(Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
                     Text(busy ?: lastBusy, color = Color.White)
                 }
             }
             // Outside the box above, which takes every touch.
-            if ((model.stuck || model.gaveUp) && !model.connection.connected) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            if (peer == null && (model.stuck || model.gaveUp) && !model.connection.connected) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Column(
                     Modifier.padding(top = if (model.gaveUp) 180.dp else 112.dp),
                     horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -2212,7 +2275,9 @@ private class TwoTouches(pressed: List<PointerInputChange>, private val density:
     fun along(pan: Offset) = Offset(if (rule.sideways) pan.x else 0f, if (rule.upDown) pan.y else 0f)
 }
 
-private class InputSender(private val model: AppModel, private val windowId: Long) {
+private class InputSender(private val model: AppModel, private val windowId: Long, private val peer: SplitComputer? = null) {
+    private val hostId = peer?.snapshot?.host?.hostId ?: model.connection.host.hostId
+    private val arranging get() = peer?.arranging ?: model.arranging
     private var lastClick = 0L
     private var lastPoint = Offset.Zero
     private var clicks = 0
@@ -2221,9 +2286,11 @@ private class InputSender(private val model: AppModel, private val windowId: Lon
         // The computer is putting windows in place: what is under a finger isn't what shows yet.
         // What was pressed before is still let go, and keys go to the window wherever it is.
         val kind = (ev["kind"] as? JsonPrimitive)?.content.orEmpty()
-        if (windowId in model.arranging && kind.startsWith("mouse") && kind != "mouse_up") return
+        if (windowId in arranging && kind.startsWith("mouse") && kind != "mouse_up") return
         val withId = JsonObject(ev + ("window_id" to JsonPrimitive(windowId)))
-        model.core?.sendInput(withId.toString())
+        if (peer != null) {
+            if (peer.connected && !peer.snapshot.host.screenLocked) peer.core?.sendHostInput(hostId, withId.toString())
+        } else if (model.connection.host.hostId == hostId) model.core?.sendHostInput(hostId, withId.toString())
     }
 
     private var fling: ScrollFling? = null
@@ -2233,7 +2300,7 @@ private class InputSender(private val model: AppModel, private val windowId: Lon
         override fun doFrame(now: Long) {
             val dt = if (flingLast == 0L) 1f / 60 else ((now - flingLast) / 1e9f).coerceIn(0f, 0.1f)
             flingLast = now
-            val d = if (windowId in model.arranging) null else fling?.step(dt)
+            val d = if (windowId in arranging) null else fling?.step(dt)
             if (d == null) {
                 fling = null
                 return

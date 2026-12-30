@@ -14,7 +14,7 @@ HOST_ID="$(python3 -c 'import json,os; p=os.path.expanduser("~/Library/Applicati
 CAND_IPS="$(ifconfig | awk '/inet / && $2 != "127.0.0.1" && $2 !~ /^198\.18\./ {print $2}' | paste -sd ',' -)"
 DEFAULT_EP=""
 if [[ -n "$CAND_IPS" ]]; then
-  DEFAULT_EP="$(python3 -c 'import sys; print(",".join(ip+":7890" for ip in sys.argv[1].split(",") if ip))' "$CAND_IPS")"
+  DEFAULT_EP="$(python3 -c 'import sys; print(",".join(ip+":24946" for ip in sys.argv[1].split(",") if ip))' "$CAND_IPS")"
 fi
 TEAM_ID="${APPLE_TEAM_ID:-JCFBC7Q2CF}"
 

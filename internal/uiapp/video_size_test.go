@@ -3,6 +3,8 @@ package uiapp
 import (
 	"math"
 	"testing"
+
+	"anyremote/internal/protocol"
 )
 
 func TestFitVideo(t *testing.T) {
@@ -23,5 +25,61 @@ func TestFitVideo(t *testing.T) {
 	}
 	if fitVideo(2560, 1440, 0, 0) != math.MaxInt {
 		t.Error("a decoder without a limit was given one")
+	}
+}
+
+func TestWindowsDesktopStageWidth(t *testing.T) {
+	a := &App{}
+	a.snapshot.Host.OS = "windows"
+	a.activeWindow = &protocol.WindowInfo{WindowID: protocol.DisplayStreamFlag | 1,
+		Bounds: protocol.Rect{Width: 2560, Height: 1440}}
+	a.stagePhysW, a.stagePhysH = 1796, 1010
+	if got := a.effectiveStreamMaxW(5120); got != 1796 {
+		t.Fatalf("full stage: got %d", got)
+	}
+	// Only the height changes. Sending 1796×1010 now makes the viewer resample the text.
+	a.stagePhysH = 942
+	for _, tc := range []struct {
+		preset      qualityPreset
+		limit, want int
+	}{
+		{qualityAuto, 5120, 1674},
+		{qualityHD60, 3840, 1674},
+		{qualityDataSaver, 1280, 1280},
+		{qualityRetina, 5120, 5120},
+		{qualityCustom, 2048, 2048},
+	} {
+		a.settings.Preset = tc.preset
+		if got := a.stageStreamMaxW(tc.limit); got != tc.want {
+			t.Errorf("preset %v: got %d, want %d", tc.preset, got, tc.want)
+		}
+	}
+	a.settings.Preset = qualityAuto
+	a.decodeMaxW = 1280
+	if got := a.effectiveStreamMaxW(5120); got != 1280 {
+		t.Errorf("decoder limit: got %d", got)
+	}
+	a.activeWindow.WindowID = 1
+	if got := a.stageStreamMaxW(5120); got != 1796 {
+		t.Errorf("individual window: got %d", got)
+	}
+}
+
+func TestWindowsDesktopNativeFrame(t *testing.T) {
+	for _, sc := range []float64{1, 1.25, 2} {
+		box, ok := nativeFrameBox(1796, 943, 1674, 942, sc)
+		if !ok || math.Round(float64(box.X)*sc) != 61 || math.Round(float64(box.W)*sc) != 1674 || math.Round(float64(box.H)*sc) != 942 {
+			t.Fatalf("scale %g: got %v, snapped %v", sc, box, ok)
+		}
+		x, y := unmapContainedCoords(.75, .25, box.W, box.H, 1674, 942)
+		rx, ry, inside := mapContainedCoords(x, y, box.W, box.H, 1674, 942)
+		if !inside || math.Abs(rx-.75) > 1e-6 || math.Abs(ry-.25) > 1e-6 {
+			t.Errorf("scale %g: pointer at %v,%v", sc, rx, ry)
+		}
+	}
+	for _, frame := range [][2]int{{1796, 1010}, {1280, 720}, {0, 0}} {
+		if _, ok := nativeFrameBox(1796, 943, frame[0], frame[1], 1); ok {
+			t.Errorf("should still fit %v to the stage", frame)
+		}
 	}
 }

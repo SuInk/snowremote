@@ -2,8 +2,8 @@ import CryptoKit
 import SwiftUI
 
 extension AppModel {
-    /// On the AnyRemote account, or a Tailscale or Headscale one.
-    var onSomeAccount: Bool { signedIn || tailnet.running || !(tailnet.accounts ?? []).isEmpty }
+    /// In a device group, or a Tailscale or Headscale one.
+    var onSomeAccount: Bool { grouped || tailnet.running || !(tailnet.accounts ?? []).isEmpty }
 
     /// The Tailscale or Headscale account signed in to, also while it is switched off.
     var tailnetShown: TailnetAccount? {
@@ -14,11 +14,11 @@ extension AppModel {
     }
 }
 
-/// 设置 › 账号和网络: what reaches the computers from anywhere. One Tailscale account
-/// (or Headscale), the AnyRemote account, and a person's own networks.
+/// 设置 › 跨网连接: what reaches the computers from anywhere. One Tailscale account
+/// (or Headscale), a device group, and a person's own networks.
 struct NetworkAccountsView: View {
     @EnvironmentObject private var model: AppModel
-    @State private var signingIn = false
+
 
     var body: some View {
         let st = model.tailnet
@@ -71,28 +71,6 @@ struct NetworkAccountsView: View {
                 Text("Tailscale")
             }
 
-            Section("AnyRemote 账号") {
-                if model.signedIn {
-                    NavigationLink {
-                        AccountView()
-                    } label: {
-                        HStack(spacing: 12) {
-                            AccountAvatar(size: 40)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(model.accountName)
-                                Text(accountSub).font(.footnote).foregroundStyle(Color.secondary)
-                            }
-                        }
-                    }
-                } else {
-                    Button { signingIn = true } label: {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("登录 AnyRemote 账号")
-                        }
-                    }
-                }
-            }
-
             Section("其他网络") {
                 NavigationLink {
                     WireGuardSettingsView()
@@ -106,22 +84,14 @@ struct NetworkAccountsView: View {
                 OtherNetworksLink()
             }
         }
-        .navigationTitle("账号和网络")
+        .navigationTitle("跨网连接")
         .navigationBarTitleDisplayMode(.inline)
-        .signInSheet($signingIn)
-    }
 
-    private var accountSub: String {
-        if model.accountPending { return "正在加入账号…" }
-        let p = model.account?.provider ?? ""
-        let ways = (model.account?.identities ?? []).map { SignInRecord.wayName($0.provider) }
-        let names = ways.isEmpty ? (p.isEmpty ? [] : [SignInRecord.wayName(p)]) : ways.enumerated().filter { ways.firstIndex(of: $1) == $0 }.map(\.element)
-        return names.isEmpty ? "已登录" : "\(names.joined(separator: "、")) 登录"
     }
 
     @ViewBuilder private func status(_ st: TailnetStatus) -> some View {
         let up = model.computers.mine.filter(\.found).count
-        let ways = st.running || model.wireguard.running
+        let ways = (model.grouped && model.group?.connected == true) || st.running || model.wireguard.running
         let service = model.tailnetShown?.service ?? "Tailscale"
         let tailnetStarting = model.tailnetOn && !model.tailnetLeaving && (st.state == "starting" || (st.state == "off" && model.tailnetShown != nil))
         let wgStarting = model.wireguardOn && model.wireguard.state == "starting"
@@ -153,13 +123,13 @@ struct NetworkAccountsView: View {
                     Text("\(up) 台电脑在线").font(.subheadline).foregroundStyle(Color.secondary)
                 } else if leaving {
                     Text("正在退出 \(service)…").font(.headline)
-                    Text("退出后只能连同一个 Wi‑Fi 下的电脑").font(.subheadline).foregroundStyle(Color.secondary)
+                    Text("退出后仍可使用设备组").font(.subheadline).foregroundStyle(Color.secondary)
                 } else if connecting {
                     let target = tailnetStarting && wgStarting ? "远程网络" : (tailnetStarting ? service : "WireGuard")
                     Text("正在连接 \(target)…").font(.headline)
                     Text("连上后，在外面也能连电脑").font(.subheadline).foregroundStyle(Color.secondary)
                 } else {
-                    Text("现在只能连同一个 Wi‑Fi 下的电脑").font(.headline)
+                    Text("跨网服务未连接").font(.headline)
                     Text(why(st, service: service)).font(.subheadline).foregroundStyle(Color.secondary)
                 }
             }
@@ -177,8 +147,8 @@ struct NetworkAccountsView: View {
         if !model.tailnetOn { return "\(service) 已关闭" }
         switch st.state {
         case "error": return st.error ?? "\(service) 出错了"
-        case "needs_login": return (st.active ?? "").isEmpty ? "登录 Tailscale 后，在外面也能连" : "登录已过期，要重新登录"
-        default: return "登录 Tailscale 后，在外面也能连"
+        case "needs_login": return (st.active ?? "").isEmpty ? "请检查设备组或启用其他网络" : "登录已过期，要重新登录"
+        default: return "请检查设备组或启用其他网络"
         }
     }
 }
@@ -423,8 +393,8 @@ private struct OtherNetworksLink: View {
         } label: {
             Label {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("其他组网方式")
-                    Text("ZeroTier、EasyTier、NetBird 等").font(.footnote).foregroundStyle(Color.secondary)
+                    Text(say("用 IP 或域名连接", "Connect by IP or hostname"))
+                    Text("系统 Tailscale、ZeroTier、EasyTier 等").font(.footnote).foregroundStyle(Color.secondary)
                 }
             } icon: { Image(systemName: "network") }
         }
@@ -444,10 +414,10 @@ struct OtherNetworkView: View {
         Form {
             Section {
                 LabeledContent("地址") {
-                    TextField("例如 10.147.17.20", text: $address)
+                    TextField("100.101.102.103", text: $address)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
-                        .keyboardType(.numbersAndPunctuation)
+                        .keyboardType(.URL)
                         .multilineTextAlignment(.trailing)
                         .submitLabel(.go)
                         .onSubmit { if ready { connect() } }
@@ -458,21 +428,23 @@ struct OtherNetworkView: View {
                     TextField("可不填", text: $name).multilineTextAlignment(.trailing).accessibilityLabel("名称")
                 }
             } header: {
-                Text("先让手机和电脑连上同一个网络")
+                Text(say("使用系统 Tailscale 时，打开 Tailscale，复制电脑的 100.x.x.x 地址或 MagicDNS 名称。", "Using the Tailscale app? Copy the computer’s 100.x.x.x address or MagicDNS name from it."))
                     .textCase(nil).font(.subheadline).padding(.bottom, 8)
             } footer: {
                 if let wrong {
                     Text(wrong).foregroundStyle(.red)
                 } else if tried, model.connection.phase == .failed {
                     Text(model.connection.errorMessage).foregroundStyle(.red)
+                } else if busy, !model.connection.approvalCode.isEmpty {
+                    Text("核对两端连接码 \(model.connection.approvalCode)，在电脑上点「允许」。")
                 } else if busy {
-                    Text("电脑上弹出询问时，点「允许」。")
+                    Text("正在连接电脑…")
                 } else {
-                    Text("地址在电脑的「设置 › 设备连接」里")
+                    Text(say("请在电脑上打开 AnyRemote。旧版可填写 100.101.102.103:7890，连接成功后会记住地址。", "Open AnyRemote on the computer. For older versions, include the port, e.g. 100.101.102.103:7890. The address is saved after connecting."))
                 }
             }
         }
-        .navigationTitle("其他组网方式")
+        .navigationTitle(say("用 IP 或域名连接", "Connect by IP or hostname"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {

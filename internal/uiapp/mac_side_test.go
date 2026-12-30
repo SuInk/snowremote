@@ -87,7 +87,7 @@ func TestRemovePairedPhone(t *testing.T) {
 	a, srv, tt := macApp(t)
 	ep := fmt.Sprintf("127.0.0.1:%d", srv.Port())
 	pairAs(t, srv, ep, "iPhone")
-	pairAs(t, srv, ep, "iPhone") // set up again after a reinstall
+	pairAs(t, srv, ep, "iPhone") // different phone, same display name
 	pairAs(t, srv, ep, "Pixel")
 	a.deviceSel = "all"
 	if !pump(t, tt, 3*time.Second, func() bool { return tt.HasText("iPhone") && tt.HasText("Pixel") }) {
@@ -131,11 +131,14 @@ func TestRemovePairedPhone(t *testing.T) {
 	if err := tt.Click("移除"); err != nil {
 		t.Fatal(err)
 	}
-	if !pump(t, tt, time.Second, func() bool { return !tt.HasText("iPhone") }) {
-		t.Fatalf("iPhone still listed: %v", tt.Texts())
+	if !pump(t, tt, time.Second, func() bool { return len(srv.TrustedPeers()) == 2 && tt.HasText("iPhone") }) {
+		t.Fatalf("removing a phone should leave its namesake alone: %v", tt.Texts())
 	}
-	if p := srv.TrustedPeers(); len(p) != 1 || p[0].DeviceName != "Pixel" {
-		t.Fatalf("peers left: %+v", p)
+	peers := srv.TrustedPeers()
+	for _, name := range []string{"iPhone", "Pixel"} {
+		if peers[0].DeviceName != name && peers[1].DeviceName != name {
+			t.Fatalf("missing %s: %+v", name, peers)
+		}
 	}
 	if !a.showingAllDevices() {
 		t.Fatalf("still on the removed device: %q", a.deviceSel)

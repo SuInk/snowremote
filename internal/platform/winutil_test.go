@@ -34,3 +34,27 @@ func TestEncodeWinDropFilesAndIconPNG(t *testing.T) {
 		t.Fatalf("bgraIconToPNG failed: len=%d err=%v", len(pngBytes), err)
 	}
 }
+
+func TestWinSpaceCount(t *testing.T) {
+	for size, want := range map[int]int{0: 0, 15: 0, 16: 1, 32: 2, 33: 0, 48: 3} {
+		if got := winSpaceCount(make([]byte, size)); got != want {
+			t.Errorf("desktop IDs of length %d: got %d, want %d", size, got, want)
+		}
+	}
+}
+
+func TestWinSpaceShortcut(t *testing.T) {
+	for way, want := range map[int][]uint16{
+		0: {vkLWin, vkTab}, -1: {vkControl, vkLWin, vkLeft}, 1: {vkControl, vkLWin, vkRight},
+	} {
+		got := winSpaceShortcut(way)
+		if len(got) != 2*len(want) {
+			t.Fatalf("way %d: unexpected keys %v", way, got)
+		}
+		for i, vk := range want {
+			if got[i] != (winKey{vk: vk}) || got[len(got)-1-i] != (winKey{vk: vk, up: true}) {
+				t.Errorf("way %d: unexpected key sequence %v", way, got)
+			}
+		}
+	}
+}

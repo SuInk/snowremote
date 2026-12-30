@@ -161,7 +161,7 @@ func TestScreenView(t *testing.T) {
 	var got []byte
 	var dw, dh int
 	for until := time.Now().Add(5 * time.Second); got == nil; time.Sleep(20 * time.Millisecond) {
-		if pic, pw, ph, _, ok := v.nv12(0, 0, false, 20*time.Millisecond); ok {
+		if pic, pw, ph, _, ok := v.nv12(0, winVideoLimits{}, false, 20*time.Millisecond); ok {
 			got, dw, dh = bytes.Clone(pic), pw, ph
 		} else if time.Now().After(until) {
 			t.Skipf("the card gives no picture of the display here: %s", v.lastErr)
@@ -418,5 +418,24 @@ func TestVideoLineOrder(t *testing.T) {
 	}
 	if !slices.IsSorted(got) || len(got) != n {
 		t.Errorf("%d of %d pictures, in this order: %v", len(got), n, got)
+	}
+}
+
+// A rejected tall picture retries at the previous height, even on an idle
+// desktop. A second picture may have been captured before the rejection.
+func TestVideoLineTallRetry(t *testing.T) {
+	ctrl := &winStreamCtrl{}
+	line := newVideoLine(ctrl, func(CapturedFrame) { t.Error("unexpected frame") })
+	line.noCard = true // no GPU needed to exercise the size check
+	o := normalizeStream(StreamOptions{MaxWidth: 1200, MaxFPS: 60})
+	// An odd side makes rejection deterministic, even on a tall-capable encoder.
+	line.jobs <- videoJob{o: o, pic: nv12Picture{w: 1200, h: 2601}}
+	line.jobs <- videoJob{o: o, pic: nv12Picture{w: 1200, h: 2600, fill: func([]byte) {
+		t.Error("encoded the stale tall picture")
+	}}}
+	close(line.jobs)
+	<-line.done
+	if line.failed.Load() || !line.limitHeight.Load() || !ctrl.wantKey.Load() {
+		t.Fatalf("failed=%v, limitHeight=%v, wantKey=%v", line.failed.Load(), line.limitHeight.Load(), ctrl.wantKey.Load())
 	}
 }

@@ -10,6 +10,9 @@ struct HostInfo: Codable, Equatable {
     var hostname: String = ""
     var os: String = ""
     var hasGUI: Bool = false
+    var version = ""
+    var deviceGroup = false
+    var upgradeForPairing: Bool { !version.isEmpty && !deviceGroup }
     var screenRecordingGranted: Bool = false
     var accessibilityGranted: Bool = false
     var screenLocked: Bool = false
@@ -29,6 +32,8 @@ struct HostInfo: Codable, Equatable {
     var skydive = false
     /// It goes between its desktops (Spaces) when asked, and lists its installed apps.
     var spaces = false
+    var spaceCount = 0
+    var canStepSpace: Bool { spaces && spaceCount > 1 }
     var appList = false
     /// It tells when another window is in front.
     var frontWindow = false
@@ -37,7 +42,7 @@ struct HostInfo: Codable, Equatable {
     var inputBlockedBy = ""
 
     enum CodingKeys: String, CodingKey {
-        case hostID = "host_id", hostname, os
+        case hostID = "host_id", hostname, os, version, deviceGroup = "device_group"
         case hasGUI = "has_gui"
         case screenRecordingGranted = "screen_recording_granted"
         case accessibilityGranted = "accessibility_granted"
@@ -47,6 +52,7 @@ struct HostInfo: Codable, Equatable {
         case power, wake
         case wakeReady = "wake_ready", windowVoice = "window_voice"
         case microphone, skydive, spaces, appList = "app_list", frontWindow = "front_window"
+        case spaceCount = "space_count"
         case inputBlockedBy = "input_blocked_by"
     }
 
@@ -57,12 +63,15 @@ struct HostInfo: Codable, Equatable {
         hostID = try c.decodeIfPresent(String.self, forKey: .hostID) ?? ""
         hostname = try c.decodeIfPresent(String.self, forKey: .hostname) ?? ""
         os = try c.decodeIfPresent(String.self, forKey: .os) ?? ""
+        version = try c.decodeIfPresent(String.self, forKey: .version) ?? ""
+        deviceGroup = try c.decodeIfPresent(Bool.self, forKey: .deviceGroup) ?? false
         power = try c.decodeIfPresent([String].self, forKey: .power) ?? []
         wake = try c.decodeIfPresent([WakeTarget].self, forKey: .wake) ?? []
         wakeReady = try c.decodeIfPresent(Bool.self, forKey: .wakeReady) ?? false
         windowVoice = try c.decodeIfPresent(Bool.self, forKey: .windowVoice) ?? false
         microphone = try c.decodeIfPresent(Bool.self, forKey: .microphone) ?? false
         skydive = try c.decodeIfPresent(Bool.self, forKey: .skydive) ?? false
+        spaceCount = try c.decodeIfPresent(Int.self, forKey: .spaceCount) ?? 0
         spaces = try c.decodeIfPresent(Bool.self, forKey: .spaces) ?? false
         frontWindow = try c.decodeIfPresent(Bool.self, forKey: .frontWindow) ?? false
         appList = try c.decodeIfPresent(Bool.self, forKey: .appList) ?? false
@@ -363,6 +372,7 @@ struct ConnectionState: Codable, Equatable {
     var route: String = ""
     var tailnetPath: String = ""
     var tailnetAddr: String = ""
+    var tailnetEndpoint: String = ""
 
     var isConnecting: Bool { phase == .connecting }
     /// Connected, and the computer answers.
@@ -372,6 +382,7 @@ struct ConnectionState: Codable, Equatable {
         case phase, endpoint, host, p2p, checking, note
         case errorCode = "error_code", errorMessage = "error_message", approvalCode = "approval_code"
         case route, tailnetPath = "tailnet_path", tailnetAddr = "tailnet_addr"
+        case tailnetEndpoint = "tailnet_endpoint"
     }
 
     init() {}
@@ -390,6 +401,7 @@ struct ConnectionState: Codable, Equatable {
         route = try c.decodeIfPresent(String.self, forKey: .route) ?? ""
         tailnetPath = try c.decodeIfPresent(String.self, forKey: .tailnetPath) ?? ""
         tailnetAddr = try c.decodeIfPresent(String.self, forKey: .tailnetAddr) ?? ""
+        tailnetEndpoint = try c.decodeIfPresent(String.self, forKey: .tailnetEndpoint) ?? ""
     }
 
     /// Through a Tailscale relay (DERP) rather than straight to the computer.
@@ -401,13 +413,14 @@ struct NearbyHost: Codable, Identifiable, Equatable {
     var hostID: String
     var name: String
     var endpoint: String
-    var source: String // "lan" or "tailscale"
+    var source: String // "lan", "tailscale" or "group"
     var hasGUI: Bool
+    var upgradeForPairing: Bool?
 
     var id: String { hostID }
 
     enum CodingKeys: String, CodingKey {
-        case hostID = "host_id", name, endpoint, source, hasGUI = "has_gui"
+        case hostID = "host_id", name, endpoint, source, hasGUI = "has_gui", upgradeForPairing = "upgrade_for_pairing"
     }
 }
 
@@ -423,12 +436,13 @@ func computerName(now: String?, last: String?, account: String?) -> String {
     return "电脑"
 }
 
-/// A device on the account (the account service's /v1/me).
-struct AccountDevice: Codable, Identifiable, Equatable {
+/// A member of the local device group.
+struct GroupDevice: Codable, Identifiable, Equatable {
     var deviceID: String
     var deviceName: String
     var platform: String
     var lastSeen: Int64
+    var online: Bool
     var isSelf: Bool
 
     var id: String { deviceID }
@@ -445,7 +459,23 @@ struct AccountDevice: Codable, Identifiable, Equatable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case deviceID = "device_id", deviceName = "device_name", platform, lastSeen = "last_seen", isSelf = "is_self"
+        case deviceID = "device_id", deviceName = "device_name", platform, online, lastSeen = "last_seen", isSelf = "is_self"
+    }
+
+    init(id: String, name: String, platform: String, isSelf: Bool = false, online: Bool = false) {
+        deviceID = id
+        deviceName = name
+        self.platform = platform
+        self.isSelf = isSelf
+        self.online = online
+        lastSeen = 0
+    }
+
+    // A new installation has no group record until the first approval.
+    static func ordered(_ devices: [GroupDevice], local: GroupDevice) -> [GroupDevice] {
+        let me = devices.first(where: \.isSelf) ?? local
+        let others = devices.filter { !$0.isSelf && $0.id != local.id && $0.id != me.id }
+        return [me] + others.sorted { ($0.deviceName, $0.id) < ($1.deviceName, $1.id) }
     }
 
     init(from decoder: Decoder) throws {
@@ -454,231 +484,26 @@ struct AccountDevice: Codable, Identifiable, Equatable {
         deviceName = try c.decodeIfPresent(String.self, forKey: .deviceName) ?? ""
         platform = try c.decodeIfPresent(String.self, forKey: .platform) ?? ""
         lastSeen = try c.decodeIfPresent(Int64.self, forKey: .lastSeen) ?? 0
+        online = try c.decodeIfPresent(Bool.self, forKey: .online) ?? false
         isSelf = try c.decodeIfPresent(Bool.self, forKey: .isSelf) ?? false
     }
 }
 
-/// A way to sign in to the account (account.IdentitySummary).
-struct AccountIdentity: Codable, Equatable, Identifiable {
-    var id: String
-    var provider: String
-    var email: String?
-    var username: String?
-
-    /// What to show under the provider's name.
-    var detail: String {
-        if let u = username, !u.isEmpty { return u }
-        if let e = email, !e.isEmpty { return e }
-        return "已绑定"
+struct DeviceGroup: Decodable, Equatable {
+    static func matchingDigits(_ value: String) -> String {
+        String(value.filter { $0.isASCII && $0.isNumber }.prefix(6))
     }
+
+    var phase: String?
+    var expires: Int64?
+    var devices: [GroupDevice]?
+    var code: String?
+    var request: String?
+    var name: String?
+    var message: String?
+    var connected: Bool?
 }
 
-/// What the account calls answer (mobilecore.AccountStatus).
-struct AccountStatus: Codable, Equatable {
-    var accountID: String
-    var deviceStatus: String
-    var approvalCode: String
-    var usernames: [String]
-    var identities: [AccountIdentity]
-    var devices: [AccountDevice]
-    /// The account's nickname, or a name its sign-ins give; nameSet when it isn't such a fallback.
-    var name: String
-    var nameSet: Bool
-    /// The account's picture: AppModel.avatar holds it once fetched.
-    var avatarURL: String
-    /// The way this phone signed in ("github", …); "" when not known.
-    var provider: String
-    /// Set, and nothing else, when a sign-in's way has no account yet: the phone is not signed in.
-    var newWay: NewWay?
-    /// The way AppModel.useExistingAccount's sign-in added, or why it couldn't be.
-    var linked: String
-    var linkError: String
-    /// Set when binding a way to sign in found that it is another account's: nothing was added.
-    var merge: MergeOffer?
-
-    /// The other account, which can be merged into this one.
-    struct MergeOffer: Codable, Equatable {
-        var provider: String
-        var identities: [AccountIdentity]
-        var devices: [String]
-    }
-
-    /// A way to sign in that no account has yet; label is whose it is (an address or a name).
-    struct NewWay: Codable, Equatable {
-        var provider: String
-        var label: String?
-    }
-
-    var active: Bool { deviceStatus == "active" }
-
-    /// The account's sign-in with provider ("password", "github", "google", "apple"), if any.
-    func identity(_ provider: String) -> AccountIdentity? { identities.first { $0.provider == provider } }
-
-    enum CodingKeys: String, CodingKey {
-        case accountID = "account_id", deviceStatus = "device_status", approvalCode = "approval_code", usernames, identities, devices
-        case name, nameSet = "name_set", avatarURL = "avatar_url"
-        case provider, newWay = "new_way", linked, linkError = "link_error", merge
-    }
-
-    init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        accountID = try c.decodeIfPresent(String.self, forKey: .accountID) ?? ""
-        deviceStatus = try c.decodeIfPresent(String.self, forKey: .deviceStatus) ?? ""
-        approvalCode = try c.decodeIfPresent(String.self, forKey: .approvalCode) ?? ""
-        usernames = try c.decodeIfPresent([String].self, forKey: .usernames) ?? []
-        identities = try c.decodeIfPresent([AccountIdentity].self, forKey: .identities) ?? []
-        devices = try c.decodeIfPresent([AccountDevice].self, forKey: .devices) ?? []
-        name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
-        nameSet = try c.decodeIfPresent(Bool.self, forKey: .nameSet) ?? false
-        avatarURL = try c.decodeIfPresent(String.self, forKey: .avatarURL) ?? ""
-        provider = try c.decodeIfPresent(String.self, forKey: .provider) ?? ""
-        newWay = try c.decodeIfPresent(NewWay.self, forKey: .newWay)
-        linked = try c.decodeIfPresent(String.self, forKey: .linked) ?? ""
-        linkError = try c.decodeIfPresent(String.self, forKey: .linkError) ?? ""
-        merge = try c.decodeIfPresent(MergeOffer.self, forKey: .merge)
-    }
-}
-
-/// The ways the account service takes a sign-in (account.Providers); only what the app uses.
-struct AccountProviders: Decodable, Equatable {
-    var github: Bool
-    var google: Bool
-    /// Sign in with Apple through the system sheet (the service takes this app's bundle ID).
-    var apple: Bool
-    var discord: Bool
-    var x: Bool
-    var vercel: Bool
-    /// Passkeys, on the account service's page.
-    var passkey: Bool
-    /// Sign-up with an email and password, verified by a mailed link.
-    var email: Bool
-
-    private struct ClientID: Decodable { var client_id: String? }
-    private struct GoogleClients: Decodable { var ios_client_id: String? }
-    enum CodingKeys: String, CodingKey { case github, google, apple, discord, x, vercel, passkey, email, googleClients = "google_clients" }
-
-    init(github: Bool = false, google: Bool = false, apple: Bool = false, discord: Bool = false, x: Bool = false, vercel: Bool = false,
-         passkey: Bool = false, email: Bool = false) {
-        self.github = github
-        self.google = google
-        self.apple = apple
-        self.discord = discord
-        self.x = x
-        self.vercel = vercel
-        self.passkey = passkey
-        self.email = email
-    }
-
-    /// Any web sign-in besides a passkey.
-    var anyWeb: Bool { github || google || discord || x || vercel }
-
-    init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        let gh = try c.decodeIfPresent(ClientID.self, forKey: .github)
-        github = !(gh?.client_id ?? "").isEmpty
-        let dc = try c.decodeIfPresent(ClientID.self, forKey: .discord)
-        discord = !(dc?.client_id ?? "").isEmpty
-        x = !((try c.decodeIfPresent(ClientID.self, forKey: .x))?.client_id ?? "").isEmpty
-        vercel = !((try c.decodeIfPresent(ClientID.self, forKey: .vercel))?.client_id ?? "").isEmpty
-        passkey = try c.decodeIfPresent(Bool.self, forKey: .passkey) ?? false
-        apple = try c.decodeIfPresent(Bool.self, forKey: .apple) ?? false
-        email = try c.decodeIfPresent(Bool.self, forKey: .email) ?? false
-        let gc = try c.decodeIfPresent(GoogleClients.self, forKey: .googleClients)
-        google = (try c.decodeIfPresent(Bool.self, forKey: .google) ?? false) && !(gc?.ios_client_id ?? "").isEmpty
-    }
-}
-
-/// A web sign-in, through the system's web-auth sheet.
-enum OAuthProvider: String, Sendable {
-    case github, google, apple, discord, x, vercel, passkey
-    /// Not the AnyRemote account: the built-in Tailscale node's sign-in, the other account a computer takes.
-    case tailscale
-}
-
-/// How an email sign-in or sign-up failed, when the screen does something about it
-/// (mobilecore.AccountErrorKind).
-enum AccountErrorKind: String {
-    case unverified, taken, otherProvider = "other_provider", wrongPassword = "wrong_password", locked
-}
-
-/// A device asking to join the account; both screens show `code`.
-/// One of the account's sign-ins, from its history (mobilecore AccountSignInsJSON), newest first.
-struct SignInRecord: Decodable, Identifiable, Equatable {
-    var at: Date
-    var deviceID: String
-    var deviceName: String
-    var platform: String
-    var provider: String
-    var ip: String
-    var location: String
-    var thisDevice: Bool
-    var id: String { "\(deviceID)-\(at.timeIntervalSince1970)" }
-
-    enum CodingKeys: String, CodingKey {
-        case at, deviceID = "device_id", deviceName = "device_name", platform, provider, ip, location, thisDevice = "this_device"
-    }
-
-    init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        let raw = try c.decode(String.self, forKey: .at)
-        let f = ISO8601DateFormatter()
-        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        at = f.date(from: raw) ?? ISO8601DateFormatter().date(from: raw) ?? .distantPast
-        deviceID = try c.decodeIfPresent(String.self, forKey: .deviceID) ?? ""
-        deviceName = try c.decodeIfPresent(String.self, forKey: .deviceName) ?? ""
-        platform = try c.decodeIfPresent(String.self, forKey: .platform) ?? ""
-        provider = try c.decodeIfPresent(String.self, forKey: .provider) ?? ""
-        ip = try c.decodeIfPresent(String.self, forKey: .ip) ?? ""
-        location = try c.decodeIfPresent(String.self, forKey: .location) ?? ""
-        thisDevice = try c.decodeIfPresent(Bool.self, forKey: .thisDevice) ?? false
-    }
-
-    var symbol: String {
-        switch platform {
-        case "ios", "android": return "iphone"
-        case "": return deviceName.localizedCaseInsensitiveContains("phone") ? "iphone" : "laptopcomputer"
-        default: return "laptopcomputer"
-        }
-    }
-
-    /// How it signed in, as a person reads it.
-    var way: String { Self.wayName(provider) }
-
-    static func wayName(_ provider: String) -> String {
-        switch provider {
-        case "password": return "用户名密码"
-        case "email": return "邮箱"
-        case "github": return "GitHub"
-        case "google": return "Google"
-        case "apple": return "Apple"
-        case "discord": return "Discord"
-        case "x": return "X"
-        case "vercel": return "Vercel"
-        case "passkey": return "Passkey"
-        default: return provider
-        }
-    }
-}
-
-struct PendingApproval: Codable, Identifiable, Equatable {
-    var id: String
-    var deviceName: String
-    var platform: String
-    var code: String
-
-    enum CodingKeys: String, CodingKey { case id, deviceName = "device_name", platform, code }
-
-    init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        id = try c.decode(String.self, forKey: .id)
-        deviceName = try c.decodeIfPresent(String.self, forKey: .deviceName) ?? ""
-        platform = try c.decodeIfPresent(String.self, forKey: .platform) ?? ""
-        code = try c.decodeIfPresent(String.self, forKey: .code) ?? ""
-    }
-}
-
-/// A computer this phone connected to, remembered so it can reconnect without a code.
-/// One network interface to send Wake-on-LAN packets to (protocol.WakeTarget).
 struct WakeTarget: Codable, Equatable {
     var mac: String
     var broadcast: String?
@@ -690,6 +515,15 @@ struct SavedComputer: Codable, Identifiable, Equatable {
     var name: String
     var endpoints: String // comma-separated, raced
     var lastConnected: Date
+    var tailnetEndpoint: String? = nil
+    var magicDNS: String? = nil
+
+    // A hint is for discovery only. It has to answer before it joins the dial candidates.
+    var discoveryEndpoints: String {
+        guard let ep = tailnetEndpoint, !ep.isEmpty,
+              !endpoints.split(separator: ",").contains(Substring(ep)) else { return endpoints }
+        return endpoints.isEmpty ? ep : endpoints + "," + ep
+    }
 
     /// Only remember an authenticated service endpoint, never an ephemeral
     /// WebRTC candidate or Tailscale's public UDP mapping.
@@ -903,7 +737,7 @@ struct ConnectFailure: Identifiable, Equatable {
     let reason: String
     /// What to do about it.
     let tip: String
-    /// The phone is on no AnyRemote account, and that may be why.
+    /// Offer pairing guidance for a phone outside a device group.
     let offerSignIn: Bool
     /// The computer was reached: it isn't offline, whatever the list knows.
     let answered: Bool
@@ -916,6 +750,13 @@ struct ConnectFailure: Identifiable, Equatable {
 
     init(_ s: ConnectionState, signedOut: Bool, onTailscale: Bool = false) {
         switch s.errorCode {
+        case MobilecoreErrCodeUpgradeRequired:
+            label = say("需要升级", "Update required")
+            reason = s.errorMessage
+            tip = say("更新后再连接，已保存的设备可以保留。", "Reconnect after updating. You can keep your saved devices.")
+            offerSignIn = false
+            answered = true
+            offerTailscale = false
         case MobilecoreErrCodeHostDisconnected:
             label = say("已断开", "Disconnected")
             reason = say("对方电脑已断开连接。", "The remote computer ended the connection.")
@@ -924,9 +765,8 @@ struct ConnectFailure: Identifiable, Equatable {
             answered = true
             offerTailscale = false
         case MobilecoreErrCodeNotOnAccount:
-            label = say("需登录", "Sign in")
-            reason = signedOut ? say("手机和电脑要登录同一个账号。", "Sign in to the same account on both.")
-                : say("这台电脑没登录你的账号。", "This computer isn't signed in to your account.")
+            label = say("需要授权", "Approval required")
+            reason = say("请关联设备并在电脑上允许连接。", "Pair the devices and allow access on the computer.")
             tip = ""
             offerSignIn = signedOut
             answered = true
@@ -954,10 +794,14 @@ struct ConnectFailure: Identifiable, Equatable {
             let reachedHost = t.contains("没在运行")
             offerTailscale = !self_ && !onTailscale
             offerSignIn = !self_ && signedOut
-            if !self_ && signedOut && !reachedHost {
-                label = say("未登录", "Not signed in")
-                reason = say("当前未登录账号，无法从当前网络连上电脑。", "You're not signed in, so this phone can't reach the computer from this network.")
-                tip = say("未登录时只能在同一个 Wi-Fi 下连接；人在外面的话，登录 AnyRemote 账号或 Tailscale 即可远程连接。如果已在同一个 Wi-Fi 下，请检查电脑是否开机、联网并运行 AnyRemote。", "Without signing in, you can only connect on the same Wi-Fi. Sign in to AnyRemote or Tailscale to connect remotely, or check that the computer is on and running AnyRemote if you're on the same Wi-Fi.")
+            if s.errorCode == MobilecoreErrCodeNetwork, s.endpoint.isEmpty {
+                label = say("未找到地址", "No address found")
+                reason = say("手机还没有这台电脑可用的连接地址。", "This phone has no address for this computer yet.")
+                tip = say("已用系统 Tailscale 组网？在「电脑」页点「+」→「用 IP 或域名连接」，填入电脑的 Tailscale IP。", "Using the Tailscale app? In Computers, tap +, then Connect by IP or hostname and enter the computer’s Tailscale IP.")
+            } else if !self_ && signedOut && !reachedHost {
+                label = say("无法连接", "Cannot connect")
+                reason = say("当前网络无法连接电脑。", "The computer is unreachable.")
+                tip = say("检查电脑是否在线，或用匹配码关联设备。", "Check the computer is online or pair it with a code.")
             } else {
                 label = say("连不上", "Can't connect")
                 // The core says why in Chinese.

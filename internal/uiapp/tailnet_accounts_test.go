@@ -71,7 +71,7 @@ func TestDesktopTailnetAccount(t *testing.T) {
 		did = nil
 	}
 
-	see("在外面也能连上这台电脑", "Tailscale", "小明", "2 台在线", "AnyRemote 账号（可选）")
+	see("我的设备组", "Tailscale", "小明", "2 台在线", "关联设备")
 	snap(t, tt, "desktop_accounts.png")
 
 	a.settings.TailnetOn = false // its page, with the switch, is still there

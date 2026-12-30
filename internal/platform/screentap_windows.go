@@ -668,12 +668,12 @@ func (v *screenView) close() {
 
 // nv12 is what a stream shows now, w×h made dw×dh, waiting up to wait for something new; not ok when
 // it has to come another way.
-func (v *screenView) nv12(id uint32, maxW int, showCursor bool, wait time.Duration) (pic []byte, dw, dh int, sum uint64, ok bool) {
+func (v *screenView) nv12(id uint32, limits winVideoLimits, showCursor bool, wait time.Duration) (pic []byte, dw, dh int, sum uint64, ok bool) {
 	from, seen, isDisplay, ok := screenPart(id)
 	if !ok || time.Now().Before(v.retryAt) {
 		return nil, 0, 0, 0, false
 	}
-	dw, dh = evenSize(from.w, from.h, maxW, encMaxW, encMaxH)
+	dw, dh = limits.size(from.w, from.h)
 	if dw < encMinSide || dh < encMinSide {
 		return nil, 0, 0, 0, false
 	}

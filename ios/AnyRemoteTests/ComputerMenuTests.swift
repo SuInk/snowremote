@@ -2,6 +2,40 @@ import XCTest
 @testable import AnyRemote
 
 final class ComputerMenuTests: XCTestCase {
+    func testOldComputerKeepsDirectAccessWithAnUpgradeHint() throws {
+        let decoder = JSONDecoder()
+        let old = try decoder.decode(HostInfo.self, from: Data(#"{"version":"3.0.0","host_id":"pc"}"#.utf8))
+        let new = try decoder.decode(HostInfo.self, from: Data(#"{"version":"3.0.0","device_group":true}"#.utf8))
+        XCTAssertTrue(old.upgradeForPairing)
+        XCTAssertFalse(new.upgradeForPairing)
+        XCTAssertFalse(HostInfo().upgradeForPairing)
+    }
+
+    func testUpdateIsNotShownAsAnOfflineComputer() {
+        var state = ConnectionState()
+        state.errorCode = "upgrade_required"
+        state.errorMessage = "请升级远端电脑上的 AnyRemote，再重新连接。"
+        let f = ConnectFailure(state, signedOut: true)
+        XCTAssertEqual(f.reason, state.errorMessage)
+        XCTAssertTrue(f.answered)
+        XCTAssertFalse(f.offerSignIn || f.offerTailscale || f.offerFeedback)
+    }
+
+    func testDevicesAlwaysStartWithOneLocalRow() {
+        let local = GroupDevice(id: "me", name: "iPhone", platform: "ios", isSelf: true)
+        let pc = GroupDevice(id: "desk", name: "Mac", platform: "darwin")
+        let linked = GroupDevice(id: "me", name: "Phone", platform: "ios", isSelf: true)
+        XCTAssertEqual(GroupDevice.ordered([], local: local), [local])
+        XCTAssertEqual(GroupDevice.ordered([pc, linked], local: local), [linked, pc])
+        XCTAssertEqual(GroupDevice.ordered([pc, local, linked], local: local), [local, pc])
+    }
+
+    func testMatchingCodeKeepsLeadingZerosAndAcceptsPastedSpaces() {
+        XCTAssertEqual(DeviceGroup.matchingDigits("001 284"), "001284")
+        XCTAssertEqual(DeviceGroup.matchingDigits("123-45 678"), "123456")
+        XCTAssertEqual(DeviceGroup.matchingDigits("三a4"), "4")
+    }
+
     private func menu(live: Bool, failed: Bool = false, gui: Bool = true, power: Bool = false, wakes: Bool = false, saved: Bool = true) -> [[ComputerMenuItem]] {
         ComputerMenuItem.sections(live: live, failed: failed, gui: gui, power: power, wakes: wakes, saved: saved)
     }

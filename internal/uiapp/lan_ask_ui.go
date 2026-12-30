@@ -70,7 +70,7 @@ func (a *App) renderLANAskSheet(c *ui.Context) {
 		return
 	}
 	t := c.Theme()
-	note := tr("它不在你的账号上。允许后，它能看到并操作这台电脑。")
+	note := tr("允许后，它能看到并操作这台电脑。")
 	if q.account {
 		note = tr("它登录了同一个 Tailscale 账号。允许后，它能看到并操作这台电脑。")
 	}
@@ -108,9 +108,7 @@ func (a *App) renderAskingSheet(c *ui.Context) {
 				if macButton(c.Key("asking-cancel"), tr("取消"), false).Clicked() {
 					open = false
 				}
-				if !a.signedIn() && macButton(c.Key("asking-signin"), tr("登录账号"), true).Clicked() {
-					a.openSignIn()
-				}
+
 			})
 		})
 	if !open { // canceled, closed with Esc or a click beside it

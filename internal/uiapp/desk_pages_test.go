@@ -11,27 +11,19 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"anyremote/internal/account"
-	"anyremote/internal/accountsession"
+	"anyremote/internal/devicegroup"
+
 	"anyremote/internal/discovery"
 	"anyremote/internal/protocol"
 )
 
-// deskWithAway is the desktop app with one computer on the account, away, that was connected to before.
+// deskWithAway is the desktop app with one computer in the group, away, that was connected to before.
 func deskWithAway(t *testing.T, dark bool) (*App, *ui.Tester) {
 	t.Helper()
 	a := newTestApp(t)
 	a.simulateMobile = false
 	self := a.authStore.Identity().DeviceID
-	a.settings.AccountService = "http://127.0.0.1:1" // nothing listens: refreshes fail quietly
-	if err := a.acct.Restore(accountsession.Saved{ServiceURL: a.settings.AccountService, AccountID: "acct", RefreshToken: "r", Username: "alice"}); err != nil {
-		t.Fatal(err)
-	}
-	a.acctFetchedAt = time.Now()
-	a.acctStatus = accountsession.Status{AccountID: "acct", DeviceID: self, DeviceStatus: account.StatusActive, Devices: []account.AccountDevice{
-		{DeviceID: self, Name: "This Mac", Platform: "mac", IsSelf: true},
-		{DeviceID: "imac", Name: "客厅 iMac", Platform: "mac", LastSeen: time.Now().Add(-2 * time.Hour).Unix()},
-	}}
+	a.members = []devicegroup.Device{{ID: self, Name: "This Mac", Platform: "mac", Self: true}, {ID: "imac", Name: "客厅 iMac", Platform: "mac"}}
 	a.records = newRecordStore(a.configDir)
 	pic := newFakeComputer(color.RGBA{120, 90, 60, 255}).frame
 	a.writeRecord("imac", recScreen, savedScreen{time.Now().Add(-2 * time.Hour), pic})
@@ -52,7 +44,7 @@ func deskWithAway(t *testing.T, dark bool) (*App, *ui.Tester) {
 
 // pointAtState rests the pointer on the line under the computer's name, in the bar.
 func pointAtState(tt *ui.Tester) {
-	tt.Move(335, 40)
+	tt.Move(295, 40)
 	tt.Advance(2 * time.Second)
 }
 
@@ -119,7 +111,7 @@ func TestAwayComputerPages(t *testing.T) {
 // 全部设备: search in place, and the order chosen from 排序.
 func TestAllDevicesSearchAndSort(t *testing.T) {
 	a, tt := deskWithAway(t, true)
-	a.acctStatus.Devices = append(a.acctStatus.Devices, account.AccountDevice{DeviceID: "air", Name: "Air", Platform: "mac", LastSeen: time.Now().Add(-time.Hour).Unix()})
+	a.members = append(a.members, devicegroup.Device{ID: "air", Name: "Air", Platform: "mac"})
 	a.settings.LastUsed = map[string]int64{"imac": 20, "air": 10}
 	a.deviceSel = "all"
 	ids := func() (out []string) {
@@ -234,36 +226,31 @@ func TestComputerTabsStay(t *testing.T) {
 	}
 }
 
-// With nobody signed in and no other device, 全部设备 is the ways to sign in and nothing else.
-func TestSignedOutWelcome(t *testing.T) {
+// A fresh install shows both pairing and local discovery.
+func TestPairingWelcome(t *testing.T) {
 	a := newTestApp(t)
 	a.simulateMobile = false
 	a.settings.AccountService = "http://127.0.0.1:1"
-	a.oauth.providersAt = time.Now()
 	a.page, a.deviceSel = navDevices, "all"
-	p := &account.GitHubProvider{ClientID: "id", RedirectURI: "http://127.0.0.1:1/cb"}
-	a.oauth.providers = &account.Providers{GitHub: p, Discord: p, Vercel: p, Passkey: true}
 	tt := ui.NewTesterWith(a.View, 1200, 760, ui.TesterOptions{Dark: true})
 	tt.SetScale(2)
 	for range 3 {
 		tt.Frame()
 	}
 	snap(t, tt, "welcome.png")
-	if !tt.HasText("连接你的电脑") || !tt.HasText("用 Tailscale 登录") || tt.HasText("（这台）") {
+	if !tt.HasText("连接你的电脑") || !tt.HasText("关联设备") || tt.HasText("（这台）") {
 		t.Fatalf("%v", tt.Texts())
 	}
-	// A service that takes only a password still has its way in.
-	all := a.oauth.providers
-	a.oauth.providers = &account.Providers{Password: true}
+	a.openPairDialog()
 	tt.Frame()
-	if err := tt.Click("用 AnyRemote 账号登录"); err != nil || !a.signInOpen {
-		t.Fatalf("no password form: %v", err)
+	if !tt.HasText("生成匹配码") {
+		t.Fatal(tt.Texts())
 	}
-	a.signInOpen, a.oauth.providers = false, all
+	a.pairDialogOpen = false
 	tt.Frame()
 	tt.Advance(400 * time.Millisecond)
 	tt.Frame()
-	if err := tt.Click("不登录，直接连局域网里的电脑"); err != nil {
+	if err := tt.Click("查找附近的电脑"); err != nil {
 		t.Fatal(err)
 	}
 	for range 3 {
@@ -296,7 +283,7 @@ func TestWokenComputerOpensWhatWasAsked(t *testing.T) {
 	id := srv.HostInfo().HostID
 	a, tt := deskWithAway(t, true)
 	trustOn(t, a, ep, "886644")
-	a.acctStatus.Devices = append(a.acctStatus.Devices, account.AccountDevice{DeviceID: id, Name: "Studio", Platform: "mac", LastSeen: 1})
+	a.members = append(a.members, devicegroup.Device{ID: id, Name: "Studio", Platform: "mac"})
 	a.deviceSel, a.page = "off:"+id, navDevices
 	a.waking = map[string]time.Time{id: time.Now()} // as if the packet had just gone out
 	a.wakeWant = wakeWish{host: id, page: navChat}

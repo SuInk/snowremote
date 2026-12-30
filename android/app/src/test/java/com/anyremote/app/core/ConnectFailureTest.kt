@@ -5,6 +5,22 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class ConnectFailureTest {
+    @Test fun upgradeIsNotShownAsAnOfflineComputer() {
+        val state = ConnectionState(errorCode = "upgrade_required", errorMessage = "请升级远端电脑上的 AnyRemote，再重新连接。")
+        val failure = ConnectFailure.of(state, signedOut = true)
+        assertEquals(state.errorMessage, failure.reason)
+        assertEquals(true, failure.answered)
+        assertEquals(false, failure.offerSignIn || failure.offerTailscale || failure.offerFeedback)
+    }
+
+    @Test fun olderRepliesWithoutDeviceGroupStillDecode() {
+        val old = json.decodeFromString(HostInfo.serializer(), """{"version":"3.0.0","host_id":"pc"}""")
+        val new = json.decodeFromString(HostInfo.serializer(), """{"version":"3.0.0","device_group":true}""")
+        assertEquals("pc", old.hostId)
+        assertEquals(false, old.deviceGroup)
+        assertEquals(true, new.deviceGroup)
+    }
+
     /// 反馈 is offered where nobody can tell what to do, and not where the panel says it.
     @Test fun feedbackOnlyWhenPuzzling() {
         for ((code, offered) in listOf(

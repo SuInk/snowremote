@@ -15,12 +15,12 @@ func TestGroupByHostKeepsEveryAddress(t *testing.T) {
 	found := []*protocol.HostInfo{mac, other, mac}
 	noPath := func(string) (string, string) { return "", "" }
 
-	got := groupByHost(ips, found, 7890, noPath)
+	got := groupByHost(ips, found, protocol.DefaultPort, noPath)
 	if len(got) != 2 {
 		t.Fatalf("want 2 computers, got %d", len(got))
 	}
 	m := got[0]
-	if m.Host.HostID != "mac" || m.Endpoint != "100.126.190.86:7890" || len(m.Others) != 1 || m.Others[0] != "100.71.61.107:7890" {
+	if m.Host.HostID != "mac" || m.Endpoint != "100.126.190.86:24946" || len(m.Others) != 1 || m.Others[0] != "100.71.61.107:24946" {
 		t.Fatalf("AnyRemote's node first, then the system one: %+v", m)
 	}
 
@@ -30,8 +30,8 @@ func TestGroupByHostKeepsEveryAddress(t *testing.T) {
 		}
 		return "derp", "dfw"
 	}
-	got = groupByHost(ips, found, 7890, direct)
-	if got[0].Endpoint != "100.71.61.107:7890" {
+	got = groupByHost(ips, found, protocol.DefaultPort, direct)
+	if got[0].Endpoint != "100.71.61.107:24946" {
 		t.Fatalf("the direct path first: %+v", got[0])
 	}
 }
@@ -39,14 +39,14 @@ func TestGroupByHostKeepsEveryAddress(t *testing.T) {
 func TestScannerKeepsLANAndTailscaleAddresses(t *testing.T) {
 	s := NewScanner()
 	mac := protocol.HostInfo{HostID: "mac", Hostname: "plan.local"}
-	s.Upsert(DiscoveredHost{Host: mac, Endpoint: "100.126.190.86:7890", Others: []string{"100.71.61.107:7890"}, Source: "tailscale"})
-	s.Upsert(DiscoveredHost{Host: mac, Endpoint: "192.168.3.75:7890", Source: "lan"})
+	s.Upsert(DiscoveredHost{Host: mac, Endpoint: "100.126.190.86:24946", Others: []string{"100.71.61.107:24946"}, Source: "tailscale"})
+	s.Upsert(DiscoveredHost{Host: mac, Endpoint: "192.168.3.75:24946", Source: "lan"})
 	l := s.List()
 	if len(l) != 1 {
 		t.Fatalf("one computer, got %d", len(l))
 	}
 	all := append([]string{l[0].Endpoint}, l[0].Others...)
-	want := []string{"192.168.3.75:7890", "100.126.190.86:7890", "100.71.61.107:7890"}
+	want := []string{"192.168.3.75:24946", "100.126.190.86:24946", "100.71.61.107:24946"}
 	if len(all) != len(want) {
 		t.Fatalf("got %v, want %v", all, want)
 	}
@@ -63,7 +63,7 @@ func TestScannerKeepsLANAndTailscaleAddresses(t *testing.T) {
 	s.bySource["mac"]["lan"] = lan
 	s.mu.Unlock()
 	l = s.List()
-	if len(l) != 1 || l[0].Endpoint != "100.126.190.86:7890" || l[0].Source != "tailscale" {
+	if len(l) != 1 || l[0].Endpoint != "100.126.190.86:24946" || l[0].Source != "tailscale" {
 		t.Fatalf("away from home: %+v", l)
 	}
 }
@@ -72,7 +72,7 @@ func TestScannerSubscribeFiresImmediately(t *testing.T) {
 	s := NewScanner()
 	ch, unsub := s.Subscribe()
 	defer unsub()
-	s.Upsert(DiscoveredHost{Host: protocol.HostInfo{HostID: "h1", Hostname: "mac"}, Endpoint: "192.168.1.10:7890", Source: "lan"})
+	s.Upsert(DiscoveredHost{Host: protocol.HostInfo{HostID: "h1", Hostname: "mac"}, Endpoint: "192.168.1.10:24946", Source: "lan"})
 	select {
 	case <-ch:
 	case <-time.After(100 * time.Millisecond):

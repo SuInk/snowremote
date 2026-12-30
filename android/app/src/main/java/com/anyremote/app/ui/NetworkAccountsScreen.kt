@@ -62,6 +62,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.anyremote.app.core.AppModel
+import com.anyremote.app.core.say
 import com.anyremote.app.core.ConnectionState
 import com.anyremote.app.core.TailnetAccount
 import com.anyremote.app.core.TailnetStatus
@@ -72,18 +73,18 @@ import java.net.URL
 private val green = Color(0xFF30D158)
 private val orange = Color(0xFFFF9500)
 
-/// 设置 › 账号和网络: what reaches the computers from anywhere. One Tailscale account
-/// (or Headscale), the AnyRemote account, and a person's own networks.
+/// 设置 › 跨网连接: what reaches the computers from anywhere. One Tailscale account
+/// (or Headscale), a device group, and a person's own networks.
 @Composable
 internal fun NetworkAccountsPage(model: AppModel, close: () -> Unit) {
     val tn = model.tailnet
     val st = tn.status
     val ctx = LocalContext.current
     var page by remember { mutableStateOf<String?>(null) }
-    SubPage("账号和网络", close) {
+    SubPage("跨网连接", close) {
         item {
             Group("") {
-                val ways = st.running || model.wireguard.status.state == "running"
+                val ways = model.group.online || st.running || model.wireguard.status.state == "running"
                 val up = model.computers.first.count { it.found }
                 val service = st.shown?.service ?: "Tailscale"
                 val tailnetStarting = tn.on && !tn.leaving && (st.state == "starting" || (st.state == "off" && st.shown != null))
@@ -119,7 +120,7 @@ internal fun NetworkAccountsPage(model: AppModel, close: () -> Unit) {
                             }
                             leaving -> {
                                 Text("正在退出 $service…", fontWeight = FontWeight.SemiBold)
-                                Small("退出后只能连同一个 Wi‑Fi 下的电脑")
+                                Small("退出后仍可使用设备组")
                             }
                             connecting -> {
                                 val target = if (tailnetStarting && wgStarting) "远程网络" else if (tailnetStarting) service else "WireGuard"
@@ -127,7 +128,7 @@ internal fun NetworkAccountsPage(model: AppModel, close: () -> Unit) {
                                 Small("连上后，在外面也能连电脑")
                             }
                             else -> {
-                                Text("现在只能连同一个 Wi‑Fi 下的电脑", fontWeight = FontWeight.SemiBold)
+                                Text("跨网服务未连接", fontWeight = FontWeight.SemiBold)
                                 Small(why(model, service))
                             }
                         }
@@ -154,15 +155,6 @@ internal fun NetworkAccountsPage(model: AppModel, close: () -> Unit) {
             }
         }
         item {
-            Group("AnyRemote 账号") {
-                if (model.account.signedIn) {
-                    AccountRow({ AccountAvatar(model.account, 40.dp) }, model.account.profile.name.ifEmpty { "已登录" }, accountSub(model)) { page = "account" }
-                } else {
-                    TwoLines("登录 AnyRemote 账号", "同一账号的电脑会自动出现", MaterialTheme.colorScheme.primary) { page = "signin" }
-                }
-            }
-        }
-        item {
             Group("其他网络") {
                 IconRow(Icons.Outlined.VpnLock, "WireGuard", if (model.wireguard.on) "已开启" else "未开启") { page = "wireguard" }
                 Divider(56.dp)
@@ -173,13 +165,10 @@ internal fun NetworkAccountsPage(model: AppModel, close: () -> Unit) {
     when (page) {
         "tailnet" -> TailnetAccountPage(model) { page = null }
         "headscale" -> HeadscaleSignInPage(model) { page = null }
-        "account" -> SubPage("AnyRemote 账号", { page = null }) { item { AccountGroup(model) } }
-        "signin" -> SignInPage(model) { page = null }
         "wireguard" -> WireGuardPage(model) { page = null }
         "address" -> OtherNetworkPage(model) { page = null }
     }
-    // Signed out of the account from its page: that page has nothing left to show.
-    LaunchedEffect(model.account.signedIn) { if (!model.account.signedIn && page == "account") page = null }
+
 }
 
 private fun why(model: AppModel, service: String): String {
@@ -190,17 +179,9 @@ private fun why(model: AppModel, service: String): String {
     return when {
         !model.tailnet.on -> "$service 已关闭"
         st.state == "error" -> st.error ?: "$service 出错了"
-        st.state == "needs_login" -> if (st.active.isNullOrEmpty()) "登录 Tailscale 后，在外面也能连" else "登录已过期，要重新登录"
-        else -> "登录 Tailscale 后，在外面也能连"
+        st.state == "needs_login" -> if (st.active.isNullOrEmpty()) "请检查设备组或启用其他网络" else "登录已过期，要重新登录"
+        else -> "请检查设备组或启用其他网络"
     }
-}
-
-/// Under the AnyRemote account's name: how it was signed in to.
-internal fun accountSub(model: AppModel): String {
-    if (model.account.pending) return "等另一台设备批准"
-    val st = model.account.status
-    val ways = st?.identities.orEmpty().map { it.provider }.ifEmpty { listOfNotNull(st?.provider?.takeIf { it.isNotEmpty() }) }.distinct()
-    return if (ways.isEmpty()) "AnyRemote 账号" else ways.joinToString("、") { wayName(it) } + " 登录"
 }
 
 /// Pictures by their address, for as long as the app runs.
@@ -385,11 +366,11 @@ internal fun OwnNetworksPage(model: AppModel, close: () -> Unit) {
 private fun WireGuardPage(model: AppModel, close: () -> Unit) = SubPage("WireGuard", close) { item { WireGuardGroup(model.wireguard) } }
 
 @Composable
-private fun OtherNetworksRow(open: () -> Unit) = IconRow(Icons.Outlined.Hub, "其他组网方式", "ZeroTier、EasyTier、NetBird 等", onClick = open)
+private fun OtherNetworksRow(open: () -> Unit) = IconRow(Icons.Outlined.Hub, say("用 IP 或域名连接", "Connect by IP or hostname"), "系统 Tailscale、ZeroTier、EasyTier 等", onClick = open)
 
 /// 其他组网方式: a computer with AnyRemote on a network another app makes, by its address there.
 @Composable
-private fun OtherNetworkPage(model: AppModel, close: () -> Unit) {
+internal fun OtherNetworkPage(model: AppModel, close: () -> Unit) {
     var address by remember { mutableStateOf("") }
     var name by remember { mutableStateOf("") }
     var wrong by remember { mutableStateOf<String?>(null) }
@@ -402,18 +383,18 @@ private fun OtherNetworkPage(model: AppModel, close: () -> Unit) {
         tried = wrong == null
     }
     LaunchedEffect(tried, c.phase) { if (tried && c.connected) close() }
-    SubPage("其他组网方式", close, action = {
+    SubPage(say("用 IP 或域名连接", "Connect by IP or hostname"), close, action = {
         if (busy) CircularProgressIndicator(Modifier.padding(end = 16.dp).size(20.dp), strokeWidth = 2.dp)
         else TextButton(onClick = { connect() }, enabled = ready) { Text("连接", fontWeight = FontWeight.SemiBold) }
     }) {
-        item { Note("先让手机和电脑连上同一个网络") }
+        item { Note(say("使用系统 Tailscale 时，打开 Tailscale，复制电脑的 100.x.x.x 地址或 MagicDNS 名称。", "Using the Tailscale app? Copy the computer’s 100.x.x.x address or MagicDNS name from it.")) }
         item {
             Group("") {
                 Column(Modifier.padding(16.dp)) {
                     val failed = wrong ?: c.errorMessage.takeIf { tried && c.phase == ConnectionState.PHASE_FAILED }
                     OutlinedTextField(
                         address, { address = it; wrong = null; tried = false }, singleLine = true, modifier = Modifier.fillMaxWidth(),
-                        label = { Text("地址") }, placeholder = { Text("例如 10.147.17.20") }, isError = failed != null,
+                        label = { Text("地址") }, placeholder = { Text("100.101.102.103") }, isError = failed != null,
                         supportingText = if (failed != null) { { Text(failed) } } else null,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
                         keyboardActions = KeyboardActions(onGo = { if (ready) connect() }),
@@ -422,7 +403,11 @@ private fun OtherNetworkPage(model: AppModel, close: () -> Unit) {
                     OutlinedTextField(name, { name = it }, singleLine = true, modifier = Modifier.fillMaxWidth(), label = { Text("名称（可不填）") })
                 }
             }
-            Note(if (busy) "电脑上弹出询问时，点「允许」。" else "地址在电脑的「设置 › 设备连接」里")
+            Note(when {
+                busy && c.approvalCode.isNotEmpty() -> "核对两端连接码 ${c.approvalCode}，在电脑上点「允许」。"
+                busy -> "正在连接电脑…"
+                else -> say("请在电脑上打开 AnyRemote。旧版可填写 100.101.102.103:7890，连接成功后会记住地址。", "Open AnyRemote on the computer. For older versions, include the port, e.g. 100.101.102.103:7890. The address is saved after connecting.")
+            })
         }
     }
 }

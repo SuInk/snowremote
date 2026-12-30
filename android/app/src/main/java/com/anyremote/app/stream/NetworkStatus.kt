@@ -76,6 +76,7 @@ data class NetworkStatus(
         val way = when (st.route) {
             "direct" -> "直连"
             "tailnet-direct" -> "Tailscale 直连"
+            "relay" -> "跨网中继"
             "tailnet-relay" -> "Tailscale 中继"
             "tailnet" -> "Tailscale"
             "wireguard" -> "WireGuard"

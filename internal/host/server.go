@@ -92,7 +92,9 @@ type Server struct {
 	ln       net.Listener
 	upgrader websocket.Upgrader
 
-	chainAgent chainAgent // keeps the account chain fresh from the account service (chain_agent.go)
+	groupRestoring bool                   // initial migration has no verified result yet, under pairMu
+	groupKeys      map[string]string      // discovery and requests only, under pairMu
+	inherited      map[string]legacyGrant // prior local grants bound to the original enrollments, under pairMu
 
 	clientsMu    sync.Mutex
 	clients      map[*clientConn]struct{}
@@ -117,7 +119,7 @@ type Server struct {
 	pairMu   sync.Mutex
 	approver PairingApprover
 	// Who may come in (SetAccess); the zero values let everyone ask, as a computer always did.
-	accountOff bool // devices on the account are not trusted for being on it
+	accountOff bool // disable device group and tailnet access
 	pairingOff bool // no pairing code and no asking: only devices already trusted
 	// accountOnly lets in only devices on this computer's account: no pairing code, no asking, and
 	// devices paired by code before are not let in either (SetAccountOnly).
@@ -131,7 +133,7 @@ type Server struct {
 	lanCheck      func(string) bool    // onLAN
 	lanLastDenied time.Time            // the last refusal: then no unknown device may ask for a while
 	// tailnetPeers are devices let in for being on this computer's Tailscale account (by device ID,
-	// their public key): as good as the AnyRemote account, also when only account devices may come in.
+	// their public key). They remain subject to the saved approval policy.
 	tailnetPeers map[string]string
 	tailnetOwner func(ctx context.Context, remoteAddr string) (tailnet.Owned, bool) // tailnet.Owner
 }
@@ -240,19 +242,13 @@ func (s *Server) isAccountOnly() bool {
 // paired themselves; account-only, only the account's devices.
 func (s *Server) trustedNow(deviceID, pub string) bool {
 	account, _ := s.access()
-	if s.isLANAsking() && s.auth.IsAllowedPeer(deviceID, pub) {
+	if s.inheritedAccess(deviceID, pub) || s.isLANAsking() && s.auth.IsAllowedPeer(deviceID, pub) {
 		return true
 	}
-	// Removal ends the old session. Once the verified chain lists this key
-	// again, the new sign-in has the same access as any other active device.
-	chainOK := s.auth.IsChainPeer(deviceID, pub)
 	if s.isAccountOnly() {
-		return account && (s.auth.IsAccountPeer(deviceID, pub) || chainOK || s.isTailnetPeer(deviceID, pub) && s.auth.IsPairedPeer(deviceID, pub))
+		return account && s.auth.IsPairedPeer(deviceID, pub) && (s.inGroup(deviceID, pub) || s.isTailnetPeer(deviceID, pub))
 	}
-	if !account {
-		return s.auth.IsPairedPeer(deviceID, pub)
-	}
-	return s.auth.IsTrusted(deviceID, pub) || chainOK
+	return s.auth.IsPairedPeer(deviceID, pub)
 }
 
 // mayStay reports whether a connected device is still let in.
@@ -285,7 +281,7 @@ func (s *Server) canAskPairing(deviceID, remote string) (ok, wait bool) {
 // lets a device in by itself is its key, allowed here before.
 //
 // A device that came in unasked by the Tailscale built into AnyRemote with a version up to 0.2.10 keeps
-// coming in, by the key kept then (taking a device off the AnyRemote account forgets it): nobody is
+// coming in by the key kept then, until that trust is removed. Nobody is
 // locked out by the update.
 func (s *Server) mustAskFirst(peer tailnet.Owned, deviceID, pub string) bool {
 	account, _ := s.access()
@@ -408,7 +404,8 @@ func NewServer(cfg Config) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	store.KeepAccess()
+	// Legacy account membership alone is no longer a credential.
+	// Local paired peers and full key pins survive the upgrade.
 	plat := cfg.Platform
 	if plat == nil {
 		plat, err = platform.NewProvider()
@@ -469,12 +466,31 @@ func (s *Server) RotatePIN() string {
 }
 
 func (s *Server) TrustedPeers() []auth.TrustedPeer {
-	return s.auth.TrustedPeers()
+	peers := s.auth.TrustedPeers()
+	s.pairMu.Lock()
+	defer s.pairMu.Unlock()
+	if len(s.inherited) == 0 {
+		return peers
+	}
+	// Include migrated grants in the existing local removal controls.
+	seen := make(map[string]bool, len(peers))
+	for _, p := range peers {
+		seen[p.DeviceID] = true
+	}
+	start := len(peers)
+	for id, g := range s.inherited {
+		if !seen[id] && s.groupKeys[id] == g.Key {
+			peers = append(peers, auth.TrustedPeer{DeviceID: id, DeviceName: g.Name, PublicKey: g.Key})
+		}
+	}
+	sort.Slice(peers[start:], func(i, j int) bool { return peers[start+i].DeviceID < peers[start+j].DeviceID })
+	return peers
 }
 
 func (s *Server) RemoveTrustedPeer(deviceID string) {
 	s.pairMu.Lock()
 	delete(s.tailnetPeers, deviceID) // or it would still come in from the local network
+	s.forgetInheritedLocked(deviceID)
 	s.pairMu.Unlock()
 	s.auth.RemoveTrustedPeer(deviceID)
 }
@@ -517,7 +533,7 @@ func (s *Server) HostInfo() protocol.HostInfo {
 	sky, hasSky := s.plat.(platform.SkydiveController)
 	_, mic := s.plat.(platform.MicrophoneOutput)
 	return protocol.HostInfo{
-		Spaces:                 spaces,
+		Spaces:                 spaces && !lock.Secure && !lock.ScreenLocked && !lock.SessionDisconnected,
 		AppList:                appList,
 		SystemStats:            true,
 		CloseWindow:            closes,
@@ -527,6 +543,7 @@ func (s *Server) HostInfo() protocol.HostInfo {
 		OS:                     runtime.GOOS,
 		Arch:                   runtime.GOARCH,
 		Version:                protocol.ProtocolVersion,
+		DeviceGroup:            true,
 		HasGUI:                 perms.HasGUI,
 		ScreenRecordingGranted: perms.ScreenRecording,
 		AccessibilityGranted:   perms.Accessibility,
@@ -568,6 +585,10 @@ func (s *Server) Snapshot() protocol.StateSnapshot {
 		Host:     s.HostInfo(),
 		Apps:     s.catalog.Snapshot(wins),
 		Sessions: s.pty.List(),
+	}
+	if sw, ok := s.plat.(platform.SpaceSwitcher); ok && snap.Host.Spaces {
+		snap.Host.SpaceCount = sw.SpaceCount()
+		snap.Host.Spaces = snap.Host.SpaceCount > 0
 	}
 	snap.Host.InputBlockedBy = s.inputBlockedBy() // not in HostInfo, which strangers get too
 	if dl, ok := s.plat.(platform.DisplayLister); ok {
@@ -741,6 +762,10 @@ func (s *Server) Start(ctx context.Context) error {
 	}
 
 	if s.cfg.Advertise {
+		notifyCtx, cancelNotify := context.WithCancel(ctx)
+		stops = append(stops, cancelNotify)
+		addr := ln.Addr().(*net.TCPAddr)
+		go discovery.NotifyPhones(notifyCtx, addr.Port == protocol.DefaultPort && addr.IP.IsUnspecified(), s.skipPhoneNotice)
 		if err := discovery.StartAdvertiser(ctx, s.HostInfo); err != nil {
 			log.Printf("[anyremoted] UDP LAN advertiser notice: %v", err)
 		}
@@ -843,7 +868,6 @@ func (s *Server) Shutdown() error {
 		s.stopTailnet()
 	}
 	s.stopBonjour()
-	s.SetAccountSession(nil)
 	s.clientsMu.Lock()
 	conns := make([]*clientConn, 0, len(s.clients))
 	for c := range s.clients {
@@ -1220,6 +1244,7 @@ func (s *Server) UnlockWithPassword(password string, verifyOnly bool) protocol.U
 }
 
 type clientConn struct {
+	relayID   string
 	srv       *Server
 	ws        *websocket.Conn
 	writeMu   sync.Mutex
@@ -1234,7 +1259,6 @@ type clientConn struct {
 	deviceName  string
 	devicePub   string
 	logRec      atomic.Pointer[ConnRecord] // its stay in the connection log
-	viaAccount  bool                       // let in because the device is on this host's account, not by pairing
 	connectedAt time.Time
 	closed      chan struct{}
 	closeOne    sync.Once
@@ -1303,11 +1327,11 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		return
 	}
-	s.serveWSConn(ws)
+	s.serveWSConn(ws, "")
 }
 
-func (s *Server) serveWSConn(ws *websocket.Conn) {
-	cc := &clientConn{
+func (s *Server) serveWSConn(ws *websocket.Conn, relayID string) {
+	cc := &clientConn{relayID: relayID,
 		srv:       s,
 		ws:        ws,
 		closed:    make(chan struct{}),
@@ -1415,35 +1439,26 @@ func (c *clientConn) performHandshake() bool {
 		return false
 	}
 
-	// Records another device on the account brought along: taken only if they extend our chain.
-	if n := len(hello.ChainTail); n > 0 && n <= protocol.MaxChainTail {
-		if grew, err := c.srv.auth.ExtendAccountChain(hello.ChainTail); grew {
-			go c.srv.dropUntrustedAccountClients() // a device may have been removed
-		} else if err != nil {
-			log.Printf("account chain from %s not taken: %v", hello.DeviceID, err)
-		}
+	groupMember := c.srv.inGroup(hello.DeviceID, hello.PublicKey)
+	if c.relayID != "" && (hello.DeviceID != c.relayID || !groupMember) {
+		return false
 	}
 	trusted := c.srv.trustedNow(hello.DeviceID, hello.PublicKey)
-	if !trusted && c.srv.auth.ChainWants(hello.ChainSeq, hello.ChainHead) {
-		// It may be on the account since this computer last looked, or let in by a device that is.
-		c.srv.catchUpChain(hello.ChainSeq, hello.ChainHead)
-		trusted = c.srv.trustedNow(hello.DeviceID, hello.PublicKey)
-	}
-	// Not on this computer's AnyRemote account (or trusted before): a device on this computer's own
+	// Without a saved approval, a device on this computer's own
 	// Tailscale account may ask the person here, once (mustAskFirst). Whose it is, the computer's own
 	// Tailscale node says, by the address the connection came from.
 	viaTailnet := false
 	who := "not on the tailnet"
 	// A peer of this computer's WireGuard network: its configuration lists the user's own devices,
 	// and only the one holding that peer's key can have made a connection that came in that way.
-	if !trusted {
+	if !trusted && c.relayID == "" {
 		if peer, ok := wgnet.Owner(c.remoteAddr()); ok {
 			who, viaTailnet, trusted = "WireGuard "+peer, true, true
 			log.Printf("[anyremoted] %s is this computer's WireGuard peer %s", hello.DeviceName, peer)
 		}
 	}
 	firstTime := false // same Tailscale account, but not allowed here yet
-	if !trusted {
+	if !trusted && c.relayID == "" {
 		if peer, ok := c.srv.tailnetOwner(context.Background(), c.remoteAddr()); ok {
 			who = peer.Login
 			if peer.Same && c.srv.mustAskFirst(peer, hello.DeviceID, hello.PublicKey) {
@@ -1454,15 +1469,25 @@ func (c *clientConn) performHandshake() bool {
 			}
 		}
 	}
-	// The account refresh may have finished during the network lookups.
+	// Sample before the final trust check so a concurrent migration can
+	// only cause one extra retry, never a spurious pairing refusal.
+	c.srv.pairMu.Lock()
+	restoring := c.srv.groupRestoring && !c.srv.accountOff
+	c.srv.pairMu.Unlock()
+	// The device group may have synced during the network lookups.
 	if !trusted && c.srv.trustedNow(hello.DeviceID, hello.PublicKey) {
 		trusted, firstTime = true, false
 	}
 	// Anyone else only with the fixed pairing code a headless computer was started with, or by asking
 	// the person at this computer (when it can ask).
 	_, pairing := c.srv.access()
+	pending := restoring && !trusted && hello.Intent != protocol.ConnectManual && !hello.AskApproval
+	if pending && !(pairing && c.srv.cfg.FixedPIN != "") {
+		c.sendSyncError(env.RequestID, protocol.ErrCodeGroupSyncPending, "电脑正在恢复设备授权，请稍后重试")
+		return false
+	}
 	askable, askLater := false, false
-	if firstTime {
+	if firstTime || (!trusted && c.srv.inGroup(hello.DeviceID, hello.PublicKey)) {
 		askLater = c.srv.deniedLately(hello.DeviceID)
 		askable = hello.AskApproval && !hello.Peek && !askLater && c.srv.canAsk()
 	} else if hello.AskApproval && !hello.Peek && !trusted {
@@ -1472,10 +1497,7 @@ func (c *clientConn) performHandshake() bool {
 		c.sendSyncError(env.RequestID, protocol.ErrCodePairingDenied, "这台设备上的 AnyRemote 太旧，请先更新它，再重新连接")
 		return false
 	}
-	// A device further along the account chain than this computer gets the challenge anyway: it
-	// connects again with the records this computer is missing (ChainWanted below).
-	behind := len(hello.ChainTail) == 0 && c.srv.auth.ChainWants(hello.ChainSeq, hello.ChainHead)
-	if !trusted && !behind && !askable && !(pairing && c.srv.cfg.FixedPIN != "") {
+	if !trusted && !askable && !(pairing && c.srv.cfg.FixedPIN != "") {
 		if askLater {
 			c.sendSyncError(env.RequestID, protocol.ErrCodePairingDenied, "电脑上刚拒绝过连接请求，过半分钟再试")
 			return false
@@ -1485,17 +1507,9 @@ func (c *clientConn) performHandshake() bool {
 			c.sendSyncError(env.RequestID, protocol.ErrCodePairingDenied, "还没在那台电脑上点「允许」，请重新连接")
 			return false
 		}
-		log.Printf("[anyremoted] refused %s from %s (%s): not on this computer's accounts or WireGuard network", hello.DeviceName, c.remoteAddr(), who)
-		c.sendSyncError(env.RequestID, "auth_failed", "这台电脑只让同一 AnyRemote 账号、在它上面允许过的，或它 WireGuard 网络里的设备连接")
+		log.Printf("[anyremoted] refused %s from %s (%s): no matching approval or trusted network", hello.DeviceName, c.remoteAddr(), who)
+		c.sendSyncError(env.RequestID, "auth_failed", "请先用匹配码关联设备，再在电脑上允许连接")
 		return false
-	}
-	// A client further along tells us what we missed: sealed in its auth when it's let in anyway,
-	// else by connecting again with the records (we may be asking for a code only because we're behind).
-	var chainWanted bool
-	var chainSeq uint64
-	if len(hello.ChainTail) == 0 && c.srv.auth.ChainWants(hello.ChainSeq, hello.ChainHead) {
-		chainWanted = true
-		chainSeq, _ = c.srv.auth.AccountChainHead()
 	}
 	// A device asking to be allowed (no code) gets a channel without one when someone can answer here.
 	approval := !trusted && askable
@@ -1509,21 +1523,19 @@ func (c *clientConn) performHandshake() bool {
 		}
 	}
 	chalEnv, _ := protocol.NewEnvelope(protocol.MsgHelloChallenge, env.RequestID, protocol.HelloChallenge{
-
-		RequiresPIN:   !trusted && !approval,
-		Approval:      approval,
-		CodeCommit:    codeCommit,
-		Host:          c.srv.fastPublicHostInfo(),
-		HostPublicKey: id.PublicKeyBase64(),
-		ChainWanted:   chainWanted,
-		ChainSeq:      chainSeq,
+		GroupSyncPending: pending,
+		RequiresPIN:      !trusted && !approval,
+		Approval:         approval,
+		CodeCommit:       codeCommit,
+		Host:             c.srv.fastPublicHostInfo(),
+		HostPublicKey:    id.PublicKeyBase64(),
 	})
 	if err := c.writeRawSync(websocket.TextMessage, mustJSON(chalEnv)); err != nil {
 		return false
 	}
 	pairingCode := ""
 	if !trusted && !approval {
-		// A chain catch-up request alone grants no right to pair.
+		// Only the configured fixed PIN enables this path.
 		if !pairing || c.srv.cfg.FixedPIN == "" {
 			return false
 		}
@@ -1549,18 +1561,6 @@ func (c *clientConn) performHandshake() bool {
 		return false
 	}
 
-	if n := len(authMsg.ChainTail); n > 0 && n <= protocol.MaxChainTail && trusted && !viaTailnet {
-		if grew, err := c.srv.auth.ExtendAccountChain(authMsg.ChainTail); grew {
-			go c.srv.dropUntrustedAccountClients()
-		} else if err != nil {
-			log.Printf("account chain from %s not taken: %v", hello.DeviceID, err)
-		}
-		// What it brought may take the client itself (or this computer) off the account.
-		if !c.srv.trustedNow(hello.DeviceID, hello.PublicKey) {
-			c.sendSyncError(authEnv.RequestID, "auth_failed", "这台设备已不在账号里")
-			return false
-		}
-	}
 	if viaTailnet {
 		if err := c.srv.auth.TrustApproved(hello.DeviceID, hello.DeviceName, hello.PublicKey); err != nil {
 			c.sendSyncError(authEnv.RequestID, "auth_failed", err.Error())
@@ -1584,15 +1584,19 @@ func (c *clientConn) performHandshake() bool {
 			c.sendSyncError(authEnv.RequestID, protocol.ErrCodePairingDenied, why)
 			return false
 		}
-		if err := c.srv.auth.TrustAllowed(hello.DeviceID, hello.DeviceName, hello.PublicKey); err != nil {
+		if err := c.srv.allowDevice(hello, groupMember); err != nil {
 			c.sendSyncError(authEnv.RequestID, "auth_failed", err.Error())
 			return false
 		}
 		if firstTime {
 			c.srv.noteTailnetPeer(hello.DeviceID, hello.PublicKey)
 		}
-	} else if trusted && !c.srv.auth.IsAccountPeer(hello.DeviceID, hello.PublicKey) && c.srv.auth.IsChainPeer(hello.DeviceID, hello.PublicKey) {
-		_ = c.srv.auth.TrustAllowed(hello.DeviceID, hello.DeviceName, hello.PublicKey)
+	} else if trusted {
+		// The original grant may have been revoked during the handshake.
+		if !c.srv.trustedNow(hello.DeviceID, hello.PublicKey) {
+			c.sendSyncError(authEnv.RequestID, "auth_failed", "设备授权已撤销")
+			return false
+		}
 	} else if err := c.srv.auth.AuthenticateVerifiedDevice(hello.DeviceID, hello.DeviceName, hello.PublicKey, pairingCode); err != nil {
 		c.sendSyncError(authEnv.RequestID, "auth_failed", err.Error())
 		return false
@@ -1600,7 +1604,7 @@ func (c *clientConn) performHandshake() bool {
 	c.srv.auth.PinPQ(hello.DeviceID)
 
 	c.srv.clientsMu.Lock()
-	if !c.srv.mayResume(hello, started) {
+	if (groupMember && !c.srv.inGroup(hello.DeviceID, hello.PublicKey)) || !c.srv.mayResume(hello, started) {
 		c.srv.clientsMu.Unlock()
 		c.refuseResume(authEnv.RequestID, hello)
 		return false
@@ -1609,13 +1613,17 @@ func (c *clientConn) performHandshake() bool {
 	c.deviceID = hello.DeviceID
 	c.deviceName = hello.DeviceName
 	c.devicePub = hello.PublicKey
-	c.viaAccount = c.srv.auth.IsAccountPeer(hello.DeviceID, hello.PublicKey)
+
 	c.connectedAt = time.Now()
 	c.takesFiles, c.peek = authMsg.TakesFiles, hello.Peek
 	c.authed = true
 	c.srv.clientsMu.Unlock()
 	if !hello.Peek { // a device page's screen still: not a visit worth logging or telling
-		c.logRec.Store(c.srv.connLog.begin(hello.DeviceID, hello.DeviceName, c.ws.RemoteAddr().String()))
+		remote := c.ws.RemoteAddr().String()
+		if c.relayID != "" {
+			remote = "relay"
+		}
+		c.logRec.Store(c.srv.connLog.begin(hello.DeviceID, hello.DeviceName, remote))
 		// The device can be disconnected even from begin's notification callback.
 		if c.isClosed() {
 			c.endRecord()

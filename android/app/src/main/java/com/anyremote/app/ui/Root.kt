@@ -93,7 +93,7 @@ fun Root(model: AppModel) {
                         if (workspaceShowUrgent) model.windowsNeedingYou + model.terminalsNeedingYou else 0,
                         selected = model.tab == AppModel.Tab.TERMINALS || model.tab == AppModel.Tab.WINDOWS,
                     )
-                    TabItem(model, AppModel.Tab.SETTINGS, say("设置", "Settings"), Icons.Outlined.Settings, if (model.account.approvals.isNotEmpty() || model.tailnet.status.state == "error" || model.updater.available != null) -1 else 0)
+                    TabItem(model, AppModel.Tab.SETTINGS, say("设置", "Settings"), Icons.Outlined.Settings, if (model.group.state?.request?.isNotEmpty() == true || model.tailnet.status.state == "error" || model.updater.available != null) -1 else 0)
                 }
             },
         ) { inner ->
@@ -111,57 +111,12 @@ fun Root(model: AppModel) {
     ComputerToolsHost(model)
     GotNotice(model)
 
-    model.account.linkResult?.let { LinkResultDialog(model.account, it) }
-    model.account.mergeOffer?.let { MergeDialog(model.account, it) }
-    model.account.approvals.firstOrNull()?.let { ApprovalDialog(model.account, it) }
     UnlockHost(model)
     PortForwardHost(model)
     AppUpdateHost(model.updater)
 
     model.serverDraft?.let { d -> SshHostSheet(model, d, saved = { model.ssh.open(it) }) { model.serverDraft = null } }
     AskingSheet(model)
-    var signInFromTailnet by remember { mutableStateOf(false) }
-    val ctx = LocalContext.current
-    if (model.tailnet.remindAnyRemote && !model.account.signedIn && !signInFromTailnet) {
-        val service = model.tailnet.status.shown?.service ?: "Tailscale"
-        AlertDialog(
-            onDismissRequest = { model.tailnet.dismissAnyRemoteRemind() },
-            title = { Text("$service 已登录，顺便登录 AnyRemote 吗？") },
-            text = { Text("登录同一个 AnyRemote 账号后，你的电脑和手机会自动互信，连接时免认证、无需配对。") },
-            confirmButton = {
-                TextButton(onClick = {
-                    model.tailnet.dismissAnyRemoteRemind()
-                    signInFromTailnet = true
-                }) { Text("登录 AnyRemote") }
-            },
-            dismissButton = {
-                TextButton(onClick = { model.tailnet.dismissAnyRemoteRemind() }) { Text("暂不") }
-            },
-        )
-    }
-    if (model.account.remindTailscale && !model.tailnet.status.running && !model.wireguard.on && !signInFromTailnet) {
-        AlertDialog(
-            onDismissRequest = { model.account.dismissTailscaleRemind() },
-            title = { Text("AnyRemote 已登录，顺便连接 Tailscale 吗？") },
-            text = { Text("连接同一个 Tailscale 账号后，出门在外也能随时连上家里的电脑。") },
-            confirmButton = {
-                TextButton(onClick = {
-                    model.account.dismissTailscaleRemind()
-                    model.tailnet.login(ctx)
-                }) { Text("用 Tailscale 登录") }
-            },
-            dismissButton = {
-                TextButton(onClick = { model.account.dismissTailscaleRemind() }) { Text("暂不") }
-            },
-        )
-    }
-    if (signInFromTailnet) {
-        val close = { model.account.error = null; signInFromTailnet = false }
-        Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-            SignInScreen(model, close, anyRemoteOnly = true)
-        }
-    }
-
     model.alert?.let { NoticeSheet("", it) { model.alert = null } }
     model.connectPrompt?.let { p -> FailureSheet(model, p.computer.name, p.failure, { model.connectPrompt = null }) { model.switchTo(p.computer) } }
 }

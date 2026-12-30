@@ -19,6 +19,7 @@ struct StreamView: View {
     /// A second window shown below the first (split screen), and whether it's the one being
     /// operated (keys, typing, files go to the active pane).
     @State private var split: StreamSession?
+    @State private var splitComputer: AppModel?
     @State private var splitActive = false
     @State private var homeScreenHelp = false
     @State private var voiceToggleTick = 0
@@ -69,7 +70,12 @@ struct StreamView: View {
             VStack(spacing: 0) {
                 pane(session, isActive: !splitActive)
                 if let split {
-                    pane(split, isActive: splitActive)
+                    if let peer = splitComputer {
+                        ComputerPane(peer: peer, session: split, active: $splitActive, typing: $typing, close: closeSplit)
+                            .id(ObjectIdentifier(split))
+                    } else {
+                        pane(split, isActive: splitActive)
+                    }
                 }
             }
             .overlay(alignment: .bottom) {
@@ -99,7 +105,8 @@ struct StreamView: View {
                 } else {
                     StreamControls(session: session, active: active, voice: voice, voiceCardOpen: $voiceCardOpen, mic: mic, askMic: $askMic, skydive: $skydive, typing: $typing, typingBump: $typingBump, panel: $panel,
                                    status: connectionText, appLink: appLink, homeScreenHelp: $homeScreenHelp,
-                                   below: split?.target.window.windowID, floating: false) { t in
+                                   below: split?.target.window.windowID, otherHost: splitComputer?.connection.host.hostID,
+                                   openComputer: openComputer, floating: false) { t in
                         if let t { openSplit(t) } else { closeSplit() }
                     } back: {
                         backButton
@@ -137,7 +144,7 @@ struct StreamView: View {
         .onDisappear {
             mic.stop()
             voice.cancel()
-            split?.stop()
+            closeSplit()
             session.stop()
             session.pip?.close()
         }
@@ -148,18 +155,24 @@ struct StreamView: View {
         .onChange(of: splitActive) { _, _ in
             session.command = false
             split?.command = false
+            if splitComputer != nil {
+                voice.cancel()
+                voiceCardOpen = false
+                mic.stop()
+                skydive = false
+            }
         }
         .onChange(of: panel) { _, now in if now != .keys, !typing { active.command = false } } // ⌘ isn't seen any more
         .onChange(of: model.textBoxClicked.count) { _, _ in
             // Tapped into a text box on the computer: bring up the keyboard to type into it,
             // unless dictating (tapping a text box while dictating just moves the computer's cursor).
-            guard !skydive, !voiceCardOpen, voice.phase == .idle else { return }
+            guard !(splitComputer != nil && splitActive), !skydive, !voiceCardOpen, voice.phase == .idle else { return }
             let w = model.textBoxClicked.window
             if w == session.target.window.windowID {
                 splitActive = false
                 typing = true
                 typingBump &+= 1
-            } else if w == split?.target.window.windowID {
+            } else if splitComputer == nil, w == split?.target.window.windowID {
                 splitActive = true
                 typing = true
                 typingBump &+= 1
@@ -194,7 +207,7 @@ struct StreamView: View {
     private func resumeAll() {
         if session.pip?.away == true { return } // the session sees to it
         session.resume()
-        split?.resume()
+        if splitComputer == nil { split?.resume() }
     }
 
     /// One window of the page: its picture, and in split screen a border on the active one and a
@@ -307,7 +320,7 @@ struct StreamView: View {
                     .padding(6)
                     .accessibilityLabel("关闭下半屏")
                 } else {
-                    Text(s.target.app.name)
+                    Text(splitComputer == nil ? s.target.app.name : model.connection.host.hostname)
                         .font(.caption2.weight(.semibold))
                         .padding(.horizontal, 8).padding(.vertical, 3)
                         .background(.ultraThinMaterial, in: Capsule())
@@ -322,10 +335,26 @@ struct StreamView: View {
         })
     }
 
+    private func openComputer(_ computer: StateSnapshot) {
+        guard let peer = AppModel(splitFrom: model, computer: computer) else {
+            model.alert = "这台电脑已断开，请重新连接"
+            return
+        }
+        guard let display = peer.preferredDisplay(computer.displays) else {
+            peer.core?.closeSplit()
+            return
+        }
+        closeSplit()
+        let next = StreamSession(target: .desktop(display), model: peer, alongside: true)
+        splitComputer = peer
+        split = next
+        splitActive = true
+        next.start()
+    }
+
     /// Split screen: another window of the computer below this one, both live.
     private func openSplit(_ target: StreamTarget) {
-        panel = nil
-        split?.stop()
+        closeSplit()
         let s = StreamSession(target: target, model: model, alongside: true)
         split = s
         splitActive = true
@@ -336,6 +365,8 @@ struct StreamView: View {
     private func closeSplit() {
         panel = nil
         split?.stop()
+        splitComputer?.core?.closeSplit()
+        splitComputer = nil
         split = nil
         splitActive = false
     }
@@ -953,6 +984,8 @@ private struct StreamControls<Back: View>: ToolbarStyling {
     @State private var over: StreamOverlay?
     /// 分屏: the window in the lower half, and what puts one there (nil: closes it).
     let below: UInt32?
+    let otherHost: String?
+    let openComputer: (StateSnapshot) -> Void
     /// It is over the picture, not under it.
     let floating: Bool
     let onSplit: (StreamTarget?) -> Void
@@ -977,13 +1010,13 @@ private struct StreamControls<Back: View>: ToolbarStyling {
 
     var body: some View {
         StreamToolbar(typing: $typing, panel: $panel, over: $over, command: $active.command,
-                      pointer: $session.pointer, os: model.snapshot?.host.os, viewport: session.viewport,
+                      pointer: $active.pointer, os: active.hostOS, viewport: session.viewport,
                       turned: turned, floating: floating, useful: useful, key: active.key,
-                      rightClick: { session.click(at: session.cursor, button: 1) },
-                      doubleClick: { session.doubleClick(at: session.cursor) },
+                      rightClick: { active.click(at: active.cursor, button: 1) },
+                      doubleClick: { active.doubleClick(at: active.cursor) },
                       back: { back }, appFace: { barFace(on: false) },
                       extraButton: button, extraRow: moreRow, extraPanel: nativePanel)
-        .onChange(of: active.target.id) { _, _ in
+        .onChange(of: ObjectIdentifier(active)) { _, _ in
             pickerFocus = AttachmentFocus()
             close()
         }
@@ -1002,7 +1035,7 @@ private struct StreamControls<Back: View>: ToolbarStyling {
             Text("宽和高都在 \(String(ScreenSize.sides.lowerBound)) 到 \(String(ScreenSize.sides.upperBound)) 之间")
         }
         .modifier(AttachPicker(photos: $pickingPhotos, files: $pickingFiles) { urls in
-            guard !urls.isEmpty else { return }
+            guard !urls.isEmpty, active.hostID == session.hostID, model.connection.host.hostID == session.hostID else { return }
             model.send(files: urls, pasteInto: active.target.window.windowID)
             pickerFocus.selected()
         })
@@ -1025,6 +1058,9 @@ private struct StreamControls<Back: View>: ToolbarStyling {
 
     /// Has something to do on this screen.
     private func useful(_ item: StreamBarItem) -> Bool {
+        if active.hostID != session.hostID {
+            return [.keys, .split, .keyboard, .enter, .mouse, .rightClick].contains(item)
+        }
         let desktop = session.target.isDesktop
         switch item {
         case .mouse, .rightClick, .privacy: return desktop
@@ -1096,7 +1132,7 @@ private struct StreamControls<Back: View>: ToolbarStyling {
             if !stays { over = nil }
             f()
         } label: {
-            PanelTile(symbol: item.symbol(os: model.snapshot?.host.os), name: item.title, on: on)
+            PanelTile(symbol: item.symbol(os: active.hostOS), name: item.title, on: on)
         }
         .modifier(NativeTileButtonStyle(on: on))
     }
@@ -1316,8 +1352,9 @@ private struct StreamControls<Back: View>: ToolbarStyling {
     private var displayPanel: some View {
         let desktop = session.target.isDesktop
         let displays = model.screens(model.snapshot?.displays ?? [])
-        let spaces = desktop && model.snapshot?.host.spaces == true
-        let hostOS = model.snapshot?.host.os
+        let host = model.snapshot?.host
+        let spaces = desktop && host?.spaces == true
+        let hostOS = host?.os
         let resizable = desktop && (hostOS == "darwin" || hostOS == "windows" || hostOS == "linux")
         return VStack(spacing: 0) {
             segments("显示方式", resizable ? PortraitMode.allCases : PortraitMode.general, $session.mode) { $0.title }.padding(.vertical, 8)
@@ -1334,12 +1371,17 @@ private struct StreamControls<Back: View>: ToolbarStyling {
             settingRow("画质", last: !spaces && displays.count < 2 && (desktop || displays.isEmpty)) {
                 segments("画质", StreamQuality.allCases, $session.quality) { $0.title }
             }
-            if spaces {
-                settingRow("桌面", last: displays.count < 2) {
+            if spaces, let host {
+                let overview = host.os == "linux" ? "显示桌面" : "所有窗口"
+                settingRow(host.canStepSpace ? "\(host.spaceCount) 个桌面" : "桌面", last: displays.count < 2) {
                     HStack(spacing: 8) {
-                        spaceButton("切到左边的桌面", -1) { Image(systemName: "chevron.left") }
-                        spaceButton("所有窗口", 0) { Text("所有窗口").font(.subheadline) }
-                        spaceButton("切到右边的桌面", 1) { Image(systemName: "chevron.right") }
+                        if host.canStepSpace {
+                            spaceButton("切到左边的桌面", -1) { Image(systemName: "chevron.left") }
+                        }
+                        spaceButton(overview, 0) { Text(overview).font(.subheadline) }
+                        if host.canStepSpace {
+                            spaceButton("切到右边的桌面", 1) { Image(systemName: "chevron.right") }
+                        }
                     }
                 }
             }
@@ -1356,6 +1398,7 @@ private struct StreamControls<Back: View>: ToolbarStyling {
             }
         }
         .environment(\.colorScheme, .dark)
+        .onAppear { if spaces { model.refreshState() } }
     }
 
     /// 分辨率, from 屏幕: the common ones, and one's own.
@@ -1375,9 +1418,14 @@ private struct StreamControls<Back: View>: ToolbarStyling {
     }
 
     private func spaceButton(_ name: String, _ step: Int, @ViewBuilder _ label: () -> some View) -> some View {
-        Button { model.switchSpace(step) } label: { label().lineLimit(1).fixedSize().frame(maxWidth: step == 0 ? .infinity : 28, minHeight: 20) }
-            .panelButtonStyle()
-            .accessibilityLabel(name)
+        Button {
+            if step == 0 { close() }
+            model.switchSpace(step)
+        } label: {
+            label().lineLimit(1).fixedSize().frame(maxWidth: step == 0 ? .infinity : 28, minHeight: 20)
+        }
+        .panelButtonStyle()
+        .accessibilityLabel(name)
     }
 
     /// One of the computer's screens, to go to.
@@ -1416,7 +1464,26 @@ private struct StreamControls<Back: View>: ToolbarStyling {
         let list = (model.snapshot?.apps ?? []).flatMap { app in
             app.windows.filter { $0.windowID != session.target.window.windowID }.map { (app: app, window: $0) }
         }
+        let peers = model.retained.filter { !$0.displays.isEmpty }
         let rows = VStack(spacing: 0) {
+            ForEach(peers, id: \.host.hostID) { peer in
+                Button {
+                    close()
+                    openComputer(peer)
+                } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: "desktopcomputer").frame(width: 32)
+                        Text(model.computerNames[peer.host.hostID] ?? peer.host.hostname).lineLimit(1)
+                        Spacer()
+                        Text("整个桌面").font(.caption).foregroundStyle(.secondary)
+                    }
+                    .frame(minHeight: 52).contentShape(Rectangle())
+                }
+                .buttonStyle(.bouncyCard)
+            }
+            if peers.isEmpty && otherHost == nil {
+                Text("先在电脑列表连接另一台电脑，即可跨设备分屏").font(.footnote).foregroundStyle(.secondary).padding(.vertical, 8)
+            }
             ForEach(list, id: \.window.windowID) { e in
                 Button {
                     close()
@@ -1427,7 +1494,7 @@ private struct StreamControls<Back: View>: ToolbarStyling {
                         appIcon(e.app, size: 32)
                         Text(e.window.title.isEmpty || e.window.title == e.app.name ? e.app.name : "\(e.app.name) · \(e.window.title)").lineLimit(1)
                         Spacer(minLength: 8)
-                        if e.window.windowID == below { Image(systemName: "checkmark").foregroundStyle(Color.accentColor) }
+                        if otherHost == nil, e.window.windowID == below { Image(systemName: "checkmark").foregroundStyle(Color.accentColor) }
                     }
                     .frame(minHeight: 52)
                     .contentShape(Rectangle())
@@ -1439,9 +1506,7 @@ private struct StreamControls<Back: View>: ToolbarStyling {
             if below != nil {
                 Button("关闭分屏") { close(); onSplit(nil) }.panelButtonStyle()
             }
-            if list.isEmpty {
-                Text("没有别的窗口").font(.footnote).foregroundStyle(Color.white.opacity(0.65)).frame(minHeight: 52)
-            } else if list.count > 6 { ScrollView { rows }.frame(height: listHeight) } else { rows }
+            if list.count + peers.count > 5 { ScrollView { rows }.frame(height: listHeight) } else { rows }
         }
     }
 
@@ -2395,5 +2460,43 @@ private struct SkydiveBar: View {
             }
             busy = ""
         }
+    }
+}
+
+/// The lower desktop owns its frame sink and input connection. Window IDs
+/// (including the main display ID) are only unique within one host.
+private struct ComputerPane: View {
+    @ObservedObject var peer: AppModel
+    @ObservedObject var session: StreamSession
+    @Binding var active: Bool
+    @Binding var typing: Bool
+    let close: () -> Void
+
+    var body: some View {
+        let locked = peer.snapshot?.host.screenLocked == true
+        let live = peer.connection.answers && !locked
+        ZStack(alignment: .topTrailing) {
+            RemoteScreen(session: session, pointerPicture: peer.pointerPicture)
+                .allowsHitTesting(live && session.hasPicture)
+            if !live || !session.hasPicture {
+                ZStack {
+                    Color.black
+                    if !peer.connection.answers { Text("连接已断开") }
+                    else if locked { Text("电脑已锁定，请切换到这台电脑解锁") }
+                    else { ProgressView().tint(.white) }
+                }
+            }
+            HStack {
+                Text(peer.connection.host.hostname).font(.caption.weight(.medium)).lineLimit(1)
+                Button(action: close) { Image(systemName: "xmark").frame(width: 28, height: 28) }
+                    .accessibilityLabel("关闭下半屏")
+            }
+            .padding(.leading, 10).background(.ultraThinMaterial, in: Capsule()).padding(6)
+        }
+        .clipped()
+        .overlay { Rectangle().strokeBorder(active ? Color.accentColor : .clear, lineWidth: 2).allowsHitTesting(false) }
+        .simultaneousGesture(TapGesture().onEnded { if live { active = true } })
+        .onChange(of: peer.textBoxClicked.count) { _, _ in if active && live { typing = true } }
+        .onChange(of: locked) { was, now in if was && !now { session.resume() } }
     }
 }

@@ -1,57 +1,6 @@
 package auth
 
-import (
-	"testing"
-	"time"
-
-	"anyremote/internal/devicechain"
-)
-
-// Taking a device off the account shuts it out also where it had been allowed by hand before, but not
-// one let in again afterwards.
-func TestRemovedDeviceIsForgotten(t *testing.T) {
-	host, _ := LoadOrCreateStore(t.TempDir(), "")
-	phone, _ := LoadOrCreateStore(t.TempDir(), "")
-	stranger, _ := LoadOrCreateStore(t.TempDir(), "")
-	pid, pk := phone.Identity().DeviceID, phone.Identity().PublicKeyBase64()
-	host.KeepAccess()
-	recs := chainFor(t, "a", host, phone)
-	if err := host.SetAccountChain("a", recs); err != nil {
-		t.Fatal(err)
-	}
-	for _, d := range []*Store{phone, stranger} {
-		if err := host.TrustAllowed(d.Identity().DeviceID, "x", d.Identity().PublicKeyBase64()); err != nil {
-			t.Fatal(err)
-		}
-	}
-	st, err := devicechain.Verify("a", recs)
-	if err != nil {
-		t.Fatal(err)
-	}
-	signer, _ := devicechain.DeviceSigner(host.Identity().PrivateKey)
-	r, err := st.Next(signer, devicechain.Record{Op: devicechain.OpRemove, DeviceID: pid}, time.Now().Unix()+1<<30) // the time is only what the signer wrote
-	if err != nil {
-		t.Fatal(err)
-	}
-	if grew, err := host.ExtendAccountChain([]devicechain.Record{r}); !grew || err != nil {
-		t.Fatal(grew, err)
-	}
-	if host.IsTrusted(pid, pk) || host.IsAllowedPeer(pid, pk) {
-		t.Fatal("still trusted after it was removed")
-	}
-	if !host.IsAllowedPeer(stranger.Identity().DeviceID, stranger.Identity().PublicKeyBase64()) {
-		t.Fatal("forgot a device that wasn't on the account")
-	}
-	if err := host.TrustAllowed(pid, "x", pk); err != nil {
-		t.Fatal(err)
-	}
-	if err := host.SetAccountChain("a", append(recs, r)); err != nil {
-		t.Fatal(err)
-	}
-	if !host.IsAllowedPeer(pid, pk) {
-		t.Fatal("allowed again after the removal, but forgotten")
-	}
-}
+import "testing"
 
 func TestHostKeys(t *testing.T) {
 	dir := t.TempDir()
@@ -65,12 +14,8 @@ func TestHostKeys(t *testing.T) {
 	if !again.HostKeyMatches("0123456789abcdef", "k1") || again.HostKeyMatches("0123456789abcdef", "k2") {
 		t.Fatal("the key isn't kept")
 	}
-	// On the account's chain, the chain says which key.
-	host, _ := LoadOrCreateStore(t.TempDir(), "")
-	if err := s.SetAccountChain("a", chainFor(t, "a", s, host)); err != nil {
-		t.Fatal(err)
-	}
-	if id := host.Identity(); !s.HostKeyMatches(id.DeviceID, id.PublicKeyBase64()) || s.HostKeyMatches(id.DeviceID, "k1") {
-		t.Fatal("the account's key doesn't count")
+	s.SetGroupHosts(map[string]string{"0123456789abcdef": "k2"})
+	if s.HostKeyMatches("0123456789abcdef", "k2") {
+		t.Fatal("directory overrode local pin")
 	}
 }

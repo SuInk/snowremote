@@ -29,15 +29,4 @@ class ComputerToolsTest {
         val w = RemoteFolder("C:\\Users\\me", "C:\\Users", "C:\\Users\\me")
         assertEquals("C:\\Users\\me\\a.txt", w.child("a.txt"))
     }
-
-    @Test fun `sign-in times`() {
-        val zone = ZoneId.of("Asia/Shanghai")
-        val today = LocalDate.of(2026, 3, 5)
-        fun t(at: String) = SignInRecord(at = at).time(zone, today)
-        assertEquals("今天 09:05", t("2026-03-05T01:05:00.123456Z"))
-        assertEquals("昨天 23:00", t("2026-03-04T15:00:00Z"))
-        assertEquals("1月2日 08:00", t("2026-01-02T08:00:00+08:00"))
-        assertEquals("2025年1月2日 08:00", t("2025-01-02T00:00:00Z"))
-        assertEquals("", t("?"))
-    }
 }

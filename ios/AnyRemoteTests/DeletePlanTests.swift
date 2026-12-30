@@ -30,7 +30,7 @@ final class DeletePlanTests: XCTestCase {
     func testOneIsAskedAbout() {
         XCTAssertEqual(DeletePlan.note(for: computer("a"), password: false), "下次要重新连接。")
         XCTAssertEqual(DeletePlan.note(for: computer("a", onAccount: true), password: true),
-                       "开机密码也会删掉。它在你的账号里，仍会显示。")
+                       "开机密码也会删掉。它在你的设备组里，仍会显示。")
     }
 
     func testNoneToDeleteSaysWhy() {
@@ -40,6 +40,6 @@ final class DeletePlanTests: XCTestCase {
     }
 
     func testOnesOnTheAccountStayListed() {
-        XCTAssertTrue(DeletePlan(picked: [computer("a", onAccount: true)], current: "").note.contains("账号里的仍会显示。"))
+        XCTAssertTrue(DeletePlan(picked: [computer("a", onAccount: true)], current: "").note.contains("设备组里的仍会显示。"))
     }
 }

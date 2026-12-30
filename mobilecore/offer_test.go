@@ -67,7 +67,7 @@ func TestNoFilesFromAnotherAccount(t *testing.T) {
 	}
 	select {
 	case err := <-done:
-		if err == nil || !strings.Contains(err.Error(), "同一个账号") {
+		if err == nil || !strings.Contains(err.Error(), "已关联电脑") {
 			t.Fatalf("the computer was told %v", err)
 		}
 	case <-time.After(5 * time.Second):

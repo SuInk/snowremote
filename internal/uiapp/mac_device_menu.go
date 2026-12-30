@@ -98,12 +98,17 @@ func (a *App) buildDeviceMenu(c *ui.Context, m *ui.Menu, d sideDevice) {
 func (a *App) computerMenu(c *ui.Context, m *ui.Menu, d sideDevice) {
 	connected := a.sideConnected(d.pc) && a.conn != nil
 	connecting := a.connecting && a.desiredEndpoint == d.pc.ep
-	if !connected && !connecting && m.Item(tr("连接")).Chosen() {
+	if !connected && !connecting && m.Item(a.connectLabel(d.pc)).Chosen() {
 		a.wantStayOnDevice = true
 		a.openComputer(d.pc, true)
 		a.page = navDevices
 	}
 	if !connecting {
+		if !connected && !d.pc.server && a.conn != nil && len(a.snapshot.Displays) > 0 && (a.split == nil || !a.split.sideConnected(d.pc)) {
+			if m.Item(tr("与当前电脑分屏")).Chosen() {
+				a.startSplit(d.pc)
+			}
+		}
 		if !d.pc.server && (!connected || len(a.snapshot.Displays) > 0) {
 			if m.Item(tr("进入桌面")).Chosen() {
 				a.enterDeviceDesktop(d, false)
@@ -145,7 +150,12 @@ func (a *App) computerMenu(c *ui.Context, m *ui.Menu, d sideDevice) {
 	}
 	a.copyMenuItems(c, m, d.name, endpointHosts(append([]string{d.pc.ep}, d.pc.eps...)))
 	a.clearRecordsItem(m, d)
-	if connected || connecting {
+	if a.otherConnected(d.pc) {
+		m.Separator()
+		if m.Item(tr("断开连接")).Danger().Chosen() {
+			a.disconnectOther(d.pc.id)
+		}
+	} else if connected || connecting {
 		m.Separator()
 		if m.Item(tr("断开连接")).Danger().Chosen() {
 			a.wantDesktop = false

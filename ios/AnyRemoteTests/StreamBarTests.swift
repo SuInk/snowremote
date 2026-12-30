@@ -3,6 +3,17 @@ import XCTest
 
 // The same cases as the Android app's StreamBarTest.kt.
 final class StreamBarTests: XCTestCase {
+    func testOverviewDoesNotRequireMultipleDesktops() throws {
+        for count in [nil, 1, 3] as [Int?] {
+            let field = count.map { ",\"space_count\":\($0)" } ?? ""
+            let data = Data("{\"spaces\":true\(field)}".utf8)
+            let host = try JSONDecoder().decode(HostInfo.self, from: data)
+            XCTAssertTrue(host.spaces)
+            XCTAssertEqual(host.canStepSpace, count == 3)
+        }
+        XCTAssertFalse(HostInfo().spaces)
+    }
+
     func testRemoteDesktopShowsOnlyImplementedActions() {
         let layout = StreamBarLayout.standard
         XCTAssertEqual(layout.visible.filter(\.availableOnRemoteDesktop), [.display, .keys, .keyboard])

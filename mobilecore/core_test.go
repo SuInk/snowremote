@@ -10,6 +10,7 @@ import (
 
 	"anyremote/internal/clientconn"
 	"anyremote/internal/protocol"
+	"anyremote/internal/securechan"
 )
 
 type recorder struct {
@@ -55,6 +56,8 @@ func (r *recorder) last() StateEvent {
 
 func TestClassify(t *testing.T) {
 	cases := map[error]string{
+		securechan.ErrLegacy: ErrCodeUpgradeRequired,
+		&clientconn.ErrPairingDenied{Reason: "那台电脑上的 AnyRemote 太旧，请先更新它，再重新连接"}: ErrCodeUpgradeRequired,
 		clientconn.ErrSelfConnect:                 ErrCodeSelf,
 		clientconn.ErrHostDisconnected:            ErrCodeHostDisconnected,
 		clientconn.ErrPINRequired:                 ErrCodeNotOnAccount,

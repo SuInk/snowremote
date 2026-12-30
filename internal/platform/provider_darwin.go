@@ -47,6 +47,7 @@ type darwinProvider struct {
 	listDisplaysJSON    func() uintptr
 	focusWindow         func(windowID uint32) int32
 	closeWindow         func(windowID uint32) int32
+	spaceCount          func() int32
 	switchSpace         func(way int32) int32 // nil, like listAppsJSON: an older library
 	listAppsJSON        func() uintptr
 	resizeWindow        func(windowID uint32, width, height float64) int32
@@ -161,6 +162,9 @@ func NewProvider() (Provider, error) {
 	}
 	if _, err := purego.Dlsym(cachedLib, "ar_window_gone"); err == nil {
 		purego.RegisterLibFunc(&p.windowGone, cachedLib, "ar_window_gone")
+	}
+	if _, err := purego.Dlsym(cachedLib, "ar_space_count"); err == nil {
+		purego.RegisterLibFunc(&p.spaceCount, cachedLib, "ar_space_count")
 	}
 	if _, err := purego.Dlsym(cachedLib, "ar_switch_space"); err == nil {
 		purego.RegisterLibFunc(&p.switchSpace, cachedLib, "ar_switch_space")
@@ -550,6 +554,16 @@ func (p *darwinProvider) ListDisplays() ([]protocol.DisplayInfo, error) {
 		return nil, err
 	}
 	return list, nil
+}
+
+func (p *darwinProvider) SpaceCount() int {
+	if p.switchSpace == nil {
+		return 0
+	}
+	if p.spaceCount == nil {
+		return 1
+	}
+	return max(1, int(p.spaceCount()))
 }
 
 // SwitchSpace: see SpaceSwitcher.

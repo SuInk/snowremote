@@ -2,21 +2,20 @@ package uiapp
 
 import (
 	"fmt"
-	"strings"
 
 	"github.com/egoist/mygo/ui"
 )
 
 // MARK: - Removing a device
 //
-// 移除设备 undoes what lets a device in: its pairing with this Mac, and its place on the AnyRemote
-// account. It is on the row's right click and on the device's own page.
+// 移除设备 undoes what lets a device in: its pairing with this Mac, and its place in the device
+// group. It is on the row's right click and on the device's own page.
 
 // deviceRemoval is what removing a row of 我的设备 takes away.
 type deviceRemoval struct {
 	name     string
 	peers    []string // pairings with this Mac: every one the row stands for
-	accounts []string // the same of its IDs on the account
+	accounts []string // its IDs in the device group
 }
 
 // removalOf is what removing d would undo; ok is false when nothing keeps d in the list but being
@@ -34,29 +33,19 @@ func (a *App) removalOf(d sideDevice) (r deviceRemoval, ok bool) {
 		return r, false
 	}
 	r.name = d.name
-	// A phone set up again has a new ID and one row (myPhones): the older ones go with it, or the row
-	// would come right back.
-	stands := func(otherID, otherName string) bool {
-		return otherID == id || d.kind == devPhone && otherName != "" && sameDeviceName(otherName, d.name)
-	}
-	for _, ad := range a.accountDevices() {
-		if !ad.IsSelf && (ad.DeviceID == id || !ad.isComputer() && stands(ad.DeviceID, ad.DeviceName)) {
+	for _, ad := range a.groupDevices() {
+		if !ad.IsSelf && ad.DeviceID == id {
 			r.accounts = append(r.accounts, ad.DeviceID)
 		}
 	}
 	if a.localHost != nil {
 		for _, p := range a.localHost.TrustedPeers() {
-			if stands(p.DeviceID, p.DeviceName) {
+			if p.DeviceID == id {
 				r.peers = append(r.peers, p.DeviceID)
 			}
 		}
 	}
 	return r, len(r.accounts) > 0 || len(r.peers) > 0
-}
-
-func sameDeviceName(x, y string) bool {
-	norm := func(n string) string { return strings.ToLower(strings.TrimSuffix(strings.TrimSpace(n), ".local")) }
-	return norm(x) == norm(y)
 }
 
 // askRemoveDevice opens the question for d.
@@ -70,6 +59,7 @@ func (a *App) askRemoveDevice(d sideDevice) {
 func (a *App) removeDevice(r deviceRemoval) {
 	if a.localHost != nil {
 		for _, id := range r.peers {
+			a.disconnectOther(id)
 			a.localHost.RemoveTrustedPeer(id)
 			a.localHost.DisconnectClient(id)
 			a.clearRecords(id)
@@ -80,29 +70,16 @@ func (a *App) removeDevice(r deviceRemoval) {
 		return
 	}
 	for _, id := range r.accounts {
+		a.disconnectOther(id)
 		if a.connectedTo(id) {
 			a.disconnectRemote()
 			a.page = navDevices
 		}
 		a.clearRecords(id)
 	}
-	if a.acctBusy { // accountCall would drop it without a word
-		a.errorBanner = tr("账号正忙，请稍后再移除")
-		return
+	for _, id := range r.accounts {
+		a.group.Command("remove", id)
 	}
-	a.accountCall(func() error {
-		for _, id := range r.accounts {
-			if err := a.acct.RemoveDevice(id); err != nil {
-				return err
-			}
-		}
-		return nil
-	}, func(err error) {
-		if err != nil {
-			a.errorBanner = fmt.Sprintf(tr("没能把“%s”从账号移除：%s"), r.name, err.Error())
-		}
-		a.refreshAccount()
-	})
 }
 
 // renderRemoveDeviceSheet asks before removing, in the app's own sheet.
@@ -110,10 +87,7 @@ func (a *App) renderRemoveDeviceSheet(c *ui.Context) {
 	r := a.removeAsk
 	note := tr("它和这台 Mac 的配对会作废，正在进行的控制会断开。以后要再连接，需要重新配对。")
 	if len(r.accounts) > 0 {
-		note = tr("这台设备会退出账号。重新登录同一账号后，仍可直接连接。若其他电脑没允许过本机，需在那些电脑上单独移除该设备。")
-	}
-	if max(len(r.peers), len(r.accounts)) > 1 {
-		note += tr("同名的其他设备记录会一起移除。")
+		note = tr("移出设备组后，在线电脑将断开它的连接并撤销授权。离线电脑会在下次同步时处理。")
 	}
 	macDialog(c, &a.removeAskOpen, fmt.Sprintf(tr("移除“%s”？"), r.name), note, func() {
 		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {

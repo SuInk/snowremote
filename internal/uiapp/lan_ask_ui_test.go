@@ -56,19 +56,19 @@ func TestLANAskSheet(t *testing.T) {
 	}
 }
 
-// This computer asks to be let in at another: its digits are up, with a way to sign in while on no account.
-func TestAskingSheetOffersSignIn(t *testing.T) {
+// This computer asks to be let in at another: its digits are up, without a login prompt.
+func TestAskingSheetDoesNotRequireLogin(t *testing.T) {
 	a, _, tt := macApp(t)
 	a.askingCode = "123456"
-	if !pump(t, tt, time.Second, func() bool { return tt.HasText("123456") && tt.HasText("登录账号") }) {
-		t.Fatalf("no digits or no way to sign in; texts: %v", tt.Texts())
+	if !pump(t, tt, time.Second, func() bool { return tt.HasText("123456") && !tt.HasText("登录账号") }) {
+		t.Fatalf("missing code or unexpected login; texts: %v", tt.Texts())
 	}
 	snap(t, tt, "desktop_asking.png")
-	a.openSignIn() // what 登录账号 does
-	if !pump(t, tt, time.Second, func() bool { return a.signInOpen && !tt.HasText("123456") }) {
+	a.openPairDialog()
+	if !pump(t, tt, time.Second, func() bool { return a.pairDialogOpen && !tt.HasText("123456") }) {
 		t.Fatal("the digits are over the sign-in")
 	}
-	a.signInOpen = false
+	a.pairDialogOpen = false
 	if !pump(t, tt, time.Second, func() bool { return tt.HasText("123456") }) {
 		t.Fatal("still asked, but the digits didn't come back")
 	}

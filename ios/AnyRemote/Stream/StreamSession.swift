@@ -608,7 +608,8 @@ final class StreamSession: ObservableObject {
             model.setPrefs(hostID, own)
         }
     }
-    private let hostID: String
+    let hostID: String
+    var hostOS: String? { model?.snapshot?.host.os }
 
     private weak var model: AppModel?
     private let receiver = FrameReceiver()
@@ -708,7 +709,10 @@ final class StreamSession: ObservableObject {
         measuredAway = nil
     }
 
-    private var core: MobilecoreCore? { model?.core }
+    private var core: MobilecoreCore? {
+        guard let model, model.connection.host.hostID == hostID else { return nil }
+        return model.core
+    }
     private var windowID: Int64 { Int64(target.window.windowID) }
 
     /// The window as the computer last described it, for its size in points.
@@ -972,7 +976,8 @@ final class StreamSession: ObservableObject {
         var e = ev
         e["window_id"] = Int(target.window.windowID)
         guard let data = try? JSONSerialization.data(withJSONObject: e), let json = String(data: data, encoding: .utf8) else { return }
-        core?.sendInput(json)
+        if alongside && (model?.connection.answers != true || model?.snapshot?.host.screenLocked == true) { return }
+        core?.sendHostInput(hostID, eventJSON: json)
     }
 
     /// A click at p (relative to the window), counting quick repeats as double and triple clicks.

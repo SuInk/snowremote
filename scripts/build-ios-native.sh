@@ -7,6 +7,7 @@
 #   scripts/build-ios-native.sh release [OUT.ipa]   # sideload + OUT-appstore.ipa, no upload
 #   scripts/build-ios-native.sh ipa [OUT.ipa]       # alias for release
 #   scripts/build-ios-native.sh sideload [OUT.ipa]  # CI or canary, no Apple account
+#   ANYREMOTE_COMPACT=1 uses Android SDK zipalign for slower Zopfli compression of the sideload copy.
 #
 # The App Store IPA is exported from the untouched archive. Only the sideload copy is re-signed.
 set -euo pipefail
@@ -46,11 +47,13 @@ if ! command -v gomobile >/dev/null || ! command -v gobind >/dev/null; then
 fi
 
 # Rebuild the core when any Go file changed since the last build, and always for a release.
-if [[ "$MODE" == release || "$MODE" == sideload ]] || [[ ! -d "$FW" ]] || [[ -n "$(find mobilecore internal -name '*.go' -newer "$FW" -print -quit)" ]]; then
+if [[ "$MODE" == release || "$MODE" == sideload || ! -d "$FW" ]] || \
+   [[ scripts/go-build-tags.txt -nt "$FW" || scripts/build-ios-native.sh -nt "$FW" ]] || \
+   [[ -n "$(find mobilecore internal -name '*.go' -newer "$FW" -print -quit)" ]]; then
   echo "== 打包 Go 核心 (gomobile, iOS)…"
   mkdir -p "$(dirname "$FW")"
   rm -rf "$FW"
-  gomobile bind -target=ios,iossimulator -iosversion=17.0 -ldflags="-s -w" -o "$FW" ./mobilecore
+  gomobile bind -trimpath -tags="$(cat scripts/go-build-tags.txt)" -target=ios,iossimulator -iosversion=17.0 -ldflags="-s -w" -o "$FW" ./mobilecore
 fi
 
 DERIVED="$ROOT_DIR/ios/build"
@@ -116,6 +119,9 @@ a,b,c=map(int,m.groups()); print(a*1000000+b*1000+c)' "$VERSION")"
     cp -R "$APP" "$BUNDLE"
     rm -rf "$BUNDLE/_CodeSignature" "$BUNDLE/PlugIns"
     rm -f "$BUNDLE/embedded.mobileprovision"
+    # Strip only the sideload copy before re-signing. Keep the archive,
+    # the dSYM and the App Store IPA untouched.
+    xcrun strip "$BUNDLE/AnyRemote"
     if [[ -d "$BUNDLE/Frameworks" ]]; then
       find "$BUNDLE/Frameworks" -maxdepth 1 \( -name '*.framework' -o -name '*.dylib' \) -print0 |
         while IFS= read -r -d '' fw; do
@@ -123,7 +129,16 @@ a,b,c=map(int,m.groups()); print(a*1000000+b*1000+c)' "$VERSION")"
         done
     fi
     codesign --force --sign - --timestamp=none "$BUNDLE"
-    ditto -c -k --norsrc --keepParent "$STAGE/Payload" "$STAGE/sideload.ipa"
+    if [[ "${ANYREMOTE_COMPACT:-0}" == 1 ]]; then
+      SDK="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
+      ZIPALIGN="$(ls -d "$SDK"/build-tools/*/zipalign | sort -V | tail -1)"
+      # Info-ZIP writes sizes in local headers. Recompressing ditto's streaming
+      # headers with zipalign would produce an archive that ditto cannot read.
+      (cd "$STAGE" && /usr/bin/zip -q -9 -y -r input.zip Payload)
+      "$ZIPALIGN" -z 1 "$STAGE/input.zip" "$STAGE/sideload.ipa"
+    else
+      ditto -c -k --norsrc --keepParent --zlibCompressionLevel 9 "$STAGE/Payload" "$STAGE/sideload.ipa"
+    fi
     python3 scripts/verify-ios-ipa.py "$STAGE/sideload.ipa" sideload "$VERSION" "$BUILD_NUM"
 
     # Never overwrite a previous good release with a failed or unverified export.

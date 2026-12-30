@@ -27,16 +27,28 @@ import (
 // keepHostUp starts this computer's host again when it isn't running (the port was taken at launch,
 // say), so nothing has to be switched on for other devices to come in.
 func (a *App) keepHostUp() {
+	if a.hostKeep {
+		return
+	}
 	a.hostKeep = true
 	go func() {
-		for range time.Tick(15 * time.Second) {
-			a.runUI(func() {
-				if a.hostKeep && a.localHost == nil {
-					a.startEmbeddedHost()
-				}
-			})
+		tick := time.NewTicker(15 * time.Second)
+		defer tick.Stop()
+		for {
+			select {
+			case <-a.scanCtx.Done():
+				return
+			case <-tick.C:
+				a.runUI(a.retryEmbeddedHost)
+			}
 		}
 	}()
+}
+
+func (a *App) retryEmbeddedHost() {
+	if a.hostKeep && !a.settings.HostOff && a.localHost == nil {
+		a.startEmbeddedHost()
+	}
 }
 
 // awakeMinBattery is the charge, in percent, below which a laptop that isn't plugged in may sleep.
@@ -248,7 +260,7 @@ func (a *App) renderPhonePrefs(c *ui.Context) {
 			}
 		}
 	}
-	a.renderAccountGroup(c)
+	a.renderDeviceGroup(c)
 	prefsRows(c, a.hostControlRow)
 	a.renderPermsMissing(c)
 	for _, g := range prefsGroups() {
@@ -368,17 +380,16 @@ func (a *App) wireguardSummary() string {
 }
 
 func (a *App) loginRow(c *ui.Context) {
-	macSettingRow(c, tr("开机时打开"), "", func() {
+	macSettingRow(c, tr("开机时打开"), tr("登录系统后自动打开，停在登录界面时不会启动"), func() {
 		on := a.openAtLogin()
 		if macSwitch(c.Key("gen-login"), &on).Label(tr("开机时打开")).Changed() {
-			if a.win != nil { // a real app, not a test
-				if err := mygo.App.SetOpenAtLogin(on); err != nil {
-					c.Toast(err.Error())
-				}
+			var system loginSystem
+			if a.win != nil {
+				system = mygo.App
 			}
-			a.loginItem = &on
-			a.settings.LoginItemSet = true
-			a.saveSettings()
+			if err := a.changeLoginItem(system, on); err != nil {
+				c.Toast(err.Error())
+			}
 		}
 	})
 }
@@ -566,7 +577,7 @@ func (a *App) hostControlRow(c *ui.Context) {
 				a.triggerMissingPermissionsGuide()
 			}
 		case !a.tailnetSignedIn() && a.localHost != nil && !a.settings.HostOff:
-			if macButton(c.Key("mac-status-signin"), tr("登录…"), true).Clicked() {
+			if macButton(c.Key("mac-status-signin"), tr("关联设备"), true).Clicked() {
 				a.tailnetLogin(c)
 			}
 		}
@@ -597,6 +608,7 @@ func (a *App) setHostOff(off bool) {
 		a.stopEmbeddedHost()
 	} else {
 		a.startEmbeddedHost()
+		a.keepHostUp()
 	}
 }
 
@@ -620,7 +632,7 @@ func (a *App) renderHostOffSheet(c *ui.Context) {
 		})
 }
 
-// openAtLogin asks macOS once whether AnyRemote opens at login; the switch keeps it after that.
+// Recheck on focus so system changes appear without restarting the app.
 func (a *App) openAtLogin() bool {
 	if a.loginItem == nil {
 		on := false

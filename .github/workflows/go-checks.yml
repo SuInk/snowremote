@@ -9,6 +9,7 @@ on:
       - "**.go"
       - go.mod
       - go.sum
+      - scripts/go-build-tags.txt
       - .github/workflows/go-checks.yml
 
 permissions:
@@ -37,3 +38,5 @@ jobs:
           GOOS=windows GOARCH=amd64 go build ./...
       - name: Test
         run: go test ./...
+      - name: Test connectivity with packaged features
+        run: go test -short -tags="$(cat scripts/go-build-tags.txt)" ./internal/tailnet ./internal/clientconn ./mobilecore

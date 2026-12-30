@@ -43,3 +43,35 @@ android/.kotlin/
 /demos/nsgo-home/.nsgo/
 # Temporary copies left by the video encoder
 /assets/demo-video/*.mp4.sb-*
+
+# Local credentials, signing material, deployment state and device profiles
+.env
+.env.*
+!.env.example
+*.p8
+*.p12
+*.pfx
+*.pem
+*.key
+*.jks
+*.keystore
+*.mobileprovision
+signing.properties
+.wrangler/
+.dev.vars*
+*.tfstate*
+/data/
+**/identity.json
+**/activity.json
+**/groups.json
+**/account_session.json
+**/account_chain.json
+**/account_access.json
+**/group.json
+**/group.json.tmp
+**/group_access.json
+**/group_access.json.tmp
+**/groups.json.tmp
+**/ui_settings.json
+*.sqlite*
+*.db

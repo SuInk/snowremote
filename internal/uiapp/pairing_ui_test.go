@@ -119,16 +119,16 @@ func TestSettingsHoldTailscale(t *testing.T) {
 	snap(t, tt, "prefs_tailscale.png")
 }
 
-func TestDevicesPageOffersSignIn(t *testing.T) {
+func TestDevicesPageOffersPairing(t *testing.T) {
 	a := newTestApp(t)
 	a.page = navDevices
 	tt := ui.NewTesterWith(a.View, 412, 868, ui.TesterOptions{})
 	tt.SetScale(2)
 	tt.SetInsets(50, 0, 28, 0)
 	if !pump(t, tt, 2*time.Second, func() bool {
-		return tt.HasText("登录") && tt.HasText("同一账号的电脑和手机会自动出现")
+		return tt.HasText("关联设备") && !tt.HasText("登录")
 	}) {
-		t.Fatalf("devices page has no Tailscale login card; texts: %v", tt.Texts())
+		t.Fatalf("devices page has no pairing card; texts: %v", tt.Texts())
 	}
 }
 
@@ -258,7 +258,7 @@ func TestPreferencesAreFew(t *testing.T) {
 	}
 	stay, _ := closeStaysText()
 	if !pump(t, tt, 2*time.Second, func() bool {
-		for _, w := range []string{"账号", "通用", "保持唤醒", "开机时打开", "语言", "设备连接", "关于", stay} {
+		for _, w := range []string{"设备组与网络", "通用", "保持唤醒", "开机时打开", "语言", "设备连接", "关于", stay} {
 			if !tt.HasText(w) {
 				return false
 			}
@@ -275,7 +275,7 @@ func TestPreferencesAreFew(t *testing.T) {
 			}
 		}
 	}
-	gone("通用", "连接记录", "本机地址", "局域网里的陌生设备可以请求连接", "服务器", "网络", "高级", "反馈问题或建议", "检查更新…", "有公告时通知", "播放电脑的声音", "有设备连上、收到消息或文件时通知", "合盖也保持唤醒",
+	gone("通用", "连接记录", "本机地址", "局域网里的陌生设备可以请求连接", "服务器", "网络设置", "高级", "反馈问题或建议", "检查更新…", "有公告时通知", "播放电脑的声音", "有设备连上、收到消息或文件时通知", "合盖也保持唤醒",
 		"Tailscale 账号", "WireGuard", "画质", "网关", "Connect 网关", "滚轮速度倍率", "恢复出厂默认偏好设置", srv.PIN())
 	if n := strings.Count(strings.Join(tt.Texts(), "\n"), "去授权…"); n > 0 {
 		t.Errorf("the permission banner doubles the status card; texts: %v", tt.Texts())
@@ -334,10 +334,10 @@ func TestPreferencesAreFew(t *testing.T) {
 	if tt.HasText("AnyRemote " + shownVersion()) {
 		t.Error("the version is at the foot of 设置's sidebar; it is in 关于")
 	}
-	click("账号", "登录 Tailscale", "用自建服务器", "其他网络", "WireGuard")
-	click("WireGuard", "返回 账号", "用你自己的网络连接，一般不用开")
+	click("设备组与网络", "登录 Tailscale", "用自建服务器", "其他网络", "WireGuard")
+	click("WireGuard", "返回 设备组与网络", "用你自己的网络连接，一般不用开")
 	snap(t, tt, "desktop_prefs_wireguard.png")
-	click("返回 账号", "其他网络")
+	click("返回 设备组与网络", "其他网络")
 
 	// The narrow layout's page names open the page each is part of here.
 	for sub, want := range map[string]string{"host": "保持唤醒", "control": "保持唤醒", "tailscale": "登录 Tailscale", "wireguard": "WireGuard", "connlog": "连接记录"} {
@@ -350,17 +350,17 @@ func TestPreferencesAreFew(t *testing.T) {
 	// Searching finds a page by what is on it.
 	a.prefsSub, a.deviceSearch = "general", "测试版"
 	tt.Frame()
-	gone("a search for 测试版", "账号")
+	gone("a search for 测试版", "设备组与网络")
 	if !tt.HasText("关于") {
 		t.Error("测试版 should find 关于")
 	}
 	a.deviceSearch = "剪贴板"
 	tt.Frame()
-	gone("a search for 剪贴板", "账号", "关于")
+	gone("a search for 剪贴板", "设备组与网络", "关于")
 	a.deviceSearch = "headscale"
 	tt.Frame()
 	gone("a search for headscale", "关于", "没有符合的设置")
-	if !tt.HasText("账号") {
+	if !tt.HasText("设备组与网络") {
 		t.Error("headscale should find 账号")
 	}
 }

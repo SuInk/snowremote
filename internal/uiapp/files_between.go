@@ -130,7 +130,7 @@ func (a *App) noteOffer(o protocol.FileOffer) {
 func (a *App) takeOffer(cli *clientconn.Client, id, name string, o protocol.FileOffer) {
 	var path string
 	var size int64
-	err := cli.SameAccount(context.Background())
+	err := cli.VerifyFileSender(context.Background())
 	if err == nil {
 		path, size, err = saveOffer(cli, o)
 	}

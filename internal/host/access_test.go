@@ -33,7 +33,7 @@ func TestOnlyTailnetOrFixedCode(t *testing.T) {
 
 	open := start("")
 	_, _, err = clientconn.Connect(clientconn.ConnectOptions{Endpoint: open.ln.Addr().String(), Store: phone, ForceTCP: true})
-	if err == nil || !strings.Contains(err.Error(), "AnyRemote 账号") {
+	if err == nil || !strings.Contains(err.Error(), "匹配码") {
 		t.Fatalf("a stranger got in, or not with the account reason: %v", err)
 	}
 

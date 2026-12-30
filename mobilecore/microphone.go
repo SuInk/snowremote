@@ -43,6 +43,15 @@ func (c *Core) StartMicrophone(rate int) (*Microphone, error) {
 	default:
 		m.route = "AnyRemote Mic"
 	}
+	c.mu.Lock()
+	if cli != c.cli {
+		c.mu.Unlock()
+		go m.pump()
+		m.Close()
+		return nil, errors.New("连接已切换")
+	}
+	c.mic = m
+	c.mu.Unlock()
 	go m.pump()
 	return m, nil
 }

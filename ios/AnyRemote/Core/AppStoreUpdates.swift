@@ -1,0 +1,191 @@
+import Foundation
+import StoreKit
+import MarketplaceKit
+
+struct AppStoreRelease: Equatable {
+    enum Destination: Equatable {
+        case appStore(Int64)
+        case testFlight(build: String, expires: Date)
+    }
+
+    let version: String
+    let destination: Destination
+
+    static let testFlightURL = URL(string: "https://testflight.apple.com/join/GEKs567Y")!
+    var url: URL {
+        switch destination {
+        case .appStore(let id): URL(string: "https://apps.apple.com/app/id\(id)")!
+        case .testFlight: Self.testFlightURL
+        }
+    }
+
+    var channel: String {
+        switch destination {
+        case .appStore: "App Store"
+        case .testFlight: "TestFlight"
+        }
+    }
+
+    var displayVersion: String {
+        switch destination {
+        case .appStore: version
+        case .testFlight(let build, _): "\(version) (\(build))"
+        }
+    }
+
+    enum Status: Equatable {
+        case unlisted, noBeta, current, incompatible, failed
+        case available(AppStoreRelease)
+    }
+
+    private struct Response: Decodable {
+        struct Listing: Decodable {
+            let bundleId: String
+            let trackId: Int64
+            let version: String
+            let minimumOsVersion: String
+            let releaseDate: Date
+            let currentVersionReleaseDate: Date?
+        }
+        let results: [Listing]
+    }
+
+    private struct BetaFeed: Decodable {
+        struct Release: Decodable {
+            let version: String
+            let build: String
+            let minimumOS: String
+            let expiresAt: Int64
+        }
+        let release: Release?
+    }
+
+    private static func components(_ version: String) throws -> [Int] {
+        let parts = version.split(separator: ".", omittingEmptySubsequences: false)
+        guard (1...3).contains(parts.count) else { throw URLError(.cannotParseResponse) }
+        var values = [0, 0, 0]
+        for (index, part) in parts.enumerated() {
+            guard part.allSatisfy({ $0.isASCII && $0.isNumber }), let value = Int(part) else {
+                throw URLError(.cannotParseResponse)
+            }
+            values[index] = value
+        }
+        return values
+    }
+
+    static func status(data: Data, bundle: String, installed: String, system: String, now: Date = Date()) throws -> Status {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let response = try decoder.decode(Response.self, from: data)
+        guard let app = response.results.first(where: { $0.bundleId == bundle }),
+              app.trackId > 0, app.releaseDate <= now, (app.currentVersionReleaseDate ?? app.releaseDate) <= now
+        else { return .unlisted }
+        guard try components(installed).lexicographicallyPrecedes(components(app.version)) else { return .current }
+        guard try !components(system).lexicographicallyPrecedes(components(app.minimumOsVersion)) else { return .incompatible }
+        return .available(Self(version: app.version, destination: .appStore(app.trackId)))
+    }
+
+    static func betaStatus(data: Data, installed: String, build: String, system: String, now: Date = Date()) throws -> Status {
+        guard let beta = try JSONDecoder().decode(BetaFeed.self, from: data).release else { return .noBeta }
+        let expires = Date(timeIntervalSince1970: TimeInterval(beta.expiresAt))
+        guard expires > now else { return .noBeta }
+        // Build numbers can start over on a new marketing version.
+        let local = try components(installed) + components(build)
+        let offered = try components(beta.version) + components(beta.build)
+        guard local.lexicographicallyPrecedes(offered) else { return .current }
+        guard try !components(system).lexicographicallyPrecedes(components(beta.minimumOS)) else { return .incompatible }
+        return .available(Self(version: beta.version, destination: .testFlight(build: beta.build, expires: expires)))
+    }
+
+    // StoreKit gives a three-letter code, while the lookup endpoint takes two.
+    static func country(_ storefront: String?, fallback: String?) throws -> String {
+        let region = storefront.flatMap { Locale(identifier: "und_" + $0).region?.identifier } ?? fallback
+        guard let region, region.count == 2, region.allSatisfy({ $0.isASCII && $0.isLetter }) else {
+            throw URLError(.badURL)
+        }
+        return region.lowercased()
+    }
+
+    private static func fetch(_ url: URL) async throws -> Data {
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
+        request.httpShouldHandleCookies = false
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
+        return data
+    }
+
+    static func lookup() async throws -> Status {
+        guard let installed = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
+              let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String else {
+            throw URLError(.cannotParseResponse)
+        }
+        let os = ProcessInfo.processInfo.operatingSystemVersion
+        let system = "\(os.majorVersion).\(os.minorVersion).\(os.patchVersion)"
+        let service = await AppModel.accountService
+        return try await lookup(distributor: AppDistributor.current, service: service,
+                                installed: installed, build: build, system: system, get: fetch)
+    }
+
+    static func lookup(distributor: AppDistributor, service: String, installed: String, build: String,
+                       system: String, get: (URL) async throws -> Data) async throws -> Status {
+        if case .testFlight = distributor {
+            guard let url = URL(string: service + "/v1/updates/testflight") else { throw URLError(.badURL) }
+            return try await betaStatus(data: get(url), installed: installed, build: build, system: system)
+        }
+        guard let bundle = Bundle.main.bundleIdentifier,
+              var query = URLComponents(string: "https://itunes.apple.com/lookup") else { throw URLError(.badURL) }
+        let storefront = await Storefront.current
+        let region = try country(storefront?.countryCode, fallback: Locale.current.region?.identifier)
+        query.queryItems = [
+            URLQueryItem(name: "bundleId", value: bundle),
+            URLQueryItem(name: "country", value: region),
+            URLQueryItem(name: "entity", value: "software"),
+        ]
+        guard let url = query.url else { throw URLError(.badURL) }
+        return try await status(data: get(url), bundle: bundle, installed: installed, system: system)
+    }
+}
+
+@MainActor
+final class AppStoreUpdates: ObservableObject {
+    @Published private(set) var status: AppStoreRelease.Status?
+    @Published private(set) var checking = false
+    @Published private var skipped: String?
+    private let defaults: UserDefaults
+    private let lookup: () async throws -> AppStoreRelease.Status
+    private var retryAt = Date.distantPast
+    private static let skippedKey = "skippedAppStoreVersion"
+
+    init(defaults: UserDefaults = .standard, lookup: @escaping () async throws -> AppStoreRelease.Status = AppStoreRelease.lookup) {
+        self.defaults = defaults
+        self.lookup = lookup
+        skipped = defaults.string(forKey: Self.skippedKey)
+    }
+
+    var reminder: AppStoreRelease? {
+        guard case .available(let app) = status, app.displayVersion != skipped else { return nil }
+        return app
+    }
+
+    func skip(_ app: AppStoreRelease) {
+        skipped = app.displayVersion
+        defaults.set(app.displayVersion, forKey: Self.skippedKey)
+    }
+
+    func check(manual: Bool = false, now: Date = Date()) async {
+        if case .available(let app) = status, case .testFlight(_, let expires) = app.destination, now >= expires {
+            status = .noBeta
+            retryAt = .distantPast
+        }
+        guard !checking, manual || now >= retryAt else { return }
+        checking = true
+        defer { checking = false }
+        do {
+            status = try await lookup()
+            retryAt = now.addingTimeInterval(6 * 3600)
+        } catch {
+            status = .failed
+            retryAt = now.addingTimeInterval(15 * 60)
+        }
+    }
+}

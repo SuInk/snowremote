@@ -1,5 +1,7 @@
 package com.anyremote.app.stream
 
+import com.anyremote.app.core.HostInfo
+import com.anyremote.app.core.json
 import com.anyremote.app.stream.StreamBarItem.*
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
@@ -9,6 +11,16 @@ import org.junit.Test
 /// The same cases as the iPhone app's StreamBarTests.swift.
 class StreamBarTest {
     private val standard = StreamBarLayout.of("")
+
+    @Test fun overviewDoesNotRequireMultipleDesktops() {
+        for (count in listOf(null, 1, 3)) {
+            val field = count?.let { ",\"space_count\":$it" }.orEmpty()
+            val host = json.decodeFromString<HostInfo>("{\"spaces\":true$field}")
+            assertTrue(host.spaces)
+            assertEquals(count == 3, host.canStepSpace)
+        }
+        assertEquals(false, HostInfo().spaces)
+    }
 
     @Test fun neverEditedIsTheRowAsItComes() {
         assertEquals(standard.standard, standard)

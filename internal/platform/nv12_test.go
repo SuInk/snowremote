@@ -73,3 +73,36 @@ func TestH264Headers(t *testing.T) {
 		t.Fatalf("%v from none", got)
 	}
 }
+
+func TestWinVideoPortrait(t *testing.T) {
+	for _, tc := range []struct {
+		w, h, maxWidth int
+		limitHeight    bool
+		wantW, wantH   int
+	}{
+		{1200, 2600, 1200, false, 1200, 2600},
+		{1180, 2380, 1180, false, 1180, 2380},
+		{1200, 2600, 960, false, 960, 2080},
+		{1200, 2600, 0, true, 1062, 2304},
+		{1180, 2380, 0, true, 1142, 2304},
+		{2600, 1200, 0, true, 2600, 1200},
+		{3840, 2160, 0, false, 3840, 2160},
+		{2160, 3840, 0, false, 2160, 3840},
+		{2880, 5120, 0, false, 2304, 4096},
+		{5120, 2880, 0, false, 4096, 2304},
+		{1440, 5000, 0, false, 1178, 4096},
+		{3000, 3000, 0, false, 2304, 2304},
+		{1179, 2379, 0, false, 1178, 2378},
+	} {
+		limits := winVideoLimits{maxWidth: tc.maxWidth, limitHeight: tc.limitHeight}
+		w, h := limits.size(tc.w, tc.h)
+		if w != tc.wantW || h != tc.wantH || !validWinVideoSize(w, h) {
+			t.Errorf("%+v: got %d×%d", tc, w, h)
+		}
+	}
+	for _, size := range [][2]int{{2306, 2600}, {2600, 2306}, {1200, 4098}, {4098, 1200}, {1179, 2380}, {1180, 2379}, {62, 2580}, {1920, 0}} {
+		if validWinVideoSize(size[0], size[1]) {
+			t.Errorf("accepted invalid H.264 size %v", size)
+		}
+	}
+}

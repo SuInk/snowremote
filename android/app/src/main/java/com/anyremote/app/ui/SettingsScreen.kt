@@ -56,12 +56,23 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AccountCircle
 import androidx.compose.material.icons.outlined.Devices
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.outlined.DesktopWindows
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.IconButton
+import com.anyremote.app.core.orderedDevices
 import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.Laptop
 import androidx.compose.material.icons.outlined.PhoneAndroid
 import androidx.compose.material.icons.outlined.PhoneIphone
 import com.anyremote.app.core.ACCOUNT_SERVICE
-import com.anyremote.app.core.AccountDevice
+import com.anyremote.app.core.GroupDevice
 import com.anyremote.app.core.Computer
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Key
@@ -87,37 +98,19 @@ import androidx.compose.material3.TextButton
 @Composable
 fun SettingsScreen(model: AppModel) {
     var page by remember { mutableStateOf<String?>(null) }
-    val acct = model.account
+    val acct = model.group
     val deviceCount = when {
-        acct.signedIn && !acct.pending && !acct.status?.devices.isNullOrEmpty() -> acct.status?.devices?.size ?: 0
-        !acct.signedIn && model.tailnet.status.running && model.tailnet.status.onlinePeers.isNotEmpty() -> model.tailnet.status.onlinePeers.size
-        else -> model.computers.first.size
+        acct.joined && !acct.state?.devices.isNullOrEmpty() -> acct.state?.devices?.size ?: 0
+        else -> 1 + model.computers.first.size
     }
     Scaffold(topBar = { TopAppBar(title = { Text("设置", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold) }) }) { inner ->
         LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = inner.calculateTopPadding() + 8.dp, bottom = 24.dp)) {
             item {
-                val shown = model.tailnet.status.shown
-                val remoteOn = model.tailnet.status.running || model.wireguard.status.state == "running"
                 Group("") {
-                    AccountRow(
-                        {
-                            if (acct.signedIn) AccountAvatar(acct, 52.dp)
-                            else if (model.onSomeAccount) TailnetAvatar(shown, 52.dp)
-                            else Icon(Icons.Outlined.AccountCircle, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(52.dp))
-                        },
-                        if (acct.signedIn) acct.profile.name.ifEmpty { "已登录" } else shown?.title ?: "登录",
-                        when {
-                            acct.signedIn && model.tailnet.status.running && !acct.pending -> "2 个账号已连接"
-                            acct.signedIn && !remoteOn && !acct.pending -> "${accountSub(model)} · 仅限同一 Wi‑Fi"
-                            acct.signedIn -> accountSub(model)
-                            model.onSomeAccount -> "${shown?.service ?: "Tailscale"} ${if (model.tailnet.status.running) "已连接" else "没连上"}"
-                            else -> "登录后，在外面也能连电脑"
-                        },
-                    ) { page = if (model.onSomeAccount) "network" else "signin" }
-                }
-            }
-            item {
-                Group("") {
+                    IconRow(Icons.Outlined.Devices, "关联设备", "生成或输入匹配码") { page = "pair" }
+                    Divider(56.dp)
+                    IconRow(Icons.Outlined.Hub, "跨网连接", if (model.group.online) "设备组已连接" else "设备组、Tailscale、WireGuard") { page = "network" }
+                    Divider(56.dp)
                     IconRow(Icons.Outlined.Devices, "我的设备", value = if (deviceCount > 0) "$deviceCount" else "") { page = "devices" }
                     Divider(56.dp)
                     if (!model.onSomeAccount) {
@@ -149,7 +142,7 @@ fun SettingsScreen(model: AppModel) {
         "display" -> DisplayPreferencesPage(back)
         "feedback" -> FeedbackPage(model, close = back)
         "own" -> OwnNetworksPage(model, back)
-        "signin" -> SignInPage(model, back)
+        "pair" -> PairPage(model, back)
         "keys" -> Dialog(onDismissRequest = back, properties = DialogProperties(usePlatformDefaultWidth = false)) { SshCredentialsScreen(model, back) }
         "about" -> SubPage("关于", back) {
             item {
@@ -177,7 +170,7 @@ fun SettingsScreen(model: AppModel) {
                 Note("全程端到端加密")
                 val uri = LocalUriHandler.current
                 Group("") {
-                    SwitchRow("匿名使用统计", "用随机安装标识统计活跃量，发送平台、版本和登录状态", model.anonymousActivity) {
+                    SwitchRow("匿名使用统计", "用随机安装标识统计活跃量，发送平台和版本", model.anonymousActivity) {
                         model.changeAnonymousActivity(it)
                     }
                     Divider()
@@ -192,12 +185,15 @@ fun SettingsScreen(model: AppModel) {
 @Composable
 private fun MyDevicesPage(model: AppModel, close: () -> Unit) {
     val ctx = LocalContext.current
-    val acct = model.account
+    val acct = model.group
     var editingComputer by remember { mutableStateOf<Computer?>(null) }
-    var removing by remember { mutableStateOf<AccountDevice?>(null) }
-    val accountDevices = if (acct.signedIn && !acct.pending) acct.status?.devices.orEmpty() else emptyList()
+    var removing by remember { mutableStateOf<GroupDevice?>(null) }
+    var pairing by remember { mutableStateOf(false) }
+    val local = GroupDevice(model.deviceId, model.deviceName(), "android", isSelf = true, online = true)
     val computersById = model.computers.first.associateBy { it.id }
-    val onlineIds = model.computers.first.filter { it.found }.map { it.id }.toSet()
+    val devices = orderedDevices(acct.state?.devices.orEmpty().ifEmpty {
+        computersById.values.map { GroupDevice(it.id, it.name, "desktop", online = it.found) }
+    }, local)
     val hasUnlock = model.unlock.savedIds
 
     val lanIps = remember {
@@ -221,100 +217,104 @@ private fun MyDevicesPage(model: AppModel, close: () -> Unit) {
         Toast.makeText(ctx, "已复制 $ip", Toast.LENGTH_SHORT).show()
     }
 
-    fun deviceIps(comp: Computer?): String {
-        val ep = comp?.nearby?.endpoint?.ifEmpty { comp.saved?.endpoints.orEmpty() }.orEmpty()
+    fun deviceIps(comp: Computer?): List<String> {
+        val ep = comp?.nearby?.endpoint?.takeIf { it.isNotBlank() } ?: comp?.saved?.endpoints.orEmpty()
         return ep.split(",")
             .map { it.trim().substringBeforeLast(":") }
-            .filter { it.isNotEmpty() && it != "127.0.0.1" }
+            .filter { it.isNotEmpty() && it != "127.0.0.1" && !it.endsWith(".group.invalid") }
             .distinct()
-            .take(2)
-            .joinToString(" · ")
     }
 
     SubPage("我的设备", close) {
-        if (accountDevices.isNotEmpty()) {
-            val sorted = accountDevices.sortedWith(compareByDescending<AccountDevice> { it.isSelf }.thenBy { model.title(it) })
-            item {
-                Group("") {
-                    sorted.forEachIndexed { i, d ->
-                        if (i > 0) Divider(56.dp)
+        item {
+            Group("") {
+                devices.forEach { d ->
+                    androidx.compose.runtime.key(d.deviceId) {
                         val title = model.title(d).ifEmpty { "设备" }
+                        val pc = if (d.isPhone || d.isSelf) null else computersById[d.deviceId]
+                            ?: Computer(id = d.deviceId, name = title, reach = Computer.Reach.OFFLINE, onAccount = acct.joined)
+                        val current = model.connection.connected && model.connection.host.hostId == d.deviceId
+                        val connected = current || model.retainedHost(d.deviceId)
+                        val ips = if (d.isSelf) (lanIps.map { it.second } + tailnetIps + wgIps).distinct() else deviceIps(pc)
                         val status = when {
                             d.isSelf -> "本机"
-                            d.deviceId in onlineIds -> "在线"
-                            else -> ""
+                            connected -> "已连接"
+                            d.online || pc?.found == true -> "在线"
+                            else -> "离线"
                         }
-                        val icon = when (d.platform) {
-                            "ios" -> Icons.Outlined.PhoneIphone
-                            "android" -> Icons.Outlined.PhoneAndroid
-                            else -> Icons.Outlined.Laptop
-                        }
-                        val comp = if (!d.isPhone) computersById[d.deviceId] ?: Computer(id = d.deviceId, name = title, reach = Computer.Reach.OFFLINE, onAccount = true) else null
-                        val ipSub = if (d.isSelf) {
-                            (lanIps.map { it.second } + tailnetIps).distinct().take(2).joinToString(" · ")
-                        } else deviceIps(comp)
+                        var menu by remember { mutableStateOf(false) }
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .let { if (comp != null) it.clickable { editingComputer = comp } else it }
-                                .padding(start = 16.dp, end = if (d.isSelf) 16.dp else 4.dp, top = 10.dp, bottom = 10.dp),
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 72.dp)
+                                .clickable { if (pc != null) editingComputer = pc else menu = true }
+                                .padding(start = 16.dp, top = 8.dp, bottom = 8.dp),
                         ) {
-                            Icon(icon, null, tint = if (d.isSelf) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(22.dp))
+                            val icon = when (d.platform) {
+                                "ios" -> Icons.Outlined.PhoneIphone
+                                "android" -> Icons.Outlined.PhoneAndroid
+                                else -> Icons.Outlined.DesktopWindows
+                            }
+                            Icon(icon, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(30.dp))
                             Spacer(Modifier.width(14.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                if (ipSub.isNotEmpty()) {
-                                    Text(ipSub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Column(Modifier.weight(1f).padding(end = 6.dp)) {
+                                Text(title, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(if (!d.isPhone && model.upgradeForPairing(d.deviceId)) "$status · 升级电脑端可用匹配码" else status, style = MaterialTheme.typography.bodySmall,
+                                        color = if (connected) PairGreen else MaterialTheme.colorScheme.onSurfaceVariant)
+                                    if (d.deviceId in hasUnlock) {
+                                        Spacer(Modifier.width(4.dp))
+                                        Icon(Icons.Outlined.Key, "已保存开机密码", modifier = Modifier.size(14.dp))
+                                    }
                                 }
                             }
-                            if (!d.isPhone && d.deviceId in hasUnlock) {
-                                Icon(Icons.Outlined.Key, "已保存开机密码", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(6.dp))
+                            if (d.isSelf) {
+                                Button(
+                                    onClick = {
+                                        if (acct.state?.request.isNullOrEmpty() && acct.state?.code.isNullOrEmpty()) acct.command("create")
+                                        pairing = true
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = PairGreen, contentColor = Color.White),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                ) { Text("查看匹配码", style = MaterialTheme.typography.labelLarge) }
                             }
-                            if (status.isNotEmpty()) {
-                                Text(status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                            if (!d.isSelf) {
-                                TextButton(onClick = { removing = d }) { Text("移除", color = MaterialTheme.colorScheme.error) }
+                            Box {
+                                IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "$title 的更多操作", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
+                                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                                    if (pc != null) DropdownMenuItem(text = { Text("编辑") }, onClick = { menu = false; editingComputer = pc })
+                                    ips.forEach { ip ->
+                                        DropdownMenuItem(text = { Text("复制 $ip") }, onClick = { menu = false; copyIp(ip) })
+                                    }
+                                    if (d.deviceId.isNotEmpty()) DropdownMenuItem(text = { Text("复制设备编号") }, onClick = {
+                                        menu = false
+                                        val clip = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                        clip?.setPrimaryClip(ClipData.newPlainText("设备编号", d.deviceId))
+                                    })
+                                    if (connected) DropdownMenuItem(text = { Text("断开连接") }, onClick = {
+                                        menu = false
+                                        if (current) model.disconnect() else model.core?.disconnectRetained(d.deviceId)
+                                    })
+                                    if (acct.joined) DropdownMenuItem(
+                                        text = { Text(if (d.isSelf) "退出设备组" else "移除设备", color = MaterialTheme.colorScheme.error) },
+                                        onClick = { menu = false; removing = d },
+                                    )
+                                }
                             }
                         }
                     }
                 }
-                Note("点击电脑可编辑名称、连接设置与开机密码。")
             }
-        } else if (model.computers.first.isNotEmpty()) {
-            item {
-                Group("") {
-                    model.computers.first.forEachIndexed { i, c ->
-                        if (i > 0) Divider(56.dp)
-                        val ipSub = deviceIps(c)
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.fillMaxWidth().clickable { editingComputer = c }.padding(horizontal = 16.dp, vertical = 12.dp),
-                        ) {
-                            Icon(Icons.Outlined.Laptop, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
-                            Spacer(Modifier.width(14.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text(c.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                if (ipSub.isNotEmpty()) {
-                                    Text(ipSub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                }
-                            }
-                            if (c.id in hasUnlock) {
-                                Icon(Icons.Outlined.Key, "已保存开机密码", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(6.dp))
-                            }
-                            if (c.found) {
-                                Text("在线", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                        }
-                    }
-                }
-                Note("点击电脑可编辑名称、连接设置与开机密码。")
+        }
+        item {
+            Button(
+                onClick = { pairing = true }, modifier = Modifier.fillMaxWidth().height(56.dp),
+                shape = RoundedCornerShape(16.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = PairGreen, contentColor = Color.White),
+            ) {
+                Icon(Icons.Outlined.Devices, null)
+                Spacer(Modifier.width(8.dp))
+                Text("关联设备", style = MaterialTheme.typography.titleMedium)
             }
-        } else {
-            item { Note("还没有设备。在「电脑」页添加或登录账号即可显示。") }
+            Note("在一台设备上查看匹配码，在另一台设备上点「关联设备」并输入。")
         }
 
         // Local device IP addresses integrated directly into 我的设备 (tap to copy).
@@ -344,13 +344,14 @@ private fun MyDevicesPage(model: AppModel, close: () -> Unit) {
         }
     }
 
+    if (pairing) PairPage(model) { pairing = false }
     editingComputer?.let { c -> ComputerEditPage(model, c) { editingComputer = null } }
     removing?.let { d ->
         AlertDialog(
             onDismissRequest = { removing = null },
-            title = { Text("移除「${model.title(d)}」？") },
-            text = { Text("它会退出账号。没允许过这台手机的电脑，还要在那台电脑上移除它。") },
-            confirmButton = { TextButton(onClick = { removing = null; acct.removeDevice(d) }) { Text("移除", color = MaterialTheme.colorScheme.error) } },
+            title = { Text(if (d.isSelf) "退出设备组？" else "移除「${model.title(d)}」？") },
+            text = { Text(if (d.isSelf) "退出后需重新关联才能使用设备组跨网连接。" else "移出设备组后，其他电脑同步时会断开与它的连接并撤销授权。") },
+            confirmButton = { TextButton(onClick = { removing = null; acct.removeDevice(d) }) { Text(if (d.isSelf) "退出" else "移除", color = MaterialTheme.colorScheme.error) } },
             dismissButton = { TextButton(onClick = { removing = null }) { Text("取消") } },
         )
     }
@@ -436,9 +437,9 @@ private fun DisplayPreferencesPage(close: () -> Unit) {
 
 /// The one sign-in page, over whatever asked for it.
 @Composable
-internal fun SignInPage(model: AppModel, close: () -> Unit) {
-    val done = { model.account.error = null; close() }
-    Dialog(onDismissRequest = done, properties = DialogProperties(usePlatformDefaultWidth = false)) { SignInScreen(model, done) }
+internal fun PairPage(model: AppModel, close: () -> Unit) {
+    val done = { close() }
+    Dialog(onDismissRequest = done, properties = DialogProperties(usePlatformDefaultWidth = false)) { PairScreen(model, done) }
 }
 
 /// A full-screen page one level down in 设置, with 返回.
