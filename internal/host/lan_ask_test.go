@@ -86,6 +86,49 @@ func TestLANAsking(t *testing.T) {
 		t.Fatal("the question stayed up")
 	}
 
+	// A phone that cancels and immediately reconnects preempts its own stale prompt cleanly
+	// instead of getting "电脑上正在确认另一台设备，请稍后再试".
+	var secondAllowed atomic.Int32
+	firstUp := make(chan struct{})
+	firstGone := make(chan struct{})
+	retryingPhone := device()
+	answer = func(ctx context.Context) bool {
+		if secondAllowed.Add(1) == 1 {
+			close(firstUp)
+			<-ctx.Done()
+			close(firstGone)
+			return false
+		}
+		return true
+	}
+	cctx2, stop2 := context.WithCancel(context.Background())
+	firstErr := make(chan error, 1)
+	go func() {
+		_, _, err := clientconn.Connect(clientconn.ConnectOptions{
+			Endpoint:    ep,
+			Store:       retryingPhone,
+			AskApproval: true,
+			Context:     cctx2,
+		})
+		firstErr <- err
+	}()
+	select {
+	case <-firstUp:
+	case <-time.After(5 * time.Second):
+		t.Fatal("first prompt never appeared")
+	}
+	stop2()
+	// Immediately reconnect with the same device without waiting for the ping ticker.
+	if err := connect(retryingPhone, true); err != nil {
+		t.Fatalf("same-device immediate retry failed: %v", err)
+	}
+	select {
+	case <-firstGone:
+	case <-time.After(5 * time.Second):
+		t.Fatal("first prompt was not dismissed by retry")
+	}
+	<-firstErr
+
 	// One refusal quiets every unknown device for a while.
 	time.Sleep(100 * time.Millisecond)
 	answer = func(context.Context) bool { return false }

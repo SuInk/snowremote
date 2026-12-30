@@ -2446,7 +2446,7 @@ final class AppModel: ObservableObject {
     // Username and password on the AnyRemote account service. The Go core signs with this phone's key and
     // keeps the account's device list, so computers on the same account connect without a code or a separate approval.
 
-    static let accountService = "https://anyremote.0oq.net"
+    static let accountService = "https://snowremote.com"
 
     /// The core hands over the sign-in whenever it changes (a refresh token works once): keep the newest.
     fileprivate func accountSessionChanged(_ data: Data) {
@@ -2527,19 +2527,14 @@ final class AppModel: ObservableObject {
         startAccountPolling()
     }
 
-    /// 第一次用: makes the account for the way just signed in with.
+    /// 第一次用: legacy flow removed in mobilecore (first sign-in now creates an account directly).
     func createNewAccount() async {
-        await accountAction({ core in
-            var err: NSError?
-            let s = core.accountCreateNew(&err)
-            if let err { throw err }
-            return try Self.json(s, as: AccountStatus.self)
-        }) { signedInWith($0) }
+        newWay = nil
+        usingExisting = false
     }
 
-    /// 以前用过: back to the ways to sign in; the next one also adds the new way.
+    /// 以前用过: legacy flow removed in mobilecore.
     func useExistingAccount() {
-        core?.accountUseExisting()
         accountError = nil
         usingExisting = true
     }
@@ -2555,7 +2550,6 @@ final class AppModel: ObservableObject {
         guard newWay != nil else { return }
         newWay = nil
         usingExisting = false
-        if let core { Task.detached { core.accountForgetNewWay() } } // it waits for a call under way
     }
 
     func signIn(username: String, password: String, register: Bool) async -> Bool {

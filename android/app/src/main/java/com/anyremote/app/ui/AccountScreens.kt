@@ -127,7 +127,7 @@ fun AccountGroup(model: AppModel) {
         AlertDialog(
             onDismissRequest = { confirmSignOut = false },
             title = { Text("退出登录？") },
-            text = { Text("退出后仍可用匹配码关联设备。已有设备组会保留。") },
+            text = { Text("退出后仍可在同一 Wi-Fi 下通过电脑端「允许」弹窗直连。") },
             confirmButton = { TextButton(onClick = { confirmSignOut = false; acct.signOut() }) { Text("退出", color = MaterialTheme.colorScheme.error) } },
             dismissButton = { TextButton(onClick = { confirmSignOut = false }) { Text("取消") } },
         )

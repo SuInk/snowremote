@@ -256,13 +256,8 @@ fun DevicesScreen(model: AppModel, arranging: Boolean, arrange: (Boolean) -> Uni
                         DropdownMenu(expanded = plus, onDismissRequest = { plus = false }) {
                             DropdownMenuItem(
                                 text = { Text(say("发现新设备", "Discover new devices")) },
-                                leadingIcon = { Icon(Icons.Outlined.WifiTethering, null) },
+                                leadingIcon = { Icon(Icons.Outlined.DesktopWindows, null) },
                                 onClick = { plus = false; showingDiscovery = true },
-                            )
-                            DropdownMenuItem(
-                                text = { Text(say("关联设备", "Pair device")) },
-                                leadingIcon = { Icon(Icons.Outlined.Devices, null) },
-                                onClick = { plus = false; pairing = true },
                             )
                             DropdownMenuItem(
                                 text = { Text(say("手动添加", "Add manually")) },
@@ -289,7 +284,7 @@ fun DevicesScreen(model: AppModel, arranging: Boolean, arrange: (Boolean) -> Uni
             Box(Modifier.padding(top = inner.calculateTopPadding(), bottom = if (arranging) inner.calculateBottomPadding() else 0.dp).fillMaxSize()) {
                 ComputerList(
                     model, query = bar.q, servers = true, arranging = arranging, ticked = ticked, groupBy = groupBy,
-                    ignoredMap = ignoredMap, onUpdateIgnored = ::updateIgnored,
+                    ignoredMap = ignoredMap, onUpdateIgnored = ::updateIgnored, onOpenDiscovery = { showingDiscovery = true },
                 ) { ticked = if (it in ticked) ticked - it else ticked + it }
             }
         }
@@ -302,6 +297,7 @@ fun DevicesScreen(model: AppModel, arranging: Boolean, arrange: (Boolean) -> Uni
         AutoDiscoverySheet(
             model = model,
             ignoredMap = ignoredMap,
+            onIgnore = { key, name -> updateIgnored(ignoredMap + (key to name)) },
             onRestore = { key -> updateIgnored(ignoredMap - key) },
             onRestoreAll = { updateIgnored(emptyMap()) },
             onDismiss = { showingDiscovery = false },
@@ -355,6 +351,7 @@ fun ComputerList(
     groupBy: DeviceGroupBy = DeviceGroupBy.CUSTOM,
     ignoredMap: Map<String, String> = emptyMap(),
     onUpdateIgnored: (Map<String, String>) -> Unit = {},
+    onOpenDiscovery: () -> Unit = {},
     tick: (String) -> Unit = {},
 ) {
     var prompt by remember { mutableStateOf<GroupPrompt?>(null) }
@@ -401,144 +398,25 @@ fun ComputerList(
                 (query.isEmpty() || it.name.contains(query, true)) && serverIgnoreKey(it) !in ignoredMap
             }
             val autoCount = autoComputers.size + autoServers.size
-            var autoOpen by remember { mutableStateOf(true) }
-            if (!arranging && autoCount > 0) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable { autoOpen = !autoOpen }
-                        .padding(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 6.dp),
-                ) {
-                    Text(
-                        "${say("发现新设备", "New devices")} $autoCount",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Icon(
-                        if (autoOpen) Icons.Filled.KeyboardArrowDown else Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                        if (autoOpen) "收起" else "展开",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                if (autoOpen || query.isNotEmpty()) {
-                    var selectedFailure by remember { mutableStateOf<Pair<Computer, ConnectFailure>?>(null) }
-                    selectedFailure?.let { (comp, f) ->
-                        FailureSheet(model, comp.name, f, { selectedFailure = null }) { model.switchTo(comp) }
-                    }
-                    autoComputers.forEach { comp ->
-                        androidx.compose.runtime.key("auto-pc-${comp.id}") {
-                            val isConnecting = comp.id == currentId && c.connecting
-                            val fail = model.failure(comp)
-                            val isServer = comp.nearby?.hasGui == false
-                            var rowMenu by remember { mutableStateOf(false) }
-                            DeviceCard {
-                                Box {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .tapOrHold(
-                                                onTap = { if (!isConnecting) { if (fail != null) selectedFailure = comp to fail else model.switchTo(comp) } },
-                                                onMenu = { rowMenu = true },
-                                            )
-                                            .padding(start = 16.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
-                                    ) {
-                                        Icon(
-                                            if (isServer) Icons.Outlined.Terminal else Icons.Outlined.Laptop,
-                                            null,
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(26.dp),
-                                        )
-                                        Spacer(Modifier.width(14.dp))
-                                        Column(Modifier.weight(1f)) {
-                                            Text(comp.name.ifEmpty { "电脑" }, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                            Text(
-                                                when {
-                                                    isConnecting -> "正在连接…"
-                                                    fail != null -> fail.label
-                                                    isServer -> "仅终端 · ${comp.reachText}"
-                                                    else -> comp.reachText
-                                                },
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = if (fail != null) Color(0xFFFF9500) else MaterialTheme.colorScheme.onSurfaceVariant,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                        }
-                                        Spacer(Modifier.width(8.dp))
-                                        if (isConnecting) {
-                                            CircularProgressIndicator(Modifier.padding(end = 10.dp).size(20.dp), strokeWidth = 2.dp)
-                                        } else {
-                                            FilledTonalButton(
-                                                onClick = { if (fail != null) selectedFailure = comp to fail else model.switchTo(comp) },
-                                                shape = RoundedCornerShape(999.dp),
-                                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                                            ) { Text("连接", style = MaterialTheme.typography.labelLarge) }
-                                            IconButton(onClick = { rowMenu = true }) {
-                                                Icon(Icons.Outlined.MoreHoriz, "${comp.name} 的更多操作", tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                                            }
-                                        }
-                                    }
-                                    DropdownMenu(expanded = rowMenu, onDismissRequest = { rowMenu = false }) {
-                                        DropdownMenuItem(text = { Text("连接") }, onClick = { rowMenu = false; if (fail != null) selectedFailure = comp to fail else model.switchTo(comp) })
-                                        DropdownMenuItem(
-                                            text = { Text("忽略") },
-                                            leadingIcon = { Icon(Icons.Outlined.VisibilityOff, null) },
-                                            onClick = { rowMenu = false; onUpdateIgnored(ignoredMap + (comp.id to comp.name.ifEmpty { "电脑" })) },
-                                        )
-                                    }
-                                }
-                            }
+            if (query.isEmpty() && !arranging && autoCount > 0) {
+                val previewNames = (autoComputers.map { it.name.ifEmpty { "电脑" } } + autoServers.map { it.name })
+                val summary = previewNames.take(2).joinToString(" · ") + if (previewNames.size > 2) " 等" else ""
+                DeviceCard {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(onClick = onOpenDiscovery)
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("发现 $autoCount 台新设备", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                            Text(summary.ifEmpty { "点此一键连接或添加" }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
-                    }
-                    autoServers.forEach { s ->
-                        androidx.compose.runtime.key("auto-srv-${s.name}-${s.way}") {
-                            val isVnc = s.way == ConnectWay.VNC
-                            var rowMenu by remember { mutableStateOf(false) }
-                            val igKey = serverIgnoreKey(s)
-                            DeviceCard {
-                                Box {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .tapOrHold(onTap = { model.add(s) }, onMenu = { rowMenu = true })
-                                            .padding(start = 16.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
-                                    ) {
-                                        Icon(
-                                            if (isVnc) Icons.Outlined.DesktopWindows else Icons.Outlined.Terminal,
-                                            null,
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(26.dp),
-                                        )
-                                        Spacer(Modifier.width(14.dp))
-                                        Column(Modifier.weight(1f)) {
-                                            Text(s.name, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                            Text(if (isVnc) "屏幕共享" else "SSH", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        }
-                                        Spacer(Modifier.width(8.dp))
-                                        FilledTonalButton(
-                                            onClick = { model.add(s) },
-                                            shape = RoundedCornerShape(999.dp),
-                                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                                        ) { Text("添加", style = MaterialTheme.typography.labelLarge) }
-                                        IconButton(onClick = { rowMenu = true }) {
-                                            Icon(Icons.Outlined.MoreHoriz, "${s.name} 的更多操作", tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        }
-                                    }
-                                    DropdownMenu(expanded = rowMenu, onDismissRequest = { rowMenu = false }) {
-                                        DropdownMenuItem(text = { Text("添加") }, onClick = { rowMenu = false; model.add(s) })
-                                        DropdownMenuItem(
-                                            text = { Text("忽略") },
-                                            leadingIcon = { Icon(Icons.Outlined.VisibilityOff, null) },
-                                            onClick = { rowMenu = false; onUpdateIgnored(ignoredMap + (igKey to s.name)) },
-                                        )
-                                    }
-                                }
-                            }
+                        Spacer(Modifier.width(8.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("查看", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
                         }
                     }
                 }
@@ -1198,24 +1076,13 @@ internal fun FailureSheet(model: AppModel, name: String, f: ConnectFailure, clos
             }
             Spacer(Modifier.height(24.dp))
             if (f.offerSignIn) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Button(
-                        onClick = { close(); model.openPairCode(showOwnCode = false) },
-                        modifier = Modifier.weight(1f).height(48.dp),
-                    ) { Text(say("输入匹配码", "Enter code"), maxLines = 1) }
-                    FilledTonalButton(
-                        onClick = { close(); model.openPairCode(showOwnCode = true) },
-                        modifier = Modifier.weight(1f).height(48.dp),
-                    ) { Text(say("显示匹配码", "Show code"), maxLines = 1) }
-                }
-                Spacer(Modifier.height(10.dp))
                 val acctName = model.account.profile.name.ifEmpty { "SnowRemote" }
                 val acctLabel = if (model.account.signedIn) {
                     say("查看当前账号（$acctName）", "Account ($acctName)")
                 } else {
                     say("登录 SnowRemote 账号", "Sign in to SnowRemote")
                 }
-                FilledTonalButton(
+                Button(
                     onClick = { close(); model.openAccountFromPrompt() },
                     modifier = Modifier.fillMaxWidth().height(48.dp),
                 ) { Text(acctLabel, maxLines = 1, overflow = TextOverflow.Ellipsis) }
@@ -1414,6 +1281,7 @@ private fun PickRow(title: String, sub: String?, on: Boolean, picture: (@Composa
 private fun AutoDiscoverySheet(
     model: AppModel,
     ignoredMap: Map<String, String>,
+    onIgnore: (String, String) -> Unit,
     onRestore: (String) -> Unit,
     onRestoreAll: () -> Unit,
     onDismiss: () -> Unit,
@@ -1466,7 +1334,10 @@ private fun AutoDiscoverySheet(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
-                            Spacer(Modifier.width(8.dp))
+                            Spacer(Modifier.width(4.dp))
+                            IconButton(onClick = { onIgnore(comp.id, comp.name.ifEmpty { "电脑" }) }) {
+                                Icon(Icons.Outlined.VisibilityOff, "忽略", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
                             FilledTonalButton(onClick = { onRestore(comp.id); onDismiss(); model.switchTo(comp) }) { Text("连接") }
                         }
                     }
@@ -1495,7 +1366,10 @@ private fun AutoDiscoverySheet(
                                     overflow = TextOverflow.Ellipsis,
                                 )
                             }
-                            Spacer(Modifier.width(8.dp))
+                            Spacer(Modifier.width(4.dp))
+                            IconButton(onClick = { onIgnore(serverIgnoreKey(srv), srv.name) }) {
+                                Icon(Icons.Outlined.VisibilityOff, "忽略", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
                             FilledTonalButton(onClick = { onRestore(serverIgnoreKey(srv)); onDismiss(); model.add(srv) }) { Text("添加") }
                         }
                     }

@@ -56,29 +56,9 @@ type Status struct {
 	AdminPath string `json:"admin_path,omitempty"`
 	// Provider is the way this device signed in ("" when not known: signed in by an older version).
 	Provider string `json:"provider,omitempty"`
-	// NewWay is set, and nothing else, when a sign-in's way has no account yet: this device is not
-	// signed in. Ask the person, then call CreateNew, or UseExisting and sign in with the way they used
-	// before; ForgetNewWay when they give up.
-	NewWay *NewWay `json:"new_way,omitempty"`
-	// Linked is the way UseExisting's sign-in added to the account; LinkError why it couldn't be (the
-	// sign-in itself went through).
-	Linked    string `json:"linked,omitempty"`
-	LinkError string `json:"link_error,omitempty"`
 	// Merge is set when a Link call found that the way to sign in is another account's: nothing was
 	// added. Show what that account has, and call Merge when the person wants the two to be one.
 	Merge *account.MergeOffer `json:"merge,omitempty"`
-}
-
-// NewWay is a way to sign in that no account has yet.
-type NewWay struct {
-	Provider string `json:"provider"`
-	Label    string `json:"label,omitempty"` // whose it is: an address or a name
-}
-
-// newWay is a NewWay waiting for the person's answer.
-type newWay struct {
-	serviceURL, provider, ticket string
-	link                         bool // UseExisting: add it to the account signed in to next
 }
 
 // ErrNotSignedIn means there is no sign-in to use.
@@ -103,8 +83,6 @@ type Session struct {
 
 	mu  sync.Mutex
 	cur *Saved
-	// asked is the way to sign in that has no account yet, until the person says what to do with it.
-	asked *newWay
 	// merge is the ticket of the last Status.Merge.
 	merge string
 	// renewedAt is when AccessToken last swapped a token that wasn't active, so a device left waiting
@@ -274,8 +252,7 @@ func (s *Session) passwordSignIn(serviceURL, username, password string, register
 }
 
 // GitHubSignIn signs this device in with the code GitHub's page gave and the PKCE verifier it was
-// opened with (internal/oauth). A first sign-in is asked about first (Status.NewWay); CreateNew then
-// makes the account.
+// opened with (internal/oauth).
 func (s *Session) GitHubSignIn(serviceURL, code, verifier string) (Status, error) {
 	return s.signIn(serviceURL, account.ProviderGitHub, "", func(ctx context.Context, cl *account.Client, proof account.DeviceProof) (account.SignInResult, error) {
 		return cl.GitHubSignIn(ctx, code, verifier, proof)
@@ -359,8 +336,7 @@ func Providers(serviceURL string) (account.Providers, error) {
 // signIn signs this device in with call, keeps the sign-in, and starts the account's chain when it has
 // none yet. username is what the device was signed in as ("": the account's first, if any).
 //
-// provider is the way it signs in. When no account has it yet, nothing is signed in and the Status
-// carries NewWay.
+// Let the service create an account for a new identity. Linking and merging are explicit Settings actions.
 func (s *Session) signIn(serviceURL, provider, username string, call func(context.Context, *account.Client, account.DeviceProof) (account.SignInResult, error)) (Status, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -374,18 +350,25 @@ func (s *Session) signIn(serviceURL, provider, username string, call func(contex
 	if err != nil {
 		return Status{}, err
 	}
-	proof.AskNew = true
 	cl := &account.Client{BaseURL: serviceURL}
 	res, err := call(ctx, cl, proof)
 	if err != nil {
 		return Status{}, err
 	}
 	if res.Ticket != "" {
-		s.asked = &newWay{serviceURL: serviceURL, provider: provider, ticket: res.Ticket}
-		return Status{NewWay: &NewWay{Provider: provider, Label: res.NewWayLabel}}, nil
+		// A service that still asks for confirmation needs a fresh device proof.
+		proof, err = account.SignDeviceProof(me, s.DeviceName, s.Platform, time.Now())
+		if err != nil {
+			return Status{}, err
+		}
+		res, err = cl.CreateFromTicket(ctx, res.Ticket, proof)
+		if err != nil {
+			return Status{}, err
+		}
 	}
-	asked := s.asked
-	s.asked = nil
+	if res.AccountID == "" || res.AccessToken == "" || res.RefreshToken == "" {
+		return Status{}, errors.New("账号服务未返回完整的登录信息")
+	}
 	if s.cur != nil && s.cur.AccountID != res.AccountID {
 		s.clearChain() // leaving the account this device was on
 	} else {
@@ -403,64 +386,12 @@ func (s *Session) signIn(serviceURL, provider, username string, call func(contex
 	if err != nil {
 		return Status{}, err
 	}
-	if asked != nil && asked.link && asked.serviceURL == serviceURL {
-		linked, lerr := asked.provider, s.linkTicket(ctx, asked.ticket)
-		if lerr == nil {
-			if again, err := s.status(ctx); err == nil {
-				st = again
-			}
-			st.Linked = linked
-		} else {
-			st.LinkError = lerr.Error()
-		}
-	}
 	if username == "" && len(st.Usernames) > 0 && s.cur != nil {
 		next := *s.cur
 		next.Username = st.Usernames[0]
 		s.set(&next)
 	}
 	return st, nil
-}
-
-func (s *Session) linkTicket(ctx context.Context, ticket string) error {
-	cl, access, err := s.access(ctx)
-	if err != nil {
-		return err
-	}
-	return cl.LinkTicket(ctx, access, ticket)
-}
-
-// CreateNew makes a new account for the way the last sign-in's NewWay named, and signs in to it.
-func (s *Session) CreateNew() (Status, error) {
-	s.mu.Lock()
-	w := s.asked
-	if w != nil {
-		w.link = false
-	}
-	s.mu.Unlock()
-	if w == nil {
-		return Status{}, account.ErrTicketExpired
-	}
-	return s.signIn(w.serviceURL, w.provider, "", func(ctx context.Context, cl *account.Client, p account.DeviceProof) (account.SignInResult, error) {
-		return cl.CreateFromTicket(ctx, w.ticket, p)
-	})
-}
-
-// UseExisting says the person already has an account: the next sign-in, with the way they used before,
-// also adds the way NewWay named to it.
-func (s *Session) UseExisting() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.asked != nil {
-		s.asked.link = true
-	}
-}
-
-// ForgetNewWay drops a NewWay the person gave up on.
-func (s *Session) ForgetNewWay() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.asked = nil
 }
 
 // genesis starts the device chain without generating a recovery secret.

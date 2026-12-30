@@ -52,23 +52,6 @@ struct FailureSheet: View {
                     Text(failure.tip).font(.subheadline).foregroundStyle(.secondary).padding(.top, 8)
                 }
                 if failure.offerSignIn {
-                    HStack(spacing: 10) {
-                        Button {
-                            dismiss()
-                            model.openPairCode(showOwnCode: false)
-                        } label: {
-                            Text(say("输入匹配码", "Enter code")).font(.headline).frame(maxWidth: .infinity, minHeight: 40)
-                        }
-                        .buttonStyle(.borderedProminent)
-                        Button {
-                            dismiss()
-                            model.openPairCode(showOwnCode: true)
-                        } label: {
-                            Text(say("显示匹配码", "Show code")).font(.headline).frame(maxWidth: .infinity, minHeight: 40)
-                        }
-                        .buttonStyle(.bordered)
-                    }
-                    .padding(.top, 24)
                     Button {
                         dismiss()
                         model.openAccountFromPrompt()
@@ -78,8 +61,8 @@ struct FailureSheet: View {
                             : say("登录 SnowRemote 账号", "Sign in to SnowRemote")
                         Text(acctTitle).font(.headline).lineLimit(1).frame(maxWidth: .infinity, minHeight: 40)
                     }
-                    .buttonStyle(.bordered)
-                    .padding(.top, 10)
+                    .buttonStyle(.borderedProminent)
+                    .padding(.top, 24)
                     Button { dismiss(); retry() } label: {
                         Text(say("重新连接", "Reconnect")).font(.headline).frame(maxWidth: .infinity, minHeight: 40)
                     }

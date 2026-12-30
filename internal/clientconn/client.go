@@ -503,9 +503,10 @@ func connect(opts ConnectOptions, tail []devicechain.Record, preConn net.Conn, p
 		}
 	}
 	authEnv, _ := protocol.NewEnvelope(protocol.MsgHelloAuth, "init-2", protocol.HelloAuth{
-		ChainTail:  authTail,
-		CodeNonce:  codeNonce,
-		TakesFiles: opts.Callbacks.OnFileOffer != nil && !opts.Peek,
+		ChainTail:       authTail,
+		CodeNonce:       codeNonce,
+		ConfirmApproval: chal.Approval,
+		TakesFiles:      opts.Callbacks.OnFileOffer != nil && !opts.Peek,
 	})
 	if err := writeJSONEnvelope(sec, authEnv); err != nil {
 		_ = ws.Close()
@@ -547,6 +548,42 @@ func connect(opts ConnectOptions, tail []devicechain.Record, preConn net.Conn, p
 			return nil, protocol.StateSnapshot{Host: chal.Host}, &ErrPairingDenied{Reason: epErr.Message}
 		}
 		return nil, protocol.StateSnapshot{}, fmt.Errorf("%s", epErr.Message)
+	}
+	if chal.Approval && ackEnv.Type == protocol.MsgApprovalGranted {
+		if opts.Context != nil && opts.Context.Err() != nil {
+			_ = ws.Close()
+			return nil, protocol.StateSnapshot{}, opts.Context.Err()
+		}
+		confirmEnv, _ := protocol.NewEnvelope(protocol.MsgApprovalAck, ackEnv.RequestID, struct{}{})
+		if err := writeJSONEnvelope(sec, confirmEnv); err != nil {
+			_ = ws.Close()
+			return nil, protocol.StateSnapshot{}, err
+		}
+		_ = ws.SetReadDeadline(time.Now().Add(clientHandshakeTimeout))
+		rawAck, err = sec.ReadHandshake()
+		if err != nil {
+			_ = ws.Close()
+			if errors.Is(err, securechan.ErrOpen) {
+				return nil, protocol.StateSnapshot{}, ErrHandshakeSealed
+			}
+			return nil, protocol.StateSnapshot{}, err
+		}
+		if json.Unmarshal(rawAck, &ackEnv) != nil {
+			_ = ws.Close()
+			return nil, protocol.StateSnapshot{}, errors.New("invalid auth response")
+		}
+		if ackEnv.Type == protocol.MsgError {
+			var epErr protocol.ErrorPayload
+			_ = json.Unmarshal(ackEnv.Payload, &epErr)
+			_ = ws.Close()
+			if epErr.Code == protocol.ErrCodeHostDisconnected {
+				return nil, protocol.StateSnapshot{Host: chal.Host}, ErrHostDisconnected
+			}
+			if epErr.Code == protocol.ErrCodePairingDenied {
+				return nil, protocol.StateSnapshot{Host: chal.Host}, &ErrPairingDenied{Reason: epErr.Message}
+			}
+			return nil, protocol.StateSnapshot{}, fmt.Errorf("%s", epErr.Message)
+		}
 	}
 	if ackEnv.Type != protocol.MsgHelloAck {
 		_ = ws.Close()

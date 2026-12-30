@@ -23,8 +23,10 @@ const (
 	MsgHello          MessageType = "hello"
 	MsgHelloChallenge MessageType = "hello_challenge"
 	MsgHelloAuth      MessageType = "hello_auth"
-	MsgHelloCode      MessageType = "hello_code" // the computer's part of the approval code
-	MsgHelloAck       MessageType = "hello_ack"
+	MsgHelloCode       MessageType = "hello_code"       // the computer's part of the approval code
+	MsgApprovalGranted MessageType = "approval_granted" // host allowed; waits for client ACK before trusting
+	MsgApprovalAck     MessageType = "approval_ack"     // client confirms it is still waiting
+	MsgHelloAck        MessageType = "hello_ack"
 	MsgError          MessageType = "error"
 	MsgPing           MessageType = "ping"
 	MsgPong           MessageType = "pong"
@@ -408,6 +410,9 @@ const ErrCodePairingDenied = "pairing_denied"
 type HelloAuth struct {
 	// CodeNonce is the device's part of the approval code, when the challenge had Approval.
 	CodeNonce string `json:"code_nonce,omitempty"`
+	// ConfirmApproval means the device expects MsgApprovalGranted after a person allows it and
+	// replies with MsgApprovalAck before the host records trust and sends MsgHelloAck.
+	ConfirmApproval bool `json:"confirm_approval,omitempty"`
 	// TakesFiles means the device answers MsgFileOffer.
 	TakesFiles bool `json:"takes_files,omitempty"`
 	// ChainTail answers HelloChallenge.ChainWanted when no code was asked for. At most MaxChainTail.

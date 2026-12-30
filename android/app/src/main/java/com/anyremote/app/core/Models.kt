@@ -376,7 +376,7 @@ data class ConnectFailure(
                 say("已断开", "Disconnected"), say("对方电脑已断开连接。", "The remote computer ended the connection."), "", answered = true,
             )
             Mobilecore.ErrCodeNotOnAccount -> ConnectFailure(
-                say("需要授权", "Approval required"), say("请登录同一账号，或使用匹配码关联设备。", "Sign in to the same account, or pair with a matching code."), "",
+                say("需要授权", "Approval required"), say("请登录同一账号，或在同一 Wi-Fi 下重新连接并在电脑端点击「允许」。", "Sign in to the same account, or reconnect on the same Wi-Fi and click Allow on the computer."), "",
                 offerSignIn = true, answered = true,
             )
             Mobilecore.ErrCodeWrongHost -> ConnectFailure(
@@ -389,8 +389,8 @@ data class ConnectFailure(
                 val noCooldown = "太旧" in s.errorMessage || "校验" in s.errorMessage || "版本" in s.errorMessage
                 ConnectFailure(
                     say("连接失败", "Connection failed"),
-                    if (needsAuth) say("请登录同一账号，或使用匹配码关联设备。", "Sign in to the same account, or pair with a matching code.") else s.errorMessage,
-                    if (noCooldown) "" else say("关联匹配码或登录同一账号后可直接连接；若仅在电脑弹窗确认，请过半分钟再点「重新连接」。", "Pair with a code or sign in to the same account to connect right away, or wait half a minute to ask again."),
+                    if (needsAuth) say("请登录同一账号，或在同一 Wi-Fi 下重新连接并在电脑端点击「允许」。", "Sign in to the same account, or reconnect on the same Wi-Fi and click Allow on the computer.") else s.errorMessage,
+                    if (noCooldown) "" else say("登录同一账号后可直接连接；若仅在电脑弹窗确认，请过半分钟再点「重新连接」。", "Sign in to the same account to connect right away, or wait half a minute to ask again."),
                     offerSignIn = !noCooldown,
                     answered = true,
                 )
