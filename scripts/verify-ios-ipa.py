@@ -19,7 +19,7 @@ def verify(app, channel, version, build, bundle_id):
     for key, expected in (("CFBundleIdentifier", bundle_id), ("CFBundleDisplayName", "SnowRemote"),
                           ("CFBundleShortVersionString", version), ("CFBundleVersion", build)):
         require(info.get(key) == expected, f"{key} expected {expected}, got {info.get(key)}")
-    subprocess.run(["lipo", "-verify_arch", "arm64", str(app / info["CFBundleExecutable"])], check=True)
+    subprocess.run(["lipo", str(app / info["CFBundleExecutable"]), "-verify_arch", "arm64"], check=True)
     privacy = app / "PrivacyInfo.xcprivacy"
     require(privacy.is_file(), "missing PrivacyInfo.xcprivacy")
     require(plistlib.loads(privacy.read_bytes()) == plistlib.loads(MANIFEST.read_bytes()),
