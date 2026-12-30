@@ -66,16 +66,20 @@ jobs:
       - name: Prepare Android SDK and Gradle
         if: matrix.platform == 'android'
         run: |
-          sdkmanager "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358"
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
           # Use the upstream distribution on hosted runners. Keep the pinned SHA-256.
           sed -i 's|mirrors.cloud.tencent.com/gradle/|services.gradle.org/distributions/|' android/gradle/wrapper/gradle-wrapper.properties
       - name: Import macOS Developer ID certificate
-        if: matrix.platform == 'macos' && secrets.MACOS_CERT_P12_BASE64 != ''
+        if: matrix.platform == 'macos'
         env:
           MACOS_CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
           MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
         run: |
+          if [[ -z "$MACOS_CERT_P12_BASE64" ]]; then
+            echo "Developer ID not configured. Building an ad hoc test package."
+            exit 0
+          fi
           KC="$RUNNER_TEMP/snowremote-signing.keychain-db"
           KC_PASS="snowremote-ci-$(openssl rand -hex 12)"
           P12="$RUNNER_TEMP/dev-id.p12"
@@ -96,9 +100,9 @@ jobs:
           echo "MIC_DRIVER_SIGN_IDENTITY=$ID" >> "$GITHUB_ENV"
       - name: Build and verify packages
         env:
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+          APPLE_ID: ${{ matrix.platform == 'macos' && secrets.APPLE_ID || '' }}
+          APPLE_TEAM_ID: ${{ matrix.platform == 'macos' && secrets.APPLE_TEAM_ID || '' }}
+          APPLE_APP_PASSWORD: ${{ matrix.platform == 'macos' && secrets.APPLE_APP_PASSWORD || '' }}
         run: ./scripts/package-ci.sh "${{ matrix.platform }}" "$RUNNER_TEMP/packages"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
