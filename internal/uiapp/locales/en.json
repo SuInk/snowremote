@@ -944,6 +944,8 @@
   "仅局域网": "Local network only",
   "Tailscale 已登录": "Signed in to Tailscale",
   "Tailscale 已连上": "Tailscale connected",
+  "这台电脑的地址": "This computer’s address",
+  "点击复制 IP": "Click to copy IP address",
   "已复制": "Copied",
   "连接记录": "Connection history",
   "收到一条新消息": "New message",

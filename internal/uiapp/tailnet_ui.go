@@ -165,11 +165,17 @@ func renderTailnetPeers(c *ui.Context, peers []tailnet.Peer) {
 			if i > 0 {
 				macRowDivider(c)
 			}
-			ui.Row(c).FillWidth().MinHeight(40).Padding(6, 16).Gap(10).AlignItems(ui.Center).Children(func() {
+			ip := p.IPs[0]
+			b := ui.ButtonBase(c.Key("tn-peer-"+ip)).FillWidth().MinHeight(40).Padding(6, 16).Gap(10).
+				AlignItems(ui.Center).Label(p.Name + " " + ip).Tooltip(tr("点击复制 IP")).FocusRing(false)
+			if b.Hovered() {
+				b.Background(t.Text.Alpha(0.04))
+			}
+			b.Children(func() {
 				sf(c, "laptopcomputer", svgLaptop, 15).Color(t.TextMuted)
 				ui.Text(c, p.Name).FontSize(13).SingleLine().Shrink(1).MinWidth(0)
 				ui.Spacer(c)
-				ui.Text(c, p.IPs[0]).FontSize(12).FontFeatures("tnum").TextColor(t.TextMuted).SingleLine()
+				ui.Text(c, ip).FontSize(12).FontFeatures("tnum").TextColor(t.TextMuted).SingleLine()
 				way, col := tr("在线"), t.TextMuted
 				switch p.Path {
 				case "direct":
@@ -181,6 +187,10 @@ func renderTailnetPeers(c *ui.Context, peers []tailnet.Peer) {
 					ui.Text(c, way).FontSize(11).FontWeight(500).TextColor(col).SingleLine()
 				})
 			})
+			if b.Clicked() && ip != "" {
+				c.WriteClipboard(ip)
+				c.Toast(tr("已复制") + " " + ip)
+			}
 		}
 	})
 }

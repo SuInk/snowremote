@@ -346,13 +346,29 @@ func (a *App) renderTailnetAccount(c *ui.Context) {
 	}
 	name := tailnetAccountName(x)
 	ui.Column(c).FillWidth().Gap(8).Children(func() {
-		prefsRows(c, func(c *ui.Context) {
-			accountHeadRow(c, func() { circlePicture(c, 48, a.tailnetPicture(x), name) }, name, x.Login, nil)
-		}, func(c *ui.Context) {
-			macSettingRow(c, tr("服务器"), firstNonEmpty(x.ControlURL, tr("Tailscale 官方")), nil)
-		}, func(c *ui.Context) {
-			a.tailnetSwitchRow(c, tr("使用 Tailscale"), tr("关掉后仍然保持登录"))
-		})
+		rows := []func(*ui.Context){
+			func(c *ui.Context) {
+				accountHeadRow(c, func() { circlePicture(c, 48, a.tailnetPicture(x), name) }, name, x.Login, nil)
+			},
+			func(c *ui.Context) {
+				macSettingRow(c, tr("服务器"), firstNonEmpty(x.ControlURL, tr("Tailscale 官方")), nil)
+			},
+			func(c *ui.Context) {
+				a.tailnetSwitchRow(c, tr("使用 Tailscale"), tr("关掉后仍然保持登录"))
+			},
+		}
+		if a.settings.TailnetOn && len(a.tn.status.IPs) > 0 {
+			ip := a.tn.status.IPs[0]
+			rows = append(rows, func(c *ui.Context) {
+				macSettingRow(c, tr("这台电脑的地址"), ip, func() {
+					if macButton(c.Key("tn-self-ip-copy"), tr("复制"), false).Clicked() {
+						c.WriteClipboard(ip)
+						c.Toast(tr("已复制") + " " + ip)
+					}
+				})
+			})
+		}
+		prefsRows(c, rows...)
 		if x.Name != "" || x.Picture != "" {
 			from := "Tailscale"
 			if x.ControlURL != "" {

@@ -242,6 +242,14 @@ internal fun TailnetAccountPage(model: AppModel, close: () -> Unit) {
     val a = st.shown
     val service = a?.service ?: "Tailscale"
     var confirming by remember { mutableStateOf(false) }
+    val ctx = LocalContext.current
+    val copyIP: (String) -> Unit = { ip ->
+        if (ip.isNotEmpty()) {
+            val cm = ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+            cm.setPrimaryClip(android.content.ClipData.newPlainText("IP", ip))
+            android.widget.Toast.makeText(ctx, "已复制 $ip", android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
     LaunchedEffect(a == null) { if (a == null) close() } // signed out, here or by the server
     SubPage(service, close) {
         item {
@@ -259,20 +267,27 @@ internal fun TailnetAccountPage(model: AppModel, close: () -> Unit) {
             item {
                 Group("") {
                     SwitchRow("使用 $service", null, tn.on) { tn.turn(it) }
-                    st.ips?.firstOrNull()?.takeIf { st.running }?.let {
+                    st.ips?.firstOrNull()?.takeIf { st.running }?.let { ip ->
                         Divider()
-                        Row2("这台手机的地址", it)
+                        Row2("这台手机的地址", ip) { copyIP(ip) }
                     }
                 }
             }
             if (st.running && st.onlinePeers.isNotEmpty()) item {
                 Group("在线的设备") {
                     st.onlinePeers.forEachIndexed { i, p ->
+                        val ip = p.ips.firstOrNull().orEmpty()
                         if (i > 0) Divider()
-                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(enabled = ip.isNotEmpty()) { copyIP(ip) }
+                                .padding(horizontal = 16.dp, vertical = 10.dp),
+                        ) {
                             Column(Modifier.weight(1f)) {
                                 Text(p.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Small(p.ips.firstOrNull().orEmpty())
+                                Small(ip)
                             }
                             Small(pathText(p))
                         }
@@ -295,7 +310,7 @@ internal fun TailnetAccountPage(model: AppModel, close: () -> Unit) {
 
 private fun pathText(p: TailnetStatus.Peer): String = when (p.path) {
     "direct" -> "直连"
-    "derp" -> "经中继，会慢一些"
+    "derp" -> "中继"
     else -> "在线"
 }
 

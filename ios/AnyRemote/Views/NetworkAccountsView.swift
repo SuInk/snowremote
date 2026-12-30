@@ -229,6 +229,17 @@ struct TailnetAccountView: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.dismiss) private var dismiss
     @State private var confirming = false
+    @State private var copiedIP = ""
+
+    private func copyIP(_ ip: String) {
+        guard !ip.isEmpty else { return }
+        UIPasteboard.general.string = ip
+        copiedIP = ip
+        Task {
+            try? await Task.sleep(for: .seconds(1.5))
+            if copiedIP == ip { copiedIP = "" }
+        }
+    }
 
     var body: some View {
         let st = model.tailnet
@@ -258,18 +269,61 @@ struct TailnetAccountView: View {
             Group {
                 Section {
                     Toggle("使用 \(service)", isOn: Binding(get: { model.tailnetOn }, set: { model.setTailnet(on: $0) }))
-                    if st.running, let ip = st.ips?.first { LabeledContent("这台手机的地址", value: ip) }
-                }
-                if st.running, !st.onlinePeers.isEmpty {
-                    Section("在线的设备") {
-                        ForEach(st.onlinePeers) { p in
-                            LabeledContent {
-                                Text(pathText(p))
-                            } label: {
-                                Text(p.name)
-                                Text(p.ips.first ?? "")
+                    if st.running, let ip = st.ips?.first {
+                        Button {
+                            copyIP(ip)
+                        } label: {
+                            LabeledContent("这台手机的地址") {
+                                HStack(spacing: 6) {
+                                    Text(ip).font(.callout.monospaced()).foregroundStyle(.secondary)
+                                    if copiedIP == ip {
+                                        Image(systemName: "checkmark").font(.caption.weight(.semibold)).foregroundStyle(.green)
+                                    }
+                                }
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .contextMenu {
+                            Button { copyIP(ip) } label: {
+                                Label("复制 \(ip)", systemImage: "doc.on.doc")
                             }
                         }
+                    }
+                }
+                if st.running, !st.onlinePeers.isEmpty {
+                    Section {
+                        ForEach(st.onlinePeers) { p in
+                            let ip = p.ips.first ?? ""
+                            Button {
+                                copyIP(ip)
+                            } label: {
+                                LabeledContent {
+                                    Text(pathText(p))
+                                } label: {
+                                    Text(p.name)
+                                    HStack(spacing: 5) {
+                                        Text(ip).font(.footnote.monospaced())
+                                        if !ip.isEmpty && copiedIP == ip {
+                                            Image(systemName: "checkmark").font(.caption2.weight(.semibold)).foregroundStyle(.green)
+                                        }
+                                    }
+                                }
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .contextMenu {
+                                if !ip.isEmpty {
+                                    Button { copyIP(ip) } label: {
+                                        Label("复制 \(ip)", systemImage: "doc.on.doc")
+                                    }
+                                }
+                            }
+                        }
+                    } header: {
+                        Text("在线的设备")
+                    } footer: {
+                        Text("轻点或长按任意 IP 地址即可复制。")
                     }
                 }
             }
@@ -295,7 +349,7 @@ struct TailnetAccountView: View {
     private func pathText(_ p: TailnetStatus.Peer) -> String {
         switch p.path {
         case "direct": return "直连"
-        case "derp": return "经中继，会慢一些"
+        case "derp": return "中继"
         default: return "在线"
         }
     }
