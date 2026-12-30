@@ -200,6 +200,9 @@ class AccountModel(private val core: Core?, private val prefs: SharedPreferences
                 sessionAccountId = runCatching { json.parseToJsonElement(raw).jsonObject["account_id"]?.jsonPrimitive?.content }.getOrNull()
                 signedIn = true
                 username = prefs.getString(KEY_USER, "") ?: ""
+                prefs.getString(KEY_STATUS, null)?.let { cached ->
+                    status = runCatching { json.decodeFromString(AccountStatus.serializer(), cached) }.getOrNull()
+                }
             }
         }
         if (!signedIn) loadProviders()
@@ -210,7 +213,7 @@ class AccountModel(private val core: Core?, private val prefs: SharedPreferences
         if (payload.isBlank() || payload == "null") {
             SessionVault.clear(prefs)
             sessionAccountId = null
-            prefs.edit().remove(KEY_USER).apply()
+            prefs.edit().remove(KEY_USER).remove(KEY_STATUS).apply()
             signedIn = false
             status = null
             approvals = emptyList()
@@ -259,6 +262,7 @@ class AccountModel(private val core: Core?, private val prefs: SharedPreferences
         io { c.accountStatusJSON() }.onSuccess { s ->
             val st = json.decodeFromString(AccountStatus.serializer(), s)
             status = st
+            prefs.edit().putString(KEY_STATUS, s).apply()
             rememberWay(st.provider)
             (st.usernames.firstOrNull() ?: st.identities.firstNotNullOfOrNull { it.email?.takeIf { e -> e.isNotEmpty() } })?.let { username = it }
             approvals = if (st.active) {
@@ -285,6 +289,7 @@ class AccountModel(private val core: Core?, private val prefs: SharedPreferences
         val st = json.decodeFromString(AccountStatus.serializer(), s)
         rememberWay(st.provider)
         status = st
+        prefs.edit().putString(KEY_STATUS, s).apply()
         signedIn = true
         if (!tailscaleRemindDismissed) remindTailscale = true
         startPolling()
@@ -564,6 +569,7 @@ class AccountModel(private val core: Core?, private val prefs: SharedPreferences
         call({ c.accountSignOut() }, always = {
             signedIn = false
             status = null
+            prefs.edit().remove(KEY_STATUS).apply()
             approvals = emptyList()
         }) {}
     }
@@ -586,6 +592,7 @@ class AccountModel(private val core: Core?, private val prefs: SharedPreferences
     private companion object {
         const val KEY_USER = "accountUser"
         const val KEY_WAY = "lastSignInWay"
+        const val KEY_STATUS = "accountStatusCache"
         /// oauth.ErrCanceled's wording: a sign-in given up on shows no error.
         const val CANCELED = "已取消登录"
     }
