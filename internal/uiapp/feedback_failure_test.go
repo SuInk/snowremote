@@ -1,34 +1,20 @@
 package uiapp
 
 import (
-	"crypto/ed25519"
-	"crypto/rand"
 	"fmt"
 	"net"
-	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo/ui"
-
-	"anyremote/internal/account"
 )
-
-func feedbackService(t *testing.T) (*account.MemoryStore, string) {
-	t.Helper()
-	_, priv, _ := ed25519.GenerateKey(rand.Reader)
-	store := account.NewMemoryStore()
-	srv := httptest.NewServer(account.NewAPI(account.NewService(store, account.Config{Issuer: "https://a.example", SigningKey: priv})))
-	t.Cleanup(srv.Close)
-	return store, srv.URL
-}
 
 // A computer that can't be reached: 反馈 is one click away with how it went filled in, asks for no
 // address, and says nothing of whose computer it is.
 func TestFeedbackFromAFailure(t *testing.T) {
 	for _, width := range []int{1280, 420} {
-		store, service := feedbackService(t)
+		received, service := feedbackService(t)
 		dead, err := net.Listen("tcp", "127.0.0.1:0")
 		if err != nil {
 			t.Fatal(err)
@@ -67,9 +53,13 @@ func TestFeedbackFromAFailure(t *testing.T) {
 		if !pump(t, tt, 5*time.Second, func() bool { return tt.HasText("感谢你的反馈！") }) {
 			t.Fatalf("not sent: %q", a.fbErr)
 		}
-		list, _ := store.ListFeedback(t.Context(), "", 10)
-		if len(list) != 1 || list[0].Category != "bug" || !strings.Contains(list[0].Message, "—— 连接经过 ——\n还没连上") || strings.Contains(list[0].Message, "127.0.0.1") {
-			t.Fatalf("arrived as %+v", list)
+		select {
+		case f := <-received:
+			if f.Category != "bug" || !strings.Contains(f.Message, "—— 连接经过 ——\n还没连上") || strings.Contains(f.Message, "127.0.0.1") {
+				t.Fatalf("arrived as %+v", f)
+			}
+		default:
+			t.Fatal("feedback request missing")
 		}
 		if a.fbReport != "" {
 			t.Fatal("the next feedback would carry this report")
