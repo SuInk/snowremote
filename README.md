@@ -1,32 +1,96 @@
-# SnowRemote 客户端
+<div align="center">
 
-SnowRemote 让你从手机、平板或另一台电脑接着使用电脑上的应用和终端。你可以查看整个桌面，也可以只操作一个窗口，回到原来的终端继续工作。
+# SnowRemote
 
-[English](README.en.md) · [官网下载](https://snowremote.com) · [从源码构建](docs/build.md) · [进阶使用](docs/usage.md) · [终端 MCP](docs/terminal-mcp.md) · [远程麦克风](docs/live-microphone.md)
+**简体中文** · [English](./README.en.md)
 
-## 第一次连接
+**代码在电脑上跑，出门用手机接着改。**<br />
+*Keep code running on your computer. Pick it up on your phone.*
 
-1. 在电脑上打开桌面客户端并允许其他设备控制。首次控制 Mac 时，在「系统设置 → 隐私与安全性」中授予屏幕录制和辅助功能权限。
-2. 用同一局域网里的手机打开「电脑」页，选择发现的电脑。也可以手动输入电脑的 IP 地址和端口，默认端口为 TCP `24946`。
-3. 如果出现连接码，在两端核对一致后，在电脑上点「允许」。连接成功后即可选择桌面、窗口或终端。
+跨平台远程桌面与终端。用手机看整个桌面、只操作一个窗口，或回到刚才的终端。<br />
+Claude Code 或 Codex 等你确认时，打开手机就能继续。
 
-要在外网使用，可以通过「设备互联」输入六位匹配码，并在出码设备上核对申请。配对成功的设备可直接控制电脑，请仅关联自己的设备。
+<sub>macOS · Windows · Linux · iPhone · iPad · Android</sub>
 
-通过 Tailscale 连接和同时控制多台电脑的步骤见[连接与进阶使用](docs/usage.md)。
+[![Release](https://img.shields.io/github/v/release/SuInk/anyremote-releases?color=159f6c)](https://github.com/SuInk/anyremote-releases/releases/latest)
+[![Go](https://img.shields.io/badge/Go-1.27.5%2B-00ADD8)](https://go.dev/)
+[![License](https://img.shields.io/badge/License-Limited%20Redistribution-informational)](./LICENSE)
 
-## 源码目录
+[快速上手](#三分钟连上电脑) · [官网](https://ar.0oq.net/) · [下载最新版](https://github.com/SuInk/anyremote-releases/releases/latest) · [使用指南](./docs/usage.md) · [从源码构建](./docs/build.md)
 
-| 目录 | 内容 |
+</div>
+
+<br />
+
+<p align="center">
+  <img src="./docs/assets/mac-devices.webp" width="76%" alt="桌面端连接 Mac Studio，左侧是设备列表，右侧是运行中的终端和文件工具" />
+  <img src="./docs/assets/phone-terminal.webp" width="22%" alt="在手机上查看 Claude Code 的测试结果并用语音回复" />
+</p>
+
+## 三分钟连上电脑
+
+### ① 两端安装
+
+在要控制的电脑和手机上分别安装 SnowRemote。也可以用另一台电脑控制。桌面版已内置被控功能，**无需注册账号**。
+
+| 平台 | 下载 |
 | --- | --- |
-| [cmd/snowremote](cmd/snowremote) 和 [internal/uiapp](internal/uiapp) | macOS、Windows 和 Linux 桌面应用 |
-| [internal/host](internal/host) 和 [internal/platform](internal/platform) | 桌面应用内置的本机被控功能，包括画面采集与输入处理 |
-| [ios](ios) | iPhone 和 iPad 的 SwiftUI 客户端 |
-| [android](android) | Android 的 Kotlin 和 Compose 客户端 |
-| [mobilecore](mobilecore) | 两个移动平台共用的 Go 核心 |
-| [internal/account](internal/account) 和 [internal/devicegroup](internal/devicegroup) | 公告、反馈与设备互联的客户端请求和通信格式 |
+| macOS | [Apple Silicon](https://ar.0oq.net/download/mac) · [Intel](https://ar.0oq.net/download/mac-intel) |
+| Windows | [x64](https://ar.0oq.net/download/windows-x64) · [ARM64](https://ar.0oq.net/download/windows-arm64) |
+| Linux | DEB [x64](https://ar.0oq.net/download/linux-amd64) · [ARM64](https://ar.0oq.net/download/linux-arm64)　 RPM [x64](https://ar.0oq.net/download/linux-amd64-rpm) · [ARM64](https://ar.0oq.net/download/linux-arm64-rpm) |
+| iPhone / iPad | [TestFlight](https://ar.0oq.net/download/ios) · [IPA 侧载包](https://ar.0oq.net/download/ios-ipa) |
+| Android | [APK 安装包](https://ar.0oq.net/download/android) |
 
-本仓库只包含客户端及其构建工具。公告、设备协调和中继等联网功能需要相应的外部服务。
+打开电脑端，开启「允许其他设备控制」。首次控制 Mac 时，在「系统设置 → 隐私与安全性」中允许屏幕录制和辅助功能。
+
+### ② 找到电脑
+
+- **同一 Wi-Fi 下**，打开手机的「电脑」页，点选自动发现的电脑。也可以手动输入 IP 地址，默认端口为 TCP `24946`。
+- **出门也要连**，先在电脑上点「关联设备 → 生成匹配码」，再在手机的「关联设备」中输入六位数字。配对后，从「设备互联」就能找到电脑。
+
+> [!IMPORTANT]
+> 匹配码 5 分钟内有效，只能使用一次。配对成功的设备可以直接控制电脑，请只在自己的设备上输入匹配码。
+
+### ③ 打开桌面或终端
+
+如果出现连接码，核对两端显示的数字，一致后在电脑上点「允许」。连接后可以进入桌面，选择单个应用窗口，或打开已有的终端会话。
+
+## 在手机上接着做什么
+
+| 场景 | 操作 |
+| --- | --- |
+| Claude Code 或 Codex 正等你回复 | 打开原来的终端，查看输出，用键盘或语音接着输入。 |
+| 只想看编辑器 | 在支持单窗口控制的电脑上选中编辑器，需要其他应用时再切回桌面。 |
+| 刚改完网页，想用真机试试 | 打开「端口转发」，把开发端口转到手机，在手机浏览器中预览。 |
+| 要同时看两台电脑 | [开启分屏](./docs/usage.md#同时连接多台电脑)，点哪一侧就在哪一侧输入。 |
+| 要把截图发到电脑 | 用「互传」发送图片、文件或文字，或粘贴到远程窗口。 |
+| 想让 AI 操作远程终端 | 在桌面端「设置 → MCP」中只勾选需要的电脑和 SSH 服务器。[查看权限说明](./docs/terminal-mcp.md) |
+
+更多用法见 [Tailscale 连接](./docs/usage.md#用系统-tailscale-连接) · [手机当麦克风](./docs/live-microphone.md) · [终端 MCP](./docs/terminal-mcp.md)。
+
+## 从源码构建
+
+使用 [go.mod](./go.mod) 指定的 Go 版本，在仓库根目录运行以下命令。
+
+```sh
+make build
+./bin/snowremote
+```
+
+<details>
+<summary>客户端源码目录与各平台构建命令</summary>
+
+| 组件 | 源码 | 构建命令 |
+| --- | --- | --- |
+| 桌面应用 | [入口](./cmd/snowremote) · [界面](./internal/uiapp) · [本机被控](./internal/host) · [平台适配](./internal/platform) | `make build` |
+| iPhone / iPad | [SwiftUI](./ios) | `make ios-sim` |
+| Android | [Kotlin 和 Compose](./android) | `./scripts/build-android.sh build` |
+| 移动端共享核心 | [Go](./mobilecore) | 由两个移动端的脚本构建 |
+
+[构建指南](./docs/build.md) 包含桌面打包、移动端开发环境和测试步骤。本仓库包含[公告与反馈](./internal/account)、[设备互联](./internal/devicegroup)的客户端代码。设备协调和中继等功能依赖外部服务，服务端实现不在本仓库内。
+
+</details>
 
 ## 许可证
 
-自有代码采用 [Limited Redistribution License (SuInk)](LICENSE)，允许非商业自用和修改，限制公开分发修改版。第三方组件见[许可与声明](THIRD_PARTY_NOTICES.md)。
+自有代码采用 [Limited Redistribution License (SuInk)](./LICENSE)，允许非商业自用和修改，限制公开分发修改版。第三方组件见[许可与声明](./THIRD_PARTY_NOTICES.md)。
