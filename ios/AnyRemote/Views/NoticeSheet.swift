@@ -35,6 +35,7 @@ struct FailureSheet: View {
     var note = ""
     let retry: () -> Void
     @State private var feedback = false
+    @State private var manualAdd = false
     @State private var height: CGFloat = 320
 
     var body: some View {
@@ -73,7 +74,16 @@ struct FailureSheet: View {
                         dismiss()
                         model.tailnetLogin()
                     } label: {
-                        Text(say("用 Tailscale 登录", "Sign in with Tailscale")).font(.headline).frame(maxWidth: .infinity, minHeight: 40)
+                        Text(say("启用内置 Tailscale", "Enable built-in Tailscale")).font(.headline).frame(maxWidth: .infinity, minHeight: 40)
+                    }
+                    .buttonStyle(.bordered)
+                    .padding(.top, 10)
+                }
+                if failure.offerManualAddress {
+                    Button {
+                        manualAdd = true
+                    } label: {
+                        Text(say("手动输入 IP 连接", "Connect by IP manually")).font(.headline).frame(maxWidth: .infinity, minHeight: 40)
                     }
                     .buttonStyle(.bordered)
                     .padding(.top, 10)
@@ -87,6 +97,14 @@ struct FailureSheet: View {
         .modifier(BottomPanel(height: height))
         .onChange(of: model.grouped) { _, signedIn in
             if signedIn { dismiss() }
+        }
+        .onChange(of: model.connection.phase) { _, p in
+            if p == .connected { dismiss() }
+        }
+        .sheet(isPresented: $manualAdd) {
+            var host = SSHHost()
+            let _ = { host.name = name }()
+            SSHHostEditor(host: host, allowSnowRemote: true)
         }
         .connectFeedback($feedback, "连不上电脑。")
     }

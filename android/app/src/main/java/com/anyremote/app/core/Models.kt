@@ -358,9 +358,10 @@ data class ConnectFailure(
     val offerSignIn: Boolean = false,
     /// The computer was reached: it isn't offline, whatever the list knows.
     val answered: Boolean = false,
-    /// Not reached, and the phone isn't on Tailscale: away from home that is the way there; the
-    /// account's relay is only a fallback, with little bandwidth.
+    /// Not reached, and the phone isn't on Tailscale: away from home that is the way there.
     val offerTailscale: Boolean = false,
+    /// No reachable endpoint was discovered for this computer: offer direct IP entry.
+    val offerManualAddress: Boolean = false,
     /// Nothing the person can surely put right: 反馈 is offered. One that was refused says what to do.
     val offerFeedback: Boolean = false,
 ) {
@@ -393,10 +394,16 @@ data class ConnectFailure(
                 val reachedHost = "没在运行" in t
                 if (s.errorCode == Mobilecore.ErrCodeNetwork && s.endpoint.isEmpty()) {
                     ConnectFailure(
-                        say("未找到地址", "No address found"),
-                        say("手机还没有这台电脑可用的连接地址。", "This phone has no address for this computer yet."),
-                        say("已用系统 Tailscale 组网？在「电脑」页点「+」→「发现同网络设备」→「手动输入 IP 或域名连接」，填入电脑的 Tailscale IP。", "Using the Tailscale app? In Computers, tap +, Find nearby devices, then Connect by IP or hostname and enter the computer’s Tailscale IP."),
-                        offerSignIn = signedOut, offerTailscale = !onTailscale, offerFeedback = true,
+                        say("未找到可用地址", "No reachable address"),
+                        say("这台电脑可能未打开 SnowRemote，或与手机不在同一网络。", "This computer may not have SnowRemote open, or is on another network."),
+                        if (onTailscale) {
+                            say("SnowRemote 账号不含中继功能：跨网请确认电脑端也已启用同一「内置 Tailscale」；若使用系统 Tailscale 等其他组网，可在「+」→「手动添加」或点下方直接输入电脑 IP 连接。",
+                                "SnowRemote accounts have no relay: make sure built-in Tailscale is enabled on the computer too, or enter its IP manually if using system Tailscale / another VPN.")
+                        } else {
+                            say("SnowRemote 账号不含中继功能：跨网请在两端启用同一「内置 Tailscale」；若使用系统 Tailscale 等其他组网，可在「+」→「手动添加」或点下方直接输入电脑 IP 连接。",
+                                "SnowRemote accounts have no relay: enable built-in Tailscale on both devices across networks, or enter its IP manually if using system Tailscale / another VPN.")
+                        },
+                        offerSignIn = signedOut, offerTailscale = !onTailscale, offerManualAddress = true, offerFeedback = true,
                     )
                 } else if (signedOut && !reachedHost) {
                     ConnectFailure(

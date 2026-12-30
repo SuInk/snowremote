@@ -1025,7 +1025,15 @@ internal fun AskingSheet(model: AppModel) {
 @Composable
 internal fun FailureSheet(model: AppModel, name: String, f: ConnectFailure, close: () -> Unit, retry: () -> Unit) {
     var feedback by remember { mutableStateOf(false) }
+    var manualAdd by remember { mutableStateOf(false) }
     if (feedback) FeedbackPage(model, message = "连不上电脑。", report = remember { model.connectReport }) { feedback = false; close() }
+    if (manualAdd) {
+        SshHostSheet(model, com.anyremote.app.core.SshHost(name = name), allowSnowRemote = true) {
+            manualAdd = false
+            if (model.connection.connected) close()
+        }
+    }
+    LaunchedEffect(model.connection.connected) { if (model.connection.connected) close() }
     ModalBottomSheet(onDismissRequest = close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).navigationBarsPadding().padding(bottom = 16.dp)) {
             FailureLabel(f.label)
@@ -1048,7 +1056,11 @@ internal fun FailureSheet(model: AppModel, name: String, f: ConnectFailure, clos
             if (f.offerTailscale && !model.tailnet.status.running) {
                 val context = LocalContext.current
                 Spacer(Modifier.height(10.dp))
-                FilledTonalButton(onClick = { close(); model.tailnet.login(context) }, modifier = Modifier.fillMaxWidth().height(48.dp)) { Text(say("用 Tailscale 登录", "Sign in with Tailscale")) }
+                FilledTonalButton(onClick = { close(); model.tailnet.login(context) }, modifier = Modifier.fillMaxWidth().height(48.dp)) { Text(say("启用内置 Tailscale", "Enable built-in Tailscale")) }
+            }
+            if (f.offerManualAddress) {
+                Spacer(Modifier.height(10.dp))
+                FilledTonalButton(onClick = { manualAdd = true }, modifier = Modifier.fillMaxWidth().height(48.dp)) { Text(say("手动输入 IP 连接", "Connect by IP manually")) }
             }
             if (f.offerFeedback) FeedbackLink(modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 4.dp)) { feedback = true }
         }
