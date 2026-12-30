@@ -165,7 +165,7 @@ struct FeedbackView: View {
             guard !aboutConnection, message.isEmpty, let d = FeedbackDraft.load() else { return }
             (category, message, contact, report) = (min(max(d.category, 0), 2), d.message, d.contact, d.report)
         }
-        .sheet(isPresented: $sent, onDismiss: { if aboutConnection { dismiss() } }) { NoticeSheet(title: "感谢你的反馈！") }
+        .sheet(isPresented: $sent, onDismiss: { if aboutConnection { dismiss() } }) { NoticeSheet(title: "感谢你的反馈！回复可在本机消息中心查看。") }
         // A panel, not a line in the form: the keyboard would cover it.
         .noticeSheet("没有提交成功", text: $errorText)
     }
@@ -180,7 +180,13 @@ struct FeedbackView: View {
         sending = true
         errorText = nil
 
+        guard let inbox = AnnouncementsModel.token(model, create: true) else {
+            sending = false
+            errorText = "无法保存回复凭证，请稍后重试"
+            return
+        }
         let body: [String: String] = [
+            "inbox_token": inbox,
             "category": categoryKeys[category],
             "message": Self.text(trimmed, report: withReport ? report : ""),
             "contact": contact.trimmingCharacters(in: .whitespacesAndNewlines),

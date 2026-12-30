@@ -19,7 +19,13 @@ struct AnyRemoteApp: App {
                 .onChange(of: scenePhase, initial: true) { _, phase in
                     if phase == .active { Task { await updates.check() } }
                 }
-                .task { await announcements.refresh() }
+                .task(id: scenePhase == .active ? AnnouncementsModel.identity(model) : "") {
+                    guard scenePhase == .active else { return }
+                    while !Task.isCancelled {
+                        await announcements.refresh(model)
+                        try? await Task.sleep(for: .seconds(120))
+                    }
+                }
                 .onChange(of: scenePhase == .active && anonymousActivity, initial: true) { _, enabled in
                     if enabled { model.core?.reportActivity(AppModel.accountService, version: MeView.version) }
                 }
@@ -62,7 +68,6 @@ struct AnyRemoteApp: App {
                     switch phase {
                     case .active:
                         model.becameActive()
-                        Task { await announcements.refresh() }
                     case .background: model.wentToBackground()
                     default: break
                     }
@@ -72,6 +77,7 @@ struct AnyRemoteApp: App {
 }
 
 struct RootView: View {
+    @EnvironmentObject private var announcements: AnnouncementsModel
     @EnvironmentObject private var model: AppModel
     @State private var showAnyRemoteSignIn = false
     @AppStorage(WorkspacePrefs.showWindowsKey) private var showWindows = true
@@ -93,7 +99,7 @@ struct RootView: View {
                 .tag(AppModel.Tab.workspace)
             MeView()
                 .tabItem { Label(say("设置", "Settings"), systemImage: "gearshape") }
-                .badge(model.approvals.count + (model.group?.request == nil ? 0 : 1))
+                .badge(announcements.unread + model.approvals.count + (model.group?.request == nil ? 0 : 1))
                 .tag(AppModel.Tab.me)
         }
         // The computers: a panel over whichever tab, from the capsule atop 窗口 and 终端.

@@ -11,13 +11,13 @@ struct AnnouncementCard: View {
         HStack(spacing: 0) {
             Button { done = false; reading = true } label: {
                 HStack(spacing: 12) {
-                    Image(systemName: "megaphone.fill").font(.footnote).foregroundStyle(Color.accentColor)
+                    Image(systemName: announcement.isReply == true ? "bubble.left.fill" : "megaphone.fill").font(.footnote).foregroundStyle(Color.accentColor)
                         .frame(width: 32, height: 32)
                         .background(Color.accentColor.opacity(0.18), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(announcement.title).font(.subheadline.weight(.semibold)).foregroundStyle(Color.primary)
-                        if !announcement.body.isEmpty {
+                        if announcement.isReply != true && !announcement.body.isEmpty {
                             Text(announcement.body.split(whereSeparator: \.isNewline).joined(separator: " "))
                                 .font(.footnote).foregroundStyle(Color.secondary)
                         }
@@ -41,6 +41,58 @@ struct AnnouncementCard: View {
         // Closed only once the sheet is gone: closing takes away this card, which holds the sheet.
         .sheet(isPresented: $reading, onDismiss: { if done { withAnimation { model.close(announcement) } } }) {
             AnnouncementSheet(announcement: announcement) { done = true; reading = false }
+        }
+    }
+}
+
+struct MessageCenterView: View {
+    @EnvironmentObject private var messages: AnnouncementsModel
+    @EnvironmentObject private var model: AppModel
+    @State private var selected: Announcement?
+
+    var body: some View {
+        List {
+            if messages.failed {
+                Button(say("刷新失败，点此重试", "Refresh failed. Retry")) { Task { await messages.refresh(model) } }
+            }
+            ForEach(messages.list) { item in
+                Button {
+                    selected = item
+                    messages.close(item)
+                } label: {
+                    HStack(alignment: .top, spacing: 12) {
+                        Image(systemName: item.isReply == true ? "bubble.left.fill" : "megaphone.fill")
+                            .foregroundStyle(Color.accentColor).frame(width: 22)
+                        VStack(alignment: .leading, spacing: 5) {
+                            HStack {
+                                Text(item.title).font(.headline).foregroundStyle(.primary)
+                                Spacer()
+                                if messages.isUnread(item) { Circle().fill(Color.accentColor).frame(width: 8, height: 8).accessibilityLabel("未读") }
+                            }
+                            if !item.body.isEmpty { Text(item.body.split(whereSeparator: \.isNewline).joined(separator: " ")).lineLimit(2).font(.subheadline).foregroundStyle(.secondary) }
+                            if let at = item.createdAt {
+                                Text(Date(timeIntervalSince1970: Double(at)).formatted(date: .abbreviated, time: .shortened))
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                    }.padding(.vertical, 6).contentShape(Rectangle())
+                }.buttonStyle(.plain)
+            }
+        }
+        .overlay {
+            if messages.list.isEmpty && !messages.failed {
+                ContentUnavailableView(say("暂无消息", "No messages"), systemImage: "bell")
+            }
+        }
+        .navigationTitle(say("消息中心", "Messages"))
+        .toolbar {
+            Button(say("全部已读", "Mark all read")) { messages.markAllRead() }.disabled(messages.unread == 0)
+        }
+        .task { await messages.refresh(model) }
+        .refreshable { await messages.refresh(model) }
+        .onChange(of: AnnouncementsModel.identity(model)) { _, _ in selected = nil }
+        .sheet(item: $selected) { item in
+            AnnouncementSheet(announcement: item) { selected = nil }
         }
     }
 }

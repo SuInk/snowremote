@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.widget.Toast
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Lan
@@ -135,6 +136,9 @@ fun SettingsScreen(model: AppModel) {
             }
             item {
                 Group("") {
+                    val count = model.announcements.unread
+                    IconRow(Icons.Outlined.Notifications, "消息中心", value = if (count > 0) "$count 条未读" else "") { page = "messages" }
+                    Divider(56.dp)
                     IconRow(Icons.Outlined.ChatBubbleOutline, "反馈") { page = "feedback" }
                     Divider(56.dp)
                     IconRow(
@@ -151,6 +155,7 @@ fun SettingsScreen(model: AppModel) {
         "network" -> NetworkAccountsPage(model, back)
         "devices" -> MyDevicesPage(model, back)
         "display" -> DisplayPreferencesPage(back)
+        "messages" -> MessageCenter(model, back)
         "feedback" -> FeedbackPage(model, close = back)
         "own" -> OwnNetworksPage(model, back)
         "account" -> {

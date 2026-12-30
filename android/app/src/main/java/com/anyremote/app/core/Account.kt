@@ -143,6 +143,8 @@ data class PendingApproval(
 /// runs off the main thread and lands back here.
 class AccountModel(private val core: Core?, private val prefs: SharedPreferences, private val scope: CoroutineScope) {
     /// Signed in on this phone (it may still be waiting to be let in).
+    var sessionAccountId by mutableStateOf<String?>(null)
+        private set
     var signedIn by mutableStateOf(false)
         private set
 
@@ -215,6 +217,7 @@ class AccountModel(private val core: Core?, private val prefs: SharedPreferences
         }
         SessionVault.load(prefs)?.let { raw ->
             if (core != null && runCatching { core!!.accountRestore(raw) }.isSuccess) {
+                sessionAccountId = runCatching { json.parseToJsonElement(raw).jsonObject["account_id"]?.jsonPrimitive?.content }.getOrNull()
                 signedIn = true
                 username = prefs.getString(KEY_USER, "") ?: ""
             }
@@ -226,6 +229,7 @@ class AccountModel(private val core: Core?, private val prefs: SharedPreferences
     fun onSession(payload: String) {
         if (payload.isBlank() || payload == "null") {
             SessionVault.clear(prefs)
+            sessionAccountId = null
             prefs.edit().remove(KEY_USER).apply()
             signedIn = false
             status = null
@@ -233,6 +237,7 @@ class AccountModel(private val core: Core?, private val prefs: SharedPreferences
             return
         }
         SessionVault.save(prefs, payload)
+        sessionAccountId = runCatching { json.parseToJsonElement(payload).jsonObject["account_id"]?.jsonPrimitive?.content }.getOrNull()
         val user = runCatching { json.parseToJsonElement(payload).jsonObject["username"]?.jsonPrimitive?.content }.getOrNull()
         if (!user.isNullOrEmpty()) {
             username = user
@@ -637,7 +642,7 @@ class AccountModel(private val core: Core?, private val prefs: SharedPreferences
 }
 
 /// Keeps the sign-in encrypted with a key that never leaves the phone's Keystore.
-private object SessionVault {
+internal object SessionVault {
     private const val ALIAS = "anyremote-account"
     private const val KEY = "accountSession"
 
@@ -654,16 +659,16 @@ private object SessionVault {
         return gen.generateKey()
     }
 
-    fun save(prefs: SharedPreferences, plain: String) {
+    fun save(prefs: SharedPreferences, plain: String, slot: String = KEY): Boolean =
         runCatching {
             val c = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, key()) }
             val sealed = c.iv + c.doFinal(plain.toByteArray())
-            prefs.edit().putString(KEY, Base64.encodeToString(sealed, Base64.NO_WRAP)).apply()
-        }
-    }
+            val editor = prefs.edit().putString(slot, Base64.encodeToString(sealed, Base64.NO_WRAP))
+            if (slot == KEY) { editor.apply(); true } else editor.commit()
+        }.getOrDefault(false)
 
-    fun load(prefs: SharedPreferences): String? = runCatching {
-        val sealed = Base64.decode(prefs.getString(KEY, null) ?: return null, Base64.NO_WRAP)
+    fun load(prefs: SharedPreferences, slot: String = KEY): String? = runCatching {
+        val sealed = Base64.decode(prefs.getString(slot, null) ?: return null, Base64.NO_WRAP)
         val c = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, sealed, 0, 12)) }
         String(c.doFinal(sealed, 12, sealed.size - 12))
     }.getOrNull()

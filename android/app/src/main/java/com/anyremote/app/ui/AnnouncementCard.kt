@@ -19,6 +19,12 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.outlined.Campaign
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.foundation.lazy.items
+import com.anyremote.app.core.AppModel
+import java.text.DateFormat
+import java.util.Date
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -55,12 +61,12 @@ fun AnnouncementCard(model: AnnouncementsModel) {
     ) {
         Row(Modifier.clickable(onClickLabel = "打开公告全文") { reading = true }.heightIn(min = 64.dp).padding(start = 14.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(34.dp).background(accent.copy(alpha = 0.15f), RoundedCornerShape(10.dp)), contentAlignment = Alignment.Center) {
-                Icon(Icons.Outlined.Campaign, null, tint = accent, modifier = Modifier.size(20.dp))
+                Icon(if (a.isReply) Icons.Outlined.ChatBubbleOutline else Icons.Outlined.Campaign, null, tint = accent, modifier = Modifier.size(20.dp))
             }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f).padding(vertical = 10.dp)) {
                 Text(a.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (a.body.isNotEmpty()) {
+                if (!a.isReply && a.body.isNotEmpty()) {
                     Text(
                         a.body.lines().filter { it.isNotBlank() }.joinToString(" "), style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -97,4 +103,44 @@ private fun AnnouncementSheet(a: Announcement, dismiss: () -> Unit, close: () ->
             }
         }
     }
+}
+
+@Composable
+internal fun MessageCenter(model: AppModel, close: () -> Unit) {
+    val messages = model.announcements
+    var selected by remember(model.messageIdentity) { mutableStateOf<Announcement?>(null) }
+    LaunchedEffect(Unit) { model.refreshMessages() }
+    SubPage("消息中心", close, action = {
+        TextButton(onClick = messages::markAllRead, enabled = messages.unread > 0) { Text("全部已读") }
+    }) {
+        item {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(if (messages.failed) "刷新失败" else if (messages.list.isEmpty()) "暂无消息" else "${messages.unread} 条未读",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                TextButton(onClick = model::refreshMessages) { Text("刷新") }
+            }
+        }
+        items(messages.list, key = { it.id }) { a ->
+            val unread = a.id !in messages.read
+            val colors = MaterialTheme.colorScheme
+            Surface(
+                shape = RoundedCornerShape(14.dp), color = if (unread) colors.primaryContainer else colors.surfaceContainer,
+                modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
+            ) {
+                Row(Modifier.clickable { selected = a; messages.close(a) }.padding(16.dp)) {
+                    Icon(if (a.isReply) Icons.Outlined.ChatBubbleOutline else Icons.Outlined.Campaign, null, tint = colors.primary)
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(a.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                        if (a.body.isNotEmpty()) Text(a.body.lineSequence().filter { it.isNotBlank() }.joinToString(" "), style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.padding(vertical = 4.dp), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(a.createdAt * 1000)),
+                            style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                    }
+                    if (unread) Text("未读", style = MaterialTheme.typography.labelSmall, color = colors.primary)
+                }
+            }
+        }
+    }
+    selected?.let { AnnouncementSheet(it, dismiss = { selected = null }, close = { selected = null }) }
 }

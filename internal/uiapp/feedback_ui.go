@@ -67,6 +67,9 @@ func (a *App) renderFeedbackPrefs(c *ui.Context) {
 			}
 			if a.fbSent {
 				ui.Text(c, tr("感谢你的反馈！")).FontSize(13).FontWeight(500).TextColor(ui.RGB(52, 199, 89))
+				if macLink(c, "fb-inbox", tr("在本机消息中心查看回复")) {
+					a.openMessages()
+				}
 			}
 
 			ui.Row(c).FillWidth().Gap(14).AlignItems(ui.Center).Children(func() {
@@ -94,6 +97,11 @@ func (a *App) submitFeedback() {
 		a.fbErr = tr("请填写正确的邮箱，方便我们回复你")
 		return
 	}
+	token, err := a.inboxToken(true)
+	if err != nil {
+		a.fbErr = tr("无法保存回复凭证，请稍后重试")
+		return
+	}
 	a.fbBusy = true
 	a.fbErr = ""
 	a.fbSent = false
@@ -112,7 +120,7 @@ func (a *App) submitFeedback() {
 		acctID = a.acctStatus.AccountID
 	}
 
-	f := account.FeedbackView{
+	f := account.FeedbackView{InboxToken: token,
 		AccountID: acctID,
 		DeviceID:  deviceID,
 		Platform:  accountPlatform(),

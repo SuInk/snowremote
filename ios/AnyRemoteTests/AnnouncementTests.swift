@@ -15,6 +15,15 @@ final class AnnouncementTests: XCTestCase {
         XCTAssertNil(list[1].blocks)
     }
 
+    func testPrivateReplyIsReadableWithoutMarkdown() throws {
+        let raw = #"{"id":"reply-1","is_reply":true,"title":"反馈回复","body":"已修复","created_at":77}"#
+        let reply = try JSONDecoder().decode(Announcement.self, from: Data(raw.utf8))
+        XCTAssertEqual(reply.isReply, true)
+        XCTAssertEqual(reply.createdAt, 77)
+        XCTAssertNil(reply.blocks)
+        XCTAssertNil(Announcement.shown([reply], closed: [reply.id], now: Date()))
+    }
+
     func testBlocks() throws {
         let raw = #"{"id":"a","title":"A","body":"看 说明","md":"x","blocks":[{"kind":"text","indent":1,"marker":"•","runs":[{"text":"看","bold":true},{"text":" "},{"text":"说明","url":"https://example.com"},{"text":"坏","url":"javascript:x"}]},{"kind":"image","url":"https://example.com/a.png"},{"kind":"later"}]}"#
         let blocks = try XCTUnwrap(JSONDecoder().decode(Announcement.self, from: Data(raw.utf8)).blocks)

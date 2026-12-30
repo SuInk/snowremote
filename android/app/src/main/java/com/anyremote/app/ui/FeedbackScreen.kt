@@ -83,11 +83,14 @@ internal fun FeedbackPage(model: AppModel, message: String = "", report: String 
             result = "请填写正确的邮箱，方便我们回复你"
             return
         }
+        val token = model.announcements.feedbackToken(model.messageIdentity)
+        if (token == null) { result = "无法保存回复凭证，请稍后重试"; return }
         sending = true
         val sent = if (withReport) went else ""
         scope.launch {
             val r = sendFeedback(
                 mapOf(
+                    "inbox_token" to token,
                     "category" to kinds[kind].first, "message" to feedbackText(message.trim(), sent), "contact" to contact.trim(), "platform" to "android",
                     "version" to version, "device_id" to model.deviceId,
                     "account_id" to if (signedIn) model.account.status?.accountId.orEmpty() else "",
@@ -142,6 +145,6 @@ internal fun FeedbackPage(model: AppModel, message: String = "", report: String 
         }
     }
     result?.let { r ->
-        NoticeSheet(if (r.isEmpty()) "感谢你的反馈！" else "没有提交成功", r) { result = null; if (r.isEmpty()) close() }
+        NoticeSheet(if (r.isEmpty()) "感谢你的反馈！回复可在本机消息中心查看。" else "没有提交成功", r) { result = null; if (r.isEmpty()) close() }
     }
 }
