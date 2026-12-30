@@ -17,19 +17,31 @@ make check-all    # make check + 编译 iOS 模拟器版 & Android 调试版（�
 日常使用请[从官网下载正式版](https://snowremote.com/#download)。[Package clients](https://github.com/SuInk/snowremote/actions/workflows/package.yml) 为开发者生成测试安装包。
 
 - 推送客户端代码或构建配置到 `main` 时自动运行。只改文档不会触发打包。
-- 推送 `v` 开头的版本标签时，标签必须与 `mygo.json` 对应，例如版本 `0.2.24` 对应 `v0.2.24`。五个平台全部成功并通过校验后，工作流在 [Releases](https://github.com/SuInk/snowremote/releases) 创建对应版本，置顶官网下载入口，并附上 10 个测试包和 `SHA256SUMS`。重跑不会覆盖已有 Release。
+- 推送 `v` 开头的版本标签时，标签必须与 `mygo.json` 对应，例如版本 `0.2.24` 对应 `v0.2.24`。五个平台全部成功并通过校验后，工作流在 [Releases](https://github.com/SuInk/snowremote/releases) 创建对应版本，置顶官网下载入口，并附上 10 个测试包、`latest.json` 和 `SHA256SUMS`。重跑不会覆盖已有发布。
 - 从第二个版本起，发布说明在下载指南下列出自上一版以来的提交，包括直接推送的改动，跳过合并提交。每条显示作者、PR 或提交链接，有正文时摘录首段，末尾提供完整版本对比。
 - 在 Actions 页面选择 **Package clients → Run workflow** 可以手动打包。`main` 和手动运行只生成测试包，不发布 Release。成功任务的产物在该次运行的 **Artifacts** 中保留 7 天。
 
-| 平台 | 产物 |
-| --- | --- |
-| macOS | Apple Silicon 和 Intel 的 DMG，应用使用临时签名，未经公证 |
-| Windows | x64 和 ARM64 的安装程序，未使用正式证书签名 |
-| Linux | x64 和 ARM64 的 DEB、RPM |
-| Android | 调试签名 APK，无法直接覆盖签名不同的正式版 |
-| iPhone / iPad | 侧载 IPA，安装前需自行签名 |
+安装包文件名使用数字版本号，Git 标签保留 `v` 前缀。例如，标签 `v0.2.24` 对应的 Mac 安装包为 `snowremote-macos-arm64-0.2.24.dmg`。清单文件名固定为 `latest.json`。桌面端的 `<架构>` 可选 `amd64`（Intel 或 AMD 的 x64 处理器）或 `arm64`（包括 Apple 芯片）。
 
-解压 Actions 的产物后，在产物目录运行 `shasum -a 256 -c SHA256SUMS-*` 核对完整性。从 Release 下载单个安装包时，可用 `shasum -a 256 文件名` 与 `SHA256SUMS` 中对应的值比对。CI 不读取正式版签名密钥，也不向自动更新服务上传文件。
+| 平台 | 文件名 | 说明 |
+| --- | --- | --- |
+| macOS | `snowremote-macos-<架构>-<版本>.dmg` | Intel Mac 选 `amd64`，Apple 芯片选 `arm64`。临时签名，未经公证 |
+| Windows | `snowremote-windows-<架构>-<版本>.exe` | 安装程序未使用正式证书签名 |
+| Linux | `snowremote-linux-<架构>-<版本>.deb`、`snowremote-linux-<架构>-<版本>.rpm` | 根据发行版选择格式 |
+| Android | `snowremote-android-debug-<版本>.apk` | 包含 ARM64 和 x86-64，无法直接覆盖签名不同的正式版 |
+| iPhone / iPad | `snowremote-ios-arm64-<版本>.ipa` | 侧载包，安装前需自行签名 |
+
+### 读取测试包清单
+
+从采用新命名的版本起，可用 `https://github.com/SuInk/snowremote/releases/latest/download/latest.json` 获取最新发布的清单。指定版本时，将 `latest/download` 换成 `download/<版本标签>`。清单只描述本仓库的测试包，正式版更新源保持独立。
+
+1. 确认 `schema` 为 `1`，读取 `releases[0]` 的 `tag`、`date` 和发布页 `url`。
+2. 在 `packages` 中按 `os`、`arch`、`format` 选择安装包。桌面安装包文件名中的架构与清单的 `arch` 一致。macOS 的系统名为 `darwin`。Linux 需区分 `deb` 和 `rpm`。Android 的 `arm64` 与 `amd64` 指向同一个 APK。
+3. 用选中记录的 `asset` 匹配 `assets` 中的 `name`，从对应的 `url` 下载，核对字节数 `size` 和安装包记录中的 `sha256`。
+
+手动校验时，可用 `shasum -a 256 文件名` 与 `SHA256SUMS` 中对应的值比对。解压 Actions 的产物后，在产物目录运行 `shasum -a 256 -c SHA256SUMS-*` 核对完整性。CI 不读取正式版签名密钥，也不向自动更新服务上传文件。
+
+### 本地打包
 
 在本地复现单个平台的打包时，将目标设为 `linux`、`windows`、`macos`、`android` 或 `ios`，并指定一个空的输出目录。Apple 平台需要安装 Xcode 的 Mac。
 

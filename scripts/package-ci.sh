@@ -6,8 +6,9 @@ platform="${1:?expected linux, windows, macos, android or ios}"
 out="${2:?specify an empty artifact directory}"
 version="$(python3 -c 'import json;print(json.load(open("mygo.json"))["version"])')"
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 2
-if [[ -n "${GITHUB_REF:-}" && "$GITHUB_REF" == refs/tags/* && "$GITHUB_REF" != "refs/tags/v$version" ]]; then
-  echo "Expected tag v$version from mygo.json" >&2
+tag="v$version"
+if [[ -n "${GITHUB_REF:-}" && "$GITHUB_REF" == refs/tags/* && "$GITHUB_REF" != "refs/tags/$tag" ]]; then
+  echo "Expected tag $tag from mygo.json" >&2
   exit 1
 fi
 mkdir -p "$out"
@@ -16,20 +17,21 @@ if [[ -n "$(ls -A "$out")" ]]; then
   exit 1
 fi
 unset MYGO_UPDATER_PRIVATE_KEY
+# Keep native names in dist/. Published filenames use the numeric version without the tag prefix.
 case "$platform" in
   linux)
     make build-linux-app
     for arch in amd64 arm64; do
       rpm_arch=x86_64
       if [[ "$arch" == arm64 ]]; then rpm_arch=aarch64; fi
-      cp "dist/linux-$arch/snowremote_${version}_$arch.deb" \
-         "dist/linux-$arch/snowremote-$version-1.$rpm_arch.rpm" "$out/"
+      cp "dist/linux-$arch/snowremote_${version}_$arch.deb" "$out/snowremote-linux-$arch-$version.deb"
+      cp "dist/linux-$arch/snowremote-$version-1.$rpm_arch.rpm" "$out/snowremote-linux-$arch-$version.rpm"
     done
     ;;
   windows)
     make build-windows-app
     for arch in amd64 arm64; do
-      cp "dist/windows-$arch/snowremote-setup-$version-$arch.exe" "$out/"
+      cp "dist/windows-$arch/snowremote-setup-$version-$arch.exe" "$out/snowremote-windows-$arch-$version.exe"
     done
     ;;
   macos)
@@ -41,17 +43,18 @@ case "$platform" in
       codesign --verify --deep --strict "dist/darwin-$arch/SnowRemote.app"
       image="dist/darwin-$arch/snowremote-$version-$arch.dmg"
       hdiutil verify "$image"
-      cp "$image" "$out/"
+      cp "$image" "$out/snowremote-macos-$arch-$version.dmg"
     done
     ;;
   android)
     ./scripts/build-android.sh build
     apk=android/app/build/outputs/apk/debug/app-debug.apk
     unzip -tq "$apk"
-    cp "$apk" "$out/snowremote-$version-debug.apk"
+    # One debug APK contains both arm64-v8a and x86_64.
+    cp "$apk" "$out/snowremote-android-debug-$version.apk"
     ;;
   ios)
-    ./scripts/build-ios-native.sh sideload "$out/snowremote-$version-sideload.ipa"
+    ./scripts/build-ios-native.sh sideload "$out/snowremote-ios-arm64-$version.ipa"
     ;;
   *) echo "Unknown target $platform" >&2; exit 2 ;;
 esac

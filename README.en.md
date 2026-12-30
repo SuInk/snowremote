@@ -4,8 +4,6 @@
 
 [简体中文](./README.md) · **English**
 
-**Keep code running on your computer. Pick it up on your phone.**
-
 Remote desktop and terminal access across platforms. See the whole desktop, focus on one window, or return to a running terminal.<br />
 When Claude Code or Codex needs your input, reply from your phone.
 
@@ -15,15 +13,15 @@ When Claude Code or Codex needs your input, reply from your phone.
 [![Go](https://img.shields.io/badge/Go-1.27.5%2B-00ADD8)](https://go.dev/)
 [![License](https://img.shields.io/badge/License-Limited%20Redistribution-informational)](./LICENSE)
 
-**[Download from the official website](https://snowremote.com/#download)** · [Quick start](#connect-in-three-minutes) · [User guide (中文)](./docs/usage.md) · [Build from source](#build-from-source)
+**[Download from the official website](https://snowremote.com/#download)** · [Quick start](#connect-in-three-minutes) · [User guide in Chinese](./docs/usage.md) · [Build from source](#build-from-source)
 
 </div>
 
 <br />
 
 <p align="center">
-  <img src="./docs/assets/mac-devices.webp" width="76%" alt="Desktop client connected to a Mac Studio, with a device list, active terminals and file tools" />
-  <img src="./docs/assets/phone-terminal.webp" width="22%" alt="Reviewing Claude Code test results and dictating a reply on a phone" />
+  <a href="./docs/assets/mac-devices.en.webp"><img src="./docs/assets/mac-devices.en.webp" width="76%" alt="Desktop client showing a Mac Studio screen preview, system stats and running terminals" /></a>
+  <a href="./docs/assets/phone-terminal.en.webp"><img src="./docs/assets/phone-terminal.en.webp" width="22%" alt="Reviewing Claude Code test results and dictating a reply on a phone" /></a>
 </p>
 
 ## Connect in three minutes
@@ -72,6 +70,8 @@ Guides in Chinese cover [Tailscale and split view](./docs/usage.md), [using your
 
 [GitHub Actions](https://github.com/SuInk/snowremote/actions/workflows/package.yml) builds test packages for all five platforms when client code changes on `main`. Actions artifacts expire after seven days. [Releases](https://github.com/SuInk/snowremote/releases) include test builds and SHA-256 checksums for tagged versions. For everyday use, [download the stable release](https://snowremote.com/#download).
 
+For automated downloads, read the `latest.json` release asset. Match `os`, `arch` and `format` in `releases[0].packages`, look up the matching file by name in `releases[0].assets`, then verify the package’s `sha256`.
+
 Use the Go version specified in [go.mod](./go.mod). Run these commands from the repository root.
 
 ```sh
@@ -95,6 +95,12 @@ The native apps share a Go core built by the mobile scripts. This repository inc
 See the [build guide in Chinese](./docs/build.md) for packaging and setup instructions.
 
 </details>
+
+## Contributing
+
+[Report a bug or suggest a feature](https://github.com/SuInk/snowremote/issues). For connection issues, include the OS and app versions on both devices, the connection method and steps to reproduce. Remove account details, addresses and pairing codes from logs and screenshots.
+
+The [contributing guide](./CONTRIBUTING.en.md) covers setup, platform tests and pull requests.
 
 ## License
 
