@@ -4,8 +4,8 @@ import UIKit
 /// `.refreshable`, but a short pull does it: the system's own takes most of the screen, and doesn't start
 /// from the page's title at all.
 extension View {
-    func easyRefresh(_ action: @escaping @Sendable () async -> Void) -> some View {
-        refreshable(action: action).background(EasyPull())
+    func easyRefresh(_ action: @escaping @MainActor @Sendable () async -> Void) -> some View {
+        refreshable { await action() }.background(EasyPull())
     }
 }
 
