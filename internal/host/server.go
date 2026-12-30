@@ -254,9 +254,8 @@ func (s *Server) trustedNow(deviceID, pub string) bool {
 	if account && s.accountAvailable() && (s.auth.IsAccountPeer(deviceID, pub) || s.auth.IsChainPeer(deviceID, pub)) {
 		return true
 	}
-	if account && s.inGroup(deviceID, pub) {
-		return true
-	}
+	// Imported memberships use inheritedAccess above. Independent local
+	// pairings still follow the current account-only policy.
 	return s.auth.IsPairedPeer(deviceID, pub) && (!s.isAccountOnly() ||
 		account && (s.inGroup(deviceID, pub) || s.isTailnetPeer(deviceID, pub)))
 }
