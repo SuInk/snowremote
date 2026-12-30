@@ -497,7 +497,7 @@ struct ComputerList: View {
                         }
                         Menu {
                             Button { showingDiscovery = true } label: {
-                                Label(say("发现同网络设备", "Find nearby devices"), systemImage: "dot.radiowaves.left.and.right")
+                                Label(say("发现新设备", "Discover new devices"), systemImage: "dot.radiowaves.left.and.right")
                             }
                             Button { adding = true } label: {
                                 Label(say("添加 SSH、VNC 或 RDP", "Add SSH, VNC or RDP"), systemImage: "laptopcomputer")
@@ -2067,7 +2067,7 @@ private struct NearbyDiscoverySheet: View {
                     }
                 }
             }
-            .navigationTitle(say("发现同网络设备", "Nearby devices"))
+            .navigationTitle(say("发现新设备", "Discover new devices"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
