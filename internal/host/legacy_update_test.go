@@ -1,0 +1,50 @@
+package host_test
+
+import (
+	"errors"
+	"strings"
+	"testing"
+
+	"anyremote/internal/clientconn"
+	"anyremote/internal/devicegroup"
+	"anyremote/internal/protocol"
+)
+
+// Only a refused, interactive request for the retired approval flow gets
+// upgrade guidance. Current controllers still get the ordinary pairing error.
+func TestLegacyUpdatePrompt(t *testing.T) {
+	srv, ep := startTestHost(t, t.TempDir())
+	srv.SetAccess(true, false)
+	srv.SetAccountOnly(true)
+	srv.SetGroup(devicegroup.State{}, nil)
+	phone := newStore(t)
+	dial := func(ask, peek bool) error {
+		t.Helper()
+		cli, _, err := clientconn.Connect(clientconn.ConnectOptions{
+			Endpoint: ep, Store: phone, ForceTCP: true,
+			AskApproval: ask, UserInitiated: !peek, Peek: peek,
+			OnApproval: func(string, protocol.HostInfo) { t.Error("unexpected confirmation code") },
+		})
+		if cli != nil {
+			cli.Close()
+		}
+		return err
+	}
+	var denied *clientconn.ErrPairingDenied
+	if err := dial(true, false); !errors.As(err, &denied) || !strings.Contains(denied.Reason, "太旧") || !strings.Contains(denied.Reason, "TestFlight") {
+		t.Fatalf("missing upgrade message: %v", err)
+	}
+	for _, tc := range []struct{ ask, peek bool }{{false, false}, {true, true}} {
+		if err := dial(tc.ask, tc.peek); err == nil || !strings.Contains(err.Error(), "匹配码") || strings.Contains(err.Error(), "TestFlight") {
+			t.Fatalf("unexpected response to %+v: %v", tc, err)
+		}
+	}
+	if len(srv.TrustedPeers()) != 0 {
+		t.Fatal("a rejected request created trust")
+	}
+	id := phone.Identity()
+	srv.SetGroup(devicegroup.State{Connected: true, Devices: []devicegroup.Device{{ID: id.DeviceID, Key: id.PublicKeyBase64()}}}, nil)
+	if err := dial(true, false); err != nil {
+		t.Fatalf("trusted client was blocked: %v", err)
+	}
+}
