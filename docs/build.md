@@ -58,11 +58,13 @@ Linux 使用 `make build-linux-app`，Windows 使用 `make build-windows-app`。
 ```sh
 make ios-sim                            # 编译模拟器版
 make install-iphone                     # 编译、签名并安装到已连接的 iPhone
-make build-ios-ipa                      # 一次归档，导出侧载包与本地 App Store 包
+make build-ios-ipa                      # 新应用 com.snowremote.app
+./scripts/build-ios-native.sh release-legacy  # 原测试组 net.0oq.anyremote
 ./scripts/build-ios-native.sh sideload  # 仅生成侧载包，无需 Apple 签名证书
 ```
 
-- `dist/snowremote.ipa` 供用户自行重签侧载；`dist/snowremote-appstore.ipa` 仅在本地导出供 TestFlight / App Store Connect 使用，不上传 GitHub。
-- 同一版本重新提审可用 `IOS_BUILD_NUMBER=2015 make build-ios-ipa` 指定更高构建号。
+- 新应用导出 `dist/snowremote-appstore.ipa`，原测试组导出 `dist/snowremote-legacy-appstore.ipa`。两者均显示 SnowRemote，需分别使用对应的签名配置。这些文件只供本地提交到 App Store Connect。无 `-appstore` 后缀的 IPA 供重签侧载。
+- TestFlight 版从官网读取新测试组邀请码。新邀请生效后，旧版会提示单独安装新版。关闭提示后仍可从设置进入。正式版继续通过 App Store 查询更新。
+- 同一版本重新提审可用 `IOS_BUILD_NUMBER=2025 make build-ios-ipa` 指定更高构建号。旧应用的打包命令也支持该变量。
 
 [返回首页](../README.md)
