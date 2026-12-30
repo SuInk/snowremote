@@ -1,0 +1,78 @@
+name: Package clients
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+    paths:
+      - '.github/workflows/package.yml'
+      - 'Makefile'
+      - 'go.mod'
+      - 'go.sum'
+      - 'mygo.json'
+      - 'cmd/**'
+      - 'internal/**'
+      - 'mobilecore/**'
+      - 'android/**'
+      - 'ios/**'
+      - 'resources/**'
+      - 'assets/**'
+      - 'scripts/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: package-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref == 'refs/heads/main' }}
+
+jobs:
+  build:
+    name: Package ${{ matrix.platform }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {platform: linux, runner: ubuntu-24.04}
+          - {platform: windows, runner: ubuntu-24.04}
+          - {platform: android, runner: ubuntu-24.04}
+          - {platform: macos, runner: macos-26}
+          - {platform: ios, runner: macos-26}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Show official download
+        run: echo '### [下载 SnowRemote 正式版 · Download the official app](https://snowremote.com/#download)' >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Install NSIS for Windows cross-compilation
+        if: matrix.platform == 'windows'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends nsis
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        if: matrix.platform == 'android'
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Prepare Android SDK and Gradle
+        if: matrix.platform == 'android'
+        run: |
+          sdkmanager "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+          # Use the upstream distribution on hosted runners. Keep the pinned SHA-256.
+          sed -i 's|mirrors.cloud.tencent.com/gradle/|services.gradle.org/distributions/|' android/gradle/wrapper/gradle-wrapper.properties
+      - name: Build and verify packages
+        run: ./scripts/package-ci.sh "${{ matrix.platform }}" "$RUNNER_TEMP/packages"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: snowremote-${{ matrix.platform }}-ci
+          path: ${{ runner.temp }}/packages/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
