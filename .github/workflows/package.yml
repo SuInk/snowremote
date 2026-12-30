@@ -66,43 +66,66 @@ jobs:
       - name: Prepare Android SDK and Gradle
         if: matrix.platform == 'android'
         run: |
-          sdkmanager "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358"
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
           # Use the upstream distribution on hosted runners. Keep the pinned SHA-256.
           sed -i 's|mirrors.cloud.tencent.com/gradle/|services.gradle.org/distributions/|' android/gradle/wrapper/gradle-wrapper.properties
-      - name: Import macOS Developer ID certificate
-        if: matrix.platform == 'macos' && secrets.MACOS_CERT_P12_BASE64 != ''
+      - name: Compile macOS without signing credentials
+        if: matrix.platform == 'macos' && !startsWith(github.ref, 'refs/tags/v')
+        run: |
+          make build-app-libs
+          GOFLAGS="-tags=$(cat scripts/go-build-tags.txt)" CGO_ENABLED=0 \
+            go run github.com/egoist/mygo/cmd/mygo@v0.10.0 build \
+            -platform darwin/arm64,darwin/amd64 -skip-dmg -o ./dist
+      - name: Build and verify packages
+        if: matrix.platform != 'macos'
+        run: ./scripts/package-ci.sh "${{ matrix.platform }}" "$RUNNER_TEMP/packages"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: matrix.platform != 'macos'
+        with:
+          name: snowremote-${{ matrix.platform }}-ci
+          path: ${{ runner.temp }}/packages/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  macos:
+    name: Sign macOS packages
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    environment: macos-release
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check release tag
+        run: |
+          version="$(python3 -c 'import json;print(json.load(open("mygo.json"))["version"])')"
+          [[ "$GITHUB_REF_NAME" == "v$version" && "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Import the release identity
         env:
           MACOS_CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
           MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
-        run: |
-          KC="$RUNNER_TEMP/snowremote-signing.keychain-db"
-          KC_PASS="snowremote-ci-$(openssl rand -hex 12)"
-          P12="$RUNNER_TEMP/dev-id.p12"
-          printf '%s' "$MACOS_CERT_P12_BASE64" | base64 --decode > "$P12"
-          security create-keychain -p "$KC_PASS" "$KC"
-          security set-keychain-settings -lut 21600 "$KC"
-          security unlock-keychain -p "$KC_PASS" "$KC"
-          security import "$P12" -k "$KC" -P "$MACOS_CERT_PASSWORD" -T /usr/bin/codesign -T /usr/bin/security
-          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KC_PASS" "$KC"
-          security list-keychains -d user -s "$KC" "$(security default-keychain -d user | tr -d '" ')"
-          rm -f "$P12"
-          ID="$(security find-identity -v -p codesigning "$KC" | grep 'Developer ID Application:' | sed -n 's/.*\([0-9A-Fa-f]\{40\}\).*/\1/p' | head -n 1)"
-          if [ -z "$ID" ]; then
-            echo "No Developer ID Application identity found in MACOS_CERT_P12_BASE64" >&2
-            exit 1
-          fi
-          echo "MACOS_SIGN_IDENTITY=$ID" >> "$GITHUB_ENV"
-          echo "MIC_DRIVER_SIGN_IDENTITY=$ID" >> "$GITHUB_ENV"
-      - name: Build and verify packages
+          MACOS_CERT_SHA256: ${{ vars.MACOS_CERT_SHA256 }}
+        run: ./scripts/import-macos-identity.sh
+      - name: Sign and verify both architectures
         env:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
-        run: ./scripts/package-ci.sh "${{ matrix.platform }}" "$RUNNER_TEMP/packages"
+        run: ./scripts/package-ci.sh macos "$RUNNER_TEMP/packages"
+      - name: Remove temporary signing keychain
+        if: always()
+        run: |
+          kc="$RUNNER_TEMP/snowremote-signing.keychain-db"
+          if [[ -f "$kc" ]]; then security delete-keychain "$kc"; fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: snowremote-${{ matrix.platform }}-ci
+          name: snowremote-macos-ci
           path: ${{ runner.temp }}/packages/
           if-no-files-found: error
           compression-level: 0
@@ -111,7 +134,7 @@ jobs:
   release:
     name: Publish test packages
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: build
+    needs: [build, macos]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:

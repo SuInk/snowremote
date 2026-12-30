@@ -13,6 +13,13 @@ make check-all    # make check + 编译 iOS 模拟器版 & Android 调试版（�
 ./bin/snowremoted  # 单独运行无界面被控守护进程
 ```
 
+## macOS 发布签名
+
+本机执行 `./scripts/package-ci.sh macos "$PWD/dist/signed"`，输出目录需要为空。脚本自动选用钥匙串里唯一有效的 Developer ID Application。存在多张证书时，用 `MACOS_SIGN_IDENTITY` 指定证书全名或 SHA-1 指纹。
+
+主分支只编译 macOS 客户端。推送与 `mygo.json` 版本匹配的 `v主版本.次版本.修订号` 标签时，独立的 macOS 任务使用 GitHub 环境 `macos-release`。该环境仅允许发布标签，保存加密凭据 `MACOS_CERT_P12_BASE64`、`MACOS_CERT_PASSWORD` 和变量 `MACOS_CERT_SHA256`（大写十六进制，无分隔符）。更换证书时同步更新这三项。凭据缺失、证书不匹配或签名校验失败会中止发布。
+
+
 ## Android 调试版
 
 准备 JDK 17、Android SDK、NDK 和 gomobile。在仓库根目录运行以下命令，生成移动共享库和调试 APK，不会自动安装到手机。

@@ -35,28 +35,37 @@ case "$platform" in
     done
     ;;
   macos)
-    make build-app-libs
-    SIGN_ID="${MACOS_SIGN_IDENTITY:--}"
+    if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+      : "${MACOS_SIGN_IDENTITY:?missing release identity}"
+    fi
+    identity="$(./scripts/macos-identity.sh)"
+    MIC_DRIVER_SIGN_IDENTITY="$identity" make build-app-libs
     GOFLAGS="-tags=$(cat scripts/go-build-tags.txt)" CGO_ENABLED=0 \
       go run github.com/egoist/mygo/cmd/mygo@v0.10.0 build \
-      -platform darwin/arm64,darwin/amd64 -sign "$SIGN_ID" -o ./dist
+      -platform darwin/arm64,darwin/amd64 -sign "$identity" -o ./dist
+    verify_identity() {
+      local info
+      codesign --verify --deep --strict "$1"
+      info="$(codesign -dv --verbose=4 "$1" 2>&1)"
+      grep -q '^Authority=Developer ID Application:' <<< "$info"
+      grep -q '^Timestamp=' <<< "$info"
+      codesign -d --extract-certificates="$checkdir/leaf" "$1" 2>/dev/null
+      [[ "$(shasum -a 1 "$checkdir/leaf0" | awk '{print toupper($1)}')" == "$identity" ]]
+    }
+    checkdir="$(mktemp -d)"
+    trap 'rm -f "$checkdir"/leaf[0-9]*; rmdir "$checkdir"' EXIT
     for arch in arm64 amd64; do
-      if [ "$SIGN_ID" != "-" ]; then
-        ./scripts/codesign-local.sh "dist/darwin-$arch/SnowRemote.app"
-      fi
-      codesign --verify --deep --strict "dist/darwin-$arch/SnowRemote.app"
+      app="dist/darwin-$arch/SnowRemote.app"
+      for file in "$app" "$app"/Contents/Resources/*.dylib; do
+        verify_identity "$file"
+      done
       image="dist/darwin-$arch/snowremote-$version-$arch.dmg"
-      if [ "$SIGN_ID" != "-" ]; then
-        codesign --force --timestamp --sign "$SIGN_ID" "$image"
-        if [ -n "${APPLE_ID:-}" ] && [ -n "${APPLE_TEAM_ID:-}" ] && [ -n "${APPLE_APP_PASSWORD:-}" ]; then
-          xcrun notarytool submit "$image" \
-            --apple-id "$APPLE_ID" \
-            --team-id "$APPLE_TEAM_ID" \
-            --password "$APPLE_APP_PASSWORD" \
-            --wait
-          xcrun stapler staple "$image"
-        fi
+      if [[ -n "${APPLE_ID:-}" && -n "${APPLE_TEAM_ID:-}" && -n "${APPLE_APP_PASSWORD:-}" ]]; then
+        xcrun notarytool submit "$image" --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" \
+          --password "$APPLE_APP_PASSWORD" --wait
+        xcrun stapler staple "$image"
       fi
+      verify_identity "$image"
       hdiutil verify "$image"
       cp "$image" "$out/snowremote-macos-$arch-$version.dmg"
     done
