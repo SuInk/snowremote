@@ -184,6 +184,14 @@ private fun why(model: AppModel, service: String): String {
     }
 }
 
+/// Under the AnyRemote account's name: how it was signed in to.
+internal fun accountSub(model: AppModel): String {
+    if (model.account.pending) return "等另一台设备批准"
+    val st = model.account.status
+    val ways = st?.identities.orEmpty().map { it.provider }.ifEmpty { listOfNotNull(st?.provider?.takeIf { it.isNotEmpty() }) }.distinct()
+    return if (ways.isEmpty()) "AnyRemote 账号" else ways.joinToString("、") { wayName(it) } + " 登录"
+}
+
 /// Pictures by their address, for as long as the app runs.
 private val pictures = mutableStateMapOf<String, Bitmap>()
 

@@ -127,7 +127,7 @@ func TestDevicesPageOffersPairing(t *testing.T) {
 	tt.SetScale(2)
 	tt.SetInsets(50, 0, 28, 0)
 	if !pump(t, tt, 2*time.Second, func() bool {
-		return tt.HasText("关联设备") && !tt.HasText("登录")
+		return tt.HasText("关联设备") && tt.HasText("登录 AnyRemote") && !a.signInOpen
 	}) {
 		t.Fatalf("devices page has no pairing card; texts: %v", tt.Texts())
 	}
@@ -299,8 +299,8 @@ func TestPreferencesAreFew(t *testing.T) {
 		}
 	}
 	// 设备互联 merges device group, Tailscale, WireGuard, LAN incoming permissions, and connection history.
-	click("设备互联", "局域网里的陌生设备可以请求连接", "有设备连上、收到消息或文件时通知", "本机地址", "连接记录", "还没有设备连过这台 Mac")
-	gone("设备互联", "共享剪贴板", "让路由器帮忙直连")
+	click("设备互联", "有设备连上、收到消息或文件时通知", "本机地址", "连接记录", "还没有设备连过这台 Mac")
+	gone("设备互联", "局域网里的陌生设备可以请求连接", "共享剪贴板", "让路由器帮忙直连")
 	flip := func(label string) {
 		t.Helper()
 		sw, ok := tt.AccessByRole(ui.RoleSwitch, label)

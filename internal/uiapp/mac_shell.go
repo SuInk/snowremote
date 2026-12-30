@@ -145,6 +145,21 @@ func (a *App) renderMacDialogs(c *ui.Context) {
 	if a.sshForm.open {
 		a.renderSSHDialog(c)
 	}
+	if a.signInOpen {
+		a.renderMacSignInDialog(c)
+	}
+	if a.tn.remindAnyRemote && !a.signedIn() && !a.signInOpen {
+		a.renderTailnetAnyRemoteRemindDialog(c)
+	}
+	if a.signOutAsk {
+		a.renderSignOutSheet(c)
+	}
+	if a.mergeAsk {
+		a.renderMergeSheet(c)
+	}
+	if a.deleteAsk {
+		a.renderDeleteAccountSheet(c)
+	}
 	if a.pairDialogOpen {
 		a.renderPairDialog(c)
 	}
@@ -175,7 +190,7 @@ func (a *App) renderMacDialogs(c *ui.Context) {
 	if a.lanAsk != nil {
 		a.renderLANAskSheet(c)
 	}
-	if a.askingCode != "" && !a.pairDialogOpen { // back once the pairing dialog is closed, if still asked
+	if a.askingCode != "" && !a.signInOpen && !a.pairDialogOpen { // back once the pairing dialog is closed, if still asked
 		a.renderAskingSheet(c)
 	}
 	if a.announceOpen {

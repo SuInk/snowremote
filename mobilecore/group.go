@@ -1,24 +1,8 @@
 package mobilecore
 
-import (
-	"anyremote/internal/account"
-	"anyremote/internal/devicegroup"
-	"encoding/json"
-	"runtime"
-)
+import "anyremote/internal/devicegroup"
 
 const EventDeviceGroup = "device_group"
-
-func accountPlatform() string {
-	if runtime.GOOS == "darwin" {
-		return "ios"
-	}
-	return runtime.GOOS
-}
-func marshal(v any) (string, error) { b, err := json.Marshal(v); return string(b), err }
-func (c *Core) ReportActivity(service, version string) {
-	account.ReportActivity(c.store.Dir(), service, accountPlatform(), version, false)
-}
 
 func (c *Core) initGroup() {
 	c.group = devicegroup.New(c.store, accountPlatform())

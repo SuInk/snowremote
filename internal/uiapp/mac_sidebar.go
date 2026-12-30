@@ -308,7 +308,7 @@ func (a *App) renderSidebarSettings(c *ui.Context) {
 			words string // what searching finds it by, besides its name
 		}
 		places := map[string]place{
-			"account": {"laptopcomputer.and.iphone", svgDevices, tr("设备互联 设备组 匹配码 关联设备 控制服务器 在线设备 局域网 陌生设备 请求连接 连接记录 有设备连上、收到消息或文件时通知 本机地址 剪贴板 隐私屏保 手机麦克风 虚拟显示器") + " Tailscale Headscale WireGuard SnowRemote " + tr("自己的网络")},
+			"account": {"laptopcomputer.and.iphone", svgDevices, tr("账号 登录 设备互联 设备组 匹配码 关联设备 控制服务器 在线设备 局域网 连接记录 有设备连上、收到消息或文件时通知 本机地址 剪贴板 隐私屏保 手机麦克风 虚拟显示器") + " Tailscale Headscale WireGuard SnowRemote AnyRemote " + tr("自己的网络")},
 			"general": {"gearshape", svgGear, tr("被控制 远程控制 权限 保持唤醒 合盖 开机时打开 菜单栏 关闭窗口 语言") + " " + thisComputerName()},
 			"mcp":     {"apple.terminal", svgTerminal, "Codex Claude Code SSH AI " + tr("终端")},
 			"about":   {"info.circle", svgInfo, tr("版本 检查更新 自动安装更新 测试版 反馈 意见 建议 问题")},
@@ -475,7 +475,7 @@ func (a *App) localMacFootStatus(c *ui.Context) (string, ui.Color) {
 		return prefix + tr("启动中"), t.TextMuted
 	case len(a.hostPermsMissing()) > 0:
 		return prefix + tr("需授权"), t.Warning
-	case !a.tailnetSignedIn() && !a.grouped():
+	case !a.tailnetSignedIn() && !a.signedIn() && !a.grouped():
 		return prefix + tr("仅局域网"), t.TextMuted
 	}
 	if n := len(a.localHost.ActiveClients()); n > 0 {
@@ -484,16 +484,19 @@ func (a *App) localMacFootStatus(c *ui.Context) (string, ui.Color) {
 	return prefix + tr("可被连接"), t.Success
 }
 
-// renderSidebarFoot merges the device group and this Mac's sharing status at the bottom of the
+// renderSidebarFoot merges the signed-in account and this Mac's sharing status at the bottom of the
 // sidebar, with 设置 alongside it, so 这台 Mac no longer takes a separate row in the computer list.
 func (a *App) renderSidebarFoot(c *ui.Context) {
 	t := c.Theme()
 	running := a.tailnetSignedIn()
-	signed := a.grouped() || running
-	name := tr("关联设备")
-	if a.grouped() {
+	signed := a.signedIn() || running || a.grouped()
+	name := tr("登录或关联设备")
+	switch {
+	case a.signedIn():
+		name = firstNonEmpty(a.accountName(), a.settings.AccountUser, "SnowRemote")
+	case a.grouped():
 		name = tr("设备组")
-	} else if running {
+	case running:
 		name = firstNonEmpty(a.tailnetName(), "Tailscale")
 	}
 	sub, dot := a.localMacFootStatus(c)
@@ -504,10 +507,14 @@ func (a *App) renderSidebarFoot(c *ui.Context) {
 		sideFill(c, b, selfSelected)
 		b.Children(func() {
 			if signed {
-				a.groupMark(c, 28)
+				if !a.signedIn() && a.grouped() {
+					a.groupMark(c, 28)
+				} else {
+					a.accountsMark(c, 28)
+				}
 			} else {
 				ui.Box(c).Size(28, 28).Radius(14).Shrink(0).Center().Background(t.Text.Alpha(0.07)).Children(func() {
-					sf(c, "link", svgNetwork, 16).Color(t.Text.Alpha(0.72))
+					sf(c, "person.crop.circle", svgUser, 16).Color(t.Text.Alpha(0.72))
 				})
 			}
 			ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
@@ -518,17 +525,11 @@ func (a *App) renderSidebarFoot(c *ui.Context) {
 				})
 			})
 		})
-		if !signed {
-			if b.Clicked() {
-				a.openPairDialog()
-			}
-		} else {
-			b.PopoverMenuButton(func(m *ui.Menu) { a.buildGroupMenu(c, m) }, ui.PopoverMenuButtonOptions{
-				At: ui.AnchorTopStart, Self: ui.AnchorBottomStart,
-				Panel: func(p ui.Element) { p.MinWidth(232).Radius(12) },
-				Item:  func(it ui.Element) { it.Radius(7) },
-			})
-		}
+		b.PopoverMenuButton(func(m *ui.Menu) { a.buildAccountMenu(c, m) }, ui.PopoverMenuButtonOptions{
+			At: ui.AnchorTopStart, Self: ui.AnchorBottomStart,
+			Panel: func(p ui.Element) { p.MinWidth(232).Radius(12) },
+			Item:  func(it ui.Element) { it.Radius(7) },
+		})
 		gear := ui.ButtonBase(c.Key("side-prefs")).Size(30, 30).Radius(8).Shrink(0).Center().Label(tr("设置")).Tooltip(tr("设置") + " " + keyLabel(",")).FocusRing(false)
 		sideFill(c, gear, a.page == navPreferences)
 		gear.Children(func() { sf(c, "gearshape", svgGear, 15).Color(t.Text.Alpha(0.6)) })
@@ -538,8 +539,11 @@ func (a *App) renderSidebarFoot(c *ui.Context) {
 	})
 }
 
-// Group and application actions for the sidebar.
-func (a *App) buildGroupMenu(c *ui.Context, m *ui.Menu) {
+// buildAccountMenu is the menu of the account at the foot of the sidebar: signing in, while signed out;
+// the settings, feedback, the language and updates; the service's admin console, for those who run it;
+// signing out, last. The accounts are in 设置 and this
+// computer is under 全部设备, so neither is here.
+func (a *App) buildAccountMenu(c *ui.Context, m *ui.Menu) {
 	item := func(it *ui.MenuItem, label, symbol string, svg *ui.SVG) *ui.MenuItem {
 		return it.Content(func(x ui.MenuItemContent) {
 			ui.Row(x.Context).Gap(9).AlignItems(ui.Center).Children(func() {
@@ -550,10 +554,12 @@ func (a *App) buildGroupMenu(c *ui.Context, m *ui.Menu) {
 			})
 		})
 	}
-	if item(m.Item(tr("关联设备")), tr("关联设备"), "network", svgNetwork).Chosen() {
-		a.openPairDialog()
+	if !a.signedIn() && !a.tailnetSignedIn() {
+		if item(m.Item(tr("登录…")), tr("登录…"), "person.crop.circle", svgUser).Chosen() {
+			a.openSignIn()
+		}
+		m.Separator()
 	}
-	m.Separator()
 	if item(m.Item(tr("设置")), tr("设置"), "gearshape", svgGear).Shortcut(ui.Cmd, ui.KeyComma).Chosen() {
 		a.prefsSub = ""
 		a.OpenPreferences()
@@ -562,6 +568,9 @@ func (a *App) buildGroupMenu(c *ui.Context, m *ui.Menu) {
 		a.fbReport = ""
 		a.OpenPreferences()
 		a.prefsSub = "feedback"
+	}
+	if item(m.Item(tr("关联设备")), tr("关联设备"), "network", svgNetwork).Chosen() {
+		a.openPairDialog()
 	}
 	item(m.Submenu(tr("语言"), func(m *ui.Menu) {
 		for _, tag := range languageChoices {
@@ -579,7 +588,18 @@ func (a *App) buildGroupMenu(c *ui.Context, m *ui.Menu) {
 			updater.CheckForUpdates()
 		}
 	}
-
+	if u := a.adminConsoleURL(); u != "" {
+		m.Separator()
+		if item(m.Item(tr("管理后台")), tr("管理后台"), "wrench.and.screwdriver", svgShield).Chosen() {
+			c.OpenURL(u)
+		}
+	}
+	if a.signedIn() {
+		m.Separator()
+		if item(m.Item(tr("退出登录")), tr("退出登录"), "rectangle.portrait.and.arrow.right", svgArrowRight).Chosen() {
+			a.askSignOut()
+		}
+	}
 }
 
 // computerCapsule is the connected computer in a toolbar while the sidebar is hidden: a dot for how

@@ -71,7 +71,7 @@ func (a *App) renderAllDevicesOverview(c *ui.Context) {
 	for _, sec := range list {
 		others = others || slices.ContainsFunc(sec.rows, func(d sideDevice) bool { return d.kind != devSelf })
 	}
-	if q == "" && !others && !a.tailnetSignedIn() && !a.grouped() {
+	if q == "" && !others && !a.tailnetSignedIn() && !a.grouped() && !a.signedIn() {
 		ui.Column(c).Grow(1).Basis(0).FillWidth().Center().Padding(0, 20, 40, 20).Children(func() {
 			ui.Column(c).Width(340).Gap(14).Children(func() {
 				a.renderPairingIntro(c)
@@ -200,7 +200,7 @@ func (a *App) connectAndStay(d sideDevice) {
 }
 
 func (a *App) renderPairingIntro(c *ui.Context) {
-	if a.grouped() {
+	if a.grouped() || a.signedIn() {
 		return
 	}
 	ui.Column(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
@@ -209,6 +209,9 @@ func (a *App) renderPairingIntro(c *ui.Context) {
 		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
 			if macButton(c.Key("pair-device"), tr("关联设备"), true).Clicked() {
 				a.openPairDialog()
+			}
+			if macButton(c.Key("card-account"), tr("登录 AnyRemote"), false).Clicked() {
+				a.openSignIn()
 			}
 			if macButton(c.Key("card-nearby"), tr("查找附近的电脑"), false).Clicked() {
 				a.addOpen = true

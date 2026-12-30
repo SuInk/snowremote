@@ -105,6 +105,9 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     val tailnet: TailnetModel
     /// The user's own WireGuard network, in the app too.
     val wireguard: WireGuardModel
+    /// The AnyRemote account (Passkey, Apple, Google, GitHub, Discord, Vercel): the other account a
+    /// computer lets this phone in on.
+    val account: AccountModel
     val group: DeviceGroup
     /// Servers reached over SSH, beside the computers.
     val ssh: SshModel
@@ -172,6 +175,10 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         }
         tailnet = TailnetModel(core, prefs, viewModelScope)
         wireguard = WireGuardModel(core, prefs, File(app.filesDir, "wireguard.conf"), viewModelScope)
+        account = AccountModel(core, prefs, viewModelScope)
+        viewModelScope.launch {
+            snapshotFlow { account.signedIn }.collect { if (it) reportActivity() }
+        }
         group = DeviceGroup(core)
         ssh = SshModel(core, viewModelScope)
         unlock = UnlockModel(core, this)
@@ -190,6 +197,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         tailnet.startIfOn()
         wireguard.startIfOn()
         // The account's computers came or changed: the new ones are looked for too.
+        viewModelScope.launch { snapshotFlow { account.status }.drop(1).collect { updateOnTop() } }
         viewModelScope.launch { snapshotFlow { group.state }.drop(1).collect { updateOnTop() } }
     }
 
@@ -212,7 +220,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         lookAtSaved()
         updateOnTop()
         tailnet.startIfOn()
-
+        account.becameActive()
         announcements.refresh()
         reportActivity()
         startDiscovery()
@@ -243,7 +251,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         active = false
         watchForStuck() // the wait starts over on coming back
         saveLastOpen()
-
+        account.wentToBackground()
         reconnectJob?.cancel()
         reconnectJob = null
         onTopCheck?.cancel()
@@ -310,6 +318,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     private fun handle(kind: String, payload: String) {
         listeners[kind]?.forEach { it(payload) }
         when (kind) {
+            Mobilecore.EventAccountSession -> account.onSession(payload)
             Mobilecore.EventSessions -> {
                 retained = runCatching { json.decodeFromString(ListSerializer(StateSnapshot.serializer()), payload) }.getOrDefault(emptyList())
             }
@@ -359,7 +368,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                                 scheduleReconnect()
                             }
                             reconnectTries > 0 && s.errorCode == Mobilecore.ErrCodeNetwork -> {
-                                retryReason = ConnectFailure.of(s, !group.joined, onTailscale).reason
+                                retryReason = ConnectFailure.of(s, !account.signedIn && !group.joined, onTailscale).reason
                                 scheduleReconnect()
                             }
                             else -> {
@@ -568,7 +577,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     private var wantedName = ""
 
     /// In a device group, or with a Tailscale or Headscale one kept on this phone.
-    val onSomeAccount: Boolean get() = group.joined || tailnet.status.running || !tailnet.status.accounts.isNullOrEmpty()
+    val onSomeAccount: Boolean get() = account.signedIn || group.joined || tailnet.status.running || !tailnet.status.accounts.isNullOrEmpty()
 
     /// The connection under way was started by the app itself (at launch), not by a tap.
     private var autoConnecting = false
@@ -578,7 +587,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         private set
 
     /// Whether to suggest pairing for cross-network connections.
-    val offAccounts: Boolean get() = tailnet.needsLogin && !group.joined && !wireguard.inUse
+    val offAccounts: Boolean get() = tailnet.needsLogin && !account.signedIn && !group.joined && !wireguard.inUse
 
     /// ask: a computer that doesn't know this phone may ask its person to let it in. Only for one tapped.
     /// keepWanted: on the way to the terminal tapped or what was picked in ⋮, not to another computer.
@@ -674,7 +683,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         // One being woken is tried again and again until it answers.
         // One that was up and dropped is being got back.
         if (s.errorCode == Mobilecore.ErrCodeLost || quietFailure || autoConnecting || reconnectTries > 0 || s.errorMessage.isEmpty() || s.host.hostId.ifEmpty { dialedHost } in tools.waking) return
-        val f = ConnectFailure.of(s, !group.joined, onTailscale)
+        val f = ConnectFailure.of(s, !account.signedIn && !group.joined, onTailscale)
         val c = (computers.first + computers.second).firstOrNull { it.id == s.host.hostId.ifEmpty { dialedHost } }
         if (c != null) connectPrompt = ConnectPrompt(c, f)
         else alert = "连不上 ${s.host.hostname.ifEmpty { "电脑" }}：${f.reason}" + if (f.tip.isEmpty()) "" else "\n${f.tip}"
@@ -722,7 +731,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         if (s.phase != ConnectionState.PHASE_FAILED || s.errorMessage.isEmpty()) return null
         val tried = (s.host.hostId.isNotEmpty() && s.host.hostId == c.id) ||
             (s.endpoint.isNotEmpty() && s.endpoint in endpoints(c).split(","))
-        return if (tried) ConnectFailure.of(s, !group.joined, onTailscale) else null
+        return if (tried) ConnectFailure.of(s, !account.signedIn && !group.joined, onTailscale) else null
     }
 
     /// The last try's failure when it was at an address no computer in the list has.
@@ -731,7 +740,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             val s = connection
             if (quietFailure || s.phase != ConnectionState.PHASE_FAILED || s.errorMessage.isEmpty()) return null
             val (mine, nearby) = computers
-            return if ((mine + nearby).none { failure(it) != null }) ConnectFailure.of(s, !group.joined, onTailscale) else null
+            return if ((mine + nearby).none { failure(it) != null }) ConnectFailure.of(s, !account.signedIn && !group.joined, onTailscale) else null
         }
 
     /// The phone reaches computers over Tailscale: this app's own node, or the last try went to a
@@ -1270,7 +1279,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         offlineSince.keys.removeAll(online)
         var gone = away - online
         if (active) {
-            val listed = saved.map { it.hostId } + group.state?.devices.orEmpty().map { it.deviceId }
+            val listed = saved.map { it.hostId } + linkedDevices.map { it.deviceId }
             for (id in top + listed - online) {
                 val due = offlineSince.getOrPut(id) { now } + 20_000
                 if (due <= now) {
@@ -1310,6 +1319,16 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     }
 
     /// What a device on the account is called here: a computer as in 电脑.
+    fun title(d: AccountDevice): String =
+        if (d.isPhone || d.isSelf) d.name else computers.let { it.first + it.second }.firstOrNull { it.id == d.deviceId }?.name ?: d.name
+
+    val linkedDevices: List<GroupDevice>
+        get() {
+            val members = group.state?.devices.orEmpty()
+            val active = account.status?.takeIf { account.signedIn && it.active } ?: return members
+            return mergedDevices(members, active.devices)
+        }
+
     fun title(d: GroupDevice): String =
         if (d.isPhone || d.isSelf) d.name else computers.let { it.first + it.second }.firstOrNull { it.id == d.deviceId }?.name ?: d.name
 
@@ -1321,7 +1340,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             fun missing(id: String) = if (id in away) Computer.Reach.OFFLINE else Computer.Reach.LOOKING
             for (s in saved) byId[s.hostId] = Computer(s.hostId, computerName(null, s.name, null), missing(s.hostId), saved = s)
             // The account's computers need no code from this phone: they're yours, not new.
-            group.state?.devices?.filter { !it.isSelf && !it.isPhone }?.forEach { d ->
+            linkedDevices.filter { !it.isSelf && !it.isPhone }.forEach { d ->
                 val c = byId[d.deviceId] ?: Computer(d.deviceId, d.name, missing(d.deviceId))
                 byId[d.deviceId] = c.copy(name = computerName(seenNearby[d.deviceId]?.name, c.saved?.name, d.name), onAccount = true)
             }

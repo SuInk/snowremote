@@ -13,6 +13,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"net"
 	"net/netip"
@@ -26,9 +27,11 @@ import (
 	"sync/atomic"
 	"time"
 
+	"anyremote/internal/accountsession"
 	"anyremote/internal/auth"
 	"anyremote/internal/clientconn"
 	"anyremote/internal/conntrail"
+	"anyremote/internal/devicechain"
 	"anyremote/internal/devicegroup"
 
 	"anyremote/internal/discovery"
@@ -207,6 +210,9 @@ type Core struct {
 	frames chan protocol.VideoFrame // holds the newest picture for the sink
 	video  chan protocol.VideoFrame // H.264 pictures, every one in order
 
+	acctOnce  sync.Once
+	acctSess  *accountsession.Session // account.go
+	oauth     oauthPending            // oauth.go
 	group     *devicegroup.Client
 	audioMu   sync.Mutex
 	audioOn   bool // the computer's sound is wanted, on this connection and the next ones
@@ -713,7 +719,7 @@ func (c *Core) dial(ctx context.Context, seq uint64, endpoint string, cands []st
 		c.trail.Tried(endpoint, time.Since(began), err)
 		code, msg := classify(err)
 		if ask && !overlay(endpoint) && code == ErrCodeNotOnAccount {
-			msg = "用匹配码关联设备，或在电脑设置里打开「允许局域网设备请求连接」"
+			msg = "登录同一账号、用匹配码关联设备，或在电脑设置里打开「允许局域网设备请求连接」"
 		}
 		// Another computer has this address now (or pretends to): the one picked may be at the others.
 		if rest := without(cands, endpoint); code == ErrCodeWrongHost && len(rest) > 0 {
@@ -817,8 +823,7 @@ func classify(err error) (code, message string) {
 	case errors.As(err, &denied) && denied.Reason != "":
 		return ErrCodeDenied, denied.Reason
 	case errors.Is(err, clientconn.ErrPINRequired), strings.Contains(msg, "Tailscale"), strings.Contains(msg, "请先用匹配码"), strings.Contains(msg, "同一账号"), strings.Contains(msg, "SnowRemote 账号"), strings.Contains(msg, "AnyRemote 账号"):
-		// Older hosts may still describe the failure using the former account wording.
-		return ErrCodeNotOnAccount, "请先用匹配码关联设备，再在电脑上允许连接"
+		return ErrCodeNotOnAccount, "请登录同一账号，或使用匹配码关联设备"
 	}
 	if plain := clientconn.DescribeDialError(err); plain != "" {
 		return ErrCodeNetwork, plain
@@ -1906,6 +1911,76 @@ func (c *Core) pinCode() string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.pin
+}
+
+// ---- Account device chain: connecting without a pairing code ----
+//
+// Devices on the same account need no pairing code, only a yes at each computer once. Each keeps its account's
+// device chain (the signed list of the account's devices, devicechain) and checks it itself:
+//
+//  1. Once the account service lets this phone in (its device_status is "active"), fetch the chain
+//     (GET /v1/chain answers {"records": [...]}) and hand it to SetAccountChain. Do it again whenever
+//     the chain may have changed (a device was added or removed), e.g. after approving a device.
+//  2. Connect as usual. A computer on the same account that has this phone on its chain asks the
+//     person there the first time (SetAskToConnect), and lets it in from then on. If the computer's chain is older, the core sends it the missing records on its own.
+//  3. On signing out, call ClearAccountChain.
+//
+// A computer that doesn't know the phone (another account, or none) refuses it (ErrorCode
+// "not_on_account").
+
+// AccountChainInfo is what AccountChainJSON reports.
+type AccountChainInfo struct {
+	AccountID string               `json:"account_id"`
+	Seq       uint64               `json:"seq"`
+	Devices   []AccountChainDevice `json:"devices"`
+}
+
+// AccountChainDevice is a device on the account's chain.
+type AccountChainDevice struct {
+	DeviceID   string `json:"device_id"`
+	DeviceName string `json:"device_name"`
+	Platform   string `json:"platform"`
+	IsSelf     bool   `json:"is_self"`
+}
+
+// SetAccountChain keeps the account's device chain. chainJSON is the account service's GET /v1/chain
+// answer ({"records": [...]}) or the bare records array. It fails when the chain doesn't check out,
+// doesn't have this phone on it (not let in yet), or is behind or forked from the chain kept before.
+func (c *Core) SetAccountChain(accountID, chainJSON string) error {
+	var recs []devicechain.Record
+	if err := json.Unmarshal([]byte(chainJSON), &recs); err != nil {
+		var wrapped struct {
+			Records []devicechain.Record `json:"records"`
+		}
+		if err2 := json.Unmarshal([]byte(chainJSON), &wrapped); err2 != nil {
+			return fmt.Errorf("account chain: %w", err)
+		}
+		recs = wrapped.Records
+	}
+	return c.store.SetAccountChain(accountID, recs)
+}
+
+// ClearAccountChain forgets the account chain (signed out).
+func (c *Core) ClearAccountChain() { c.store.ClearAccountChain() }
+
+// AccountChainJSON is the chain kept now as AccountChainInfo, "" when none.
+func (c *Core) AccountChainJSON() string {
+	acct, recs := c.store.AccountChain()
+	if acct == "" {
+		return ""
+	}
+	st, err := devicechain.Verify(acct, recs)
+	if err != nil {
+		return ""
+	}
+	info := AccountChainInfo{AccountID: acct, Seq: st.Seq, Devices: []AccountChainDevice{}}
+	self := c.store.Identity().DeviceID
+	for _, d := range st.Active {
+		info.Devices = append(info.Devices, AccountChainDevice{DeviceID: d.ID, DeviceName: d.Name, Platform: d.Platform, IsSelf: d.ID == self})
+	}
+	sort.Slice(info.Devices, func(i, j int) bool { return info.Devices[i].DeviceID < info.Devices[j].DeviceID })
+	raw, _ := json.Marshal(info)
+	return string(raw)
 }
 
 // ---- Unlock passwords of every computer, for the 凭证 page ----

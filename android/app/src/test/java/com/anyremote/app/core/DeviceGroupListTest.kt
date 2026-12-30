@@ -12,6 +12,16 @@ class DeviceGroupListTest {
         assertEquals(listOf(linked, pc), orderedDevices(listOf(pc, linked, local), local))
     }
 
+    @Test fun accountAndGroupShareOneRowPerDevice() {
+        val paired = GroupDevice("a", "Mac", "mac", online = true)
+        val account = listOf(AccountDevice("a", "Old"), AccountDevice("b", "Mac"))
+        val both = mergedDevices(listOf(paired), account)
+        assertEquals(listOf("a", "b"), both.map { it.deviceId })
+        assertEquals(paired, both.first())
+        assertEquals(listOf(paired), mergedDevices(listOf(paired), emptyList()))
+        assertEquals(2, mergedDevices(emptyList(), account).size)
+    }
+
     @Test fun codesPreserveLeadingZeroesAndAcceptSpaces() {
         assertEquals("001284", matchingDigits("001 284"))
         assertEquals("123456", matchingDigits("123-45 678"))

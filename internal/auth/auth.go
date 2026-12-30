@@ -18,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"anyremote/internal/devicechain"
 	"anyremote/internal/devname"
 )
 
@@ -51,10 +52,22 @@ type Store struct {
 	peers    map[string]TrustedPeer          // keyed by DeviceID
 	vault    map[string]savedUnlockVaultItem // keyed by HostID
 
-	groupHosts map[string]string
+	// accountPeers are the other devices on this device's account (device ID -> public key), as the
+	// gateway lists them. They are trusted like paired peers but never written to trusted_peers.json.
+	accountPeers map[string]string
+	groupHosts   map[string]string
 
 	pqPins   map[string]bool   // see pq_pins.go; loaded on first use
 	hostKeys map[string]string // whole keys of computers connected to, by ID (host_keys.go)
+
+	// The account's device chain (account_chain.go), loaded on first use.
+	chainLoaded bool
+	chain       *devicechain.State
+	chainRecs   []devicechain.Record
+	askAfter    uint64          // devices listed after this record ask first (account_chain.go)
+	access      *accountAccess  // who comes in through the account (account_access.go)
+	keepsAccess bool            // KeepAccess
+	removed     map[string]bool // RemovedFromAccount
 
 	// Pairing code state. A fixed code (from -pin or tests) never expires or rotates.
 	pin         string // normalized: upper case, no separators
@@ -207,9 +220,9 @@ func LoadOrCreateStore(dir string, fixedPIN string) (*Store, error) {
 		dir:      dir,
 		identity: id,
 		peers:    make(map[string]TrustedPeer),
-
-		vault: make(map[string]savedUnlockVaultItem),
-		now:   time.Now,
+		removed:  make(map[string]bool),
+		vault:    make(map[string]savedUnlockVaultItem),
+		now:      time.Now,
 	}
 	if fixed := NormalizePairingCode(fixedPIN); fixed != "" {
 		s.pin = fixed
@@ -437,12 +450,22 @@ func (s *Store) matchLocked(code string) bool {
 }
 
 // TrustedPeers lists the paired devices, latest pairing first (then by device ID), so a list drawn
-// from it keeps its order.
+// from it keeps its order from one call to the next: the peers live in a map, which has none. With them
+// the devices that still come in though the account no longer lists them (account_access.go), or nothing
+// would show them and they couldn't be removed.
 func (s *Store) TrustedPeers() []TrustedPeer {
 	s.mu.Lock()
 	out := make([]TrustedPeer, 0, len(s.peers))
 	for _, p := range s.peers {
 		out = append(out, p)
+	}
+	if s.access != nil {
+		for id, d := range s.access.Devices {
+			_, paired := s.peers[id]
+			if !paired && !s.isChainPeerLocked(id, d.Key) {
+				out = append(out, TrustedPeer{DeviceID: id, DeviceName: d.Name, PublicKey: d.Key})
+			}
+		}
 	}
 	s.mu.Unlock()
 	sort.Slice(out, func(i, j int) bool {
@@ -460,7 +483,10 @@ func (s *Store) RemoveTrustedPeer(deviceID string) {
 	defer s.mu.Unlock()
 	s.forgetPeerLocked(deviceID)
 	_ = s.savePeersLocked()
-
+	if s.access != nil {
+		delete(s.access.Devices, deviceID)
+		s.saveAccessLocked()
+	}
 }
 
 func (s *Store) forgetPeerLocked(deviceID string) {
@@ -477,6 +503,12 @@ func (s *Store) forgetPeerLocked(deviceID string) {
 func (s *Store) IsTrusted(deviceID, pubKeyB64 string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.isAcceptedLocked(deviceID, pubKeyB64) {
+		return true
+	}
+	if pub, ok := s.accountPeers[deviceID]; ok && pub == pubKeyB64 {
+		return true
+	}
 	peer, ok := s.peers[deviceID]
 	if !ok {
 		return false
@@ -493,6 +525,33 @@ func (s *Store) IsPairedPeer(deviceID, pubKeyB64 string) bool {
 	return ok && peer.PublicKey == pubKeyB64
 }
 
+// SetAccountPeers replaces the devices trusted through this device's account (device ID -> base64
+// public key). This device itself is never among them. nil clears them.
+func (s *Store) SetAccountPeers(peers map[string]string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	m := make(map[string]string, len(peers))
+	for id, pub := range peers {
+		if id != "" && pub != "" && id != s.identity.DeviceID {
+			m[id] = pub
+		}
+	}
+	s.accountPeers = m
+}
+
+// IsAccountPeer reports whether a device is trusted through this device's account: let in
+// here as one of its devices (account_access.go), or (the old gateway accounts) on the gateway's list.
+func (s *Store) IsAccountPeer(deviceID, pubKeyB64 string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.isAcceptedLocked(deviceID, pubKeyB64) {
+		return true
+	}
+	pub, ok := s.accountPeers[deviceID]
+	return ok && pub == pubKeyB64
+}
+
+// IsSelf reports whether a device ID or public key is this device's own identity.
 func (s *Store) IsSelf(deviceID, pubKeyB64 string) bool {
 	return deviceID == s.identity.DeviceID || pubKeyB64 == s.identity.PublicKeyBase64()
 }
@@ -540,6 +599,12 @@ func (s *Store) TrustAllowed(deviceID, deviceName, pubKeyB64 string) error {
 	p := s.peers[deviceID]
 	p.Allowed = true
 	s.peers[deviceID] = p
+	delete(s.removed, deviceID)
+	if s.access != nil && s.isChainPeerLocked(deviceID, pubKeyB64) {
+		s.access.Devices[deviceID] = accountDevice{Name: deviceName, Key: pubKeyB64}
+		delete(s.access.Removed, deviceID)
+		s.saveAccessLocked()
+	}
 	return s.savePeersLocked()
 }
 

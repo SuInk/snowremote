@@ -49,6 +49,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
@@ -101,21 +102,28 @@ import androidx.compose.material3.TextButton
 @Composable
 fun SettingsScreen(model: AppModel) {
     var page by remember { mutableStateOf<String?>(null) }
+    val devices = model.linkedDevices
+    val deviceCount = 1 + if (devices.isEmpty()) model.computers.first.size else devices.count { !it.isSelf }
+    LaunchedEffect(model.account.signedIn) {
+        if (!model.account.signedIn && page == "account") page = null
+    }
     LaunchedEffect(model.openDevicesPage) {
         if (model.openDevicesPage) {
             page = "devices"
             model.openDevicesPage = false
         }
     }
-    val acct = model.group
-    val deviceCount = when {
-        acct.joined && !acct.state?.devices.isNullOrEmpty() -> acct.state?.devices?.size ?: 0
-        else -> 1 + model.computers.first.size
-    }
     Scaffold(topBar = { TopAppBar(title = { Text("设置", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold) }) }) { inner ->
         LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = inner.calculateTopPadding() + 8.dp, bottom = 24.dp)) {
             item {
                 Group("") {
+                    val acct = model.account
+                    AccountRow(
+                        { AccountAvatar(acct, 40.dp) },
+                        if (acct.signedIn) acct.profile.name.ifEmpty { "SnowRemote 账号" } else "登录 SnowRemote",
+                        if (acct.signedIn) accountSub(model) else "可选，也可以直接用匹配码关联设备",
+                    ) { page = if (acct.signedIn) "account" else "signin" }
+                    Divider(56.dp)
                     IconRow(Icons.Outlined.Devices, "设备互联", "设备组、Tailscale、WireGuard", value = if (deviceCount > 0) "$deviceCount" else "") { page = "devices" }
                     Divider(56.dp)
                     IconRow(Icons.Outlined.Hub, "关联新设备", "生成或输入 6 位匹配码") { page = "pair" }
@@ -145,6 +153,19 @@ fun SettingsScreen(model: AppModel) {
         "display" -> DisplayPreferencesPage(back)
         "feedback" -> FeedbackPage(model, close = back)
         "own" -> OwnNetworksPage(model, back)
+        "account" -> {
+            var editingProfile by remember { mutableStateOf(false) }
+            val canEdit = model.account.signedIn && !model.account.pending && model.account.status?.active == true
+            SubPage(
+                "AnyRemote 账号",
+                back,
+                action = {
+                    if (canEdit) TextButton(onClick = { editingProfile = true }) { Text("编辑") }
+                },
+            ) { item { AccountGroup(model) } }
+            if (editingProfile) ProfileEditPage(model.account) { editingProfile = false }
+        }
+        "signin" -> SignInPage(model, back)
         "pair" -> PairPage(model, back)
         "keys" -> Dialog(onDismissRequest = back, properties = DialogProperties(usePlatformDefaultWidth = false)) { SshCredentialsScreen(model, back) }
         "about" -> SubPage("关于", back) {
@@ -173,7 +194,7 @@ fun SettingsScreen(model: AppModel) {
                 Note("全程端到端加密")
                 val uri = LocalUriHandler.current
                 Group("") {
-                    SwitchRow("匿名使用统计", "用随机安装标识统计活跃量，发送平台和版本", model.anonymousActivity) {
+                    SwitchRow("匿名使用统计", "用随机安装标识统计活跃量，发送平台、版本和登录状态", model.anonymousActivity) {
                         model.changeAnonymousActivity(it)
                     }
                     Divider()
@@ -196,7 +217,7 @@ private fun MyDevicesPage(model: AppModel, close: () -> Unit) {
     var pairing by remember { mutableStateOf(false) }
     val local = GroupDevice(model.deviceId, model.deviceName(), "android", isSelf = true, online = true)
     val computersById = model.computers.first.associateBy { it.id }
-    val devices = orderedDevices(acct.state?.devices.orEmpty().ifEmpty {
+    val devices = orderedDevices(model.linkedDevices.ifEmpty {
         computersById.values.map { GroupDevice(it.id, it.name, "desktop", online = it.found) }
     }, local)
     val hasUnlock = model.unlock.savedIds
@@ -303,7 +324,7 @@ private fun MyDevicesPage(model: AppModel, close: () -> Unit) {
                                         menu = false
                                         if (current) model.disconnect() else model.core?.disconnectRetained(d.deviceId)
                                     })
-                                    if (acct.joined) DropdownMenuItem(
+                                    if (acct.state?.devices?.any { it.deviceId == d.deviceId } == true) DropdownMenuItem(
                                         text = { Text(if (d.isSelf) "退出设备组" else "移除设备", color = MaterialTheme.colorScheme.error) },
                                         onClick = { menu = false; removing = d },
                                     )
@@ -397,7 +418,7 @@ private fun MyDevicesPage(model: AppModel, close: () -> Unit) {
         AlertDialog(
             onDismissRequest = { removing = null },
             title = { Text(if (d.isSelf) "退出设备组？" else "移除「${model.title(d)}」？") },
-            text = { Text(if (d.isSelf) "退出后需重新关联才能使用设备组跨网连接。" else "移出设备组后，其他电脑同步时会断开与它的连接并撤销授权。") },
+            text = { Text(if (d.isSelf) "退出后需重新关联才能使用设备组跨网连接。" else "移出设备组后会断开设备组连接。同一账号下的设备仍可通过账号连接。") },
             confirmButton = { TextButton(onClick = { removing = null; acct.removeDevice(d) }) { Text(if (d.isSelf) "退出" else "移除", color = MaterialTheme.colorScheme.error) } },
             dismissButton = { TextButton(onClick = { removing = null }) { Text("取消") } },
         )
@@ -483,6 +504,13 @@ private fun DisplayPreferencesPage(close: () -> Unit) {
 }
 
 /// The one sign-in page, over whatever asked for it.
+@Composable
+internal fun SignInPage(model: AppModel, close: () -> Unit) {
+    val done = { model.account.error = null; close() }
+    Dialog(onDismissRequest = done, properties = DialogProperties(usePlatformDefaultWidth = false)) { SignInScreen(model, done) }
+}
+
+
 @Composable
 internal fun PairPage(model: AppModel, close: () -> Unit) {
     val done = { close() }

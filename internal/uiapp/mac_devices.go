@@ -61,12 +61,12 @@ func (a *App) offlineSidebarComputers(online []sideComputer) []groupDevice {
 		if sc.id != "" {
 			onlineIDs[sc.id] = true
 		}
-		if sc.name != "" {
+		if sc.id == "" && sc.name != "" {
 			onlineNames[norm(sc.name)] = true
 		}
 	}
 	var out []groupDevice
-	for _, d := range a.groupDevices() {
+	for _, d := range a.linkedDevices() {
 		if d.IsSelf || !d.isComputer() {
 			continue
 		}

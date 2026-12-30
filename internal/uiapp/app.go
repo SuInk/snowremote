@@ -58,11 +58,12 @@ const (
 	navHostSharing
 	navPreferences
 	navDevices
-	navSSH         // a server's SSH terminal (ssh_ui.go)
-	navChat        // texts, pictures, files and clipboards to and from the computer (mac_chat.go)
-	navPorts       // the computer's ports carried to this one (mac_ports.go)
-	navSSHCreds    // the keys and passwords SSH signs in with (ssh_creds_ui.go)
-	navFiles       // the computer's folders (mac_files.go)
+	navSSH      // a server's SSH terminal (ssh_ui.go)
+	navChat     // texts, pictures, files and clipboards to and from the computer (mac_chat.go)
+	navPorts    // the computer's ports carried to this one (mac_ports.go)
+	navSSHCreds // the keys and passwords SSH signs in with (ssh_creds_ui.go)
+	navFiles    // the computer's folders (mac_files.go)
+	navAccount
 	navDeviceGroup // paired devices (group_ui.go)
 )
 
@@ -110,10 +111,16 @@ type App struct {
 	sshKeyF              sshKeyForm // the 凭证 page's 添加密钥 form
 	micSetup             windowsMicSetup
 	vddSetup             windowsVDDSetup
-	hostAddrOpen         bool // 本机地址 opened out on the Mac host page
-	pairDialogOpen       bool // the device pairing dialog
-	prefsTab             int  // the Mac settings tab: 0 这台 Mac, 1 设备组与网络
+	hostAddrOpen         bool       // 本机地址 opened out on the Mac host page
+	signInOpen           bool       // the Mac 登录 dialog
+	signInMore           bool       // the dialog is past its home page, on the password form
+	oauth                oauthState // a sign-in with Apple, GitHub, Google, Discord or Vercel
+	prefsTab             int        // the Mac settings tab: 0 这台 Mac, 1 账号
+	profileState                    // 昵称和头像 (account_profile.go)
+	emailState                      // 邮箱注册和登录 (email_ui.go)
+	pairDialogOpen       bool
 	groupUI
+	accountState  // sign-in form and the account's devices (account_ui.go)
 	feedbackState // 反馈 (feedback_ui.go)
 
 	configDir string // where ui_settings.json lives; "" for the default config directory
@@ -181,6 +188,9 @@ type App struct {
 	removeAskOpen  bool
 	askingCode     string  // the digits shown while the computer being connected to asks its person (lan_ask_ui.go)
 	lanAsk         *lanAsk // a device on the local network asking to connect (lan_ask_ui.go)
+	mergeAsk       bool    // the 合并 question is open (acctMerge)
+	deleteAsk      bool    // the 注销账号 question is open
+	signOutAsk     bool    // the 退出登录 question is open
 	hostOffAsk     bool    // 设置: the 关闭控制 question is open
 	viewerShown    bool    // its picture has been opened
 	viewerQuitting bool
@@ -352,6 +362,7 @@ func New(opts Options) (*App, error) {
 		a.records = newRecordStore(opts.ConfigDir)
 		go a.records.cipher() // the Keychain takes a moment
 	}
+	a.setupAccount()
 	a.setupGroup()
 	// The main app's nodes serve the windows beside it too.
 	if a.settings.TailnetOn && tailnetAutoStart && !opts.Beside && (!opts.Viewer || viewerNeedsTailnet(ep)) {
@@ -834,11 +845,10 @@ func (a *App) startEmbeddedHost() {
 		a.localHostErr = err.Error()
 		return
 	}
-	// Keep existing group, Tailscale and LAN access preferences.
+	// Allow only same-account devices and devices paired via matching code (no click-Allow prompts).
 	srv.SetAccess(!a.settings.AccountControlOff, false)
 	srv.SetAccountOnly(true)
-	srv.SetPairingApprover(a.askLANDevice)
-	srv.SetLANAsking(!a.settings.LANAskOff)
+	srv.SetChainRefresh(func() { a.runUI(a.refreshAccount) })
 	srv.SetClipboardSharing(!a.settings.ClipboardShareOff)
 	srv.SetPortMapping(!a.settings.PortMappingOff)
 	srv.SetPrivacyLook(a.privacyLook())
@@ -855,6 +865,9 @@ func (a *App) startEmbeddedHost() {
 		return
 	}
 	a.localHost = srv
+	if a.accountActive() {
+		a.pushChainToHost()
+	}
 	a.groupHostMu.Lock()
 	a.groupHost.Store(srv)
 	// Catch an update received while the listener was starting.
@@ -1117,6 +1130,8 @@ func (a *App) renderPage(c *ui.Context) {
 		a.renderPhoneWorkspace(c)
 	case navPreferences:
 		a.renderPreferencesPage(c)
+	case navAccount:
+		a.renderAccountPage(c)
 	case navDeviceGroup:
 		a.renderDeviceGroup(c)
 	default:
@@ -1735,7 +1750,7 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 					a.desiredEndpoint = ""
 					a.desiredEndpoints = nil
 					a.wantTerm, a.failedEP = nil, rowEP
-					a.failedMsg = tr("这台电脑没有接受连接：第一次连接，要有人在那台电脑上点允许")
+					a.failedMsg = tr("请登录同一账号，或使用匹配码关联设备")
 					if denied != nil {
 						a.failedMsg = denied.Reason
 					}

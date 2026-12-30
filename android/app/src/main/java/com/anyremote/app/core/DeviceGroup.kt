@@ -20,6 +20,11 @@ data class GroupDevice(
     val isPhone: Boolean get() = platform == "ios" || platform == "android"
 }
 
+internal fun mergedDevices(members: List<GroupDevice>, account: List<AccountDevice>): List<GroupDevice> =
+    (members + account.filter { it.deviceId.isNotEmpty() }.map {
+        GroupDevice(it.deviceId, it.name, it.platform, it.isSelf)
+    }).distinctBy { it.deviceId }
+
 internal fun orderedDevices(devices: List<GroupDevice>, local: GroupDevice): List<GroupDevice> {
     val me = devices.firstOrNull { it.isSelf } ?: local
     return listOf(me) + devices.filterNot { it.isSelf || it.deviceId == me.deviceId || it.deviceId == local.deviceId }

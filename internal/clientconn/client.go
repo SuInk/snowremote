@@ -23,6 +23,7 @@ import (
 	"anyremote/internal/tailnet"
 	"anyremote/internal/transport"
 
+	"anyremote/internal/devicechain"
 	"anyremote/internal/devicegroup"
 	"anyremote/internal/wgnet"
 )
@@ -229,6 +230,15 @@ func normalizeClientWSURL(raw string) (canonicalEP, wsURL string) {
 	return strings.TrimSpace(raw), u.String()
 }
 
+// chainWanted is connect's answer when the computer asked for a code but holds an older account chain
+// than this device: connecting again with the records it lacks may let this device in without one.
+type chainWanted struct {
+	seq  uint64
+	host protocol.HostInfo
+}
+
+func (e *chainWanted) Error() string { return ErrPINRequired.Error() }
+
 // readApprovalCode takes the computer's part of the approval code, checks it is the one it committed to
 // before it knew this device's, and returns the code to show.
 func readApprovalCode(sec *securechan.Channel, commit, own string) (string, error) {
@@ -278,10 +288,24 @@ func Connect(opts ConnectOptions) (*Client, protocol.StateSnapshot, error) {
 	preVia := opts.PreDialedViaTailnet
 	opts.PreDialedConn = nil
 	opts.PreDialedViaTailnet = false
-	return connect(opts, pre, preVia)
+	cli, snap, err := connect(opts, nil, pre, preVia)
+	var cw *chainWanted
+	if !errors.As(err, &cw) {
+		return cli, snap, err
+	}
+	tail := opts.Store.AccountChainTail(cw.seq)
+	if len(tail) == 0 || len(tail) > protocol.MaxChainTail {
+		return nil, protocol.StateSnapshot{Host: cw.host}, ErrPINRequired
+	}
+	cli, snap, err = connect(opts, tail, nil, false)
+	if errors.As(err, &cw) {
+		err = ErrPINRequired
+	}
+	return cli, snap, err
 }
 
-func connect(opts ConnectOptions, preConn net.Conn, preViaTailnet bool) (*Client, protocol.StateSnapshot, error) {
+// connect makes one connection; tail is the account chain records the computer asked for, if any.
+func connect(opts ConnectOptions, tail []devicechain.Record, preConn net.Conn, preViaTailnet bool) (*Client, protocol.StateSnapshot, error) {
 	defer func() {
 		if preConn != nil {
 			_ = preConn.Close()
@@ -356,17 +380,19 @@ func connect(opts ConnectOptions, preConn net.Conn, preViaTailnet bool) (*Client
 		_ = ws.Close()
 		return nil, protocol.StateSnapshot{}, err
 	}
-
+	chainSeq, chainHead := opts.Store.AccountChainHead()
 	intent := protocol.ConnectAuto
 	if (opts.UserInitiated || opts.AskApproval) && !opts.Peek {
 		intent = protocol.ConnectManual
 	}
 	helloEnv, _ := protocol.NewEnvelope(protocol.MsgHello, "init-1", protocol.HelloRequest{
-		DeviceID:   id.DeviceID,
-		DeviceName: id.DeviceName,
-		PublicKey:  id.PublicKeyBase64(),
-		Version:    protocol.ProtocolVersion,
-
+		DeviceID:    id.DeviceID,
+		DeviceName:  id.DeviceName,
+		PublicKey:   id.PublicKeyBase64(),
+		Version:     protocol.ProtocolVersion,
+		ChainSeq:    chainSeq,
+		ChainHead:   chainHead,
+		ChainTail:   tail,
 		AskApproval: opts.AskApproval && strings.TrimSpace(opts.PIN) == "",
 		Intent:      intent,
 		Peek:        opts.Peek,
@@ -444,6 +470,9 @@ func connect(opts ConnectOptions, preConn net.Conn, preViaTailnet bool) (*Client
 		if chal.GroupSyncPending {
 			return nil, protocol.StateSnapshot{Host: chal.Host}, ErrGroupSyncPending
 		}
+		if chal.ChainWanted && tail == nil {
+			return nil, protocol.StateSnapshot{Host: chal.Host}, &chainWanted{seq: chal.ChainSeq, host: chal.Host}
+		}
 		return nil, protocol.StateSnapshot{Host: chal.Host}, ErrPINRequired
 	}
 
@@ -467,8 +496,14 @@ func connect(opts ConnectOptions, preConn net.Conn, preViaTailnet bool) (*Client
 			return nil, protocol.StateSnapshot{}, err
 		}
 	}
+	var authTail []devicechain.Record
+	if chal.ChainWanted && !chal.RequiresPIN {
+		if t := opts.Store.AccountChainTail(chal.ChainSeq); len(t) <= protocol.MaxChainTail {
+			authTail = t
+		}
+	}
 	authEnv, _ := protocol.NewEnvelope(protocol.MsgHelloAuth, "init-2", protocol.HelloAuth{
-
+		ChainTail:  authTail,
 		CodeNonce:  codeNonce,
 		TakesFiles: opts.Callbacks.OnFileOffer != nil && !opts.Peek,
 	})

@@ -6,6 +6,8 @@ import (
 	"errors"
 	"strings"
 	"time"
+
+	"anyremote/internal/devicechain"
 )
 
 const (
@@ -337,6 +339,14 @@ type HelloRequest struct {
 	DeviceName string `json:"device_name"`
 	PublicKey  string `json:"public_key"` // base64 Ed25519 public key
 	Version    string `json:"version"`
+	// The client's account device chain, if it holds one: the seq and hash of its last record. A
+	// computer on the same account lets the client ask the person there when the client is active on
+	// the chain the computer holds, and lets it in once allowed (auth/account_chain.go).
+	ChainSeq  uint64 `json:"chain_seq,omitempty"`
+	ChainHead string `json:"chain_head,omitempty"`
+	// ChainTail is the records after the computer's last one, sent on a second try when the computer
+	// asked for them (HelloChallenge.ChainWanted) and wanted a code. At most MaxChainTail.
+	ChainTail []devicechain.Record `json:"chain_tail,omitempty"`
 	// AskApproval asks a computer that doesn't trust this device yet to ask the person at it instead of
 	// wanting a pairing code. HelloChallenge.Approval says whether it will.
 	AskApproval bool `json:"ask_approval,omitempty"`
@@ -351,6 +361,9 @@ type HelloRequest struct {
 	Peek bool `json:"peek,omitempty"`
 }
 
+// MaxChainTail is the most chain records a hello may bring.
+const MaxChainTail = 64
+
 type HelloChallenge struct {
 	// A host with a fixed PIN can still take it during migration. A
 	// reconnect without the PIN should wait for the cached grant instead.
@@ -359,6 +372,11 @@ type HelloChallenge struct {
 	Host             HostInfo `json:"host"`
 	// HostPublicKey is the host's Ed25519 identity key; Host.HostID must be its fingerprint.
 	HostPublicKey string `json:"host_public_key"`
+	// ChainWanted means the client's chain is further along than the computer's: the client sends the
+	// records after ChainSeq, in HelloAuth when no code is asked for, else by connecting again with them
+	// in HelloRequest.ChainTail (the computer may be asking for a code only because it is behind).
+	ChainWanted bool   `json:"chain_wanted,omitempty"`
+	ChainSeq    uint64 `json:"chain_seq,omitempty"`
 	// Approval answers HelloRequest.AskApproval: the computer will ask the person at it (who sees the
 	// same securechan.Channel.ApprovalCode the device shows) after HelloAuth, so no code goes into the channel key.
 	// The HelloAck can take as long as that person does, up to PairingApprovalTimeout.
@@ -392,6 +410,8 @@ type HelloAuth struct {
 	CodeNonce string `json:"code_nonce,omitempty"`
 	// TakesFiles means the device answers MsgFileOffer.
 	TakesFiles bool `json:"takes_files,omitempty"`
+	// ChainTail answers HelloChallenge.ChainWanted when no code was asked for. At most MaxChainTail.
+	ChainTail []devicechain.Record `json:"chain_tail,omitempty"`
 }
 
 type HelloAck struct {

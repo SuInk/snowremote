@@ -30,7 +30,7 @@ When Claude Code or Codex needs your input, reply from your phone.
 
 ### ① Install on both devices
 
-**[Get the stable release from snowremote.com](https://snowremote.com/#download)** for the computer you want to control and for your phone or a second computer. The desktop app includes the host. **No SnowRemote account required.**
+**[Get the stable release from snowremote.com](https://snowremote.com/#download)** for the computer you want to control and for your phone or a second computer. The desktop app includes the host. **Sign-in is optional.** You can pair devices with a code.
 
 | Platform | Download |
 | --- | --- |
@@ -44,8 +44,9 @@ Open the desktop app and allow other devices to control the computer. On a Mac, 
 
 ### ② Find your computer
 
-- **On the same Wi-Fi**, open Computers on your phone and select the computer. You can also enter its IP address manually. The default TCP port is `24946`.
-- **For access away from home**, choose Link devices → Generate code on the computer. Open the pairing screen on the phone and enter the six digits. The computer will appear in your device list.
+- **On the same Wi-Fi**, open Computers on your phone and select the computer. You can also tap + and choose Connect by IP or hostname. The default TCP port is `24946`.
+- **For access away from home**, choose Link devices → Generate code on the computer. On your phone, tap Pair a device with a code and enter the six digits.
+- **Signed in on both devices?** Verified computers on the same account appear in your device list. Direct connections depend on the computer’s access settings and network reachability.
 
 > [!IMPORTANT]
 > Pairing codes expire after five minutes and work once. A paired device can control the computer directly. Enter the code only on your own devices.
@@ -89,7 +90,7 @@ make build
 | Android debug APK with JDK 17, Android SDK and NDK | [Kotlin and Compose](./android) | `./scripts/build-android.sh build` |
 | Go tests | [Shared mobile core](./mobilecore) and all other Go packages | `CGO_ENABLED=0 go test ./...` |
 
-The native apps share a Go core built by the mobile scripts. This repository includes client code for [announcements and feedback](./internal/account) and [device groups](./internal/devicegroup). Device coordination and relay features use external services. Their server implementations are outside this repository.
+The native apps share a Go core built by the mobile scripts. This repository includes client code for [sign-in, announcements and feedback](./internal/account) and [device groups](./internal/devicegroup). Device coordination and relay features use external services. Their server implementations are outside this repository.
 
 See the [build guide in Chinese](./docs/build.md) for packaging and setup instructions.
 

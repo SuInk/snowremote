@@ -38,6 +38,7 @@ func (s *Server) SetGroup(state devicegroup.State, removed []string) {
 	}
 	s.pairMu.Lock()
 	s.groupKeys = keys
+	s.auth.SetGroupHosts(keys)
 	s.groupLegacy = legacy
 	s.groupRestoring = state.Restoring
 	s.syncInheritedLocked(state)

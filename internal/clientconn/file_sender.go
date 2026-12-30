@@ -17,18 +17,18 @@ import (
 )
 
 // ErrUnlinkedSender: the sender is neither linked nor verified by Tailscale.
-var ErrUnlinkedSender = errors.New("只接收已关联电脑发来的文件，请先关联设备")
+var ErrUnlinkedSender = errors.New("只接收已关联电脑或同一账号的电脑发来的文件")
 
 // senderVerifyWait is how long the computer may take to vouch for itself over Tailscale.
 const senderVerifyWait = 12 * time.Second
 
 var dialOwn = tailnet.DialOwn // replaced in tests
 
-// VerifyFileSender requires a pinned group member or a verified Tailscale device. Names prove nothing. For
+// VerifyFileSender requires a verified account peer, a pinned group member or a verified Tailscale device. Names prove nothing. For
 // Tailscale the device at one of the computer's tailnet addresses, which Tailscale says is the
 // person's own, must give the key this connection was made with; so it works over any route.
 func (c *Client) VerifyFileSender(ctx context.Context) error {
-	if c.store != nil && c.store.IsGroupHost(c.host.HostID, c.hostKey) {
+	if c.store != nil && (c.store.IsGroupHost(c.host.HostID, c.hostKey) || c.store.IsChainPeer(c.host.HostID, c.hostKey) || c.store.IsAccountPeer(c.host.HostID, c.hostKey)) {
 		return nil
 	}
 	if c.ownTailnet.Load() {

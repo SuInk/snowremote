@@ -85,7 +85,7 @@ struct FeedbackView: View {
     }
 
     /// Whoever comes from a connection that failed isn't held up for an address: the report says what happened.
-    private var contactOptional: Bool { aboutConnection || !report.isEmpty }
+    private var contactOptional: Bool { model.signedIn || aboutConnection || !report.isEmpty }
 
     /// Whether the contact will do: signed out, an answer has nowhere to go but an email address.
     nonisolated static func contactOK(_ contact: String, signedIn: Bool) -> Bool {
@@ -128,7 +128,7 @@ struct FeedbackView: View {
             } header: {
                 Text(contactOptional ? "联系方式（选填）" : "邮箱（必填）")
             } footer: {
-                Text("会附带版本、平台和设备 ID")
+                Text("会附带版本、平台和设备 ID（登录后还有账号 ID）")
             }
 
             if !report.isEmpty {
@@ -187,6 +187,7 @@ struct FeedbackView: View {
             "platform": "ios",
             "version": MeView.version,
             "device_id": model.deviceID,
+            "account_id": model.signedIn ? (model.account?.accountID ?? "") : "",
         ]
         guard let url = URL(string: AppModel.accountService + "/v1/feedback"),
               let json = try? JSONSerialization.data(withJSONObject: body) else {

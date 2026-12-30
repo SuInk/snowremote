@@ -20,7 +20,8 @@ var desktopPrefsPages = []string{"account", "general", "mcp", "about"}
 // desktopPrefsUp is the page each of the others opens from.
 var desktopPrefsUp = map[string]string{
 	"feedback":        "about",
-	"tailnet-account": "account", "tailnet-add": "account", "wireguard": "account",
+	"tailnet-account": "account", "tailnet-add": "account", "anyremote": "account", "wireguard": "account",
+	"signin-ways": "anyremote", "signins": "anyremote",
 }
 
 // desktopPrefsPage is the page prefsSub opens beside the sidebar. The narrow layout's finer pages are
@@ -58,6 +59,12 @@ func desktopPrefsTitle(page string) string {
 		return tr("Tailscale 账号")
 	case "tailnet-add":
 		return tr("自建服务器")
+	case "anyremote":
+		return tr("AnyRemote 账号")
+	case "signin-ways":
+		return tr("绑定其他登录方式")
+	case "signins":
+		return tr("登录记录")
 	case "wireguard":
 		return "WireGuard"
 	case "feedback":
@@ -68,6 +75,9 @@ func desktopPrefsTitle(page string) string {
 
 func (a *App) renderDesktopPrefs(c *ui.Context) {
 	page := desktopPrefsPage(a.prefsSub)
+	if (page == "anyremote" || desktopPrefsUp[page] == "anyremote") && !a.signedIn() {
+		a.prefsSub, page = "account", "account" // signed out there
+	}
 	ui.Column(c).FillWidth().Gap(4).Padding(0, 2).Children(func() {
 		if up := desktopPrefsUp[page]; up != "" {
 			b := ui.ButtonBase(c.Key("prefs-back")).Height(28).Padding(0, 6, 0, 0).Gap(5).AlignSelf(ui.Start).
@@ -84,11 +94,18 @@ func (a *App) renderDesktopPrefs(c *ui.Context) {
 	})
 	switch page {
 	case "account":
-		a.renderGroupPrefs(c)
+		a.renderAccountsPrefs(c)
 	case "tailnet-account":
 		a.renderTailnetAccount(c)
 	case "tailnet-add":
 		a.renderTailnetAdd(c)
+	case "anyremote":
+		a.renderAnyRemotePrefs(c)
+	case "signin-ways":
+		a.accountNotes(c)
+		a.renderSignInMethods(c, waysOther)
+	case "signins":
+		a.renderSignInHistory(c)
 	case "about":
 		prefsRows(c, append([]func(*ui.Context){a.versionRow}, a.updateRows()...)...)
 		prefsRows(c, a.activityRow, a.privacyPolicyRow)
@@ -109,7 +126,7 @@ func (a *App) renderDesktopPrefs(c *ui.Context) {
 }
 
 func (a *App) activityRow(c *ui.Context) {
-	macSettingRow(c, tr("匿名使用统计"), tr("用随机安装标识统计活跃量，发送平台和版本"), func() {
+	macSettingRow(c, tr("匿名使用统计"), tr("用随机安装标识统计活跃量，发送平台、版本和登录状态"), func() {
 		on := !a.activityOff
 		if macSwitch(c.Key("pref-activity"), &on).Label(tr("匿名使用统计")).Changed() {
 			a.setActivityEnabled(on)
@@ -119,7 +136,7 @@ func (a *App) activityRow(c *ui.Context) {
 
 func (a *App) privacyPolicyRow(c *ui.Context) {
 	if prefsLinkRow(c, "prefs-privacy-policy", tr("隐私政策"), "") {
-		c.OpenURL(strings.TrimRight(a.supportService(), "/") + "/privacy")
+		c.OpenURL(strings.TrimRight(a.accountService(), "/") + "/privacy")
 	}
 }
 
@@ -141,7 +158,7 @@ func (a *App) renderGeneralPrefs(c *ui.Context) {
 
 // renderConnectPrefs is 设备连接: what a device that connects may do, and which ones did.
 func (a *App) renderConnectPrefs(c *ui.Context) {
-	rows := []func(*ui.Context){a.lanAskRow}
+	var rows []func(*ui.Context)
 	if a.lanRowShows() {
 		rows = append(rows, a.lanFirewallRow)
 	}

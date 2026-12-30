@@ -45,7 +45,7 @@ struct DeletePlan {
         let kept = picked.count - computers.count
         title = computers.isEmpty ? "没有可删除的电脑" : "删除 \(computers.count) 台电脑？"
         note = computers.isEmpty ? "正连着或没存在手机里的电脑不能删。" : (computers.contains { passwords.contains($0.id) } ? Self.passwordToo : "")
-            + (computers.contains(where: \.onAccount) ? "设备组里的仍会显示。" : "下次要重新连接。")
+            + (computers.contains(where: \.onAccount) ? "账号或设备组里的仍会显示。" : "下次要重新连接。")
             + (kept > 0 ? "另有 \(kept) 台正连着或没存在手机里，不删。" : "")
     }
 
@@ -53,7 +53,7 @@ struct DeletePlan {
 
     /// What is said before one computer is deleted.
     static func note(for c: Computer, password: Bool) -> String {
-        (password ? passwordToo : "") + (c.onAccount ? "它在你的设备组里，仍会显示。" : "下次要重新连接。")
+        (password ? passwordToo : "") + (c.onAccount ? "它在你的账号或设备组里，仍会显示。" : "下次要重新连接。")
     }
 }
 
@@ -99,9 +99,51 @@ final class AppModel: ObservableObject {
         UserDefaults.standard.data(forKey: "computerPrefs").flatMap { try? JSONDecoder().decode([String: ComputerPrefs].self, from: $0) } ?? [:]
     @Published private(set) var computerNames: [String: String] =
         UserDefaults.standard.dictionary(forKey: "computerNames") as? [String: String] ?? [:]
+    /// The AnyRemote account: this phone's standing on it, the devices on it, devices asking to join.
+    @Published private(set) var account: AccountStatus? {
+        didSet {
+            syncAvatar()
+            updateOnTop()
+        }
+    }
     @Published private(set) var group: DeviceGroup? {
         didSet { if oldValue?.devices != group?.devices { updateOnTop() } }
     }
+    /// The account's picture, fetched for avatarFor.
+    @Published private(set) var avatar: UIImage?
+    private var avatarFor = ""
+    @Published private(set) var approvals: [PendingApproval] = []
+    /// The account's latest sign-ins, newest first (empty from a service without the history).
+    @Published private(set) var signIns: [SignInRecord] = []
+    @Published private(set) var accountBusy = false
+    @Published var accountError: String?
+    /// The web sign-ins the account service has on (fetched when the sign-in screen shows).
+    /// Shown at once: the last answer kept on the phone, else the four ways the service has had on;
+    /// the fresh answer follows.
+    @Published private(set) var accountProviders = AppModel.keptProviders()
+        ?? AccountProviders(github: true, google: true, apple: true, passkey: true)
+    /// Whether accountProviders came from the service yet: the sign-in page waits for it rather than
+    /// falling back to the password form.
+    enum ProvidersState { case loading, loaded, failed }
+    @Published private(set) var accountProvidersState = ProvidersState.loaded
+    private static let providersKey = "accountProvidersJSON"
+    private static func keptProviders() -> AccountProviders? {
+        guard let s = UserDefaults.standard.string(forKey: providersKey) else { return nil }
+        return try? json(s, as: AccountProviders.self)
+    }
+    private var providersAt: Date?
+    /// The web sign-in out in the browser now, if any.
+    @Published private(set) var oauthBusy: OAuthProvider?
+    private let webAuth = WebAuth()
+    private let appleAuth = AppleAuth()
+
+    var linkedDevices: [GroupDevice] {
+        let active = signedIn && account?.active == true
+        return GroupDevice.merged(group?.devices ?? [], account: active ? account?.devices ?? [] : [])
+    }
+
+    func isGroupDevice(_ id: String) -> Bool { group?.devices?.contains { $0.id == id } == true }
+
     var grouped: Bool { !(group?.devices ?? []).isEmpty }
     func groupCommand(_ action: String, _ value: String = "") { core?.groupCommand(action, value: value) }
     @Published var alert: String?
@@ -305,14 +347,32 @@ final class AppModel: ObservableObject {
         return img.preparingForDisplay() ?? img
     }
 
+    @AppStorage("accountUser") var accountUser = ""
+    /// The way this phone signed in last ("github", …): the sign-in page marks it 上次使用.
+    @AppStorage("lastSignInWay") var lastSignInWay = ""
+    /// The way just signed in with has no account yet: the sign-in page asks whether there is one.
+    @Published private(set) var newWay: AccountStatus.NewWay?
+    /// … and there is: the next sign-in, the old way, adds it to that account.
+    @Published private(set) var usingExisting = false
+    /// Said once after such a sign-in: the way was added, or why not.
+    @Published var signInNote: String?
+    /// The way just bound is another account's: 登录方式 asks whether to merge the two.
+    @Published var mergeOffer: AccountStatus.MergeOffer?
     /// Servers added for SSH terminals.
     @Published private(set) var sshHosts: [SSHHost] = []
+    /// Signed in on this phone (it may still be waiting for another device to let it in).
+    @Published private(set) var signedIn = false
+
     let core: MobilecoreCore?
     private let listener = CoreListener()
     /// This app's own Tailscale node (Tailnet.swift).
     @Published var tailnet = TailnetStatus()
     @Published var wireguard = WireGuardStatus()
     @Published var tailnetWantLogin = false
+    @Published var tailnetRemindAnyRemote = false
+    var tailnetRemindDismissed = false
+    @Published var accountRemindTailscale = false
+    var accountRemindTailscaleDismissed = false
     /// Whose sign-in page is wanted: Headscale's address, "" for Tailscale's.
     var tailnetWantControl = ""
     /// Signing out of Tailscale.
@@ -322,6 +382,7 @@ final class AppModel: ObservableObject {
     /// The endpoints of the computer being connected to, remembered with it once connected.
     private var pendingEndpoints = ""
     private var routeWatch: AnyCancellable?
+    private var accountPoll: Task<Void, Never>?
     /// The app is in front (reconnecting only happens then).
     private var active = false
     /// Reconnecting by itself after a connection that was up dropped: to which computer, how many
@@ -348,6 +409,8 @@ final class AppModel: ObservableObject {
     private var autoPicked = false
     private var activeSince = Date()
 
+    /// Signed in, but no device on the account has let this phone in yet.
+    var accountPending: Bool { signedIn && account.map { !$0.active } == true }
 
 
     @Published private(set) var retained: [StateSnapshot] = []
@@ -392,6 +455,9 @@ final class AppModel: ObservableObject {
                 self.core?.networkChanged()
             }
         _ = NetworkWatch.shared // start watching, so 画质「自动」knows the network by the first stream
+        if let raw = Keychain.get("accountSession"), let core, (try? core.accountRestore(raw)) != nil {
+            signedIn = true
+        }
         if let raw = core?.groupJSON() {
             group = try? JSONDecoder().decode(DeviceGroup.self, from: Data(raw.utf8))
         }
@@ -422,6 +488,11 @@ final class AppModel: ObservableObject {
         // `-startTab settings` on the launch command line (devicectl, Xcode): open on 设置.
         if UserDefaults.standard.string(forKey: "startTab") == "settings" { tab = .me }
         #if DEBUG
+        // Tests only: signed in to an account with no computer on it, without asking the service.
+        if ProcessInfo.processInfo.environment["ANYREMOTE_TEST_ACCOUNT"] != nil {
+            signedIn = true
+            account = try? JSONDecoder().decode(AccountStatus.self, from: Data(#"{"device_status":"active"}"#.utf8))
+        }
         // Tests only: connect straight to a computer and show its desktop (simctl launch with
         // SIMCTL_CHILD_ANYREMOTE_TEST_CONNECT=host:port).
         if let ep = ProcessInfo.processInfo.environment["ANYREMOTE_TEST_CONNECT"], !ep.isEmpty {
@@ -482,6 +553,7 @@ final class AppModel: ObservableObject {
         core?.startDiscovery()
         bonjour.start()
         services.start()
+        startAccountPolling()
         reopenLastWindow()
         switch connection.phase {
         case .connected:
@@ -530,6 +602,7 @@ final class AppModel: ObservableObject {
         // The picture goes on in the small window, and the connection with it: made again should it drop.
         saveLastOpen()
         stayAwake() // until the window is up
+        accountPoll?.cancel()
         stopServing()
     }
 
@@ -547,6 +620,7 @@ final class AppModel: ObservableObject {
         active = false
         watchForStuck() // the wait starts over on coming back
         if streaming != nil { saveLastOpen() } // the half hour counts from now
+        accountPoll?.cancel()
         // Going to another app for a moment shouldn't cost the connection: iOS puts the app to sleep
         // within seconds unless asked for longer, and gives about half a minute at most. After that
         // the connection is made again on coming back.
@@ -626,6 +700,8 @@ final class AppModel: ObservableObject {
             }
         }
         switch kind {
+        case MobilecoreEventAccountSession:
+            accountSessionChanged(data)
         case MobilecoreEventSessions:
             retained = (try? dec.decode([StateSnapshot].self, from: data)) ?? []
         case MobilecoreEventDeviceGroup:
@@ -679,7 +755,7 @@ final class AppModel: ObservableObject {
                     reconnectHostID = s.host.hostID
                     scheduleReconnect()
                 } else if reconnectTries > 0, s.errorCode == MobilecoreErrCodeNetwork {
-                    retryReason = ConnectFailure(s, signedOut: !grouped, onTailscale: onTailscale).reason
+                    retryReason = ConnectFailure(s, signedOut: !signedIn && !grouped, onTailscale: onTailscale).reason
                     scheduleReconnect() // not back yet: try again in a while
                 } else {
                     stopReconnecting()
@@ -1046,14 +1122,14 @@ final class AppModel: ObservableObject {
         let tried = (!s.host.hostID.isEmpty && s.host.hostID == c.id) ||
             (!dialing.id.isEmpty && dialing.id == c.id) ||
             (!s.endpoint.isEmpty && endpoints(for: c).split(separator: ",").contains(Substring(s.endpoint)))
-        return tried ? ConnectFailure(s, signedOut: !grouped, onTailscale: onTailscale) : nil
+        return tried ? ConnectFailure(s, signedOut: !signedIn && !grouped, onTailscale: onTailscale) : nil
     }
 
     /// The last try's failure when it was at an address no computer in the list has.
     var unlistedFailure: ConnectFailure? {
         guard connection.phase == .failed, !connection.errorMessage.isEmpty, !failureCleared, !quietFailure,
               !(computers.mine + computers.nearbyOnly).contains(where: { failure($0) != nil }) else { return nil }
-        return ConnectFailure(connection, signedOut: !grouped, onTailscale: onTailscale)
+        return ConnectFailure(connection, signedOut: !signedIn && !grouped, onTailscale: onTailscale)
     }
 
     /// The phone reaches computers over Tailscale: this app's own node, or the last try went to a
@@ -1073,7 +1149,7 @@ final class AppModel: ObservableObject {
     }
 
     private func promptFailure(_ s: ConnectionState, name: String, note: String, retry: @escaping () -> Void) {
-        connectPrompt = ConnectPrompt(name: name, failure: ConnectFailure(s, signedOut: !grouped, onTailscale: onTailscale), note: note, retry: retry)
+        connectPrompt = ConnectPrompt(name: name, failure: ConnectFailure(s, signedOut: !signedIn && !grouped, onTailscale: onTailscale), note: note, retry: retry)
     }
 
     /// Tries the address of unlistedFailure again.
@@ -1081,8 +1157,8 @@ final class AppModel: ObservableObject {
         connect(endpoints: connection.endpoint, name: dialing.name, hostID: dialing.id, ask: true)
     }
 
-    /// Whether to suggest pairing for cross-network connections.
-    var signedOut: Bool { tailnetNeedsLogin && !grouped }
+    /// On neither the AnyRemote account nor Tailscale: only computers on this network show.
+    var signedOut: Bool { tailnetNeedsLogin && !signedIn && !grouped }
 
     /// Everywhere a computer might answer: nearby addresses first (LAN, then Tailscale), then the saved ones.
     private func endpoints(for c: Computer) -> String {
@@ -1128,7 +1204,7 @@ final class AppModel: ObservableObject {
         // One being woken is tried again and again until it answers; the page an address is typed on says it itself.
         // One that was up and dropped is being got back.
         guard s.errorCode != MobilecoreErrCodeLost, !dialing.id.isEmpty, !quietFailure, !autoDialed, reconnectTries == 0, !s.errorMessage.isEmpty, waking[s.host.hostID.isEmpty ? dialing.id : s.host.hostID] == nil else { return }
-        let f = ConnectFailure(s, signedOut: !grouped, onTailscale: onTailscale)
+        let f = ConnectFailure(s, signedOut: !signedIn && !grouped, onTailscale: onTailscale)
         let name = computerNames[s.host.hostID] ?? (!dialing.name.isEmpty ? dialing.name : s.host.hostname.isEmpty ? "电脑" : s.host.hostname)
         let id = s.host.hostID.isEmpty ? dialing.id : s.host.hostID
         if computer(id) != nil {
@@ -2161,7 +2237,7 @@ final class AppModel: ObservableObject {
         for id in online { offlineSince[id] = nil }
         var gone = away.subtracting(online)
         if active {
-            let listed = saved.map(\.hostID) + (group?.devices ?? []).map(\.deviceID)
+            let listed = saved.map(\.hostID) + linkedDevices.map(\.deviceID)
             for id in top.union(listed).subtracting(online) {
                 let since = offlineSince[id] ?? now
                 offlineSince[id] = since
@@ -2202,6 +2278,12 @@ final class AppModel: ObservableObject {
     }
 
     /// What a device on the account is called here: a computer as in 电脑.
+    func title(_ d: AccountDevice) -> String {
+        guard !d.isPhone, !d.isSelf else { return d.deviceName }
+        let all = computers
+        return (all.mine + all.nearbyOnly).first { $0.id == d.deviceID }?.name ?? d.deviceName
+    }
+
     func title(_ d: GroupDevice) -> String {
         guard !d.isPhone, !d.isSelf else { return computerNames[d.deviceID] ?? d.deviceName }
         let all = computers
@@ -2216,13 +2298,11 @@ final class AppModel: ObservableObject {
         for s in saved {
             byID[s.hostID] = Computer(id: s.hostID, name: computerName(now: nil, last: s.name, account: nil), reach: missing(s.hostID), onAccount: false, saved: s)
         }
-        if grouped, let account = group {
-            for d in account.devices ?? [] where !d.isSelf && !d.isPhone {
-                var c = byID[d.deviceID] ?? Computer(id: d.deviceID, name: d.deviceName, reach: missing(d.deviceID), onAccount: true)
-                c.onAccount = true
-                c.name = computerName(now: seenNearby[d.deviceID]?.name, last: c.saved?.name, account: d.deviceName)
-                byID[d.deviceID] = c
-            }
+        for d in linkedDevices where !d.isSelf && !d.isPhone {
+            var c = byID[d.deviceID] ?? Computer(id: d.deviceID, name: d.deviceName, reach: missing(d.deviceID), onAccount: true)
+            c.onAccount = true
+            c.name = computerName(now: seenNearby[d.deviceID]?.name, last: c.saved?.name, account: d.deviceName)
+            byID[d.deviceID] = c
         }
         var nearbyOnly: [Computer] = []
         for n in nearby {
@@ -2251,6 +2331,553 @@ final class AppModel: ObservableObject {
         return (mine, inOrder(nearbyOnly))
     }
 
-    var deviceID: String { core?.deviceID() ?? "" }
+    // MARK: - Account
+    //
+    // Username and password on the AnyRemote account service. The Go core signs with this phone's key and
+    // keeps the account's device list, so computers on the same account connect without a code or a separate approval.
+
     static let accountService = "https://anyremote.0oq.net"
+
+    /// The core hands over the sign-in whenever it changes (a refresh token works once): keep the newest.
+    fileprivate func accountSessionChanged(_ data: Data) {
+        guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            Keychain.set("accountSession", nil)
+            signedIn = false
+            account = nil
+            approvals = []
+            return
+        }
+        Keychain.set("accountSession", String(decoding: data, as: UTF8.self))
+        if let u = obj["username"] as? String, !u.isEmpty { accountUser = u }
+        signedIn = true
+    }
+
+    /// Runs a core call off the main thread.
+    private func accountCall<T: Sendable>(_ f: @escaping @Sendable (MobilecoreCore) throws -> T) async -> Result<T, Error> {
+        guard let core else { return .failure(NSError(domain: "AnyRemote", code: 0, userInfo: [NSLocalizedDescriptionKey: "核心未启动"])) }
+        return await Task.detached { Result { try f(core) } }.value
+    }
+
+    /// A call the screens wait on: the spinner while it runs, its error after. True when it worked.
+    @discardableResult
+    private func accountAction<T: Sendable>(_ f: @escaping @Sendable (MobilecoreCore) throws -> T, then: (T) -> Void = { _ in }) async -> Bool {
+        guard !accountBusy else { return false }
+        accountBusy = true
+        accountError = nil
+        let r = await accountCall(f)
+        accountBusy = false
+        switch r {
+        case .success(let v):
+            then(v)
+            return true
+        case .failure(let e):
+            accountError = e.localizedDescription
+            return false
+        }
+    }
+
+    nonisolated private static func json<T: Decodable>(_ s: String, as: T.Type) throws -> T {
+        try JSONDecoder().decode(T.self, from: Data(s.utf8))
+    }
+
+    /// Takes a sign-in's answer: on the account, or a way that has none yet, which the page asks about.
+    private func signedInWith(_ st: AccountStatus) {
+        if let w = st.newWay {
+            newWay = w
+            usingExisting = false
+            return
+        }
+        var note: String?
+        if !st.linked.isEmpty {
+            note = "已绑定 \(SignInRecord.wayName(st.linked))，以后也可以用它登录。"
+        } else if !st.linkError.isEmpty {
+            note = "已登录，但没能绑定 \(SignInRecord.wayName(newWay?.provider ?? ""))：\(st.linkError)"
+        }
+        if let note {
+            Task { // the sign-in sheet closes first: nothing is presented over a closing sheet
+                try? await Task.sleep(for: .seconds(0.8))
+                signInNote = note
+            }
+        }
+        newWay = nil
+        usingExisting = false
+        account = st
+        signedIn = true
+        if !st.provider.isEmpty { lastSignInWay = st.provider }
+        if !tailnet.running && !wireguardOn && !accountRemindTailscaleDismissed {
+            Task { // wait for the sign-in sheet to finish dismissing before presenting the alert
+                try? await Task.sleep(for: .seconds(0.8))
+                if signedIn && !tailnet.running && !wireguardOn && !accountRemindTailscaleDismissed {
+                    accountRemindTailscale = true
+                }
+            }
+        }
+        startAccountPolling()
+    }
+
+    /// 第一次用: makes the account for the way just signed in with.
+    func createNewAccount() async {
+        await accountAction({ core in
+            var err: NSError?
+            let s = core.accountCreateNew(&err)
+            if let err { throw err }
+            return try Self.json(s, as: AccountStatus.self)
+        }) { signedInWith($0) }
+    }
+
+    /// 以前用过: back to the ways to sign in; the next one also adds the new way.
+    func useExistingAccount() {
+        core?.accountUseExisting()
+        accountError = nil
+        usingExisting = true
+    }
+
+    /// 返回: from the old way's page to the question, from the question to the ways.
+    func leaveNewWay() {
+        accountError = nil
+        if usingExisting { usingExisting = false } else { forgetNewWay() }
+    }
+
+    /// The sign-in was given up.
+    func forgetNewWay() {
+        guard newWay != nil else { return }
+        newWay = nil
+        usingExisting = false
+        if let core { Task.detached { core.accountForgetNewWay() } } // it waits for a call under way
+    }
+
+    func signIn(username: String, password: String, register: Bool) async -> Bool {
+        let user = username.trimmingCharacters(in: .whitespacesAndNewlines)
+        let service = Self.accountService
+        return await accountAction({ core in
+            var err: NSError?
+            let s = register ? core.accountRegister(service, username: user, password: password, error: &err)
+                : core.accountSign(in: service, username: user, password: password, error: &err)
+            if let err { throw err }
+            return try Self.json(s, as: AccountStatus.self)
+        }) { st in
+            signedInWith(st)
+        }
+    }
+
+    /// Which web sign-ins the account service has on; none when it can't be asked.
+    func fetchAccountProviders() async {
+        if let at = providersAt, Date().timeIntervalSince(at) < 300 { return }
+        let service = Self.accountService
+        let r = await accountCall { core in
+            var err: NSError?
+            let s = core.accountProvidersJSON(service, error: &err)
+            if let err { throw err }
+            return (try Self.json(s, as: AccountProviders.self), s)
+        }
+        switch r {
+        case .success(let (p, raw)):
+            providersAt = Date()
+            UserDefaults.standard.set(raw, forKey: Self.providersKey)
+            accountProviders = p
+            accountProvidersState = .loaded
+        case .failure:
+            // What was fetched before still holds; with nothing yet, the page offers 重试.
+            if accountProvidersState != .loaded { accountProvidersState = .failed }
+        }
+    }
+
+    /// 重试 on the sign-in page after the service couldn't be asked.
+    func retryAccountProviders() async {
+        if accountProvidersState == .failed { accountProvidersState = .loading }
+        await fetchAccountProviders()
+    }
+
+    /// Signs in with GitHub or Google: the page in the web-auth sheet, then the core finishes it. Closing
+    /// the sheet is no error.
+    /// With link, the GitHub or Google account is added to the signed-in account instead.
+    @discardableResult
+    func signIn(with provider: OAuthProvider, link: Bool = false) async -> Bool {
+        guard !accountBusy, oauthBusy == nil else { return false }
+        if provider == .apple { return await signInWithApple(link: link) }
+        if provider == .tailscale { tailnetLogin(); return true }
+        let service = Self.accountService
+        oauthBusy = provider
+        accountError = nil
+        defer { oauthBusy = nil }
+
+        // The page to open and the scheme it comes back on.
+        let begin = await accountCall { core -> (String, String) in
+            var err: NSError?
+            switch provider {
+            case .github:
+                let url = core.accountGitHubBegin(service, error: &err)
+                if let err { throw err }
+                return (url, "anyremote")
+            case .discord:
+                let url = core.accountDiscordBegin(service, error: &err)
+                if let err { throw err }
+                return (url, "anyremote")
+            case .x, .vercel:
+                let url = core.accountCodeBegin(service, provider: provider.rawValue, error: &err)
+                if let err { throw err }
+                return (url, "anyremote")
+            case .passkey:
+                return (core.accountPasskeyBegin(service, signup: false), "anyremote")
+            case .apple:
+                throw NSError(domain: "AnyRemote", code: 0, userInfo: [NSLocalizedDescriptionKey: "Apple 登录走系统面板"])
+            case .tailscale:
+                throw NSError(domain: "AnyRemote", code: 0, userInfo: [NSLocalizedDescriptionKey: "Tailscale 登录走内置节点"])
+            case .google:
+                let s = core.accountGoogleBegin(service, error: &err)
+                if let err { throw err }
+                struct Start: Decodable { var url: String; var callback_scheme: String }
+                let st = try Self.json(s, as: Start.self)
+                return (st.url, st.callback_scheme)
+            }
+        }
+        let page: URL, scheme: String
+        switch begin {
+        case .success(let (u, sch)):
+            guard let url = URL(string: u) else {
+                accountError = "登录页面地址不对"
+                return false
+            }
+            page = url
+            scheme = sch
+        case .failure(let e):
+            accountError = e.localizedDescription
+            return false
+        }
+
+        let callback: URL
+        do {
+            callback = try await webAuth.start(page, callbackScheme: scheme)
+        } catch {
+            core?.accountOAuthCancel()
+            if !(error is WebAuth.Canceled) { accountError = error.localizedDescription }
+            return false
+        }
+
+        let cb = callback.absoluteString
+        return await accountAction({ core in
+            var err: NSError?
+            let s: String
+            switch (provider, link) {
+            case (.github, false): s = core.accountGitHubFinish(service, callbackURL: cb, error: &err)
+            case (.google, false): s = core.accountGoogleFinish(service, callbackURL: cb, error: &err)
+            case (.github, true): s = core.accountGitHubLink(cb, error: &err)
+            case (.discord, false): s = core.accountDiscordFinish(service, callbackURL: cb, error: &err)
+            case (.discord, true): s = core.accountDiscordLink(cb, error: &err)
+            case (.x, false), (.vercel, false), (.passkey, false): s = core.accountCodeFinish(service, callbackURL: cb, error: &err)
+            case (.x, true), (.vercel, true), (.passkey, true): s = core.accountCodeLink(cb, error: &err)
+            case (.google, true): s = core.accountGoogleLinkFinish(cb, error: &err)
+            case (.apple, _), (.tailscale, _): s = ""
+            }
+            if let err { throw err }
+            return try Self.json(s, as: AccountStatus.self)
+        }) { st in
+            if link { linkedWith(st) } else { signedInWith(st) }
+        }
+    }
+
+    /// Signs in with Apple through the system sheet (or, with link, adds the Apple ID to the account).
+    private func signInWithApple(link: Bool) async -> Bool {
+        guard let core else { return false }
+        let service = Self.accountService
+        oauthBusy = .apple
+        accountError = nil
+        defer { oauthBusy = nil }
+        let got: (token: String, code: String)
+        do {
+            got = try await appleAuth.start(nonce: core.accountAppleNonce())
+        } catch {
+            core.accountOAuthCancel()
+            if !(error is WebAuth.Canceled) { accountError = error.localizedDescription }
+            return false
+        }
+        return await accountAction({ core in
+            var err: NSError?
+            let s = link ? core.accountAppleLink(got.token, authCode: got.code, error: &err)
+                : core.accountAppleSign(in: service, identityToken: got.token, authCode: got.code, error: &err)
+            if let err { throw err }
+            return try Self.json(s, as: AccountStatus.self)
+        }) { st in
+            if link { linkedWith(st) } else { signedInWith(st) }
+        }
+    }
+
+    /// Adds a passkey to the signed-in account: the account service's page in the web-auth sheet, which
+    /// ends on anyremote://auth/passkey?linked=1. True when one was added.
+    @discardableResult
+    func addPasskey() async -> Bool {
+        guard !accountBusy, oauthBusy == nil else { return false }
+        oauthBusy = .passkey
+        accountError = nil
+        defer { oauthBusy = nil }
+        let r = await accountCall { core -> String in
+            var err: NSError?
+            let u = core.accountPasskeyAddURL(&err)
+            if let err { throw err }
+            return u
+        }
+        guard case .success(let u) = r, let page = URL(string: u) else {
+            if case .failure(let e) = r { accountError = e.localizedDescription }
+            return false
+        }
+        do {
+            let cb = try await webAuth.start(page, callbackScheme: "anyremote")
+            guard cb.absoluteString.contains("linked=1") else { return false }
+        } catch {
+            if !(error is WebAuth.Canceled) { accountError = error.localizedDescription }
+            return false
+        }
+        await refreshAccount(showError: true)
+        return true
+    }
+
+    // MARK: Email sign-up
+
+    /// The kind of the last account error, when the screen does something about it.
+    @Published private(set) var accountErrorKind: AccountErrorKind?
+    /// Set when anyremote://auth/email opens the app (the verification or new-password page's button):
+    /// 设置 › 账号 opens, and its form switches to the email sign-in and clears this.
+    @Published var emailLinkPending = false
+    /// 设置 › 账号 is open by the app's doing (the email link), not a tap.
+    @Published var showAccount = false
+
+    func openedEmailLink() {
+        guard !signedIn else { return }
+        accountError = nil
+        accountErrorKind = nil
+        emailLinkPending = true
+        tab = .me
+        showAccount = true
+    }
+
+    private func noteErrorKind() {
+        accountErrorKind = accountError.flatMap { AccountErrorKind(rawValue: MobilecoreAccountErrorKind($0)) }
+    }
+
+    /// Makes an account with an email and password and mails its verification link. True when it went.
+    func emailRegister(email: String, password: String) async -> Bool {
+        let service = Self.accountService
+        let e = email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        defer { noteErrorKind() }
+        return await accountAction { core in
+            var err: NSError?
+            _ = core.accountEmailRegister(service, email: e, password: password, error: &err)
+            if let err { throw err }
+        }
+    }
+
+    /// Mails the verification link again.
+    func emailResend(email: String) async -> Bool {
+        let service = Self.accountService
+        let e = email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        defer { noteErrorKind() }
+        return await accountAction { core in
+            var err: NSError?
+            _ = core.accountEmailResend(service, email: e, error: &err)
+            if let err { throw err }
+        }
+    }
+
+    /// Mails a link to the page where a new password is chosen.
+    func emailForgot(email: String) async -> Bool {
+        let service = Self.accountService
+        let e = email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        defer { noteErrorKind() }
+        return await accountAction { core in try core.accountEmailForgot(service, email: e) }
+    }
+
+    /// Signs in with a verified email and its password; accountErrorKind says why it didn't.
+    func emailSignIn(email: String, password: String) async -> Bool {
+        let service = Self.accountService
+        let e = email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        defer { noteErrorKind() }
+        return await accountAction({ core in
+            var err: NSError?
+            let s = core.accountEmailSign(in: service, email: e, password: password, error: &err)
+            if let err { throw err }
+            return try Self.json(s, as: AccountStatus.self)
+        }) { st in
+            accountUser = e
+            signedInWith(st)
+        }
+    }
+
+    /// Re-reads the account; while this phone waits to be let in, often, else now and then.
+    func startAccountPolling() {
+        accountPoll?.cancel()
+        guard signedIn, active else { return }
+        accountPoll = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self, self.signedIn, self.active else { return }
+                await self.refreshAccount()
+                try? await Task.sleep(for: .seconds(self.accountPending ? 4 : 30))
+            }
+        }
+    }
+
+    func refreshAccount(showError: Bool = false) async {
+        guard signedIn else { return }
+        let r = await accountCall { core in
+            var err: NSError?
+            let s = core.accountStatusJSON(&err)
+            if let err { throw err }
+            return try Self.json(s, as: AccountStatus.self)
+        }
+        switch r {
+        case .success(let st):
+            account = st
+            if !st.provider.isEmpty, lastSignInWay != st.provider { lastSignInWay = st.provider }
+            if let u = st.usernames.first {
+                accountUser = u
+            } else if let e = st.identities.compactMap({ $0.email }).first(where: { !$0.isEmpty }) {
+                accountUser = e // signed up with GitHub or Google: no username
+            }
+            if st.active {
+                let a = await accountCall { core in
+                    var err: NSError?
+                    let s = core.accountApprovalsJSON(&err)
+                    if let err { throw err }
+                    return try Self.json(s, as: [PendingApproval].self)
+                }
+                if case .success(let list) = a { approvals = list }
+                let h = await accountCall { core in
+                    var err: NSError?
+                    let s = core.accountSignInsJSON(&err)
+                    if let err { throw err }
+                    return try Self.json(s, as: [SignInRecord].self)
+                }
+                if case .success(let list) = h { signIns = list }
+            } else {
+                approvals = []
+                signIns = []
+            }
+        case .failure(let e):
+            if showError { accountError = e.localizedDescription }
+        }
+    }
+
+    func approve(_ a: PendingApproval) async {
+        if await accountAction({ core in try core.accountApprove(a.id) }) {
+            approvals.removeAll { $0.id == a.id }
+            await refreshAccount()
+        }
+    }
+
+    func deny(_ a: PendingApproval) async {
+        await accountAction({ core in try core.accountDeny(a.id) }) { _ in approvals.removeAll { $0.id == a.id } }
+    }
+
+    func removeFromAccount(_ d: AccountDevice) async {
+        if await accountAction({ core in try core.accountRemoveDevice(d.deviceID) }) { await refreshAccount() }
+    }
+
+    /// The name to show for the account: its nickname, else the username or address it signed in with.
+    var accountName: String {
+        if let n = account?.name.trimmingCharacters(in: .whitespaces), !n.isEmpty { return n }
+        return accountUser
+    }
+
+    /// Fetches the account's picture when its URL changed.
+    private func syncAvatar() {
+        let url = signedIn ? (account?.avatarURL ?? "") : ""
+        guard url != avatarFor else { return }
+        avatarFor = url
+        guard !url.isEmpty else {
+            avatar = nil
+            return
+        }
+        Task { [weak self] in
+            guard let self else { return }
+            let r = await self.accountCall { core in try core.accountAvatar(url) }
+            if case .success(let data) = r, self.avatarFor == url, let img = UIImage(data: data) {
+                self.avatar = img
+            }
+        }
+    }
+
+    /// Changes the account's nickname ("" clears it).
+    func setAccountName(_ name: String) async -> Bool {
+        let n = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return await accountAction({ core in
+            var err: NSError?
+            let s = core.accountSetName(n, error: &err)
+            if let err { throw err }
+            return try Self.json(s, as: AccountStatus.self)
+        }) { account = $0 }
+    }
+
+    /// Uploads a picture for the account (the core crops and shrinks it); nil removes it.
+    func setAccountAvatar(_ data: Data?) async -> Bool {
+        await accountAction({ core in
+            var err: NSError?
+            let s = data.map { core.accountSetAvatar($0, error: &err) } ?? core.accountRemoveAvatar(&err)
+            if let err { throw err }
+            return try Self.json(s, as: AccountStatus.self)
+        }) { account = $0 }
+    }
+
+    /// Removes a way to sign in (the last one can't go).
+    func unlink(_ identity: AccountIdentity) async {
+        await accountAction({ core in
+            var err: NSError?
+            let s = core.accountUnlink(identity.id, error: &err)
+            if let err { throw err }
+            return try Self.json(s, as: AccountStatus.self)
+        }) { account = $0 }
+    }
+
+    /// Gives an account made with GitHub or Google a username and password too.
+    func linkPassword(username: String, password: String) async -> Bool {
+        let u = username.trimmingCharacters(in: .whitespacesAndNewlines)
+        return await accountAction({ core in
+            var err: NSError?
+            let s = core.accountLinkPassword(u, password: password, error: &err)
+            if let err { throw err }
+            return try Self.json(s, as: AccountStatus.self)
+        }) { st in
+            linkedWith(st)
+            if st.merge == nil { accountUser = u }
+        }
+    }
+
+    /// Takes a binding's answer: added, or another account's.
+    private func linkedWith(_ st: AccountStatus) {
+        account = st
+        mergeOffer = st.merge
+    }
+
+    /// 合并: the other account's ways to sign in and its devices move to this one.
+    func mergeAccount() async -> Bool {
+        await accountAction({ core in
+            var err: NSError?
+            let s = core.accountMerge(&err)
+            if let err { throw err }
+            return try Self.json(s, as: AccountStatus.self)
+        }) { account = $0 }
+    }
+
+    /// 注销账号: deletes the account for good; every device on it is signed out.
+    func deleteAccount() async {
+        guard await accountAction({ core in try core.accountDelete() }) else { return }
+        accountPoll?.cancel()
+        signedIn = false
+        account = nil
+        approvals = []
+        accountUser = ""
+        lastSignInWay = ""
+    }
+
+    func changePassword(old: String, new: String) async -> Bool {
+        await accountAction { core in try core.accountChangePassword(old, newPassword: new) }
+    }
+
+    func signOut() async {
+        accountPoll?.cancel()
+        await accountAction { core in try core.accountSignOut() }
+        signedIn = false
+        account = nil
+        approvals = []
+    }
+
+    var deviceID: String { core?.deviceID() ?? "" }
 }

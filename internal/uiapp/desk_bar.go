@@ -559,6 +559,8 @@ func (a *App) renderMacTopBar(c *ui.Context, rightInset float32) {
 	case navSSH:
 	case navSSHCreds:
 		title = tr("凭证")
+	case navAccount:
+		title = tr("账号")
 	case navDeviceGroup:
 		title = tr("设备组")
 	case navPreferences: // the page heads itself, in line with its content

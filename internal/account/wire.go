@@ -1,4 +1,4 @@
-// Package account implements client requests for announcements, feedback and activity.
+// Package account implements client requests for sign-in, announcements, feedback and activity.
 package account
 
 import (
@@ -9,6 +9,9 @@ import (
 type Error struct {
 	Status int
 	Msg    string
+	// Merge is set when a way to sign in can't be added because another account has it: that account
+	// could be merged into this one.
+	Merge *MergeOffer
 }
 
 type AnnouncementView struct {
@@ -48,6 +51,7 @@ type AnnouncementRun struct {
 
 type FeedbackView struct {
 	ID        string `json:"id"`
+	AccountID string `json:"account_id,omitempty"`
 	DeviceID  string `json:"device_id,omitempty"`
 	Platform  string `json:"platform,omitempty"`
 	Version   string `json:"version,omitempty"`

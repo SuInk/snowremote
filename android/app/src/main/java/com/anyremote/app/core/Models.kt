@@ -291,7 +291,7 @@ class DeletePlan(picked: List<Computer>, current: String, passwords: Set<String>
     val computers = picked.filter { it.saved != null && it.id != current }
     val title = if (computers.isEmpty()) "没有可删除的电脑" else "删除 ${computers.size} 台电脑？"
     val note = if (computers.isEmpty()) "正连着或没存在手机里的电脑不能删。" else (if (computers.any { it.id in passwords }) PASSWORD_TOO else "") +
-        (if (computers.any { it.onAccount }) "设备组里的仍会显示。" else "下次要重新连接。") +
+        (if (computers.any { it.onAccount }) "账号或设备组里的仍会显示。" else "下次要重新连接。") +
         (picked.size - computers.size).let { if (it > 0) "另有 $it 台正连着或没存在手机里，不删。" else "" }
 
     companion object {
@@ -299,7 +299,7 @@ class DeletePlan(picked: List<Computer>, current: String, passwords: Set<String>
 
         /// What is said before one computer is deleted.
         fun note(c: Computer, password: Boolean) =
-            (if (password) PASSWORD_TOO else "") + if (c.onAccount) "它在你的设备组里，仍会显示。" else "下次要重新连接。"
+            (if (password) PASSWORD_TOO else "") + if (c.onAccount) "它在你的账号或设备组里，仍会显示。" else "下次要重新连接。"
     }
 }
 
@@ -375,7 +375,7 @@ data class ConnectFailure(
                 say("已断开", "Disconnected"), say("对方电脑已断开连接。", "The remote computer ended the connection."), "", answered = true,
             )
             Mobilecore.ErrCodeNotOnAccount -> ConnectFailure(
-                say("需要授权", "Approval required"), say("请关联设备并在电脑上允许连接。", "Pair the devices and allow access on the computer."), "",
+                say("需要授权", "Approval required"), say("请登录同一账号，或使用匹配码关联设备。", "Sign in to the same account, or pair with a matching code."), "",
                 offerSignIn = signedOut, answered = true,
             )
             Mobilecore.ErrCodeWrongHost -> ConnectFailure(

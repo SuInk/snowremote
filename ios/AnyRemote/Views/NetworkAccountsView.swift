@@ -3,7 +3,7 @@ import SwiftUI
 
 extension AppModel {
     /// In a device group, or a Tailscale or Headscale one.
-    var onSomeAccount: Bool { grouped || tailnet.running || !(tailnet.accounts ?? []).isEmpty }
+    var onSomeAccount: Bool { signedIn || grouped || tailnet.running || !(tailnet.accounts ?? []).isEmpty }
 
     /// The Tailscale or Headscale account signed in to, also while it is switched off.
     var tailnetShown: TailnetAccount? {

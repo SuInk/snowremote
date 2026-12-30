@@ -46,8 +46,8 @@ def verify(app, channel, version, build):
                                                     stderr=subprocess.DEVNULL))
     require(signed.get("application-identifier") == ent.get("application-identifier")
             == data["ApplicationIdentifierPrefix"][0] + "." + BUNDLE_ID, "unexpected signed application ID")
-    require(not signed.get("get-task-allow") and "com.apple.developer.applesignin" not in signed,
-            "debugging enabled or obsolete Sign in with Apple entitlement present")
+    require(not signed.get("get-task-allow") and "Default" in signed.get("com.apple.developer.applesignin", []),
+            "debugging enabled or Sign in with Apple entitlement missing")
 
 
 if __name__ == "__main__":

@@ -55,6 +55,16 @@ class MainActivity : ComponentActivity() {
         model.becameActive()
     }
 
+    override fun onResume() {
+        super.onResume()
+        model.account.resumed()
+    }
+
+    override fun onPause() {
+        super.onPause()
+        model.account.paused()
+    }
+
     override fun onStop() {
         super.onStop()
         if (!isChangingConfigurations) model.wentToBackground()
@@ -64,6 +74,18 @@ class MainActivity : ComponentActivity() {
     /// files from the share sheet go to the computer. Other anyremote:// links just bring the app forward.
     private fun handleLink(intent: Intent?) {
         intent ?: return
+        // A sign-in's answer: anyremote://auth/<github|apple|discord|vercel|passkey>?…
+        val uri = intent.data
+        if (intent.action == Intent.ACTION_VIEW && uri?.scheme == "anyremote" && uri.host == "auth") {
+            val link = intent.dataString.orEmpty()
+            when (val provider = uri.pathSegments.firstOrNull().orEmpty()) {
+                "github" -> model.account.finishGitHub(link)
+                "apple" -> model.account.finishApple(link)
+                "discord", "vercel", "passkey" -> model.account.finishLink(provider, link)
+            }
+            setIntent(Intent(Intent.ACTION_MAIN))
+            return
+        }
         when (intent.action) {
             Intent.ACTION_VIEW -> RemoteAppLink.parse(intent.data)?.let { model.appLinks.open(it) }
             Intent.ACTION_SEND -> {
@@ -91,9 +113,11 @@ class MainActivity : ComponentActivity() {
     ///   adb shell am start -n com.anyremote.app/.ui.MainActivity --es testPin <code> --es testHost <host:port>
     /// against a computer started with `snowremoted -pin <code>`. An empty testPin asks the person at the
     /// computer instead, as tapping it does. --es testNearby '<JSON>' has these computers found nearby, and
+    /// --ez testAccount true an account with none on it.
     private fun testConnect(intent: Intent?) {
         if (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE == 0) return
         intent?.getStringExtra("testNearby")?.let { model.testNearby(it) }
+        if (intent?.getBooleanExtra("testAccount", false) == true) model.account.testSignedIn()
         val pin = intent?.getStringExtra("testPin") ?: return
         val host = intent.getStringExtra("testHost") ?: return
         if (pin.isEmpty()) return model.connect(host, ask = true)

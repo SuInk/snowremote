@@ -157,8 +157,17 @@ extension AppModel {
         if st.running {
             if !tailnetLeaving { UserDefaults.standard.set(true, forKey: Self.tailnetLoggedInKey) }
             UserDefaults.standard.set(tailnetLeaving, forKey: Self.tailnetLeftKey)
+            let wasWantLogin = tailnetWantLogin
             if tailnetWantLogin { tailnetWebAuth.cancel() }
             tailnetWantLogin = false
+            if wasWantLogin && !tailnetLeaving && !signedIn && !tailnetRemindDismissed {
+                Task { // wait for ASWebAuthenticationSession / SignInSheet to finish dismissing
+                    try? await Task.sleep(for: .seconds(0.8))
+                    if self.tailnet.running && !self.tailnetLeaving && !self.signedIn && !self.tailnetRemindDismissed {
+                        self.tailnetRemindAnyRemote = true
+                    }
+                }
+            }
             core?.startDiscovery() // look for computers on the tailnet now
         }
         openTailnetLoginIfReady()

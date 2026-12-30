@@ -1,25 +1,20 @@
 package uiapp
 
 import (
-	"anyremote/internal/account"
-	"anyremote/internal/devicegroup"
-	"anyremote/internal/host"
-	"github.com/egoist/mygo/ui"
-	"github.com/gorilla/websocket"
-	"os"
-	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
-)
 
-const defaultSupportService = devicegroup.DefaultService
+	"github.com/egoist/mygo/ui"
+	"github.com/gorilla/websocket"
+
+	"anyremote/internal/devicegroup"
+	"anyremote/internal/host"
+)
 
 type groupUI struct {
 	members       []devicegroup.Device
-	activityOff   bool
 	group         *devicegroup.Client
 	groupHostMu   sync.Mutex
 	groupHost     atomic.Pointer[host.Server]
@@ -27,100 +22,30 @@ type groupUI struct {
 	groupRemoveID string
 }
 
-func (a *App) supportService() string {
-	if s := strings.TrimSpace(a.settings.AccountService); s != "" {
-		return s
+type groupDevice = acctDevice
+
+func (a *App) linkedDevices() []acctDevice {
+	devices := a.accountDevices()
+	seen := make(map[string]bool, len(devices))
+	for _, d := range devices {
+		seen[d.DeviceID] = true
 	}
-	return defaultSupportService
-}
-
-func devicePlatform() string {
-	switch runtime.GOOS {
-	case "darwin":
-		return "mac"
-	case "ios", "android", "windows", "linux":
-		return runtime.GOOS
-	}
-	return runtime.GOOS
-}
-
-var activityAutoReport = true
-
-// Viewer windows save their own copies of ui_settings.json. Keep the
-// opt-out separate so a stale viewer cannot turn reporting back on.
-func (a *App) activityPreferencePath() string {
-	return filepath.Join(dirOrDefault(a.configDir), "activity.off")
-}
-
-func (a *App) loadActivityPreference() {
-	_, err := os.Stat(a.activityPreferencePath())
-	a.activityOff = !os.IsNotExist(err)
-}
-
-func (a *App) setActivityEnabled(on bool) {
-	path := a.activityPreferencePath()
-	if on {
-		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-			a.errorBanner = tr("无法保存统计设置")
-			return
+	for _, d := range a.groupDevices() {
+		if !seen[d.DeviceID] {
+			devices = append(devices, d)
 		}
-	} else if err := os.WriteFile(path, nil, 0600); err != nil {
-		a.errorBanner = tr("无法保存统计设置")
 	}
-	a.activityOff = !on
-	a.reportActivity()
+	return devices
 }
 
-func (a *App) reportActivity() {
-	if activityAutoReport && !a.viewer && !a.simulateMobile && !a.activityOff && a.win != nil {
-		account.ReportActivity(a.authStore.Dir(), a.supportService(), devicePlatform(), shownVersion(), false)
-	}
-}
-
-type groupDevice struct {
-	DeviceID   string
-	DeviceName string
-	Platform   string
-	LastSeen   int64
-	IsSelf     bool
-}
-
-func (d groupDevice) isComputer() bool {
-	switch d.Platform {
-	case "ios", "android":
-		return false
-	case "":
-		return !isPhoneName(d.DeviceName)
-	}
-	return true
-}
-
-// Prefer a recently discovered name when displaying a group member.
 func (a *App) groupDevices() []groupDevice {
-	for _, dh := range a.discovered {
-		if n := strings.TrimSuffix(dh.Host.Hostname, ".local"); n != "" && dh.Host.HostID != "" {
-			if a.heardNames == nil {
-				a.heardNames = map[string]string{}
-			}
-			a.heardNames[dh.Host.HostID] = n
-		}
-	}
-	out := a.registeredDevices()
-	for i, d := range out {
-		if n := a.heardNames[d.DeviceID]; n != "" && d.isComputer() {
-			out[i].DeviceName = n
-		}
-	}
-	return out
-}
-
-func (a *App) registeredDevices() []groupDevice {
 	var list []groupDevice
 	for _, d := range a.members {
 		list = append(list, groupDevice{DeviceID: d.ID, DeviceName: d.Name, Platform: d.Platform, IsSelf: d.Self})
 	}
-	return list
+	return a.withHeardNames(list)
 }
+
 func (a *App) grouped() bool { return a.group != nil && len(a.members) > 0 }
 func (a *App) groupDeviceEndpoint(d groupDevice) (ep, via string) {
 	for _, dh := range a.discovered {
@@ -150,75 +75,8 @@ func (a *App) inDeviceGroup(deviceID string) bool {
 	return false
 }
 
-// connectedTo reports whether the current connection reaches the device with this ID.
-func (a *App) connectedTo(deviceID string) bool {
-	return a.conn != nil && a.snapshot.Host.HostID == deviceID
-}
-
-// groupDeviceName is the local device name. A phone's hostname says nothing
-// useful (iOS reports "localhost", and the simulator the Mac's name), so phones go by what they are.
-func groupDeviceName(hostname string) string {
-	switch runtime.GOOS {
-	case "ios":
-		return "iPhone"
-	case "android":
-		return tr("Android 手机")
-	}
-	return hostname
-}
-
-func isPhoneName(name string) bool {
-	return strings.HasPrefix(name, "iPhone") || strings.HasPrefix(name, "iPad") || strings.HasPrefix(name, "Android")
-}
-
-func deviceIcon(d groupDevice) (string, *ui.SVG) {
-	if d.isComputer() {
-		return "laptopcomputer", svgLaptop
-	}
-	return "iphone", svgPhone
-}
-
-// card is the page's rounded panel: a System Settings group on a Mac, a large rounded panel on a phone.
-func card(c *ui.Context, fn func()) {
-	t := c.Theme()
-	if macStyle {
-		ui.Column(c).FillWidth().Padding(14).Gap(10).Radius(12).Background(macGroupFill(t)).Children(fn)
-		return
-	}
-	ui.Column(c).FillWidth().Padding(16).Gap(12).Radius(22).Background(t.Surface).Children(fn)
-}
-
-// styledField sizes a text input for where it shows: a macOS text field, or a phone's tall one.
-func styledField(c *ui.Context, in ui.Element) ui.Element {
-	if macStyle {
-		return macField(c, in).Height(28)
-	}
-	return in.Height(46).Radius(14).Background(c.Theme().Background)
-}
-
-// prefsLinkRow is a row that opens a page; all of it is the button.
-func prefsLinkRow(c *ui.Context, key, title, sub string) bool {
-	t := c.Theme()
-	b := ui.ButtonBase(c.Key(key)).FillWidth().MinHeight(44).Padding(8, 16).Gap(12).
-		AlignItems(ui.Center).Label(title).FocusRing(false)
-	if b.Hovered() {
-		b.Background(t.Text.Alpha(0.04))
-	}
-	b.Children(func() {
-		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-			ui.Text(c, title).FontSize(13)
-			if sub != "" {
-				ui.Text(c, sub).FontSize(11.5).TextColor(t.TextMuted).SingleLine()
-			}
-		})
-		sf(c, "chevron.right", svgChevronRight, 11).Color(t.TextMuted)
-	})
-	return b.Clicked()
-}
-
 func (a *App) setupGroup() {
-	a.loadActivityPreference()
-	g := devicegroup.New(a.authStore, devicePlatform())
+	g := devicegroup.New(a.authStore, accountPlatform())
 	a.group = g
 	a.members = g.State().Devices
 	g.Accept = func(ws *websocket.Conn, id string) {
@@ -470,9 +328,4 @@ func (a *App) renderGroupPrefs(c *ui.Context) {
 }
 func (a *App) groupMark(c *ui.Context, size float32) {
 	sf(c, "network", svgNetwork, size).Color(c.Theme().Accent)
-}
-func (a *App) HandleOpenURL(raw string) {
-	if raw == "snowremote://pair" || raw == "anyremote://pair" {
-		a.runUI(a.openPairDialog)
-	}
 }

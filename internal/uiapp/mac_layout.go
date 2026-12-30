@@ -100,7 +100,7 @@ func (a *App) selfStatus(c *ui.Context) (string, ui.Color) {
 		return tr("正在启动…"), t.TextMuted
 	case len(a.hostPermsMissing()) > 0:
 		return tr("需要授权，其他设备才能看到和操作这台电脑"), t.Danger
-	case !a.tailnetSignedIn() && !a.grouped():
+	case !a.tailnetSignedIn() && !a.grouped() && !a.signedIn():
 		return tr("使用匹配码关联其他设备"), t.TextMuted
 	}
 	if n := len(a.localHost.ActiveClients()); n > 0 {
@@ -139,7 +139,7 @@ func (a *App) myPhones() []myPhone {
 		seen[sc.id] = true
 		seenName[norm(sc.name)] = true
 	}
-	for _, d := range a.groupDevices() {
+	for _, d := range a.linkedDevices() {
 		if d.IsSelf || d.isComputer() {
 			seen[d.DeviceID] = true
 			if d.DeviceName != "" {
@@ -165,7 +165,7 @@ func (a *App) myPhones() []myPhone {
 		}
 		out = append(out, p)
 	}
-	for _, d := range a.groupDevices() {
+	for _, d := range a.linkedDevices() {
 		if !d.IsSelf && !d.isComputer() {
 			sub := tr("手机")
 			if ago := offlineAgoText(d.LastSeen); ago != "" {

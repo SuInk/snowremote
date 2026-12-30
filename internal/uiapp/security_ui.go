@@ -168,7 +168,6 @@ func (a *App) renderMacThisMacPrefs(c *ui.Context) {
 				rows = append(rows, a.rdpRow)
 			}
 			rows = append(rows, a.notifyRow)
-			rows = append(rows, a.lanAskRow)
 			if a.lanRowShows() {
 				rows = append(rows, a.lanFirewallRow)
 			}
@@ -260,7 +259,12 @@ func (a *App) renderPhonePrefs(c *ui.Context) {
 			}
 		}
 	}
-	a.renderDeviceGroup(c)
+	a.renderAccountGroup(c)
+	prefsRows(c, func(c *ui.Context) {
+		if row("prefs-device-group", tr("关联设备"), tr("我的设备组")) {
+			a.page = navDeviceGroup
+		}
+	})
 	prefsRows(c, a.hostControlRow)
 	a.renderPermsMissing(c)
 	for _, g := range prefsGroups() {

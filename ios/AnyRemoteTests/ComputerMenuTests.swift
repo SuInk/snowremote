@@ -21,6 +21,18 @@ final class ComputerMenuTests: XCTestCase {
         XCTAssertFalse(f.offerSignIn || f.offerTailscale || f.offerFeedback)
     }
 
+    func testOptionalAccountDoesNotDuplicateOrReplacePairedDevices() throws {
+        let paired = GroupDevice(id: "a", name: "Mac", platform: "mac", online: true)
+        let account = try JSONDecoder().decode([AccountDevice].self, from: Data(
+            #"[{"device_id":"a","device_name":"Old"},{"device_id":"b","device_name":"Mac"}]"#.utf8
+        ))
+        let both = GroupDevice.merged([paired], account: account)
+        XCTAssertEqual(both.map(\.id), ["a", "b"])
+        XCTAssertEqual(both.first, paired)
+        XCTAssertEqual(GroupDevice.merged([paired], account: []), [paired])
+        XCTAssertEqual(GroupDevice.merged([], account: account).count, 2)
+    }
+
     func testDevicesAlwaysStartWithOneLocalRow() {
         let local = GroupDevice(id: "me", name: "iPhone", platform: "ios", isSelf: true)
         let pc = GroupDevice(id: "desk", name: "Mac", platform: "darwin")
@@ -34,6 +46,9 @@ final class ComputerMenuTests: XCTestCase {
         XCTAssertEqual(DeviceGroup.matchingDigits("001 284"), "001284")
         XCTAssertEqual(DeviceGroup.matchingDigits("123-45 678"), "123456")
         XCTAssertEqual(DeviceGroup.matchingDigits("三a4"), "4")
+        XCTAssertEqual(DeviceGroup.matchingDigits("００１ ２８４"), "001284")
+        XCTAssertEqual(DeviceGroup.matchingDigits("٠١٢-٣٤٥"), "012345")
+        XCTAssertEqual(DeviceGroup.matchingDigits("Ⅳ²万"), "")
     }
 
     private func menu(live: Bool, failed: Bool = false, gui: Bool = true, power: Bool = false, wakes: Bool = false, saved: Bool = true) -> [[ComputerMenuItem]] {
