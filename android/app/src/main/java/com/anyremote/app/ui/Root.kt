@@ -53,8 +53,18 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withLink
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import com.anyremote.app.core.AppModel
 import com.anyremote.app.core.AppUpdater
@@ -203,9 +213,14 @@ private fun AppUpdateHost(updater: AppUpdater) {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text("当前版本 v${updater.currentVersion}$sizeText", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (rel.notes.isNotEmpty()) {
+                    val codeBg = MaterialTheme.colorScheme.surfaceContainerHighest
+                    val linkColor = MaterialTheme.colorScheme.primary
                     Spacer(Modifier.height(10.dp))
                     rel.notes.take(6).forEach { note ->
-                        Text("• $note", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(bottom = 4.dp))
+                        val formatted = remember(note, codeBg, linkColor) {
+                            parseReleaseNoteMarkdown("• $note", codeBg, linkColor)
+                        }
+                        Text(formatted, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(bottom = 4.dp))
                     }
                 }
                 if (updater.downloading) {
@@ -244,6 +259,10 @@ private fun AppUpdateHost(updater: AppUpdater) {
                     TextButton(onClick = { updater.retryInstall() }) { Text("继续安装") }
                 }
                 updater.readyApk != null -> TextButton(onClick = { updater.retryInstall() }) { Text("立即安装") }
+                updater.statusMessage != null -> Row {
+                    TextButton(onClick = { updater.openWebsite() }) { Text("前往官网") }
+                    TextButton(onClick = { updater.startDownload() }) { Text("重试") }
+                }
                 else -> TextButton(onClick = { updater.startDownload() }) { Text("立即更新") }
             }
         },
@@ -256,4 +275,75 @@ private fun AppUpdateHost(updater: AppUpdater) {
             }
         },
     )
+}
+
+internal fun parseReleaseNoteMarkdown(raw: String, codeBg: Color, linkColor: Color): AnnotatedString = buildAnnotatedString {
+    var i = 0
+    val n = raw.length
+    while (i < n) {
+        when {
+            raw.startsWith("**", i) -> {
+                val end = raw.indexOf("**", i + 2)
+                if (end > i + 2) {
+                    withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) {
+                        append(raw.substring(i + 2, end))
+                    }
+                    i = end + 2
+                } else {
+                    append("**")
+                    i += 2
+                }
+            }
+            raw[i] == '`' -> {
+                val end = raw.indexOf('`', i + 1)
+                if (end > i + 1) {
+                    withStyle(SpanStyle(fontFamily = FontFamily.Monospace, background = codeBg)) {
+                        append(raw.substring(i + 1, end))
+                    }
+                    i = end + 1
+                } else {
+                    append('`')
+                    i++
+                }
+            }
+            raw[i] == '[' -> {
+                val closeBracket = raw.indexOf(']', i + 1)
+                if (closeBracket > i + 1 && closeBracket + 1 < n && raw[closeBracket + 1] == '(') {
+                    val closeParen = raw.indexOf(')', closeBracket + 2)
+                    if (closeParen > closeBracket + 2) {
+                        val label = raw.substring(i + 1, closeBracket)
+                        val url = raw.substring(closeBracket + 2, closeParen).trim()
+                        if (url.startsWith("https://") || url.startsWith("http://")) {
+                            withLink(
+                                LinkAnnotation.Url(
+                                    url = url,
+                                    styles = TextLinkStyles(SpanStyle(color = linkColor, textDecoration = TextDecoration.Underline)),
+                                ),
+                            ) { append(label) }
+                            i = closeParen + 1
+                            continue
+                        }
+                    }
+                }
+                append('[')
+                i++
+            }
+            raw[i] == '*' -> {
+                val end = raw.indexOf('*', i + 1)
+                if (end > i + 1) {
+                    withStyle(SpanStyle(fontStyle = FontStyle.Italic)) {
+                        append(raw.substring(i + 1, end))
+                    }
+                    i = end + 1
+                } else {
+                    append('*')
+                    i++
+                }
+            }
+            else -> {
+                append(raw[i])
+                i++
+            }
+        }
+    }
 }

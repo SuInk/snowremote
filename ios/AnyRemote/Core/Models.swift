@@ -1069,10 +1069,10 @@ struct ConnectFailure: Identifiable, Equatable {
                 label = say("未找到可用地址", "No reachable address")
                 reason = say("这台电脑可能未打开 SnowRemote，或与手机不在同一网络。", "This computer may not have SnowRemote open, or is on another network.")
                 tip = onTailscale
-                    ? say("SnowRemote 账号不含中继功能：跨网请确认电脑端也已启用同一「内置 Tailscale」；若使用系统 Tailscale 等其他组网，可在「+」→「手动添加」或点下方直接输入电脑 IP 连接。",
-                          "SnowRemote accounts have no relay: make sure built-in Tailscale is enabled on the computer too, or enter its IP manually if using system Tailscale / another VPN.")
-                    : say("SnowRemote 账号不含中继功能：跨网请在两端启用同一「内置 Tailscale」；若使用系统 Tailscale 等其他组网，可在「+」→「手动添加」或点下方直接输入电脑 IP 连接。",
-                          "SnowRemote accounts have no relay: enable built-in Tailscale on both devices across networks, or enter its IP manually if using system Tailscale / another VPN.")
+                    ? say("SnowRemote 账号不含中继功能：跨网请确认电脑端也已启用同一「内置 Tailscale」；若使用系统 Tailscale 等其他组网，可点下方直接输入电脑 IP 连接。",
+                          "SnowRemote accounts have no relay: make sure built-in Tailscale is enabled on the computer too, or enter its IP below if using system Tailscale / another VPN.")
+                    : say("SnowRemote 账号不含中继功能：跨网请在两端启用同一「内置 Tailscale」；若使用系统 Tailscale 等其他组网，可点下方直接输入电脑 IP 连接。",
+                          "SnowRemote accounts have no relay: enable built-in Tailscale on both devices across networks, or enter its IP below if using system Tailscale / another VPN.")
                 offerManualAddress = true
             } else if !self_ && signedOut && !reachedHost {
                 label = say("连接失败", "Connection failed")

@@ -1,6 +1,10 @@
 package uiapp
 
-import "anyremote/internal/platform"
+import (
+	"log"
+
+	"anyremote/internal/platform"
+)
 
 // 远程声音 on the Mac: the other computer's sound plays while one of its windows or its desktop is
 // shown, unless turned off in the window's ⋯ menu.
@@ -19,10 +23,16 @@ func (a *App) syncAudio() {
 			if a.audioConn != nil {
 				_ = a.audioConn.StopAudio()
 			}
-			a.audioConn = a.conn
 			platform.SetAudioPlayback(true)
 			a.audioPlaying.Store(true)
-			_ = a.conn.StartAudio()
+			if err := a.conn.StartAudio(); err != nil {
+				log.Printf("audio: StartAudio failed: %v", err)
+				a.audioConn = nil
+				a.audioPlaying.Store(false)
+				platform.SetAudioPlayback(false)
+				return
+			}
+			a.audioConn = a.conn
 		}
 		return
 	}

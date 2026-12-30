@@ -224,7 +224,7 @@ fun DevicesScreen(model: AppModel, arranging: Boolean, arrange: (Boolean) -> Uni
                         IconButton(onClick = { plus = true }) { Icon(Icons.Filled.Add, "添加电脑或分组") }
                         DropdownMenu(expanded = plus, onDismissRequest = { plus = false }) {
                             DropdownMenuItem(
-                                text = { Text(say("发现同网络设备", "Find nearby devices")) },
+                                text = { Text(say("发现新设备", "Discover new devices")) },
                                 leadingIcon = { Icon(Icons.Outlined.WifiTethering, null) },
                                 onClick = { plus = false; showingDiscovery = true },
                             )
@@ -691,6 +691,7 @@ private fun ComputerRow(model: AppModel, c: Computer, currentId: String, ask: (G
                     isCurrent && conn.connecting -> model.connectingText
                     c.id in model.tools.waking && !isCurrent -> "正在唤醒…"
                     isCurrent -> model.route()
+                    model.retainedHost(c.id) && (c.reach == Computer.Reach.OFFLINE || c.reach == Computer.Reach.LOOKING) -> say("已连接", "Connected")
                     else -> c.reachText
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1339,7 +1340,7 @@ private fun NearbyDiscoverySheet(
                 .padding(bottom = 20.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
-                Text(say("发现同网络设备", "Nearby devices"), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                Text(say("发现新设备", "Discover new devices"), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                 TextButton(onClick = onDismiss) { Text("完成") }
             }
             if (computers.isEmpty() && servers.isEmpty()) {

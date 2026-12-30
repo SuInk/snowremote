@@ -497,7 +497,7 @@ struct ComputerList: View {
                         }
                         Menu {
                             Button { showingDiscovery = true } label: {
-                                Label(say("发现同网络设备", "Find nearby devices"), systemImage: "dot.radiowaves.left.and.right")
+                                Label(say("发现新设备", "Discover new devices"), systemImage: "dot.radiowaves.left.and.right")
                             }
                             Button { adding = true } label: {
                                 Label(say("添加 SSH、VNC 或 RDP", "Add SSH, VNC or RDP"), systemImage: "laptopcomputer")
@@ -950,17 +950,19 @@ private struct ComputerRow: View {
     }
 
     private var subtitle: String {
-        if model.retainedHost(computer.id) { return say("轻点切换", "Tap to switch") }
         // The first computer this phone finds: what to do with it. Where it is, its picture says.
-        if model.saved.isEmpty, !computer.onAccount, computer.found { return say("点一下连接", "Tap to connect") }
+        if !model.retainedHost(computer.id), model.saved.isEmpty, !computer.onAccount, computer.found { return say("点一下连接", "Tap to connect") }
         var parts: [String] = []
         switch computer.reach {
         case .lan: parts.append("局域网")
         case .relay: parts.append(say("跨网中继","Relay"))
         case .tailscale: parts.append("Tailscale")
-        case .looking: parts.append("正在查找…")
+        case .looking:
+            parts.append(model.retainedHost(computer.id) ? say("已连接", "Connected") : "正在查找…")
         case .offline:
-            if let s = computer.saved {
+            if model.retainedHost(computer.id) {
+                parts.append(say("已连接", "Connected"))
+            } else if let s = computer.saved {
                 parts.append("上次连接 " + s.lastConnected.formatted(.relative(presentation: .named)))
             } else {
                 parts.append("离线")
@@ -2065,7 +2067,7 @@ private struct NearbyDiscoverySheet: View {
                     }
                 }
             }
-            .navigationTitle(say("发现同网络设备", "Nearby devices"))
+            .navigationTitle(say("发现新设备", "Discover new devices"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {

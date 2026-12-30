@@ -188,7 +188,12 @@ class AppUpdater(private val context: Context, private val scope: CoroutineScope
             }.onFailure { err ->
                 part.delete()
                 progress = null
-                statusMessage = "下载失败：${err.message ?: "请稍后重试"}"
+                val detail = err.message ?: "请稍后重试"
+                statusMessage = if ("404" in detail) {
+                    "下载失败（$detail），可点「前往官网」下载最新版本"
+                } else {
+                    "下载失败：$detail（也可前往官网下载）"
+                }
             }
         }
     }
@@ -208,6 +213,11 @@ class AppUpdater(private val context: Context, private val scope: CoroutineScope
             return
         }
         triggerInstall(file)
+    }
+
+    fun openWebsite() {
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(WEBSITE_URL)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        runCatching { context.startActivity(intent) }
     }
 
     fun openInstallPermissionSettings() {
@@ -236,6 +246,7 @@ class AppUpdater(private val context: Context, private val scope: CoroutineScope
     }
 
     companion object {
+        const val WEBSITE_URL = "https://snowremote.com"
         const val FEED_URL = "https://snowremote.com/download/releases.json"
         const val MIRROR_BASE = "https://dl.0oq.net/anyremote"
         private const val KEY_LAST_CHECK = "androidUpdateLastCheckMs"

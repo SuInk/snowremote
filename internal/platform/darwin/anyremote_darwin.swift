@@ -4480,13 +4480,38 @@ final class AudioPlayback: @unchecked Sendable {
     private let maxQueued = 8
     private let drainTo = 4
 
-    init() { engine.attach(node) }
+    private var configObserver: NSObjectProtocol?
+
+    init() {
+        engine.attach(node)
+        configObserver = NotificationCenter.default.addObserver(
+            forName: .AVAudioEngineConfigurationChange,
+            object: engine,
+            queue: nil
+        ) { [weak self] _ in
+            guard let self else { return }
+            self.queue.async {
+                // Output device or sample rate changed (e.g. AirPods / Bluetooth / CoreAudio
+                // driver): macOS stops the engine and invalidates the graph, so force a clean
+                // re-setup on the next packet instead of getting stuck with queued buffers.
+                self.node.stop()
+                self.engine.stop()
+                self.pcmFormat = nil
+                self.aacFormat = nil
+                self.converter = nil
+                self.queued = 0
+                self.priming = true
+                self.draining = false
+            }
+        }
+    }
 
     func start() {
         queue.async { [self] in
             guard !running else { return }
             running = true
             priming = true
+            draining = false
             queued = 0
         }
     }
@@ -4498,6 +4523,8 @@ final class AudioPlayback: @unchecked Sendable {
             node.stop()
             engine.stop()
             queued = 0
+            priming = true
+            draining = false
         }
     }
 
@@ -4526,6 +4553,7 @@ final class AudioPlayback: @unchecked Sendable {
         converter = conv
         queued = 0
         priming = true
+        draining = false
         return true
     }
 
@@ -4537,7 +4565,10 @@ final class AudioPlayback: @unchecked Sendable {
         guard let conv = converter, let aac = aacFormat, let pcm = pcmFormat else { return }
         if queued >= maxQueued { draining = true }
         if draining {
-            if queued > drainTo { return }
+            if queued > drainTo {
+                if !priming && !node.isPlaying { node.play() }
+                return
+            }
             draining = false
         }
         let input = AVAudioCompressedBuffer(format: aac, packetCapacity: 1, maximumPacketSize: packet.count)
@@ -4559,7 +4590,10 @@ final class AudioPlayback: @unchecked Sendable {
         }
         guard status != .error, out.frameLength > 0 else { return }
         if !engine.isRunning {
-            do { try engine.start() } catch { return }
+            do { try engine.start() } catch {
+                NSLog("[audio] engine.start failed: %@", String(describing: error))
+                return
+            }
         }
         decoded += 1
         queued += 1
@@ -4573,8 +4607,12 @@ final class AudioPlayback: @unchecked Sendable {
                 }
             }
         }
-        if priming, queued >= primeCount {
-            priming = false
+        if priming {
+            if queued >= primeCount {
+                priming = false
+                node.play()
+            }
+        } else if !node.isPlaying {
             node.play()
         }
     }
