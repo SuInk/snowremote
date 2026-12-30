@@ -73,7 +73,7 @@ func (a *App) renderMergeSheet(c *ui.Context) {
 	if name != "" && name[0] < 0x80 { // a Latin name stands apart from the Chinese around it
 		name = " " + name + " "
 	}
-	note := strings.Join(strings.Fields(fmt.Sprintf(tr("这个%s以前单独登录过 AnyRemote，有自己的设备。合并后，两边的登录方式和设备会在一起。"), name)), " ")
+	note := strings.Join(strings.Fields(fmt.Sprintf(tr("这个%s以前单独登录过 SnowRemote，有自己的设备。合并后，两边的登录方式和设备会在一起。"), name)), " ")
 	macDialog(c, &a.mergeAsk, tr("合并到一起？"), note, func() {
 		t := c.Theme()
 		list := func(title string, items []string) {

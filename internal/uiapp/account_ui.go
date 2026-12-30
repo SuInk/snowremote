@@ -21,7 +21,7 @@ import (
 
 // MARK: - 账号
 //
-// The AnyRemote account (internal/accountsession, the service at defaultAccountService). Its devices are
+// The SnowRemote account (internal/accountsession, the service at defaultAccountService). Its devices are
 // a signed device chain; this device keeps a copy (authStore) and hands it to its own embedded host, so
 // the account's phones connect to this Mac with no pairing code, and this Mac to the account's other
 // computers. The client and the embedded host load the same identity.json, so they are one device on
@@ -557,7 +557,7 @@ func (a *App) renderMacSignInDialog(c *ui.Context) {
 	})
 }
 
-// openAccountPage shows the AnyRemote account: beside the sidebar on its page of 设置.
+// openAccountPage shows the SnowRemote account: beside the sidebar on its page of 设置.
 func (a *App) openAccountPage() {
 	if a.mode == modeWindowStream {
 		a.leaveStreamToBrowser()
@@ -797,7 +797,7 @@ func (a *App) renderMacSignIn(c *ui.Context, close func()) {
 		a.acctUserDraft = a.settings.AccountUser
 	}
 	home := a.signInHome(c)
-	title, action, note := tr("登录 AnyRemote"), tr("登录"), tr("登录同一账号的设备可以直接连接")
+	title, action, note := tr("登录 SnowRemote"), tr("登录"), tr("登录同一账号的设备可以直接连接")
 	email := a.emailForm()
 	asking := a.askingNewWay()
 	switch {
@@ -810,7 +810,7 @@ func (a *App) renderMacSignIn(c *ui.Context, close func()) {
 	case email:
 		title, note = a.emailTitle()
 	case a.acctSignupMode:
-		title, action, note = tr("注册 AnyRemote 账号"), tr("注册并登录"), tr("请妥善保存密码，注册后建议绑定其他登录方式。")
+		title, action, note = tr("注册 SnowRemote 账号"), tr("注册并登录"), tr("请妥善保存密码，注册后建议绑定其他登录方式。")
 	}
 	// Behind the home page, the way back to it; the email pages that went somewhere have their own.
 	back := asking || a.acctUseExisting || !home && a.signInMore && len(a.signInWays(c)) > 0

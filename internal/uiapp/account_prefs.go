@@ -11,7 +11,7 @@ import (
 	"anyremote/internal/account"
 )
 
-// MARK: - 设置 › 账号 › AnyRemote 账号, beside the sidebar
+// MARK: - 设置 › 账号 › SnowRemote 账号, beside the sidebar
 //
 // Laid out as the phones' page: the picture in the middle, the nickname, the ways to sign in, the
 // account's devices, and on pages of their own the other ways and the sign-in history. The narrow
@@ -182,7 +182,7 @@ func (a *App) adminConsoleURL() string {
 }
 
 // renderAccountsPrefs is 账号, as on the phones: whether this computer can be reached from outside, the
-// Tailscale account, and the AnyRemote one, which nobody needs beside it.
+// Tailscale account, and the SnowRemote one, which nobody needs beside it.
 func (a *App) renderAccountsPrefs(c *ui.Context) {
 	t := c.Theme()
 	if !a.settings.HostOff {
@@ -212,17 +212,17 @@ func (a *App) renderAccountsPrefs(c *ui.Context) {
 		a.renderDeviceGroup(c)
 	}
 	a.freshenAccount()
-	prefsSection(c, tr("AnyRemote 账号"), func() {
+	prefsSection(c, tr("SnowRemote 账号"), func() {
 		groupedCard(c, func() {
 			if !a.signedIn() {
-				macSettingRow(c, tr("AnyRemote 账号（可选）"), tr("登录后，同一账号的设备会自动出现"), func() {
+				macSettingRow(c, tr("SnowRemote 账号（可选）"), tr("登录后，同一账号的设备会自动出现"), func() {
 					if macButton(c.Key("tailnet-anyremote"), tr("登录…"), false).Clicked() {
 						a.openSignIn()
 					}
 				})
 				return
 			}
-			name := firstNonEmpty(a.accountName(), a.settings.AccountUser, tr("AnyRemote 账号"))
+			name := firstNonEmpty(a.accountName(), a.settings.AccountUser, tr("SnowRemote 账号"))
 			b := ui.ButtonBase(c.Key("prefs-anyremote")).FillWidth().MinHeight(52).Padding(8, 16).Gap(12).
 				AlignItems(ui.Center).Label(name).FocusRing(false)
 			if b.Hovered() {

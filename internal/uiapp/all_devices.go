@@ -210,7 +210,7 @@ func (a *App) renderPairingIntro(c *ui.Context) {
 			if macButton(c.Key("pair-device"), tr("关联设备"), true).Clicked() {
 				a.openPairDialog()
 			}
-			if macButton(c.Key("card-account"), tr("登录 AnyRemote"), false).Clicked() {
+			if macButton(c.Key("card-account"), tr("登录 SnowRemote"), false).Clicked() {
 				a.openSignIn()
 			}
 			if macButton(c.Key("card-nearby"), tr("查找附近的电脑"), false).Clicked() {

@@ -36,12 +36,12 @@ func GoogleLoopback(ctx context.Context, clientID, secret string, open func(url 
 		case got <- answer{code, err}:
 		default:
 		}
-		msg := "已登录，可以回到 AnyRemote 了。"
+		msg := "已登录，可以回到 SnowRemote 了。"
 		if err != nil {
 			msg = err.Error()
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		fmt.Fprintf(w, `<!doctype html><meta charset="utf-8"><title>AnyRemote</title>`+
+		fmt.Fprintf(w, `<!doctype html><meta charset="utf-8"><title>SnowRemote</title>`+
 			`<body style="font:15px -apple-system,system-ui,sans-serif;display:grid;place-items:center;height:90vh;color:#333">`+
 			`<p>%s</p><script>setTimeout(function(){window.close()},800)</script>`, html.EscapeString(msg))
 	})}

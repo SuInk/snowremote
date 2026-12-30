@@ -151,7 +151,7 @@ func TestMacSignInOrderAndAccountPage(t *testing.T) {
 	tt := ui.NewTesterWith(a.View, 1120, 820, ui.TesterOptions{})
 	tt.SetScale(2)
 	tt.Frame()
-	for _, s := range []string{"忘记密码？", "用户名", "登录 AnyRemote"} {
+	for _, s := range []string{"忘记密码？", "用户名", "登录 SnowRemote"} {
 		if tt.HasText(s) {
 			t.Fatalf("account page shows %s while loading; texts: %v", s, tt.Texts())
 		}
@@ -248,7 +248,7 @@ func TestMacLastSignInWayFirst(t *testing.T) {
 }
 
 // On Tailscale alone, 设置 in a narrow window shows it as signed in; 管理… opens Tailscale's page, which
-// still offers the AnyRemote account.
+// still offers the SnowRemote account.
 func TestAccountRowOffersSignInOnTailscale(t *testing.T) {
 	a := newTestApp(t)
 	a.simulateMobile = false
@@ -267,7 +267,7 @@ func TestAccountRowOffersSignInOnTailscale(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if err := tt.Click("登录…"); err != nil || !tt.HasText("AnyRemote 账号（可选）") {
+	if err := tt.Click("登录…"); err != nil || !tt.HasText("SnowRemote 账号（可选）") {
 		t.Fatalf("no sign-in: %v; texts: %v", err, tt.Texts())
 	}
 	if tt.Frame(); !a.signInOpen {

@@ -33,7 +33,7 @@ struct AnyRemoteApp: App {
                         model.incomingFiles = [url]
                         return
                     }
-                    if url.scheme == "anyremote", url.host == "auth" { // the email pages' 打开 AnyRemote
+                    if url.scheme == "anyremote", url.host == "auth" { // the email pages' 打开 SnowRemote
                         if url.path.hasPrefix("/email") { model.openedEmailLink() }
                         return
                     }
@@ -142,11 +142,11 @@ struct RootView: View {
         }
         .modelPrompts(when: !model.showComputers && !model.chatSheet && model.streaming == nil) // over a remote screen, StreamView shows it
         .noticeSheet("已登录", text: $model.signInNote)
-        .alert("\(model.tailnetShown?.service ?? "Tailscale") 已登录，顺便登录 AnyRemote 吗？", isPresented: Binding(
+        .alert("\(model.tailnetShown?.service ?? "Tailscale") 已登录，顺便登录 SnowRemote 吗？", isPresented: Binding(
             get: { model.tailnetRemindAnyRemote && !model.signedIn && !showAnyRemoteSignIn },
             set: { if !$0 { model.tailnetRemindAnyRemote = false; model.tailnetRemindDismissed = true } }
         )) {
-            Button("登录 AnyRemote") {
+            Button("登录 SnowRemote") {
                 model.tailnetRemindAnyRemote = false
                 model.tailnetRemindDismissed = true
                 showAnyRemoteSignIn = true
@@ -156,9 +156,9 @@ struct RootView: View {
                 model.tailnetRemindDismissed = true
             }
         } message: {
-            Text("登录同一个 AnyRemote 账号后，你的电脑和手机会自动互信，连接时免认证、无需配对。")
+            Text("登录同一个 SnowRemote 账号后，你的电脑和手机会自动互信，连接时免认证、无需配对。")
         }
-        .alert("AnyRemote 已登录，顺便连接 Tailscale 吗？", isPresented: Binding(
+        .alert("SnowRemote 已登录，顺便连接 Tailscale 吗？", isPresented: Binding(
             get: { model.accountRemindTailscale && !model.tailnet.running && !model.wireguardOn && !showAnyRemoteSignIn },
             set: { if !$0 { model.accountRemindTailscale = false; model.accountRemindTailscaleDismissed = true } }
         )) {

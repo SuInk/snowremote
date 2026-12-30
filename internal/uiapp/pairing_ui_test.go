@@ -127,7 +127,7 @@ func TestDevicesPageOffersPairing(t *testing.T) {
 	tt.SetScale(2)
 	tt.SetInsets(50, 0, 28, 0)
 	if !pump(t, tt, 2*time.Second, func() bool {
-		return tt.HasText("关联设备") && tt.HasText("登录 AnyRemote") && !a.signInOpen
+		return tt.HasText("关联设备") && tt.HasText("登录 SnowRemote") && !a.signInOpen
 	}) {
 		t.Fatalf("devices page has no pairing card; texts: %v", tt.Texts())
 	}

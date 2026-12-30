@@ -141,7 +141,7 @@ struct AccountsSection: View {
                 HStack(spacing: 12) {
                     AccountAvatar(size: 40)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(model.signedIn ? model.accountName : "登录 AnyRemote")
+                        Text(model.signedIn ? model.accountName : "登录 SnowRemote")
                             .font(.body.weight(.semibold))
                         Text(model.signedIn ? (model.accountPending ? "等待设备批准" : "管理账号与设备") : "可选，也可以直接用匹配码关联设备")
                             .font(.footnote).foregroundStyle(.secondary)
@@ -1072,7 +1072,7 @@ private struct DesktopDownloadCard: View {
             .font(.caption)
             .foregroundStyle(.secondary)
 
-            Text("前往「AnyRemote」官网下载电脑版")
+            Text("前往「SnowRemote」官网下载电脑版")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .padding(.top, 2)
@@ -1121,7 +1121,7 @@ struct AccountView: View {
                 SignedInView()
             }
         }
-        .navigationTitle("AnyRemote 账号")
+        .navigationTitle("SnowRemote 账号")
         .navigationBarTitleDisplayMode(.inline)
     }
 }
@@ -1241,7 +1241,7 @@ private struct SignedInView: View {
     }
 }
 
-/// Devices signed in to the AnyRemote account: online status, last seen, and kicking other devices out.
+/// Devices signed in to the SnowRemote account: online status, last seen, and kicking other devices out.
 private struct AccountDevicesSection: View {
     @EnvironmentObject private var model: AppModel
     @State private var kicking: AccountDevice?
@@ -1521,7 +1521,7 @@ private struct SignInMethodsSection: View {
     }
 }
 
-/// The way just bound was used with AnyRemote on its own: shows what comes along, and merges the two.
+/// The way just bound was used with SnowRemote on its own: shows what comes along, and merges the two.
 private struct MergeSheet: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.dismiss) private var dismiss
@@ -2202,7 +2202,7 @@ private struct SignInHome: View {
                         .padding(.top, 6)
                         .padding(.bottom, 20)
                 } else if model.tailnet.running {
-                    Text(say("登录 AnyRemote 账号", "Sign in to AnyRemote"))
+                    Text(say("登录 SnowRemote 账号", "Sign in to SnowRemote"))
                         .font(.title2.weight(.bold))
                         .padding(.top, 16)
                     Text(say("同一账号的电脑和手机会自动互信，连接时免认证、无需配对", "Devices on the same account trust each other automatically"))
@@ -2240,7 +2240,7 @@ private struct SignInHome: View {
 
                 HStack(spacing: 10) {
                     Rectangle().fill(Color(.separator)).frame(height: 0.5)
-                    Text(say("或者登录 AnyRemote 账号", "Or sign in to AnyRemote"))
+                    Text(say("或者登录 SnowRemote 账号", "Or sign in to SnowRemote"))
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                         .fixedSize()
@@ -2362,7 +2362,7 @@ private struct NewWayView: View {
         Form {
             Section {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("以前用过 AnyRemote 吗？").font(.title2.weight(.bold))
+                    Text("以前用过 SnowRemote 吗？").font(.title2.weight(.bold))
                     Text("这是你第一次用 \(name)\(way.label.map { "（\($0)）" } ?? " ")登录。以前用别的方式登录过，就选「以前用过」。")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)

@@ -126,13 +126,13 @@ fun Root(model: AppModel) {
         val service = model.tailnet.status.shown?.service ?: "Tailscale"
         AlertDialog(
             onDismissRequest = { model.tailnet.dismissAnyRemoteRemind() },
-            title = { Text("$service 已登录，顺便登录 AnyRemote 吗？") },
-            text = { Text("登录同一个 AnyRemote 账号后，你的电脑和手机会自动互信，连接时免认证、无需配对。") },
+            title = { Text("$service 已登录，顺便登录 SnowRemote 吗？") },
+            text = { Text("登录同一个 SnowRemote 账号后，你的电脑和手机会自动互信，连接时免认证、无需配对。") },
             confirmButton = {
                 TextButton(onClick = {
                     model.tailnet.dismissAnyRemoteRemind()
                     signInFromTailnet = true
-                }) { Text("登录 AnyRemote") }
+                }) { Text("登录 SnowRemote") }
             },
             dismissButton = {
                 TextButton(onClick = { model.tailnet.dismissAnyRemoteRemind() }) { Text("暂不") }
@@ -142,7 +142,7 @@ fun Root(model: AppModel) {
     if (model.account.remindTailscale && !model.tailnet.status.running && !model.wireguard.on && !signInFromTailnet) {
         AlertDialog(
             onDismissRequest = { model.account.dismissTailscaleRemind() },
-            title = { Text("AnyRemote 已登录，顺便连接 Tailscale 吗？") },
+            title = { Text("SnowRemote 已登录，顺便连接 Tailscale 吗？") },
             text = { Text("连接同一个 Tailscale 账号后，出门在外也能随时连上家里的电脑。") },
             confirmButton = {
                 TextButton(onClick = {

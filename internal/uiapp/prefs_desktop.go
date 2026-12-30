@@ -60,7 +60,7 @@ func desktopPrefsTitle(page string) string {
 	case "tailnet-add":
 		return tr("自建服务器")
 	case "anyremote":
-		return tr("AnyRemote 账号")
+		return tr("SnowRemote 账号")
 	case "signin-ways":
 		return tr("绑定其他登录方式")
 	case "signins":

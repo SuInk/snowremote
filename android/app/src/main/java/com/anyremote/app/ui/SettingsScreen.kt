@@ -157,7 +157,7 @@ fun SettingsScreen(model: AppModel) {
             var editingProfile by remember { mutableStateOf(false) }
             val canEdit = model.account.signedIn && !model.account.pending && model.account.status?.active == true
             SubPage(
-                "AnyRemote 账号",
+                "SnowRemote 账号",
                 back,
                 action = {
                     if (canEdit) TextButton(onClick = { editingProfile = true }) { Text("编辑") }

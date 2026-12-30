@@ -69,7 +69,7 @@ import com.anyremote.app.core.say
 private class SignInWay(val key: String, val name: String, val icon: @Composable () -> Unit, val start: () -> Unit)
 
 /// The one sign-in page, the same as the iPhone's and the Mac's: Tailscale, what reaches the computer
-/// from anywhere, as the one large button, the ways into the AnyRemote account as a row of round icons
+/// from anywhere, as the one large button, the ways into the SnowRemote account as a row of round icons
 /// (GitHub, Google, Apple, Passkey), a person's own network, and 服务条款 and 隐私政策 at the foot. No
 /// fields. Opened from the line under the computers and from 设置 › 账号.
 @Composable
@@ -79,7 +79,7 @@ fun SignInScreen(model: AppModel, close: (() -> Unit)? = null, anyRemoteOnly: Bo
     val ctx = LocalContext.current
     val uri = LocalUriHandler.current
     LaunchedEffect(Unit) { acct.loadProviders() }
-    val onTailscale = remember { tn.status.running } // opened from there, for the AnyRemote account too
+    val onTailscale = remember { tn.status.running } // opened from there, for the SnowRemote account too
     LaunchedEffect(acct.signedIn, tn.status.running) { if (acct.signedIn || (tn.status.running && !onTailscale)) close?.invoke() }
     DisposableEffect(Unit) { onDispose { acct.forgetNewWay() } }
 
@@ -111,7 +111,7 @@ fun SignInScreen(model: AppModel, close: (() -> Unit)? = null, anyRemoteOnly: Bo
             modifier = Modifier.widthIn(max = 480.dp).verticalScroll(rememberScrollState()).padding(horizontal = 24.dp),
         ) {
             Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(if (acct.newWay != null && !acct.usingExisting) "以前用过 AnyRemote 吗？" else "", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = tint, modifier = Modifier.weight(1f))
+                Text(if (acct.newWay != null && !acct.usingExisting) "以前用过 SnowRemote 吗？" else "", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = tint, modifier = Modifier.weight(1f))
                 if (acct.newWay != null) TextButton(onClick = { acct.leaveNewWay() }, enabled = !acct.working) { Text("返回") }
                 else if (close != null) TextButton(onClick = close) { Text("取消") }
             }
@@ -141,7 +141,7 @@ fun SignInScreen(model: AppModel, close: (() -> Unit)? = null, anyRemoteOnly: Bo
             Text(
                 when {
                     acct.usingExisting -> "用原来的方式登录"
-                    showAnyRemoteFocus -> say("登录 AnyRemote 账号", "Sign in to AnyRemote")
+                    showAnyRemoteFocus -> say("登录 SnowRemote 账号", "Sign in to SnowRemote")
                     else -> say("连接你的电脑", "Connect your computer")
                 },
                 style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = tint, modifier = Modifier.padding(top = 16.dp),
@@ -167,7 +167,7 @@ fun SignInScreen(model: AppModel, close: (() -> Unit)? = null, anyRemoteOnly: Bo
                 }
                 Row(Modifier.padding(top = 26.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     HorizontalDivider(Modifier.weight(1f))
-                    Text(say("或者登录 AnyRemote 账号", "Or sign in to AnyRemote"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(say("或者登录 SnowRemote 账号", "Or sign in to SnowRemote"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     HorizontalDivider(Modifier.weight(1f))
                 }
             }
@@ -203,7 +203,7 @@ fun SignInScreen(model: AppModel, close: (() -> Unit)? = null, anyRemoteOnly: Bo
     }
 }
 
-/// One answer to 以前用过 AnyRemote 吗？
+/// One answer to 以前用过 SnowRemote 吗？
 @Composable
 private fun Choice(title: String, sub: String, enabled: Boolean, onClick: () -> Unit) {
     OutlinedButton(
@@ -218,7 +218,7 @@ private fun Choice(title: String, sub: String, enabled: Boolean, onClick: () -> 
     }
 }
 
-/// One way into the AnyRemote account: its mark in a circle, over its name.
+/// One way into the SnowRemote account: its mark in a circle, over its name.
 @Composable
 private fun RoundWay(w: SignInWay, spinning: Boolean, enabled: Boolean, last: Boolean, modifier: Modifier) {
     val label = "使用 ${w.name} 登录" + if (last) "，上次使用" else ""

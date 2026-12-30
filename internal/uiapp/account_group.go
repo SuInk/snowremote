@@ -12,7 +12,7 @@ import (
 //
 // One row at the top of 设置: 登录 while this device is on neither account, which opens the one
 // sign-in page (renderMacSignInDialog, Tailscale among its ways). Signed in, the picture, the name and
-// the way it signed in: the AnyRemote account, else Tailscale. The built-in node's switch and control
+// the way it signed in: the SnowRemote account, else Tailscale. The built-in node's switch and control
 // server are under 高级.
 
 // accountSummary is the account as one line: its name, how it signed in, and its symbol.
@@ -21,7 +21,7 @@ func (a *App) accountSummary() (title, sub, icon string) {
 	switch {
 	case a.signedIn():
 		title = firstNonEmpty(a.accountName(), a.settings.AccountUser, tr("已登录"))
-		sub = tr("AnyRemote 账号")
+		sub = tr("SnowRemote 账号")
 		if way := a.accountSignInWay(); way != "" {
 			sub = fmt.Sprintf(tr("通过 %s 登录"), way)
 		}
@@ -57,7 +57,7 @@ func (a *App) renderAccountGroup(c *ui.Context) {
 	switch {
 	case a.signedIn():
 		title = firstNonEmpty(a.accountName(), a.settings.AccountUser, tr("已登录"))
-		sub = tr("AnyRemote 账号")
+		sub = tr("SnowRemote 账号")
 		if way := a.accountSignInWay(); way != "" {
 			sub = fmt.Sprintf(tr("通过 %s 登录"), way)
 		}
@@ -92,7 +92,7 @@ func (a *App) renderAccountGroup(c *ui.Context) {
 	})
 }
 
-// accountSignInWay is the way this device signed in to the AnyRemote account, as a person reads it. ""
+// accountSignInWay is the way this device signed in to the SnowRemote account, as a person reads it. ""
 // when not known.
 func (a *App) accountSignInWay() string {
 	switch p := a.acctStatus.Provider; p {

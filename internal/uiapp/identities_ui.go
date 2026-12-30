@@ -40,7 +40,7 @@ func (a *App) accountDisplayName() string {
 	if a.settings.AccountUser != "" {
 		return a.settings.AccountUser
 	}
-	return tr("AnyRemote 账号")
+	return tr("SnowRemote 账号")
 }
 
 // unlinkIdentity removes a way to sign in, after a second click on the same row.

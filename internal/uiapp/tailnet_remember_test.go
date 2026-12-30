@@ -60,8 +60,8 @@ func TestTailnetAccountShownWhileStarting(t *testing.T) {
 	}
 }
 
-// TestTailnetLoginRemindsAnyRemote: after finishing Tailscale sign-in without an AnyRemote account,
-// the app prompts the user to also sign in to AnyRemote for auth-free connections.
+// TestTailnetLoginRemindsAnyRemote: after finishing Tailscale sign-in without a SnowRemote account,
+// the app prompts the user to also sign in to SnowRemote for auth-free connections.
 func TestTailnetLoginRemindsAnyRemote(t *testing.T) {
 	a := newTestApp(t)
 	a.simulateMobile = false
@@ -71,10 +71,10 @@ func TestTailnetLoginRemindsAnyRemote(t *testing.T) {
 
 	tt := ui.NewTesterWith(a.View, 1120, 760, ui.TesterOptions{})
 	tt.Frame()
-	if !tt.HasText("Tailscale 已登录，顺便登录 AnyRemote 吗？") {
-		t.Fatalf("expected AnyRemote reminder dialog; texts: %v", tt.Texts())
+	if !tt.HasText("Tailscale 已登录，顺便登录 SnowRemote 吗？") {
+		t.Fatalf("expected SnowRemote reminder dialog; texts: %v", tt.Texts())
 	}
-	if err := tt.Click("登录 AnyRemote"); err != nil {
+	if err := tt.Click("登录 SnowRemote"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()

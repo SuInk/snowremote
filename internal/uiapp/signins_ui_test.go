@@ -39,7 +39,7 @@ func TestMacSignInHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !pump(t, tt, 2*time.Second, func() bool {
-		return tt.HasText("返回 AnyRemote 账号") || tt.HasText("AnyRemote 账号") && a.prefsSub == "signins"
+		return tt.HasText("返回 SnowRemote 账号") || tt.HasText("SnowRemote 账号") && a.prefsSub == "signins"
 	}) {
 		t.Fatalf("no sign-in history; texts: %v", tt.Texts())
 	}

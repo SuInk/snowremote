@@ -13,7 +13,7 @@ import (
 // MARK: - 登录首页
 //
 // The Mac's sign-in sheet opens on a page with no fields, laid out as the iPhone's: Tailscale, the
-// other account a computer takes, as the one large button, the ways into the AnyRemote account
+// other account a computer takes, as the one large button, the ways into the SnowRemote account
 // (GitHub, Google, Apple, Passkey) as a row of round icons, and 服务条款 and 隐私政策 at the very bottom. No email or password: those ways are off
 // in the apps (the service keeps them; anyremote://auth/email still opens their form).
 //
@@ -94,7 +94,7 @@ func (a *App) signInHome(c *ui.Context) bool {
 	return !a.signInMore && a.emailSent == "" && (a.oauth.providers == nil || len(a.signInWays(c)) > 0)
 }
 
-// tailscaleOffered: Tailscale is not a way into the AnyRemote account but the other one a computer
+// tailscaleOffered: Tailscale is not a way into the SnowRemote account but the other one a computer
 // takes, and what reaches it from anywhere. It comes first, as on the phones.
 func (a *App) tailscaleOffered() bool { return !a.tailnetSignedIn() && !a.acctUseExisting }
 
@@ -126,7 +126,7 @@ func (a *App) renderSignInHome(c *ui.Context) {
 	if a.tailscaleOffered() {
 		ui.Text(c, a.tailscaleSub()).FontSize(12.5).LineHeight(1.45).TextColor(t.TextMuted).FillWidth()
 	} else if !a.acctUseExisting {
-		ui.Text(c, tr("登录同一个 AnyRemote 账号后，你的电脑和手机会自动互信，连接时免认证、无需配对。")).FontSize(12.5).LineHeight(1.45).TextColor(t.TextMuted).FillWidth()
+		ui.Text(c, tr("登录同一个 SnowRemote 账号后，你的电脑和手机会自动互信，连接时免认证、无需配对。")).FontSize(12.5).LineHeight(1.45).TextColor(t.TextMuted).FillWidth()
 	}
 	ui.Box(c).Height(8)
 	a.renderSignInChoices(c)
@@ -139,7 +139,7 @@ func (a *App) renderSignInHome(c *ui.Context) {
 }
 
 // renderSignInChoices is laid out as the phones' sign-in: Tailscale on its own, then the ways into the
-// AnyRemote account in a row of icons.
+// SnowRemote account in a row of icons.
 func (a *App) renderSignInChoices(c *ui.Context) {
 	t := c.Theme()
 	a.openPendingOAuthPage(c)
@@ -148,7 +148,7 @@ func (a *App) renderSignInChoices(c *ui.Context) {
 		a.tailscaleButton(c).Height(38).Radius(10).FillWidth()
 		ui.Row(c).FillWidth().Gap(10).Padding(10, 0, 4, 0).AlignItems(ui.Center).Children(func() {
 			ui.Box(c).Grow(1).Height(0.5).Background(t.Text.Alpha(0.14))
-			ui.Text(c, tr("或者用 AnyRemote 账号同步电脑列表")).FontSize(12).TextColor(t.TextMuted).SingleLine()
+			ui.Text(c, tr("或者用 SnowRemote 账号同步电脑列表")).FontSize(12).TextColor(t.TextMuted).SingleLine()
 			ui.Box(c).Grow(1).Height(0.5).Background(t.Text.Alpha(0.14))
 		})
 	}
@@ -163,7 +163,7 @@ func (a *App) renderSignInChoices(c *ui.Context) {
 		})
 	case len(ways) == 0 && a.oauth.providers != nil: // a password is all the service takes
 		ui.Column(c).FillWidth().Height(rowH).Center().Children(func() {
-			if barButton(c, "account-form", "", nil, tr("用 AnyRemote 账号登录"), "").Clicked() {
+			if barButton(c, "account-form", "", nil, tr("用 SnowRemote 账号登录"), "").Clicked() {
 				a.openSignIn()
 			}
 		})

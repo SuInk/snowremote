@@ -71,7 +71,7 @@ import com.anyremote.app.core.PendingApproval
 
 // 账号: sign in once and the computers on the same account connect without a pairing code.
 
-/// 账号和网络 › AnyRemote 账号: signed in, or waiting to be let into the account.
+/// 账号和网络 › SnowRemote 账号: signed in, or waiting to be let into the account.
 @Composable
 fun AccountGroup(model: AppModel) {
     val acct = model.account
@@ -233,7 +233,7 @@ private fun SignInMethodsGroup(acct: AccountModel, adding: Boolean = false) {
     }
 }
 
-/// 账号和网络 › AnyRemote 账号: signed-in devices with online status and kick-out button.
+/// 账号和网络 › SnowRemote 账号: signed-in devices with online status and kick-out button.
 @Composable
 private fun AccountDevicesGroup(model: AppModel) {
     val acct = model.account
@@ -297,14 +297,14 @@ private fun AccountDevicesGroup(model: AppModel) {
         AlertDialog(
             onDismissRequest = { kicking = null },
             title = { Text("踢出「${model.title(d).ifEmpty { "设备" }}」？") },
-            text = { Text("该设备会退出 AnyRemote 账号。重新登录同一账号后，仍可直接连接。") },
+            text = { Text("该设备会退出 SnowRemote 账号。重新登录同一账号后，仍可直接连接。") },
             confirmButton = { TextButton(onClick = { kicking = null; acct.removeDevice(d) }) { Text("踢出登录", color = MaterialTheme.colorScheme.error) } },
             dismissButton = { TextButton(onClick = { kicking = null }) { Text("取消") } },
         )
     }
 }
 
-/// 设置 › 设备: what is on the AnyRemote account; without one, what is online on Tailscale.
+/// 设置 › 设备: what is on the SnowRemote account; without one, what is online on Tailscale.
 @Composable
 internal fun DevicesGroup(model: AppModel) {
     val acct = model.account
@@ -416,7 +416,7 @@ fun LinkResultDialog(acct: AccountModel, r: AccountModel.LinkResult) {
     }
 }
 
-/// The way just bound was used with AnyRemote on its own: shows what comes along, and merges the two.
+/// The way just bound was used with SnowRemote on its own: shows what comes along, and merges the two.
 @Composable
 fun MergeDialog(acct: AccountModel, o: MergeOffer) {
     val close = { if (!acct.busy) { acct.error = null; acct.mergeOffer = null } }
@@ -433,7 +433,7 @@ fun MergeDialog(acct: AccountModel, o: MergeOffer) {
         title = { Text("合并到一起？") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                Text("这个 ${wayName(o.provider)} 以前单独登录过 AnyRemote，有自己的设备。合并后，两边的登录方式和设备会在一起。", style = MaterialTheme.typography.bodyMedium)
+                Text("这个 ${wayName(o.provider)} 以前单独登录过 SnowRemote，有自己的设备。合并后，两边的登录方式和设备会在一起。", style = MaterialTheme.typography.bodyMedium)
                 list("一起过来的登录方式", o.identities.map { "${wayName(it.provider)}（${it.detail}）" })
                 list("一起过来的设备", o.devices)
                 Spacer(Modifier.height(14.dp))
