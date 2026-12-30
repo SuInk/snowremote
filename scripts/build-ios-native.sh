@@ -5,6 +5,7 @@
 #   scripts/build-ios-native.sh sim                # build for the simulator
 #   scripts/build-ios-native.sh device [UDID]      # build, sign, install and launch on an iPhone
 #   scripts/build-ios-native.sh release [OUT.ipa]   # sideload + OUT-appstore.ipa, no upload
+#   scripts/build-ios-native.sh release-legacy      # same, for the original AnyRemote TestFlight group
 #   scripts/build-ios-native.sh ipa [OUT.ipa]       # alias for release
 #   scripts/build-ios-native.sh sideload [OUT.ipa]  # CI or canary, no Apple account
 #   ANYREMOTE_COMPACT=1 uses Android SDK zipalign for slower Zopfli compression of the sideload copy.
@@ -19,10 +20,17 @@ export PATH="$ROOT_DIR/.toolchains/go/bin:$(go env GOPATH 2>/dev/null || echo "$
 
 MODE="${1:-sim}"
 [[ "$MODE" == "ipa" ]] && MODE="release"
+BUNDLE_ID="com.snowremote.app"
+DEFAULT_NAME="snowremote"
+if [[ "$MODE" == release-legacy ]]; then
+  MODE=release
+  BUNDLE_ID="net.0oq.anyremote"
+  DEFAULT_NAME="snowremote-legacy"
+fi
 FW="$ROOT_DIR/ios/Frameworks/Mobilecore.xcframework"
 
 if [[ "$MODE" == release || "$MODE" == sideload ]]; then
-  DEST="${2:-$ROOT_DIR/dist/snowremote.ipa}"
+  DEST="${2:-$ROOT_DIR/dist/$DEFAULT_NAME.ipa}"
   [[ "$DEST" = /* ]] || DEST="$ROOT_DIR/$DEST"
   [[ "$DEST" == *.ipa ]] || { echo "Expected an .ipa output path" >&2; exit 2; }
   STORE_DEST="${DEST%.ipa}-appstore.ipa"
@@ -95,7 +103,7 @@ a,b,c=map(int,m.groups()); print(a*1000000+b*1000+c)' "$VERSION")"
     trap 'rm -rf "$STAGE"' EXIT
     COMMON=(-project ios/AnyRemote.xcodeproj -scheme AnyRemote -configuration Release
       -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath "$DERIVED"
-      MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="$BUILD_NUM")
+      PRODUCT_BUNDLE_IDENTIFIER="$BUNDLE_ID" MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="$BUILD_NUM")
     if [[ "$MODE" == release ]]; then
       echo "== 归档 iOS $VERSION ($BUILD_NUM)…"
       ARCHIVE="$STAGE/AnyRemote.xcarchive"
@@ -106,7 +114,7 @@ a,b,c=map(int,m.groups()); print(a*1000000+b*1000+c)' "$VERSION")"
         -exportOptionsPlist "$OPTIONS" -exportPath "$STAGE/export" | tail -n 6
       STORE_IPAS=("$STAGE/export/"*.ipa)
       [[ ${#STORE_IPAS[@]} == 1 && -f "${STORE_IPAS[0]}" ]] || { echo "Expected one App Store IPA" >&2; exit 1; }
-      python3 scripts/verify-ios-ipa.py "${STORE_IPAS[0]}" appstore "$VERSION" "$BUILD_NUM"
+      python3 scripts/verify-ios-ipa.py "${STORE_IPAS[0]}" appstore "$VERSION" "$BUILD_NUM" --bundle-id "$BUNDLE_ID"
     else
       echo "== 编译仅供侧载的 iOS $VERSION ($BUILD_NUM)…"
       xcodebuild "${COMMON[@]}" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build | tail -n 6
@@ -139,7 +147,7 @@ a,b,c=map(int,m.groups()); print(a*1000000+b*1000+c)' "$VERSION")"
     else
       ditto -c -k --norsrc --keepParent --zlibCompressionLevel 9 "$STAGE/Payload" "$STAGE/sideload.ipa"
     fi
-    python3 scripts/verify-ios-ipa.py "$STAGE/sideload.ipa" sideload "$VERSION" "$BUILD_NUM"
+    python3 scripts/verify-ios-ipa.py "$STAGE/sideload.ipa" sideload "$VERSION" "$BUILD_NUM" --bundle-id "$BUNDLE_ID"
 
     # Never overwrite a previous good release with a failed or unverified export.
     if [[ "$MODE" == release ]]; then
@@ -147,8 +155,8 @@ a,b,c=map(int,m.groups()); print(a*1000000+b*1000+c)' "$VERSION")"
       echo "App Store IPA (local only): $STORE_DEST"
     fi
     mv -f "$STAGE/sideload.ipa" "$DEST"
-    echo "Sideload IPA: $DEST (com.snowremote.app $VERSION, build $BUILD_NUM)"
+    echo "Sideload IPA: $DEST ($BUNDLE_ID $VERSION, build $BUILD_NUM)"
     ;;
   *)
-    echo "用法: $0 sim | device [UDID] | release [OUT.ipa] | sideload [OUT.ipa]"; exit 2 ;;
+    echo "用法: $0 sim | device [UDID] | release [OUT.ipa] | release-legacy [OUT.ipa] | sideload [OUT.ipa]"; exit 2 ;;
 esac

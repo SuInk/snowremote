@@ -1,5 +1,29 @@
 import SwiftUI
 
+struct TestFlightMigrationCard: View {
+    @EnvironmentObject private var updates: AppStoreUpdates
+    let invite: URL
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label(say("加入 SnowRemote 新测试组", "Join the new SnowRemote beta"), systemImage: "airplane")
+                .font(.subheadline.weight(.semibold))
+            Text(say("新版会单独安装，可能需要重新登录或配对。确认能连接电脑后，再删除旧版。",
+                     "The new app installs separately. You may need to sign in or pair again. Keep this app until you can connect with the new one."))
+                .font(.footnote).foregroundStyle(.secondary)
+            HStack {
+                Link(say("在 TestFlight 中安装", "Install in TestFlight"), destination: invite)
+                Spacer()
+                Button(say("不再提醒", "Dismiss")) { updates.dismissMigration(invite) }
+                    .foregroundStyle(.secondary)
+            }
+            .font(.subheadline).buttonStyle(.borderless).frame(minHeight: 44)
+        }
+        .padding(12)
+        .deviceCard()
+    }
+}
+
 struct AppStoreUpdateCard: View {
     @EnvironmentObject private var updates: AppStoreUpdates
     let release: AppStoreRelease
@@ -43,6 +67,9 @@ struct AppStoreUpdateRow: View {
     @State private var requested = false
 
     var body: some View {
+        if case .migrate(let invite) = updates.status {
+            Link(say("在 TestFlight 中单独安装新版 SnowRemote", "Install the new SnowRemote separately in TestFlight"), destination: invite)
+        }
         if case .available(let app) = updates.status {
             Link(destination: app.url) {
                 Label(say("前往 \(app.channel) 更新至 \(app.displayVersion)", "Update to \(app.displayVersion) via \(app.channel)"),
@@ -62,7 +89,7 @@ struct AppStoreUpdateRow: View {
         .disabled(updates.checking)
         if requested, !updates.checking, let message {
             Text(message).font(.footnote).foregroundStyle(.secondary)
-            if updates.status == .noBeta {
+            if updates.status == .noBeta, Bundle.main.bundleIdentifier == AppStoreRelease.legacyBundle {
                 Link(say("打开 TestFlight", "Open TestFlight"), destination: AppStoreRelease.testFlightURL)
             }
         }

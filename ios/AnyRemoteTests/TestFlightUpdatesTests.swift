@@ -31,7 +31,8 @@ final class TestFlightUpdatesTests: XCTestCase {
     func testIndependentChannels() async throws {
         let service = "https://example.org"
         let result = try await AppStoreRelease.lookup(distributor: .testFlight, service: service, installed: "0.2.18",
-                                                       build: "2022", system: "18.0") { url in
+                                                       build: "2022", system: "18.0", bundleID: AppStoreRelease.legacyBundle) { url in
+            if url == AppStoreRelease.migrationURL { return Data(#"{"snowremoteInviteCode":null}"#.utf8) }
             XCTAssertEqual(url.absoluteString, service + "/v1/updates/testflight")
             return self.feed()
         }
@@ -45,6 +46,51 @@ final class TestFlightUpdatesTests: XCTestCase {
             return Data(#"{"resultCount":0,"results":[]}"#.utf8)
         }
         XCTAssertEqual(store, .unlisted)
+    }
+
+    func testInviteCutover() async throws {
+        func check(_ bundle: String, _ code: String?) async throws -> AppStoreRelease.Status {
+            try await AppStoreRelease.lookup(distributor: .testFlight, service: "https://example.org",
+                                             installed: "0.2.18", build: "2022", system: "18", bundleID: bundle) { url in
+                if url == AppStoreRelease.migrationURL {
+                    guard let code else { throw URLError(.timedOut) }
+                    return try JSONEncoder().encode(["snowremoteInviteCode": code])
+                }
+                return self.feed()
+            }
+        }
+        for code: String? in [nil, "", "GEKs567Y", "https://evil.example", "../abcde"] {
+            let legacy = try await check(AppStoreRelease.legacyBundle, code)
+            XCTAssertEqual(legacy, try self.check(feed()))
+            let newApp = try await check(AppStoreRelease.snowBundle, code)
+            XCTAssertEqual(newApp, .noBeta)
+        }
+        let invite = URL(string: "https://testflight.apple.com/join/AbCd1234")!
+        let migration = try await check(AppStoreRelease.legacyBundle, "AbCd1234")
+        XCTAssertEqual(migration, .migrate(invite))
+        guard case .available(let release) = try await check(AppStoreRelease.snowBundle, "AbCd1234")
+        else { return XCTFail("Expected a beta update") }
+        XCTAssertEqual(release.url, invite)
+    }
+
+    @MainActor
+    func testMigrationDismissalAndWithdrawal() async throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let invite = URL(string: "https://testflight.apple.com/join/AbCd1234")!
+        var result = AppStoreRelease.Status.migrate(invite)
+        let model = AppStoreUpdates(defaults: defaults) { result }
+        await model.check()
+        XCTAssertEqual(model.migrationReminder, invite)
+        model.dismissMigration(invite)
+        let reopened = AppStoreUpdates(defaults: defaults) { result }
+        await reopened.check()
+        XCTAssertNil(reopened.migrationReminder)
+        XCTAssertEqual(reopened.status, .migrate(invite))
+        result = .noBeta
+        await reopened.check(manual: true)
+        XCTAssertEqual(reopened.status, .noBeta)
     }
 
     @MainActor

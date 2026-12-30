@@ -5,17 +5,32 @@ import MarketplaceKit
 struct AppStoreRelease: Equatable {
     enum Destination: Equatable {
         case appStore(Int64)
-        case testFlight(build: String, expires: Date)
+        case testFlight(build: String, expires: Date, invite: URL)
     }
 
     let version: String
     let destination: Destination
 
     static let testFlightURL = URL(string: "https://testflight.apple.com/join/GEKs567Y")!
+    static let migrationURL = URL(string: "https://snowremote.com/download/testflight.json")!
+    static let legacyBundle = "net.0oq.anyremote"
+    static let snowBundle = "com.snowremote.app"
+
+    private struct Migration: Decodable {
+        let snowremoteInviteCode: String?
+
+        var invitation: URL? {
+            guard let code = snowremoteInviteCode, code.utf8.count == 8,
+                  code.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) }),
+                  code.lowercased() != AppStoreRelease.testFlightURL.lastPathComponent.lowercased()
+            else { return nil }
+            return URL(string: "https://testflight.apple.com/join/" + code)
+        }
+    }
     var url: URL {
         switch destination {
         case .appStore(let id): URL(string: "https://apps.apple.com/app/id\(id)")!
-        case .testFlight: Self.testFlightURL
+        case .testFlight(_, _, let invite): invite
         }
     }
 
@@ -29,13 +44,14 @@ struct AppStoreRelease: Equatable {
     var displayVersion: String {
         switch destination {
         case .appStore: version
-        case .testFlight(let build, _): "\(version) (\(build))"
+        case .testFlight(let build, _, _): "\(version) (\(build))"
         }
     }
 
     enum Status: Equatable {
         case unlisted, noBeta, current, incompatible, failed
         case available(AppStoreRelease)
+        case migrate(URL)
     }
 
     private struct Response: Decodable {
@@ -85,7 +101,8 @@ struct AppStoreRelease: Equatable {
         return .available(Self(version: app.version, destination: .appStore(app.trackId)))
     }
 
-    static func betaStatus(data: Data, installed: String, build: String, system: String, now: Date = Date()) throws -> Status {
+    static func betaStatus(data: Data, installed: String, build: String, system: String, now: Date = Date(),
+                           invite: URL = testFlightURL) throws -> Status {
         guard let beta = try JSONDecoder().decode(BetaFeed.self, from: data).release else { return .noBeta }
         let expires = Date(timeIntervalSince1970: TimeInterval(beta.expiresAt))
         guard expires > now else { return .noBeta }
@@ -94,7 +111,7 @@ struct AppStoreRelease: Equatable {
         let offered = try components(beta.version) + components(beta.build)
         guard local.lexicographicallyPrecedes(offered) else { return .current }
         guard try !components(system).lexicographicallyPrecedes(components(beta.minimumOS)) else { return .incompatible }
-        return .available(Self(version: beta.version, destination: .testFlight(build: beta.build, expires: expires)))
+        return .available(Self(version: beta.version, destination: .testFlight(build: beta.build, expires: expires, invite: invite)))
     }
 
     // StoreKit gives a three-letter code, while the lookup endpoint takes two.
@@ -127,12 +144,27 @@ struct AppStoreRelease: Equatable {
     }
 
     static func lookup(distributor: AppDistributor, service: String, installed: String, build: String,
-                       system: String, get: (URL) async throws -> Data) async throws -> Status {
+                       system: String, bundleID: String? = Bundle.main.bundleIdentifier,
+                       get: (URL) async throws -> Data) async throws -> Status {
         if case .testFlight = distributor {
+            // The website switches the public invite and the migration notice together.
+            // Never send a new-ID tester back to the legacy group.
+            let migration = try? await JSONDecoder().decode(Migration.self, from: get(migrationURL))
+            let invite: URL
+            switch bundleID {
+            case legacyBundle:
+                if let next = migration?.invitation { return .migrate(next) }
+                invite = testFlightURL
+            case snowBundle:
+                guard let next = migration?.invitation else { return .noBeta }
+                invite = next
+            default:
+                return .noBeta
+            }
             guard let url = URL(string: service + "/v1/updates/testflight") else { throw URLError(.badURL) }
-            return try await betaStatus(data: get(url), installed: installed, build: build, system: system)
+            return try await betaStatus(data: get(url), installed: installed, build: build, system: system, invite: invite)
         }
-        guard let bundle = Bundle.main.bundleIdentifier,
+        guard let bundle = bundleID,
               var query = URLComponents(string: "https://itunes.apple.com/lookup") else { throw URLError(.badURL) }
         let storefront = await Storefront.current
         let region = try country(storefront?.countryCode, fallback: Locale.current.region?.identifier)
@@ -167,13 +199,23 @@ final class AppStoreUpdates: ObservableObject {
         return app
     }
 
+    var migrationReminder: URL? {
+        guard case .migrate(let url) = status, skipped != url.absoluteString else { return nil }
+        return url
+    }
+
+    func dismissMigration(_ url: URL) {
+        skipped = url.absoluteString
+        defaults.set(skipped, forKey: Self.skippedKey)
+    }
+
     func skip(_ app: AppStoreRelease) {
         skipped = app.displayVersion
         defaults.set(app.displayVersion, forKey: Self.skippedKey)
     }
 
     func check(manual: Bool = false, now: Date = Date()) async {
-        if case .available(let app) = status, case .testFlight(_, let expires) = app.destination, now >= expires {
+        if case .available(let app) = status, case .testFlight(_, let expires, _) = app.destination, now >= expires {
             status = .noBeta
             retryAt = .distantPast
         }

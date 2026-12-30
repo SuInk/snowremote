@@ -28,6 +28,19 @@ struct MeView: View {
             List {
                 Section {
                     NavigationLink {
+                        AccountView()
+                    } label: {
+                        HStack(spacing: 12) {
+                            AccountAvatar(size: 40)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(model.signedIn ? model.accountName : "登录 SnowRemote")
+                                    .font(.body.weight(.semibold))
+                                Text(model.signedIn ? (model.accountPending ? "等待设备批准" : "管理账号与设备") : "可选，也可以直接用匹配码关联设备")
+                                    .font(.footnote).foregroundStyle(.secondary)
+                            }
+                        }.padding(.vertical, 2)
+                    }
+                    NavigationLink {
                         MyDevicesView()
                     } label: {
                         LabeledContent {

@@ -113,8 +113,12 @@ struct ComputerList: View {
             let sections: [String?] = model.computerGroups.map { Optional($0) } + [nil]
             // The same list in 编辑: a tick and a handle come onto the cards, and nothing moves.
             List {
-                if embedded, q.isEmpty, !searching, !arranging, !active, let release = updates.reminder {
-                    Section { AppStoreUpdateCard(release: release).cardRow() }
+                if embedded, q.isEmpty, !searching, !arranging, !active {
+                    if let invite = updates.migrationReminder {
+                        Section { TestFlightMigrationCard(invite: invite).cardRow() }
+                    } else if let release = updates.reminder {
+                        Section { AppStoreUpdateCard(release: release).cardRow() }
+                    }
                 }
                 if embedded, q.isEmpty, let a = announcements.shown {
                     Section { AnnouncementCard(announcement: a).cardRow() }

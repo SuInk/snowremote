@@ -5,7 +5,6 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-BUNDLE_ID = "com.snowremote.app"
 IOS_DIR = Path(__file__).resolve().parents[1] / "ios"
 MANIFEST = IOS_DIR / "AnyRemote/PrivacyInfo.xcprivacy"
 
@@ -15,9 +14,9 @@ def require(condition, message):
         raise SystemExit(f"IPA validation failed: {message}")
 
 
-def verify(app, channel, version, build):
+def verify(app, channel, version, build, bundle_id):
     info = plistlib.loads((app / "Info.plist").read_bytes())
-    for key, expected in (("CFBundleIdentifier", BUNDLE_ID),
+    for key, expected in (("CFBundleIdentifier", bundle_id), ("CFBundleDisplayName", "SnowRemote"),
                           ("CFBundleShortVersionString", version), ("CFBundleVersion", build)):
         require(info.get(key) == expected, f"{key} expected {expected}, got {info.get(key)}")
     subprocess.run(["lipo", "-verify_arch", "arm64", str(app / info["CFBundleExecutable"])], check=True)
@@ -45,7 +44,8 @@ def verify(app, channel, version, build):
     signed = plistlib.loads(subprocess.check_output(["codesign", "-d", "--entitlements", ":-", str(app)],
                                                     stderr=subprocess.DEVNULL))
     require(signed.get("application-identifier") == ent.get("application-identifier")
-            == data["ApplicationIdentifierPrefix"][0] + "." + BUNDLE_ID, "unexpected signed application ID")
+            == data["ApplicationIdentifierPrefix"][0] + "." + bundle_id, "unexpected signed application ID")
+    require("Default" in ent.get("com.apple.developer.applesignin", []), "profile missing Sign in with Apple")
     require(not signed.get("get-task-allow") and "Default" in signed.get("com.apple.developer.applesignin", []),
             "debugging enabled or Sign in with Apple entitlement missing")
 
@@ -56,8 +56,9 @@ if __name__ == "__main__":
     parser.add_argument("channel", choices=["appstore", "sideload"])
     parser.add_argument("version")
     parser.add_argument("build")
+    parser.add_argument("--bundle-id", choices=["com.snowremote.app", "net.0oq.anyremote"], default="com.snowremote.app")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
         subprocess.run(["ditto", "-x", "-k", str(args.ipa.resolve()), tmp], check=True)
-        verify(Path(tmp) / "Payload/AnyRemote.app", args.channel, args.version, args.build)
+        verify(Path(tmp) / "Payload/AnyRemote.app", args.channel, args.version, args.build, args.bundle_id)
     print(f"Verified {args.channel} {args.version} ({args.build}), signature and PrivacyInfo.xcprivacy")
