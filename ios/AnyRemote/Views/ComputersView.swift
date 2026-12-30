@@ -129,6 +129,31 @@ struct ComputerList: View {
         drag = nil
     }
 
+    @ViewBuilder
+    private func computerRow(_ computer: Computer, current: String, showID: Bool) -> some View {
+        if computer.id == current {
+            CurrentConnectionRow(editing: $editing)
+        } else {
+            ComputerRow(computer: computer, showID: showID, editing: $editing, deletingComputer: $deletingComputer)
+        }
+    }
+
+    private func arrangedComputerRow(_ computer: Computer, current: String, showID: Bool,
+                                     computers: [Computer], sections: [String?]) -> some View {
+        let id = computer.id
+        let arrangement = ArrangeCard(
+            on: arranging, name: computer.name, picked: picked.contains(id), lifted: drag?.id == id,
+            toggle: { if picked.remove(id) == nil { picked.insert(id) } },
+            moved: { drag = CardDrag(id: id, by: $0.translation.height) },
+            dropped: { drop(computers, sections) },
+            cancelled: { drag = nil }
+        )
+        return computerRow(computer, current: current, showID: showID)
+            .modifier(arrangement)
+            .modifier(PlaceInList(key: "c:" + id, frames: frames))
+            .cardRow()
+    }
+
     /// Shown in a tab's page rather than the panel: no close button, the tab's title.
     var embedded: Bool
     /// The tab's title when embedded.
@@ -218,21 +243,8 @@ struct ComputerList: View {
                             Section {
                                 if model.groupOpen(group) || !q.isEmpty {
                                     ForEach(rows) { c in
-                                        Group {
-                                            if c.id == current {
-                                                CurrentConnectionRow(editing: $editing)
-                                            } else {
-                                                ComputerRow(computer: c, showID: names.contains(c.name), editing: $editing, deletingComputer: $deletingComputer)
-                                            }
-                                        }
-                                        .modifier(ArrangeCard(
-                                            on: arranging, name: c.name, picked: picked.contains(c.id), lifted: drag?.id == c.id,
-                                            toggle: { if picked.remove(c.id) == nil { picked.insert(c.id) } },
-                                            moved: { drag = CardDrag(id: c.id, by: $0.translation.height) },
-                                            dropped: { drop(all, sections) },
-                                            cancelled: { drag = nil }))
-                                        .modifier(PlaceInList(key: "c:" + c.id, frames: frames))
-                                        .cardRow()
+                                        arrangedComputerRow(c, current: current, showID: names.contains(c.name),
+                                                            computers: all, sections: sections)
                                     }
                                     if extra {
                                         CurrentConnectionRow(editing: $editing).cardRow()
@@ -268,13 +280,7 @@ struct ComputerList: View {
                     if anyCount > 0 {
                         Section {
                             ForEach(all) { c in
-                                Group {
-                                    if c.id == current {
-                                        CurrentConnectionRow(editing: $editing)
-                                    } else {
-                                        ComputerRow(computer: c, showID: names.contains(c.name), editing: $editing, deletingComputer: $deletingComputer)
-                                    }
-                                }
+                                computerRow(c, current: current, showID: names.contains(c.name))
                                 .cardRow()
                             }
                             if unlisted { CurrentConnectionRow(editing: $editing).cardRow() }
@@ -314,13 +320,7 @@ struct ComputerList: View {
                         if cnt > 0 {
                             Section {
                                 ForEach(comps) { c in
-                                    Group {
-                                        if c.id == current {
-                                            CurrentConnectionRow(editing: $editing)
-                                        } else {
-                                            ComputerRow(computer: c, showID: names.contains(c.name), editing: $editing, deletingComputer: $deletingComputer)
-                                        }
-                                    }
+                                    computerRow(c, current: current, showID: names.contains(c.name))
                                     .cardRow()
                                 }
                                 if extraHere { CurrentConnectionRow(editing: $editing).cardRow() }
@@ -412,10 +412,7 @@ struct ComputerList: View {
                             Capsule().fill(Color.accentColor).frame(width: from.width, height: 4)
                                 .offset(x: from.minX - origin.x, y: to.line - 2 - origin.y)
                         }
-                        Group {
-                            if c.id == current { CurrentConnectionRow(editing: $editing) }
-                            else { ComputerRow(computer: c, showID: names.contains(c.name), editing: $editing, deletingComputer: $deletingComputer) }
-                        }
+                        computerRow(c, current: current, showID: names.contains(c.name))
                         .modifier(ArrangeCard(on: true, name: c.name, picked: picked.contains(c.id)))
                         .frame(width: from.width, height: from.height)
                         .shadow(color: .black.opacity(0.25), radius: 12, y: 4)
