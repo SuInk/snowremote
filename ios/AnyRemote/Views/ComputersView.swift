@@ -279,131 +279,245 @@ struct ComputerList: View {
     /// The tab's title when embedded.
     var title = "窗口"
 
-    var body: some View {
-        Group {
-            let lists = model.computers
-            let active = model.connection.phase == .connected || model.connection.isConnecting
-            let current = active ? (model.connection.host.hostID.isEmpty ? model.dialing.id : model.connection.host.hostID) : ""
-            // Each group in its own section, then the ones in none (我的设备). Unadded network discoveries
-            // stay in 自动发现 at the top until connected or paired.
-            let placed = model.inOrder(lists.mine)
-            let up = { (c: Computer) in model.onTop.contains(c.id) || c.id == current }
-            let q = query.trimmingCharacters(in: .whitespaces)
-            let all = (placed.filter(up) + placed.filter { !up($0) }).filter { q.isEmpty || $0.name.localizedCaseInsensitiveContains(q) }
-            let allServers = model.sshHosts.filter { q.isEmpty || $0.matches(q) }
-            let ignored = ignoredAutoMap
-            let autoComputers = lists.nearbyOnly.filter {
-                ($0.found || $0.id == current || model.failure($0) != nil)
-                    && (q.isEmpty || $0.name.localizedCaseInsensitiveContains(q))
-                    && ($0.id == current || ignored[$0.id] == nil)
-            }
-            let autoServers = model.foundServers.filter {
-                (q.isEmpty || $0.name.localizedCaseInsensitiveContains(q) || $0.host.localizedCaseInsensitiveContains(q))
-                    && ignored[Self.serverIgnoreKey($0)] == nil
-            }
-            let autoCount = autoComputers.count + autoServers.count
-            // Dialed by address, or gone from the list: the current one still gets a row, at its group's end.
-            let unlisted = active && q.isEmpty && !all.contains { $0.id == current } && !autoComputers.contains { $0.id == current }
-            // Names shown more than once get a short ID, to tell the computers apart.
-            let names = Dictionary(grouping: all, by: \.name).filter { $0.value.count > 1 }.keys
-            let sections: [String?] = model.computerGroups.map { Optional($0) } + [nil]
-            let items = ListItems(computers: all, servers: allServers, current: current, unlisted: unlisted,
-                                  queryEmpty: q.isEmpty, duplicateNames: Set(names))
-            // The same list in 编辑: a tick and a handle come onto the cards, and nothing moves.
-            List {
-                if embedded, q.isEmpty, !searching, !arranging, !active {
-                    if let invite = updates.migrationReminder {
-                        Section { TestFlightMigrationCard(invite: invite).cardRow() }
-                    } else if let release = updates.reminder {
-                        Section { AppStoreUpdateCard(release: release).cardRow() }
-                    }
-                }
-                if embedded, q.isEmpty, let a = announcements.shown {
-                    Section { AnnouncementCard(announcement: a).cardRow() }
-                }
-                if q.isEmpty, model.localNetworkOff {
-                    Section {
-                        Button {
-                            if let u = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(u) }
-                        } label: {
-                            Label {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text("打开「本地网络」权限").foregroundStyle(Color.primary)
-                                    Text("现在不能直接连同一个局域网里的电脑，会绕远路，很慢或连不上。").font(.footnote).foregroundStyle(Color.secondary)
-                                }
-                            } icon: { Image(systemName: "wifi.exclamationmark") }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 12)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .deviceCard()
-                        .cardRow()
-                    }
-                }
-                if q.isEmpty, !arranging, autoCount > 0 {
-                    Section {
-                        NearbyDiscoveryBanner(
-                            count: autoCount,
-                            previewNames: autoComputers.map(\.name) + autoServers.map(\.name)
-                        ) {
-                            showingDiscovery = true
-                        }
-                        .cardRow()
-                    }
-                }
-                if groupBy == .custom || arranging {
-                    ForEach(sections, id: \.self) { group in
-                        customSection(group, items: items, sections: sections, active: active, autoCount: autoCount)
-                    }
-                } else if groupBy == .proto {
-                    protocolSections(items)
-                } else {
-                    networkSections(items)
-                }
+    private func finishDiscovery() {
+        if let computer = selectedNearby {
+            selectedNearby = nil
+            model.switchTo(computer)
+        } else if let service = selectedService {
+            selectedService = nil
+            model.add(service)
+        }
+    }
 
-                if !model.signedIn, !model.onSomeAccount, q.isEmpty {
-                    Section {
-                        if all.isEmpty && autoCount == 0 {
-                            Text("在电脑访问 snowremote.com 打开 SnowRemote，同一 Wi-Fi 下会自动出现。")
-                                .font(.subheadline).foregroundStyle(.secondary)
-                        }
-                        Button {
-                            model.showComputers = false
-                            model.tab = .me
-                        } label: {
-                            Text(say("登录账号，跨网直连同账号设备", "Sign in to connect your devices anywhere")).font(.footnote).foregroundStyle(Color.accentColor)
-                                .frame(maxWidth: .infinity)
-                        }
-                        .padding(.horizontal, 4)
-                        .listRowBackground(Color.clear)
-                        .listRowSeparator(.hidden)
-                    }
-                    .modifier(NotArranged(on: arranging))
-                }
+    private func discoverySheet(ignored: [String: String]) -> some View {
+        AutoDiscoverySheet(
+            ignoredMap: ignored,
+            onRestore: { unignoreAuto(key: $0) },
+            onRestoreAll: { unignoreAllAuto() },
+            onSelectComputer: { computer in
+                unignoreAuto(key: computer.id)
+                selectedNearby = computer
+                showingDiscovery = false
+            },
+            onSelectService: { service in
+                unignoreAuto(key: Self.serverIgnoreKey(service))
+                selectedService = service
+                showingDiscovery = false
+            },
+            onIgnore: { key, name in
+                ignoreAuto(key: key, name: name)
+            }
+        )
+    }
 
-                // A failure no row owns: its label, and the panel, as a card has them.
-                if let f = model.unlistedFailure {
-                    Section {
-                        Button { failure = f } label: {
-                            HStack(spacing: 6) {
-                                Circle().fill(Color.orange).frame(width: 7, height: 7)
-                                Text(f.label).foregroundStyle(Color.secondary)
-                                Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(Color(uiColor: .tertiaryLabel))
+    @ToolbarContentBuilder
+    private func listToolbar(_ items: ListItems, autoCount: Int) -> some ToolbarContent {
+        let all = items.computers
+        let allServers = items.servers
+        if !embedded, !arranging {
+            ToolbarItem(placement: .cancellationAction) {
+                Button { model.showComputers = false } label: { Image(systemName: "xmark") }
+                    .accessibilityLabel("关闭")
+            }
+        }
+        // No refresh button: computers are looked for all along, and pulling the list down looks
+        // afresh. Both icons: a foldable iPhone puts icons in a column at the side and leaves words
+        // at the top, which had set 编辑 apart from +.
+        if arranging {
+            ToolbarItem(placement: .topBarLeading) {
+                let any = !all.isEmpty || !allServers.isEmpty
+                let every = any && all.allSatisfy { picked.contains($0.id) } && allServers.allSatisfy { pickedServers.contains($0.id) }
+                Button(every ? "全不选" : "全选") {
+                    if every {
+                        picked = []
+                        pickedServers = []
+                    } else {
+                        picked = Set(all.map(\.id))
+                        pickedServers = Set(allServers.map(\.id))
+                    }
+                }
+            }
+            ToolbarItem(placement: .confirmationAction) {
+                Button("完成") { withAnimation { arranging = false; picked = []; pickedServers = []; drag = nil } }.fontWeight(.semibold)
+            }
+        } else {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                SearchButton(label: "搜索电脑或服务器", searching: $searching)
+                // Grouping mode, new group, & multi-select/reorder in one clean menu.
+                if !all.isEmpty || !allServers.isEmpty || !model.computerGroups.isEmpty || autoCount > 0 {
+                    Menu {
+                        Picker("分组方式", selection: $groupByRaw) {
+                            ForEach(DeviceGroupBy.allCases, id: \.rawValue) { mode in
+                                Text(mode.title).tag(mode.rawValue)
                             }
-                            .font(.footnote)
-                            .frame(minHeight: 32)
-                            .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityHint("查看原因")
-                        .padding(.horizontal, 4)
-                        .listRowBackground(Color.clear)
-                        .listRowSeparator(.hidden)
+                        Divider()
+                        Button { model.groupPrompt = GroupPrompt() } label: {
+                            Label("新建分组", systemImage: "folder.badge.plus")
+                        }
+                        if !all.isEmpty || !allServers.isEmpty || !model.computerGroups.isEmpty {
+                            Button {
+                                withAnimation {
+                                    CardSwipes.shared.open = nil
+                                    groupByRaw = DeviceGroupBy.custom.rawValue
+                                    arranging = true
+                                }
+                            } label: {
+                                Label("排序和多选", systemImage: "checklist")
+                            }
+                        }
+                    } label: {
+                        Image(systemName: "checklist")
                     }
+                    .accessibilityLabel("分组与排序")
+                }
+                Menu {
+                    Button { showingDiscovery = true } label: {
+                        Label(say("发现新设备", "Discover new devices"), systemImage: "desktopcomputer")
+                    }
+                    Button { adding = true } label: {
+                        Label(say("手动添加", "Add manually"), systemImage: "plus.rectangle.on.rectangle")
+                    }
+                } label: { Image(systemName: "plus") }
+                    .accessibilityLabel("添加设备")
+            }
+        }
+    }
+
+    private var listTitle: String {
+        if arranging {
+            let count = picked.count + pickedServers.count
+            return count == 0 ? "管理电脑" : "已选 \(count) 台"
+        }
+        return embedded ? title : say("电脑", "Computers")
+    }
+
+    var body: some View {
+        let lists = model.computers
+        let active = model.connection.phase == .connected || model.connection.isConnecting
+        let current = active ? (model.connection.host.hostID.isEmpty ? model.dialing.id : model.connection.host.hostID) : ""
+        // Each group in its own section, then the ones in none (我的设备). Unadded network discoveries
+        // stay in 自动发现 at the top until connected or paired.
+        let placed = model.inOrder(lists.mine)
+        let up = { (c: Computer) in model.onTop.contains(c.id) || c.id == current }
+        let q = query.trimmingCharacters(in: .whitespaces)
+        let all = (placed.filter(up) + placed.filter { !up($0) }).filter { q.isEmpty || $0.name.localizedCaseInsensitiveContains(q) }
+        let allServers = model.sshHosts.filter { q.isEmpty || $0.matches(q) }
+        let ignored = ignoredAutoMap
+        let autoComputers = lists.nearbyOnly.filter {
+            ($0.found || $0.id == current || model.failure($0) != nil)
+                && (q.isEmpty || $0.name.localizedCaseInsensitiveContains(q))
+                && ($0.id == current || ignored[$0.id] == nil)
+        }
+        let autoServers = model.foundServers.filter {
+            (q.isEmpty || $0.name.localizedCaseInsensitiveContains(q) || $0.host.localizedCaseInsensitiveContains(q))
+                && ignored[Self.serverIgnoreKey($0)] == nil
+        }
+        let autoCount = autoComputers.count + autoServers.count
+        // Dialed by address, or gone from the list: the current one still gets a row, at its group's end.
+        let unlisted = active && q.isEmpty && !all.contains { $0.id == current } && !autoComputers.contains { $0.id == current }
+        // Names shown more than once get a short ID, to tell the computers apart.
+        let names = Dictionary(grouping: all, by: \.name).filter { $0.value.count > 1 }.keys
+        let sections: [String?] = model.computerGroups.map { Optional($0) } + [nil]
+        let items = ListItems(computers: all, servers: allServers, current: current, unlisted: unlisted,
+                              queryEmpty: q.isEmpty, duplicateNames: Set(names))
+        // The same list in 编辑: a tick and a handle come onto the cards, and nothing moves.
+        let deviceList = List {
+            if embedded, q.isEmpty, !searching, !arranging, !active {
+                if let invite = updates.migrationReminder {
+                    Section { TestFlightMigrationCard(invite: invite).cardRow() }
+                } else if let release = updates.reminder {
+                    Section { AppStoreUpdateCard(release: release).cardRow() }
                 }
             }
+            if embedded, q.isEmpty, let a = announcements.shown {
+                Section { AnnouncementCard(announcement: a).cardRow() }
+            }
+            if q.isEmpty, model.localNetworkOff {
+                Section {
+                    Button {
+                        if let u = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(u) }
+                    } label: {
+                        Label {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("打开「本地网络」权限").foregroundStyle(Color.primary)
+                                Text("现在不能直接连同一个局域网里的电脑，会绕远路，很慢或连不上。").font(.footnote).foregroundStyle(Color.secondary)
+                            }
+                        } icon: { Image(systemName: "wifi.exclamationmark") }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 12)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .deviceCard()
+                    .cardRow()
+                }
+            }
+            if q.isEmpty, !arranging, autoCount > 0 {
+                Section {
+                    NearbyDiscoveryBanner(
+                        count: autoCount,
+                        previewNames: autoComputers.map(\.name) + autoServers.map(\.name)
+                    ) {
+                        showingDiscovery = true
+                    }
+                    .cardRow()
+                }
+            }
+            if groupBy == .custom || arranging {
+                ForEach(sections, id: \.self) { group in
+                    customSection(group, items: items, sections: sections, active: active, autoCount: autoCount)
+                }
+            } else if groupBy == .proto {
+                protocolSections(items)
+            } else {
+                networkSections(items)
+            }
+
+            if !model.signedIn, !model.onSomeAccount, q.isEmpty {
+                Section {
+                    if all.isEmpty && autoCount == 0 {
+                        Text("在电脑访问 snowremote.com 打开 SnowRemote，同一 Wi-Fi 下会自动出现。")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                    }
+                    Button {
+                        model.showComputers = false
+                        model.tab = .me
+                    } label: {
+                        Text(say("登录账号，跨网直连同账号设备", "Sign in to connect your devices anywhere")).font(.footnote).foregroundStyle(Color.accentColor)
+                            .frame(maxWidth: .infinity)
+                    }
+                    .padding(.horizontal, 4)
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                }
+                .modifier(NotArranged(on: arranging))
+            }
+
+            // A failure no row owns: its label, and the panel, as a card has them.
+            if let f = model.unlistedFailure {
+                Section {
+                    Button { failure = f } label: {
+                        HStack(spacing: 6) {
+                            Circle().fill(Color.orange).frame(width: 7, height: 7)
+                            Text(f.label).foregroundStyle(Color.secondary)
+                            Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(Color(uiColor: .tertiaryLabel))
+                        }
+                        .font(.footnote)
+                        .frame(minHeight: 32)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityHint("查看原因")
+                    .padding(.horizontal, 4)
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                }
+            }
+        }
+
+        let interactiveList = deviceList
             .environment(\.arrangingCards, arranging)
             .alert("删除「\(deletingComputer?.name ?? "")」？", isPresented: Binding(
                 get: { deletingComputer != nil },
@@ -432,27 +546,29 @@ struct ComputerList: View {
                 }
             }
             .overlay {
-              GeometryReader { list in
-                let origin = list.frame(in: .global).origin
-                if let drag, let c = all.first(where: { $0.id == drag.id }), let from = frames["c:" + c.id] {
-                    let to = target(all, sections)
-                    ZStack(alignment: .topLeading) {
-                        if let to {
-                            Capsule().fill(Color.accentColor).frame(width: from.width, height: 4)
-                                .offset(x: from.minX - origin.x, y: to.line - 2 - origin.y)
+                GeometryReader { list in
+                    let origin = list.frame(in: .global).origin
+                    if let drag, let c = all.first(where: { $0.id == drag.id }), let from = frames["c:" + c.id] {
+                        let to = target(all, sections)
+                        ZStack(alignment: .topLeading) {
+                            if let to {
+                                Capsule().fill(Color.accentColor).frame(width: from.width, height: 4)
+                                    .offset(x: from.minX - origin.x, y: to.line - 2 - origin.y)
+                            }
+                            computerRow(c, current: current, showID: names.contains(c.name))
+                                .modifier(ArrangeCard(on: true, name: c.name, picked: picked.contains(c.id)))
+                                .frame(width: from.width, height: from.height)
+                                .shadow(color: .black.opacity(0.25), radius: 12, y: 4)
+                                .offset(x: from.minX - origin.x, y: from.minY + drag.by - origin.y)
                         }
-                        computerRow(c, current: current, showID: names.contains(c.name))
-                            .modifier(ArrangeCard(on: true, name: c.name, picked: picked.contains(c.id)))
-                            .frame(width: from.width, height: from.height)
-                            .shadow(color: .black.opacity(0.25), radius: 12, y: 4)
-                            .offset(x: from.minX - origin.x, y: from.minY + drag.by - origin.y)
+                        .environment(\.arrangingCards, true)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
                     }
-                    .environment(\.arrangingCards, true)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
                 }
-              }
             }
+
+        let styledList = interactiveList
             .sensoryFeedback(.selection, trigger: drag?.id)
             // Moved into a new group: done with those ticked.
             .onChange(of: model.computerGroups) { picked = []; pickedServers = [] }
@@ -471,6 +587,8 @@ struct ComputerList: View {
             .scrollDisabled(CardSwipes.shared.dragging || drag != nil)
             .scrollContentBackground(.hidden)
             .background(Color(uiColor: .systemGroupedBackground))
+
+        let page = styledList
             // Its bar takes the tabs' place, as in 文件 and 照片.
             .toolbar(arranging && embedded ? .hidden : .automatic, for: .tabBar)
             .safeAreaInset(edge: .bottom) {
@@ -478,112 +596,20 @@ struct ComputerList: View {
                     ArrangeBar(
                         picked: all.filter { picked.contains($0.id) },
                         pickedServers: allServers.filter { pickedServers.contains($0.id) },
-                        current: current,
+                        current: current
                     ) { picked = []; pickedServers = [] }
                 }
             }
-            .navigationTitle(arranging ? ((picked.count + pickedServers.count) == 0 ? "管理电脑" : "已选 \(picked.count + pickedServers.count) 台") : embedded ? title : say("电脑", "Computers"))
+            .navigationTitle(listTitle)
             .toolbarTitleDisplayMode(embedded && !arranging ? .inlineLarge : .inline)
             .pageSearch($query, $searching, prompt: "搜索电脑或服务器")
-            .toolbar {
-                if !embedded, !arranging {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button { model.showComputers = false } label: { Image(systemName: "xmark") }
-                            .accessibilityLabel("关闭")
-                    }
-                }
-                // No refresh button: computers are looked for all along, and pulling the list down looks
-                // afresh. Both icons: a foldable iPhone puts icons in a column at the side and leaves words
-                // at the top, which had set 编辑 apart from +.
-                if arranging {
-                    ToolbarItem(placement: .topBarLeading) {
-                        let any = !all.isEmpty || !allServers.isEmpty
-                        let every = any && all.allSatisfy { picked.contains($0.id) } && allServers.allSatisfy { pickedServers.contains($0.id) }
-                        Button(every ? "全不选" : "全选") {
-                            if every {
-                                picked = []
-                                pickedServers = []
-                            } else {
-                                picked = Set(all.map(\.id))
-                                pickedServers = Set(allServers.map(\.id))
-                            }
-                        }
-                    }
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button("完成") { withAnimation { arranging = false; picked = []; pickedServers = []; drag = nil } }.fontWeight(.semibold)
-                    }
-                } else {
-                    ToolbarItemGroup(placement: .topBarTrailing) {
-                        SearchButton(label: "搜索电脑或服务器", searching: $searching)
-                        // Grouping mode, new group, & multi-select/reorder in one clean menu.
-                        if !all.isEmpty || !allServers.isEmpty || !model.computerGroups.isEmpty || autoCount > 0 {
-                            Menu {
-                                Picker("分组方式", selection: $groupByRaw) {
-                                    ForEach(DeviceGroupBy.allCases, id: \.rawValue) { mode in
-                                        Text(mode.title).tag(mode.rawValue)
-                                    }
-                                }
-                                Divider()
-                                Button { model.groupPrompt = GroupPrompt() } label: {
-                                    Label("新建分组", systemImage: "folder.badge.plus")
-                                }
-                                if !all.isEmpty || !allServers.isEmpty || !model.computerGroups.isEmpty {
-                                    Button {
-                                        withAnimation {
-                                            CardSwipes.shared.open = nil
-                                            groupByRaw = DeviceGroupBy.custom.rawValue
-                                            arranging = true
-                                        }
-                                    } label: {
-                                        Label("排序和多选", systemImage: "checklist")
-                                    }
-                                }
-                            } label: {
-                                Image(systemName: "checklist")
-                            }
-                            .accessibilityLabel("分组与排序")
-                        }
-                        Menu {
-                            Button { showingDiscovery = true } label: {
-                                Label(say("发现新设备", "Discover new devices"), systemImage: "desktopcomputer")
-                            }
-                            Button { adding = true } label: {
-                                Label(say("手动添加", "Add manually"), systemImage: "plus.rectangle.on.rectangle")
-                            }
-                        } label: { Image(systemName: "plus") }
-                            .accessibilityLabel("添加设备")
-                    }
-                }
-            }
+            .toolbar { listToolbar(items, autoCount: autoCount) }
+
+        return page
             .pairSheet($pairing)
             .sheet(item: $failure) { f in FailureSheet(name: model.dialing.name, failure: f) { model.retryUnlisted() } }
-            .sheet(isPresented: $showingDiscovery, onDismiss: {
-                if let computer = selectedNearby {
-                    selectedNearby = nil
-                    model.switchTo(computer)
-                } else if let service = selectedService {
-                    selectedService = nil
-                    model.add(service)
-                }
-            }) {
-                AutoDiscoverySheet(
-                    ignoredMap: ignored,
-                    onRestore: { unignoreAuto(key: $0) },
-                    onRestoreAll: { unignoreAllAuto() },
-                    onSelectComputer: { computer in
-                        unignoreAuto(key: computer.id)
-                        selectedNearby = computer
-                        showingDiscovery = false
-                    },
-                    onSelectService: { service in
-                        unignoreAuto(key: Self.serverIgnoreKey(service))
-                        selectedService = service
-                        showingDiscovery = false
-                    },
-                    onIgnore: { key, name in
-                        ignoreAuto(key: key, name: name)
-                    }
-                )
+            .sheet(isPresented: $showingDiscovery, onDismiss: { finishDiscovery() }) {
+                discoverySheet(ignored: ignored)
             }
             .sheet(isPresented: $adding) { SSHHostEditor(host: SSHHost(), title: "手动添加") }
             .presentsServers()
@@ -596,7 +622,6 @@ struct ComputerList: View {
                     setIgnoredAuto(next)
                 }
             }
-        }
     }
 }
 
