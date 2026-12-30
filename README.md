@@ -12,11 +12,11 @@ Claude Code 或 Codex 等你确认时，打开手机就能继续。
 
 <sub>macOS · Windows · Linux · iPhone · iPad · Android</sub>
 
-[![Release](https://img.shields.io/github/v/release/SuInk/anyremote-releases?color=159f6c)](https://github.com/SuInk/anyremote-releases/releases/latest)
+[![Release](https://img.shields.io/github/v/release/SuInk/anyremote-releases?color=159f6c)](https://snowremote.com/#download)
 [![Go](https://img.shields.io/badge/Go-1.27.5%2B-00ADD8)](https://go.dev/)
 [![License](https://img.shields.io/badge/License-Limited%20Redistribution-informational)](./LICENSE)
 
-[快速上手](#三分钟连上电脑) · [官网](https://ar.0oq.net/) · [下载最新版](https://github.com/SuInk/anyremote-releases/releases/latest) · [使用指南](./docs/usage.md) · [从源码构建](./docs/build.md)
+**[官网下载正式版](https://snowremote.com/#download)** · [快速上手](#三分钟连上电脑) · [使用指南](./docs/usage.md) · [从源码构建](./docs/build.md)
 
 </div>
 
@@ -31,15 +31,15 @@ Claude Code 或 Codex 等你确认时，打开手机就能继续。
 
 ### ① 两端安装
 
-在要控制的电脑和手机上分别安装 SnowRemote。也可以用另一台电脑控制。桌面版已内置被控功能，**无需注册账号**。
+**[前往 SnowRemote 官网下载](https://snowremote.com/#download)**，在电脑和手机上分别安装正式版。也可以用另一台电脑控制。桌面版已内置被控功能，**无需注册账号**。
 
 | 平台 | 下载 |
 | --- | --- |
-| macOS | [Apple Silicon](https://ar.0oq.net/download/mac) · [Intel](https://ar.0oq.net/download/mac-intel) |
-| Windows | [x64](https://ar.0oq.net/download/windows-x64) · [ARM64](https://ar.0oq.net/download/windows-arm64) |
-| Linux | DEB [x64](https://ar.0oq.net/download/linux-amd64) · [ARM64](https://ar.0oq.net/download/linux-arm64)　 RPM [x64](https://ar.0oq.net/download/linux-amd64-rpm) · [ARM64](https://ar.0oq.net/download/linux-arm64-rpm) |
-| iPhone / iPad | [TestFlight](https://ar.0oq.net/download/ios) · [IPA 侧载包](https://ar.0oq.net/download/ios-ipa) |
-| Android | [APK 安装包](https://ar.0oq.net/download/android) |
+| macOS | [Apple Silicon](https://snowremote.com/download/mac) · [Intel](https://snowremote.com/download/mac-intel) |
+| Windows | [x64](https://snowremote.com/download/windows-x64) · [ARM64](https://snowremote.com/download/windows-arm64) |
+| Linux | DEB [x64](https://snowremote.com/download/linux-amd64) · [ARM64](https://snowremote.com/download/linux-arm64)　 RPM [x64](https://snowremote.com/download/linux-amd64-rpm) · [ARM64](https://snowremote.com/download/linux-arm64-rpm) |
+| iPhone / iPad | [TestFlight](https://snowremote.com/download/ios) · [IPA 侧载包](https://snowremote.com/download/ios-ipa) |
+| Android | [APK 安装包](https://snowremote.com/download/android) |
 
 打开电脑端，开启「允许其他设备控制」。首次控制 Mac 时，在「系统设置 → 隐私与安全性」中允许屏幕录制和辅助功能。
 
@@ -69,6 +69,8 @@ Claude Code 或 Codex 等你确认时，打开手机就能继续。
 更多用法见 [Tailscale 连接](./docs/usage.md#用系统-tailscale-连接) · [手机当麦克风](./docs/live-microphone.md) · [终端 MCP](./docs/terminal-mcp.md)。
 
 ## 从源码构建
+
+[GitHub Actions](https://github.com/SuInk/snowremote/actions/workflows/package.yml) 会在客户端代码更新时自动打包五个平台的测试版。[Releases](https://github.com/SuInk/snowremote/releases) 提供各版本的测试包和校验值。日常使用请[从官网下载正式版](https://snowremote.com/#download)。[查看打包说明](./docs/build.md#自动打包)
 
 使用 [go.mod](./go.mod) 指定的 Go 版本，在仓库根目录运行以下命令。
 

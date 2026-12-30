@@ -11,11 +11,11 @@ When Claude Code or Codex needs your input, reply from your phone.
 
 <sub>macOS · Windows · Linux · iPhone · iPad · Android</sub>
 
-[![Release](https://img.shields.io/github/v/release/SuInk/anyremote-releases?color=159f6c)](https://github.com/SuInk/anyremote-releases/releases/latest)
+[![Release](https://img.shields.io/github/v/release/SuInk/anyremote-releases?color=159f6c)](https://snowremote.com/#download)
 [![Go](https://img.shields.io/badge/Go-1.27.5%2B-00ADD8)](https://go.dev/)
 [![License](https://img.shields.io/badge/License-Limited%20Redistribution-informational)](./LICENSE)
 
-[Quick start](#connect-in-three-minutes) · [Website](https://ar.0oq.net/) · [Latest release](https://github.com/SuInk/anyremote-releases/releases/latest) · [User guide (中文)](./docs/usage.md) · [Build from source](#build-from-source)
+**[Download from the official website](https://snowremote.com/#download)** · [Quick start](#connect-in-three-minutes) · [User guide (中文)](./docs/usage.md) · [Build from source](#build-from-source)
 
 </div>
 
@@ -30,15 +30,15 @@ When Claude Code or Codex needs your input, reply from your phone.
 
 ### ① Install on both devices
 
-Install SnowRemote on the computer you want to control and on your phone or a second computer. The desktop app includes the host. **No SnowRemote account required.**
+**[Get the stable release from snowremote.com](https://snowremote.com/#download)** for the computer you want to control and for your phone or a second computer. The desktop app includes the host. **No SnowRemote account required.**
 
 | Platform | Download |
 | --- | --- |
-| macOS | [Apple Silicon](https://ar.0oq.net/download/mac) · [Intel](https://ar.0oq.net/download/mac-intel) |
-| Windows | [x64](https://ar.0oq.net/download/windows-x64) · [ARM64](https://ar.0oq.net/download/windows-arm64) |
-| Linux | DEB [x64](https://ar.0oq.net/download/linux-amd64) · [ARM64](https://ar.0oq.net/download/linux-arm64)　 RPM [x64](https://ar.0oq.net/download/linux-amd64-rpm) · [ARM64](https://ar.0oq.net/download/linux-arm64-rpm) |
-| iPhone / iPad | [TestFlight](https://ar.0oq.net/download/ios) · [IPA for sideloading](https://ar.0oq.net/download/ios-ipa) |
-| Android | [APK](https://ar.0oq.net/download/android) |
+| macOS | [Apple Silicon](https://snowremote.com/download/mac) · [Intel](https://snowremote.com/download/mac-intel) |
+| Windows | [x64](https://snowremote.com/download/windows-x64) · [ARM64](https://snowremote.com/download/windows-arm64) |
+| Linux | DEB [x64](https://snowremote.com/download/linux-amd64) · [ARM64](https://snowremote.com/download/linux-arm64)　 RPM [x64](https://snowremote.com/download/linux-amd64-rpm) · [ARM64](https://snowremote.com/download/linux-arm64-rpm) |
+| iPhone / iPad | [TestFlight](https://snowremote.com/download/ios) · [IPA for sideloading](https://snowremote.com/download/ios-ipa) |
+| Android | [APK](https://snowremote.com/download/android) |
 
 Open the desktop app and allow other devices to control the computer. On a Mac, grant Screen Recording and Accessibility permissions in System Settings → Privacy & Security.
 
@@ -68,6 +68,8 @@ If a connection code appears, compare the numbers on both screens. Click Allow o
 Guides in Chinese cover [Tailscale and split view](./docs/usage.md), [using your phone as a microphone](./docs/live-microphone.md) and [terminal access through MCP](./docs/terminal-mcp.md).
 
 ## Build from source
+
+[GitHub Actions](https://github.com/SuInk/snowremote/actions/workflows/package.yml) builds test packages for all five platforms when client code changes on `main`. Actions artifacts expire after seven days. [Releases](https://github.com/SuInk/snowremote/releases) include test builds and SHA-256 checksums for tagged versions. For everyday use, [download the stable release](https://snowremote.com/#download).
 
 Use the Go version specified in [go.mod](./go.mod). Run these commands from the repository root.
 
