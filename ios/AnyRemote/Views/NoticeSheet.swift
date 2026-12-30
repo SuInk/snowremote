@@ -34,7 +34,6 @@ struct FailureSheet: View {
     /// What it was wanted for: 没能打开「…」.
     var note = ""
     let retry: () -> Void
-    @State private var signingIn = false
     @State private var feedback = false
     @State private var height: CGFloat = 320
 
@@ -52,7 +51,7 @@ struct FailureSheet: View {
                     Text(failure.tip).font(.subheadline).foregroundStyle(.secondary).padding(.top, 8)
                 }
                 if failure.offerSignIn, !model.grouped {
-                    Button { signingIn = true } label: {
+                    Button { dismiss(); model.openDevices() } label: {
                         Text(say("关联设备", "Pair device")).font(.headline).frame(maxWidth: .infinity, minHeight: 40)
                     }
                     .buttonStyle(.borderedProminent)
@@ -86,7 +85,6 @@ struct FailureSheet: View {
             .modifier(PanelContent(height: $height))
         }
         .modifier(BottomPanel(height: height))
-        .pairSheet($signingIn)
         .onChange(of: model.grouped) { _, signedIn in
             if signedIn { dismiss() }
         }

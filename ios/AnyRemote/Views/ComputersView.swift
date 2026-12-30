@@ -52,7 +52,6 @@ struct ComputerList: View {
     @State private var showingDiscovery = false
     @State private var selectedNearby: Computer?
     @State private var selectedService: FoundService?
-    @State private var signingIn = false
     @State private var failure: ConnectFailure?
     /// 编辑 is shown by the list, not by the row: rows are made anew as computers come and go, which
     /// threw away what was changed on the page.
@@ -318,7 +317,7 @@ struct ComputerList: View {
                         .modifier(NotArranged(on: arranging))
                     }
                     Section {
-                        Button { signingIn = true } label: {
+                        Button { model.openDevices() } label: {
                             Text(say("用匹配码关联设备", "Pair a device with a code")).font(.footnote).foregroundStyle(Color.accentColor)
                                 .frame(maxWidth: .infinity)
                         }
@@ -492,7 +491,6 @@ struct ComputerList: View {
                     }
                 }
             }
-            .pairSheet($signingIn)
             .sheet(item: $failure) { f in FailureSheet(name: model.dialing.name, failure: f) { model.retryUnlisted() } }
             .sheet(isPresented: $showingDiscovery, onDismiss: {
                 if let computer = selectedNearby {

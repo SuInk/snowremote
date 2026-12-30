@@ -92,6 +92,9 @@ struct MeView: View {
             }
             .navigationTitle("设置")
             .toolbarTitleDisplayMode(.inlineLarge)
+            .navigationDestination(isPresented: $model.openDevicesPage) {
+                MyDevicesView()
+            }
             .pairSheet($pairing)
         }
     }
@@ -678,16 +681,20 @@ private struct PairDevicesView: View {
                             .font(.title2.monospacedDigit()).multilineTextAlignment(.center)
                             .keyboardType(.numberPad).padding(.vertical, 10)
                             .onChange(of: input) { _, value in input = DeviceGroup.matchingDigits(value) }
-                        Button("关联设备") {
+                        Button {
                             model.groupCommand("join", input)
                             input = ""
+                        } label: {
+                            Text("关联设备").font(.headline).frame(maxWidth: .infinity, minHeight: 36)
                         }
-                        .frame(maxWidth: .infinity)
+                        .buttonStyle(.borderedProminent)
                         .disabled(input.count != 6)
+                        .listRowBackground(Color.clear)
+                        .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
                     } header: {
                         Text("输入另一台设备的匹配码")
                     } footer: {
-                        Text("在另一台手机的「设置」→「设备互联」点「查看匹配码」，或在电脑上点「关联设备」→「生成匹配码」，输入即可完成关联。")
+                        Text("输入另一台设备上显示的 6 位数字即可完成关联。")
                     }
                     if let message = model.group?.message, !message.isEmpty {
                         Text(message).foregroundStyle(.secondary)
@@ -697,22 +704,7 @@ private struct PairDevicesView: View {
                             Label("查看本机匹配码", systemImage: "number")
                         }
                     } footer: {
-                        Text("也可以让对方输入本机的匹配码，5 分钟内有效，仅可使用一次。")
-                    }
-                    Section {
-                        ShareLink(item: URL(string: "https://snowremote.com")!,
-                                  message: Text("在电脑打开下载 SnowRemote：https://snowremote.com")) {
-                            Label("发送电脑端下载链接 (snowremote.com)", systemImage: "laptopcomputer.and.arrow.down")
-                        }
-                        Button {
-                            UIPasteboard.general.string = "https://snowremote.com"
-                        } label: {
-                            Label("复制官网网址 snowremote.com", systemImage: "doc.on.doc")
-                        }
-                    } header: {
-                        Text("电脑端下载")
-                    } footer: {
-                        Text("电脑还未安装？在电脑浏览器访问 snowremote.com 下载 macOS、Windows 或 Linux 客户端。")
+                        Text("也可以让对方输入本机匹配码，5 分钟内有效，仅可使用一次。")
                     }
                 }
             }

@@ -43,6 +43,11 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     enum class Tab { WINDOWS, TERMINALS, DEVICES, SETTINGS }
 
     var tab by mutableStateOf(Tab.DEVICES)
+    var openDevicesPage by mutableStateOf(false)
+    fun openDevices() {
+        tab = Tab.SETTINGS
+        openDevicesPage = true
+    }
     var connection by mutableStateOf(ConnectionState())
         private set
     var retained by mutableStateOf<List<StateSnapshot>>(emptyList())

@@ -321,11 +321,6 @@ fun ComputerList(
     val currentId = currentComputer(model)
     var failure by remember { mutableStateOf<ConnectFailure?>(null) }
     failure?.let { f -> FailureSheet(model, c.host.hostname, f, { failure = null }) { model.connect(model.connection.endpoint, model.dialedHost, ask = true) } }
-    var signingIn by remember { mutableStateOf(false) }
-    if (signingIn) {
-        val close = { signingIn = false }
-        Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) { PairScreen(model, close) }
-    }
     var editingServer by remember { mutableStateOf<com.anyremote.app.core.SshHost?>(null) }
     var deletingServer by remember { mutableStateOf<com.anyremote.app.core.SshHost?>(null) }
     var showingDiscovery by remember { mutableStateOf(false) }
@@ -525,7 +520,7 @@ fun ComputerList(
                     }
                 }
             }
-            if (query.isEmpty()) TextButton(enabled = !arranging, onClick = { signingIn = true }, modifier = Modifier.align(Alignment.CenterHorizontally)) { Text(say("用匹配码关联设备", "Pair a device with a code")) }
+            if (query.isEmpty()) TextButton(enabled = !arranging, onClick = { model.openDevices() }, modifier = Modifier.align(Alignment.CenterHorizontally)) { Text(say("用匹配码关联设备", "Pair a device with a code")) }
             Spacer(Modifier.height(16.dp))
     }
 }
@@ -1029,10 +1024,6 @@ internal fun AskingSheet(model: AppModel) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun FailureSheet(model: AppModel, name: String, f: ConnectFailure, close: () -> Unit, retry: () -> Unit) {
-    var signingIn by remember { mutableStateOf(false) }
-    if (signingIn) {
-        PairPage(model) { signingIn = false }
-    }
     var feedback by remember { mutableStateOf(false) }
     if (feedback) FeedbackPage(model, message = "连不上电脑。", report = remember { model.connectReport }) { feedback = false; close() }
     ModalBottomSheet(onDismissRequest = close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
@@ -1048,7 +1039,7 @@ internal fun FailureSheet(model: AppModel, name: String, f: ConnectFailure, clos
             Spacer(Modifier.height(24.dp))
             LaunchedEffect(model.group.joined) { if (model.group.joined && f.offerSignIn) close() }
             if (f.offerSignIn && !model.group.joined) {
-                Button(onClick = { signingIn = true }, modifier = Modifier.fillMaxWidth().height(48.dp)) { Text(say("关联设备", "Pair device")) }
+                Button(onClick = { close(); model.openDevices() }, modifier = Modifier.fillMaxWidth().height(48.dp)) { Text(say("关联设备", "Pair device")) }
                 Spacer(Modifier.height(10.dp))
                 FilledTonalButton(onClick = { close(); retry() }, modifier = Modifier.fillMaxWidth().height(48.dp)) { Text(say("重新连接", "Reconnect")) }
             } else {

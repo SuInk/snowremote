@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TextButton
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -86,6 +87,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
@@ -99,6 +101,12 @@ import androidx.compose.material3.TextButton
 @Composable
 fun SettingsScreen(model: AppModel) {
     var page by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(model.openDevicesPage) {
+        if (model.openDevicesPage) {
+            page = "devices"
+            model.openDevicesPage = false
+        }
+    }
     val acct = model.group
     val deviceCount = when {
         acct.joined && !acct.state?.devices.isNullOrEmpty() -> acct.state?.devices?.size ?: 0

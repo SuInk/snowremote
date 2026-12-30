@@ -64,6 +64,14 @@ final class AppModel: ObservableObject {
     @Published var tab: Tab = .computers
     /// The 电脑 panel, opened from the computer capsule atop 窗口 and 终端.
     @Published var showComputers = false
+    /// Opens 设置 → 设备互联 directly from pairing prompts on 电脑.
+    @Published var openDevicesPage = false
+
+    func openDevices() {
+        showComputers = false
+        tab = .me
+        openDevicesPage = true
+    }
     @Published private(set) var connection = ConnectionState()
     @Published private(set) var snapshot: StateSnapshot?
     @Published private(set) var rttMs: Int?
