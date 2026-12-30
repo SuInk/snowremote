@@ -61,7 +61,7 @@ func TestSignInBrowserFallback(t *testing.T) {
 	}
 	a.cancelOAuth()
 	tt.Frame()
-	if tt.HasText("复制登录链接") || a.oauth.opened != "" || a.oauth.open != "" {
+	if tt.HasText("复制登录链接") || a.oauth.page != nil || a.oauth.open != "" {
 		t.Fatal("cancel left a pending login link")
 	}
 }

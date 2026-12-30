@@ -113,6 +113,7 @@ func (a *App) tailscaleSub() string {
 func (a *App) tailscaleButton(c *ui.Context) ui.Element {
 	b := barButton(c, "oauth-tailscale", "circle.grid.3x3.fill", svgGrid, tr("用 Tailscale 登录"), "primary")
 	if b.Clicked() {
+		a.cancelOAuth()
 		a.tailnetLogin(c)
 		a.signInOpen = false
 	}
@@ -224,8 +225,54 @@ func signInCircle(t *ui.Theme, hovered bool) ui.Color {
 	return ui.RGB(255, 255, 255)
 }
 
+// Each sign-in owns its page. Late browser or clipboard callbacks can only update
+// that page, and a retry reuses the same state and verifier.
+type loginPage struct {
+	url, note string
+	failed    bool
+	action    uint64
+}
+
+func openLoginPage(c *ui.Context, u string) *loginPage {
+	p := &loginPage{url: u}
+	p.open(c)
+	return p
+}
+
+func (p *loginPage) open(c *ui.Context) {
+	p.note, p.failed = "", false
+	p.action++
+	action := p.action
+	c.OpenURLThen(p.url, func(err error) {
+		if action == p.action && err != nil {
+			// The Windows error can contain the full authorization URL.
+			p.note, p.failed = tr("无法打开浏览器，请复制登录链接手动打开。"), true
+		}
+	})
+}
+
+func (p *loginPage) copyLink(c *ui.Context) {
+	p.action++
+	action := p.action
+	c.WriteClipboardThen(p.url, func(err error) {
+		if action != p.action {
+			return
+		}
+		p.failed = err != nil
+		if err != nil {
+			p.note = tr("复制失败，请重试。")
+		} else {
+			p.note = tr("链接已复制，请在本机浏览器中打开。")
+		}
+	})
+}
+
 // Keep the manual fallback available even if the OS reports success but no page appears.
 func (a *App) renderWaitingFoot(c *ui.Context) {
+	renderLoginActions(c, providerName(a.oauth.busy), a.oauth.page, a.cancelOAuth)
+}
+
+func renderLoginActions(c *ui.Context, name string, page *loginPage, cancel func()) {
 	t := c.Theme()
 	link := func(key, text string) bool {
 		b := ui.ButtonBase(c.Key(key)).Padding(5, 6).Label(text).FocusRing(false)
@@ -236,26 +283,27 @@ func (a *App) renderWaitingFoot(c *ui.Context) {
 		b.Children(func() { ui.Text(c, text).FontSize(11).FontWeight(500).TextColor(col) })
 		return b.Clicked()
 	}
-	note, color := a.oauth.pageNote, t.TextMuted
-	if note == "" {
-		note = fmt.Sprintf(tr("在浏览器里完成 %s 登录"), providerName(a.oauth.busy))
-	} else if a.oauth.pageError {
-		color = t.Danger
+	note, color := fmt.Sprintf(tr("在浏览器里完成 %s 登录"), name), t.TextMuted
+	if page != nil && page.note != "" {
+		note = page.note
+		if page.failed {
+			color = t.Danger
+		}
 	}
 	ui.Text(c, note).FontSize(12).TextColor(color).AlignSelf(ui.Center)
 	ui.Row(c).AlignSelf(ui.Center).Gap(4).AlignItems(ui.Center).Children(func() {
-		if a.oauth.opened != "" {
+		if page != nil {
 			if link("oauth-reopen", tr("重新打开")) {
-				a.openOAuthPage(c, a.oauth.opened)
+				page.open(c)
 			}
 			ui.Text(c, "·").FontSize(11).TextColor(t.Text.Alpha(0.3))
 			if link("oauth-copy", tr("复制登录链接")) {
-				a.copyLoginLink(c)
+				page.copyLink(c)
 			}
 			ui.Text(c, "·").FontSize(11).TextColor(t.Text.Alpha(0.3))
 		}
 		if link("oauth-cancel", tr("取消")) {
-			a.cancelOAuth()
+			cancel()
 		}
 	})
 }

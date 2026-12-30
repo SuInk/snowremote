@@ -18,7 +18,8 @@ type tailnetUI struct {
 	unwatch         func()
 	wantLogin       bool   // 登录 was pressed: open the sign-in page once it comes
 	opened          string // the sign-in page already opened
-	remindAnyRemote bool   // Tailscale just finished signing in: offer AnyRemote account for auth-free connections
+	page            *loginPage
+	remindAnyRemote bool // Tailscale just finished signing in: offer AnyRemote account for auth-free connections
 	remindDismissed bool
 	ctrlDraft       string // the Headscale address being typed
 	err             string
@@ -199,16 +200,20 @@ func (a *App) noteTailnetStatus(st tailnet.Status, added bool) {
 	if completed && !a.signedIn() && !a.tn.remindDismissed {
 		a.tn.remindAnyRemote = true
 	}
+	if completed {
+		a.tn.page, a.tn.opened = nil, ""
+	}
 }
 
 // followTailnetLogin opens the sign-in page once Tailscale (or Headscale) hands one out after 登录.
 func (a *App) followTailnetLogin(c *ui.Context, st tailnet.Status) {
 	if a.tn.wantLogin && st.AuthURL != "" && st.AuthURL != a.tn.opened {
 		a.tn.opened = st.AuthURL
-		c.OpenURL(st.AuthURL)
+		a.tn.page = openLoginPage(c, st.AuthURL)
 	}
 	if a.tn.wantLogin && st.State == tailnet.StateRunning && !a.tn.adding { // adding: still the account before
 		a.tn.wantLogin = false
+		a.tn.page, a.tn.opened = nil, ""
 		if !a.signedIn() && !a.tn.remindDismissed {
 			a.tn.remindAnyRemote = true
 		}
@@ -248,10 +253,29 @@ func (a *App) tailnetLogin(c *ui.Context) {
 		a.saveSettings()
 		a.startTailnet()
 	}
-	a.tn.wantLogin, a.tn.opened = true, ""
+	a.tn.wantLogin, a.tn.opened, a.tn.page = true, "", nil
 	if st := tailnet.Current(); st.AuthURL != "" {
 		a.tn.opened = st.AuthURL
-		c.OpenURL(st.AuthURL)
+		a.tn.page = openLoginPage(c, st.AuthURL)
+	}
+}
+
+func (a *App) renderTailnetLoginDialog(c *ui.Context) {
+	if a.tn.page == nil {
+		a.followTailnetLogin(c, a.tn.status)
+	}
+	if a.tn.page == nil {
+		return
+	}
+	open := true
+	macDialog(c, &open, tr("登录 Tailscale"), "", func() {
+		renderLoginActions(c, "Tailscale", a.tn.page, func() { open = false })
+	})
+	if !open {
+		a.tn.wantLogin, a.tn.page, a.tn.opened = false, nil, ""
+		if a.tn.adding {
+			a.changeTailnet("cancel", "")
+		}
 	}
 }
 

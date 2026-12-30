@@ -85,6 +85,7 @@ func (a *App) changeTailnet(op, arg string) {
 	}
 	a.tn.err, a.tn.adding, a.tn.wantLogin = "", op == "add", op == "add"
 	a.tn.opened = tailnet.Current().AuthURL // of the sign-in before, not the one to open
+	a.tn.page = nil
 	a.tn.addSeq++
 	switch seq := a.tn.addSeq; op {
 	case "add":

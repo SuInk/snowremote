@@ -31,16 +31,13 @@ type oauthState struct {
 	// page offers 重试 rather than asking again on every frame.
 	providersFailed bool
 
-	busy       string      // "github", "discord" or "google" while the browser is out
-	link       bool        // the page out is to add the provider to the signed-in account, not to sign in
-	flow       *oauth.Flow // the GitHub or Discord page opened, to check the deep link against
-	cancel     context.CancelFunc
-	open       string // a page to open on the next frame (from a goroutine, which has no Context)
-	opened     string // the page last opened, for 重新打开
-	flowID     uint64 // invalidates pending work on cancel, even when restarting the same provider
-	pageAction uint64
-	pageNote   string
-	pageError  bool
+	busy   string      // "github", "discord" or "google" while the browser is out
+	link   bool        // the page out is to add the provider to the signed-in account, not to sign in
+	flow   *oauth.Flow // the GitHub or Discord page opened, to check the deep link against
+	cancel context.CancelFunc
+	open   string // a page to open on the next frame (from a goroutine, which has no Context)
+	page   *loginPage
+	flowID uint64 // invalidates pending work even when restarting the same provider
 }
 
 const providersFresh = 5 * time.Minute
@@ -213,41 +210,17 @@ func (a *App) openCodeFlow(c *ui.Context, f *oauth.Flow, link bool) {
 	a.openOAuthPage(c, f.URL)
 }
 
-// Never display the OS error: on Windows it includes the full authorization URL.
 func (a *App) openOAuthPage(c *ui.Context, u string) {
-	o := &a.oauth
-	o.opened, o.pageNote, o.pageError = u, "", false
-	o.pageAction++
-	action := o.pageAction
-	c.OpenURLThen(u, func(err error) {
-		if action != o.pageAction || o.busy == "" || err == nil {
-			return
-		}
-		if o.link {
-			a.cancelOAuth()
-			a.acctErr = tr("无法打开浏览器，请检查默认浏览器设置后重试。")
-			return
-		}
-		o.pageNote, o.pageError = tr("无法打开浏览器，请复制登录链接手动打开。"), true
-	})
-}
-
-func (a *App) copyLoginLink(c *ui.Context) {
-	o := &a.oauth
-	if o.busy == "" || o.link || o.opened == "" {
+	if !a.oauth.link {
+		a.oauth.page = openLoginPage(c, u)
 		return
 	}
-	o.pageAction++
-	action := o.pageAction
-	c.WriteClipboardThen(o.opened, func(err error) {
-		if action != o.pageAction || o.busy == "" {
-			return
-		}
-		o.pageError = err != nil
-		if err != nil {
-			o.pageNote = tr("复制失败，请重试。")
-		} else {
-			o.pageNote = tr("链接已复制，请在本机浏览器中打开。")
+	// Account binding links can grant access. Never offer to copy them.
+	id := a.oauth.flowID
+	c.OpenURLThen(u, func(err error) {
+		if err != nil && id == a.oauth.flowID && a.oauth.busy != "" {
+			a.cancelOAuth()
+			a.acctErr = tr("无法打开浏览器，请检查默认浏览器设置后重试。")
 		}
 	})
 }
@@ -293,7 +266,7 @@ func (a *App) finishCodeFlow(provider, raw string) {
 	if f == nil || f.Provider != provider {
 		return
 	}
-	a.oauth.flow = nil
+	a.oauth.flow, a.oauth.page = nil, nil
 	link := a.oauth.link
 	if provider == "apple" {
 		a.finishApple(f, raw, link)
@@ -400,6 +373,7 @@ func (a *App) signInWithGoogle(link bool) {
 				return // given up in the meantime
 			}
 			a.oauth.busy, a.oauth.cancel = "", nil
+			a.oauth.page, a.oauth.open = nil, ""
 			if err != nil {
 				if !errors.Is(err, oauth.ErrCanceled) {
 					a.acctErr = err.Error()
@@ -431,10 +405,9 @@ func (a *App) cancelOAuth() {
 	if a.oauth.cancel != nil {
 		a.oauth.cancel()
 	}
-	a.oauth.cancel, a.oauth.flow, a.oauth.busy, a.oauth.link, a.oauth.opened = nil, nil, "", false, ""
+	a.oauth.cancel, a.oauth.flow, a.oauth.busy, a.oauth.link = nil, nil, "", false
 	a.oauth.flowID++
-	a.oauth.pageAction++
-	a.oauth.open, a.oauth.pageNote, a.oauth.pageError = "", "", false
+	a.oauth.open, a.oauth.page = "", nil
 }
 
 // afterLink shows the account with the GitHub or Google account just added.

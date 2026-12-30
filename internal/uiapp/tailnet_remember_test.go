@@ -1,12 +1,43 @@
 package uiapp
 
 import (
+	"errors"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
 	"anyremote/internal/tailnet"
 )
+
+func TestTailnetLoginBrowserFallback(t *testing.T) {
+	a := newTestApp(t)
+	a.simulateMobile = false
+	a.page = navDevices
+	tt := ui.NewTesterWith(a.View, 1120, 760, ui.TesterOptions{})
+	tt.FailOpenURL(errors.New("no browser"))
+	a.tn.wantLogin = true
+	const loginURL = "https://example.org/tailnet-login"
+	a.tn.status = tailnet.Status{State: tailnet.StateNeedsLogin, AuthURL: loginURL}
+	if !pump(t, tt, time.Second, func() bool {
+		return tt.HasText("无法打开浏览器，请复制登录链接手动打开。")
+	}) {
+		t.Fatalf("missing Tailscale browser error (launches %d, waiting %v, page %v)", len(tt.OpenedURLs()), a.tn.wantLogin, a.tn.page != nil)
+	}
+	if err := tt.Click("复制登录链接"); err != nil {
+		t.Fatal(err)
+	}
+	if !pump(t, tt, time.Second, func() bool { return tt.Clipboard() == loginURL }) || len(tt.OpenedURLs()) != 1 {
+		t.Fatal("expected one launch and a manual copy of the Tailscale URL")
+	}
+	if err := tt.Click("取消"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if a.tn.wantLogin || a.tn.page != nil || tt.HasText("复制登录链接") {
+		t.Fatal("cancel left the Tailscale login page open")
+	}
+}
 
 // TestTailnetAccountShownWhileStarting: the Tailscale account signed in before shows at once, not
 // 登录, while the built-in node starts.
