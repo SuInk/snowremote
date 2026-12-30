@@ -9,20 +9,20 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 
-/// How a computer is connected to: AnyRemote on it, or what the system itself has. The iPhone app's is
+/// How a computer is connected to: SnowRemote on it, or what the system itself has. The iPhone app's is
 /// the same (ConnectWay.swift).
 enum class ConnectWay(val id: String, val title: String) {
-    AUTO("", "自动"), ANYREMOTE("anyremote", "AnyRemote"), VNC("vnc", "屏幕共享（VNC）"), SSH("ssh", "SSH（只有终端）");
+    AUTO("", "自动"), ANYREMOTE("anyremote", "SnowRemote"), VNC("vnc", "屏幕共享（VNC）"), SSH("ssh", "SSH（只有终端）");
 
     companion object {
         fun of(id: String?): ConnectWay = entries.firstOrNull { it.id == id } ?: AUTO
 
-        /// The one to use now. 自动 is AnyRemote, unless only the computer's own services answer.
-        /// answers: AnyRemote on it was found, or is still being looked for.
+        /// The one to use now. 自动 is SnowRemote, unless only the computer's own services answer.
+        /// answers: SnowRemote on it was found, or is still being looked for.
         fun use(picked: ConnectWay, answers: Boolean, services: List<ConnectWay>): ConnectWay =
             if (picked != AUTO) picked else if (answers) ANYREMOTE else other(services) ?: ANYREMOTE
 
-        /// What there is besides AnyRemote: the screen before a terminal.
+        /// What there is besides SnowRemote: the screen before a terminal.
         fun other(services: List<ConnectWay>): ConnectWay? = listOf(VNC, SSH).firstOrNull { it in services }
     }
 }

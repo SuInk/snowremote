@@ -45,7 +45,7 @@ const (
 	adminMaxSide = 16384
 )
 
-func adminPipe(session uint32) string { return fmt.Sprintf(`\\.\pipe\AnyRemoteAdmin-%d`, session) }
+func adminPipe(session uint32) string { return fmt.Sprintf(`\\.\pipe\SnowRemoteAdmin-%d`, session) }
 
 func ownSession() uint32 {
 	var id uint32

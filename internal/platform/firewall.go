@@ -6,18 +6,18 @@ import (
 )
 
 // LANState is whether this computer's own firewall lets the devices on its local network reach
-// AnyRemote.
+// SnowRemote.
 type LANState int
 
 const (
-	LANOpen    LANState = iota // it does, or there is nothing here that AnyRemote could change
+	LANOpen    LANState = iota // it does, or there is nothing here that SnowRemote could change
 	LANClosed                  // no rule lets them in
 	LANBlocked                 // a rule keeps them out: Windows' own question was answered with no
 )
 
 // Windows Firewall keeps its rules in the registry, where anyone may read them, each as text:
 //
-//	v2.33|Action=Allow|Active=TRUE|Dir=In|Protocol=6|Profile=Private|LPort=24946|App=C:\…\AnyRemote.exe|Name=…|
+//	v2.33|Action=Allow|Active=TRUE|Dir=In|Protocol=6|Profile=Private|LPort=24946|App=C:\…\SnowRemote.exe|Name=…|
 
 // The networks a rule is for, as INetFwPolicy2 has them. A rule that names none is for all.
 const (

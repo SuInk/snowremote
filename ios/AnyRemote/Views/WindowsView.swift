@@ -1091,7 +1091,7 @@ struct PermissionBanner: View {
                 }
             }
             if !compact, host.os == "darwin" {
-                Text("在电脑上打开「系统设置 › 隐私与安全性」，在对应的项目里打开 AnyRemote；已经打开的，先关掉再重新打开。")
+                Text("在电脑上打开「系统设置 › 隐私与安全性」，在对应的项目里打开 SnowRemote；已经打开的，先关掉再重新打开。")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)

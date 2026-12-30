@@ -145,7 +145,7 @@ func (p *linuxProvider) setInhibitSleep(enable bool) error {
 	if err != nil {
 		return nil
 	}
-	cmd := exec.Command(inhibit, "--what=idle:sleep", "--who=AnyRemote", "--why=Remote control session", "--mode=block", "sleep", "86400")
+	cmd := exec.Command(inhibit, "--what=idle:sleep", "--who=SnowRemote", "--why=Remote control session", "--mode=block", "sleep", "86400")
 	if err := cmd.Start(); err == nil {
 		p.sleepCmd = cmd
 	}

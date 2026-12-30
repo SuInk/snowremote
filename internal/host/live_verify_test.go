@@ -12,7 +12,7 @@ import (
 
 func TestVerifyRunningAppLiveWindowStream(t *testing.T) {
 	if os.Getenv("ANYREMOTE_VERIFY_LIVE") == "" {
-		t.Skip("set ANYREMOTE_VERIFY_LIVE=1 to verify live running AnyRemote.app stream")
+		t.Skip("set ANYREMOTE_VERIFY_LIVE=1 to verify live running SnowRemote.app stream")
 	}
 
 	store, err := auth.LoadOrCreateStore("", "")
@@ -43,11 +43,11 @@ func TestVerifyRunningAppLiveWindowStream(t *testing.T) {
 		},
 	})
 	if err != nil {
-		t.Fatalf("Connect to live AnyRemote.app failed: %v", err)
+		t.Fatalf("Connect to live SnowRemote.app failed: %v", err)
 	}
 	defer cli.Close()
 
-	t.Logf("Connected to live AnyRemote.app: ScreenRecording=%v Accessibility=%v Apps=%d",
+	t.Logf("Connected to live SnowRemote.app: ScreenRecording=%v Accessibility=%v Apps=%d",
 		snap.Host.ScreenRecordingGranted, snap.Host.AccessibilityGranted, len(snap.Apps))
 
 	if !snap.Host.ScreenRecordingGranted {

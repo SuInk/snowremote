@@ -16,7 +16,7 @@ import (
 	"anyremote/internal/remotedesk"
 )
 
-// Remote desktops: computers that don't run AnyRemote, shown whole over VNC (macOS Screen Sharing,
+// Remote desktops: computers that don't run SnowRemote, shown whole over VNC (macOS Screen Sharing,
 // x11vnc, TigerVNC, a Raspberry Pi) and RDP (Windows). They are servers in the SSH list with kind "vnc"
 // or "rdp", their passwords kept the same way. One remote desktop is open at a time.
 

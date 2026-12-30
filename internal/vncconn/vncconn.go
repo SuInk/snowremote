@@ -1,4 +1,4 @@
-// Package vncconn is a VNC (RFB 3.3–3.8) client for showing a computer that doesn't run AnyRemote:
+// Package vncconn is a VNC (RFB 3.3–3.8) client for showing a computer that doesn't run SnowRemote:
 // macOS Screen Sharing, x11vnc, TigerVNC, a Raspberry Pi.
 //
 // It signs in with no password, the classic VNC password (DES challenge), or Apple's own

@@ -78,7 +78,7 @@ func unpack(goarch string, data []byte) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	dir, err := os.MkdirTemp("", "AnyRemote-VDD-")
+	dir, err := os.MkdirTemp("", "SnowRemote-VDD-")
 	if err != nil {
 		return "", err
 	}
@@ -119,7 +119,7 @@ func extractFile(entry *zip.File, path string) error {
 	return errors.Join(err, f.Close())
 }
 
-// DefaultSettingsXML returns a vdd_settings.xml tailored for AnyRemote:
+// DefaultSettingsXML returns a vdd_settings.xml tailored for SnowRemote:
 // one virtual monitor with common phone, tablet, and desktop aspect ratios.
 func DefaultSettingsXML() string {
 	return `<?xml version='1.0' encoding='utf-8'?>

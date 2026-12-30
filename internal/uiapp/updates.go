@@ -79,8 +79,8 @@ func (d feedDir) Open(ctx context.Context, rawURL string) (io.ReadCloser, error)
 }
 
 // InstallUpdateNow installs a newer version without the update window and
-// relaunches into it: AnyRemote -install-update, e.g. through
-// `open -a AnyRemote --args -install-update` over SSH on a Mac that is only
+// relaunches into it: SnowRemote -install-update, e.g. through
+// `open -a SnowRemote --args -install-update` over SSH on a Mac that is only
 // reached remotely. It does nothing when the app is up to date.
 func InstallUpdateNow(ctx context.Context) error {
 	if !updatesOn.Load() || !mygo.Updater.Enabled() {

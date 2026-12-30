@@ -27,7 +27,7 @@ type permState struct {
 	asked       map[permissionflow.Permission]bool // sent to 系统设置 for it, in this run
 }
 
-// permAsked: the user was sent to grant p since AnyRemote opened.
+// permAsked: the user was sent to grant p since SnowRemote opened.
 func (a *App) permAsked(p permissionflow.Permission) bool {
 	a.perms.mu.Lock()
 	defer a.perms.mu.Unlock()
@@ -76,7 +76,7 @@ func (a *App) triggerPermissionGuide(p permissionflow.Permission) {
 
 // triggerMissingPermissionsGuide guides through every missing macOS permission in one flow.
 // Accessibility goes first because macOS reports it Granted immediately without a restart, so the
-// guide advances straight to Screen Recording and the user only restarts AnyRemote once at the end.
+// guide advances straight to Screen Recording and the user only restarts SnowRemote once at the end.
 func (a *App) triggerMissingPermissionsGuide() {
 	var perms []permissionflow.Permission
 	if !a.permAccessOK {
@@ -158,7 +158,7 @@ func (a *App) triggerPermissionGuides(perms ...permissionflow.Permission) {
 	}()
 }
 
-const appBundleID = "dev.anyremote.app"
+const appBundleID = "dev.snowremote.app"
 
 // resetStaleTCCAndGuide clears stale ad-hoc CDHash entries in macOS TCC.db (which cause System Settings
 // switches to appear ON while still denying a newly compiled build) and triggers a clean authorization guide.
@@ -183,7 +183,7 @@ func (a *App) resetStaleTCCAndGuide(p permissionflow.Permission) {
 }
 
 // relaunchSelf cleanly exits the current PID first (avoiding listen port conflicts and duplicate Dock icons)
-// and then launches AnyRemote.app fresh so macOS TCC applies newly granted Screen Recording permissions,
+// and then launches SnowRemote.app fresh so macOS TCC applies newly granted Screen Recording permissions,
 // optionally reopening targetWindowID immediately!
 func (a *App) relaunchSelf(targetWindowID uint32) {
 	exe, err := os.Executable()
@@ -197,7 +197,7 @@ func (a *App) relaunchSelf(targetWindowID uint32) {
 
 	pidStr := fmt.Sprintf("%d", os.Getpid())
 
-	// Detect if running inside .../AnyRemote.app/Contents/MacOS/AnyRemote
+	// Detect if running inside .../SnowRemote.app/Contents/MacOS/SnowRemote
 	if idx := strings.Index(exe, ".app/Contents/MacOS/"); idx > 0 {
 		appBundle := filepath.Clean(exe[:idx+4])
 		shArgs := []string{

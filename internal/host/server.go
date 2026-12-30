@@ -55,7 +55,7 @@ type Config struct {
 	AppVersion string // the program's own version, for the devices' numbers
 }
 
-// Server runs the anyremoted host service (native semantic AI sessions + per-app GUI streaming + persistent PTY).
+// Server runs the snowremoted host service (native semantic AI sessions + per-app GUI streaming + persistent PTY).
 type Server struct {
 	typing typing // the keys and text devices sent (typing.go)
 
@@ -280,7 +280,7 @@ func (s *Server) canAskPairing(deviceID, remote string) (ok, wait bool) {
 // Tailscale over can add devices to it under any name: so it earns a question, never a way in. What
 // lets a device in by itself is its key, allowed here before.
 //
-// A device that came in unasked by the Tailscale built into AnyRemote with a version up to 0.2.10 keeps
+// A device that came in unasked by the Tailscale built into SnowRemote with a version up to 0.2.10 keeps
 // coming in by the key kept then, until that trust is removed. Nobody is
 // locked out by the update.
 func (s *Server) mustAskFirst(peer tailnet.Owned, deviceID, pub string) bool {
@@ -597,8 +597,8 @@ func (s *Server) Snapshot() protocol.StateSnapshot {
 	return snap
 }
 
-func isSelfAnyRemoteWindow(w protocol.WindowInfo) bool {
-	return w.BundleID == "dev.anyremote.app" || strings.EqualFold(w.AppName, "AnyRemote")
+func isSelfSnowRemoteWindow(w protocol.WindowInfo) bool {
+	return w.BundleID == "dev.snowremote.app" || w.BundleID == "dev.anyremote.app" || strings.EqualFold(w.AppName, "SnowRemote") || strings.EqualFold(w.AppName, "AnyRemote")
 }
 
 func isMobilePortraitShrunkBounds(w, h float64) bool {
@@ -700,7 +700,7 @@ func (s *Server) RestoreWindows(windowID uint32) int {
 	if windowID == 0 || len(restoredSet) == 0 {
 		wins, _ := s.plat.ListWindows()
 		for _, w := range wins {
-			if isSelfAnyRemoteWindow(w) {
+			if isSelfSnowRemoteWindow(w) {
 				continue
 			}
 			if windowID > 0 && w.WindowID != windowID {
@@ -767,7 +767,7 @@ func (s *Server) Start(ctx context.Context) error {
 		addr := ln.Addr().(*net.TCPAddr)
 		go discovery.NotifyPhones(notifyCtx, addr.Port == protocol.DefaultPort && addr.IP.IsUnspecified(), s.skipPhoneNotice)
 		if err := discovery.StartAdvertiser(ctx, s.HostInfo); err != nil {
-			log.Printf("[anyremoted] UDP LAN advertiser notice: %v", err)
+			log.Printf("[snowremoted] UDP LAN advertiser notice: %v", err)
 		}
 		go func() {
 			if ctx.Err() == nil {
@@ -797,7 +797,7 @@ func (s *Server) Start(ctx context.Context) error {
 
 	go func() {
 		if err := s.httpSrv.Serve(ln); err != nil && err != http.ErrServerClosed {
-			log.Printf("[anyremoted] http serve stopped: %v", err)
+			log.Printf("[snowremoted] http serve stopped: %v", err)
 		}
 	}()
 
@@ -831,7 +831,7 @@ func (s *Server) startBonjour() {
 	}
 	stop, err := adv.AdvertiseService(info.Hostname, protocol.BonjourType, s.Port(), txt)
 	if err != nil {
-		log.Printf("[anyremoted] Bonjour notice: %v", err)
+		log.Printf("[snowremoted] Bonjour notice: %v", err)
 		return
 	}
 	s.bonjourMu.Lock()
@@ -1454,7 +1454,7 @@ func (c *clientConn) performHandshake() bool {
 	if !trusted && c.relayID == "" {
 		if peer, ok := wgnet.Owner(c.remoteAddr()); ok {
 			who, viaTailnet, trusted = "WireGuard "+peer, true, true
-			log.Printf("[anyremoted] %s is this computer's WireGuard peer %s", hello.DeviceName, peer)
+			log.Printf("[snowremoted] %s is this computer's WireGuard peer %s", hello.DeviceName, peer)
 		}
 	}
 	firstTime := false // same Tailscale account, but not allowed here yet
@@ -1465,7 +1465,7 @@ func (c *clientConn) performHandshake() bool {
 				firstTime = true
 			} else if peer.Same {
 				viaTailnet, trusted = true, true
-				log.Printf("[anyremoted] %s (%s) is on this computer's Tailscale account", hello.DeviceName, who)
+				log.Printf("[snowremoted] %s (%s) is on this computer's Tailscale account", hello.DeviceName, who)
 			}
 		}
 	}
@@ -1494,7 +1494,7 @@ func (c *clientConn) performHandshake() bool {
 		askable, askLater = c.srv.canAskPairing(hello.DeviceID, c.remoteAddr())
 	}
 	if askable && hello.CodeVersion != protocol.ApprovalCodeVersion {
-		c.sendSyncError(env.RequestID, protocol.ErrCodePairingDenied, "这台设备上的 AnyRemote 太旧，请先更新它，再重新连接")
+		c.sendSyncError(env.RequestID, protocol.ErrCodePairingDenied, "这台设备上的 SnowRemote 太旧，请先更新它，再重新连接")
 		return false
 	}
 	if !trusted && !askable && !(pairing && c.srv.cfg.FixedPIN != "") {
@@ -1503,11 +1503,11 @@ func (c *clientConn) performHandshake() bool {
 			return false
 		}
 		if firstTime { // a still of the screen, a connection the app makes by itself, or an older app
-			log.Printf("[anyremoted] %s (%s) is on this computer's account but not allowed here yet", hello.DeviceName, who)
+			log.Printf("[snowremoted] %s (%s) is on this computer's account but not allowed here yet", hello.DeviceName, who)
 			c.sendSyncError(env.RequestID, protocol.ErrCodePairingDenied, "还没在那台电脑上点「允许」，请重新连接")
 			return false
 		}
-		log.Printf("[anyremoted] refused %s from %s (%s): no matching approval or trusted network", hello.DeviceName, c.remoteAddr(), who)
+		log.Printf("[snowremoted] refused %s from %s (%s): no matching approval or trusted network", hello.DeviceName, c.remoteAddr(), who)
 		c.sendSyncError(env.RequestID, "auth_failed", "请先用匹配码关联设备，再在电脑上允许连接")
 		return false
 	}

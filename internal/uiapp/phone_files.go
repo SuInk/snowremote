@@ -22,7 +22,7 @@ import (
 // It is the conversation with the phone, the same as a computer's 会话 (mac_chat.go) and kept the same
 // way (records.go): what it writes or pastes there lands on this Mac's clipboard, what is written here
 // on the phone's. The foot of the sidebar says what a phone is sending, then what files it sent until
-// they are looked at: a notification is easily missed, and the system shows none with AnyRemote's
+// they are looked at: a notification is easily missed, and the system shows none with SnowRemote's
 // banners turned off.
 
 // phoneFilesState lives on App.
@@ -92,7 +92,7 @@ func receivingText(f host.ReceivedFile) string {
 func (a *App) phoneIDs(p myPhone) []string { return []string{p.id} }
 
 // phoneChat is the conversation with a phone. What is sent goes to the ID it is connected under, else
-// to the one it last was; one only seen on Tailscale has never had AnyRemote here to send to.
+// to the one it last was; one only seen on Tailscale has never had SnowRemote here to send to.
 func (a *App) phoneChat(p myPhone) chatTo {
 	to := chatTo{ids: a.phoneIDs(p), name: p.name, phone: true}
 	for _, id := range to.ids {

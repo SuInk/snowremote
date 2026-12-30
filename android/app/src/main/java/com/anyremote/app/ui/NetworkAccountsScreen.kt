@@ -368,7 +368,7 @@ private fun WireGuardPage(model: AppModel, close: () -> Unit) = SubPage("WireGua
 @Composable
 private fun OtherNetworksRow(open: () -> Unit) = IconRow(Icons.Outlined.Hub, say("用 IP 或域名连接", "Connect by IP or hostname"), "系统 Tailscale、ZeroTier、EasyTier 等", onClick = open)
 
-/// 其他组网方式: a computer with AnyRemote on a network another app makes, by its address there.
+/// 其他组网方式: a computer with SnowRemote on a network another app makes, by its address there.
 @Composable
 internal fun OtherNetworkPage(model: AppModel, close: () -> Unit) {
     var address by remember { mutableStateOf("") }
@@ -406,7 +406,7 @@ internal fun OtherNetworkPage(model: AppModel, close: () -> Unit) {
             Note(when {
                 busy && c.approvalCode.isNotEmpty() -> "核对两端连接码 ${c.approvalCode}，在电脑上点「允许」。"
                 busy -> "正在连接电脑…"
-                else -> say("请在电脑上打开 AnyRemote。旧版可填写 100.101.102.103:7890，连接成功后会记住地址。", "Open AnyRemote on the computer. For older versions, include the port, e.g. 100.101.102.103:7890. The address is saved after connecting.")
+                else -> say("请在电脑上打开 SnowRemote。旧版可填写 100.101.102.103:7890，连接成功后会记住地址。", "Open SnowRemote on the computer. For older versions, include the port, e.g. 100.101.102.103:7890. The address is saved after connecting.")
             })
         }
     }

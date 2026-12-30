@@ -4,7 +4,7 @@ package platform
 
 import "errors"
 
-// LANAccess: no firewall here that AnyRemote needs a rule in.
+// LANAccess: no firewall here that SnowRemote needs a rule in.
 func LANAccess() LANState { return LANOpen }
 
 func AllowLAN() error { return errors.ErrUnsupported }

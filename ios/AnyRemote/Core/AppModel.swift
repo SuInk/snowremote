@@ -954,7 +954,7 @@ final class AppModel: ObservableObject {
         return foundServices.filter { $0.isOn(names: names(c), endpoints: eps) }
     }
 
-    /// Screen sharing and SSH of computers without AnyRemote, not added yet.
+    /// Screen sharing and SSH of computers without SnowRemote, not added yet.
     var foundServers: [FoundService] {
         let lists = computers
         let comps = (lists.mine + lists.nearbyOnly).map { (names: names($0), endpoints: endpoints(for: $0).split(separator: ",").map(String.init)) }
@@ -1828,7 +1828,7 @@ final class AppModel: ObservableObject {
     }
 
     /// Asks the connected computer for a fresh still of its main screen and its desktop picture, for the
-    /// computers list. The screen goes first: an older anyremoted hangs on the desktop picture.
+    /// computers list. The screen goes first: an older snowremoted hangs on the desktop picture.
     func requestScreenStill() {
         guard let core, let s = snapshot, connection.phase == .connected,
               let d = s.displays.first(where: \.main) ?? s.displays.first else { return }

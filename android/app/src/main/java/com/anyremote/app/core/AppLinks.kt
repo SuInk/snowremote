@@ -16,14 +16,14 @@ import mobilecore.Mobilecore
 import java.util.WeakHashMap
 
 /// One app on one computer, opened on its own: straight into its window, the way you'd open an
-/// app on the phone. Reached from a launcher shortcut (long-press AnyRemote's icon, or one pinned
+/// app on the phone. Reached from a launcher shortcut (long-press SnowRemote's icon, or one pinned
 /// to the home screen) or an `anyremote://app/<app>?host=<computer>&name=<app name>&computer=<name>` link.
 @Serializable
 data class RemoteAppLink(val hostId: String, val hostName: String, val appId: String, val appName: String) {
     val id: String get() = "$hostId/$appId"
 
     val uri: Uri
-        get() = Uri.Builder().scheme("anyremote").authority("app").appendPath(appId)
+        get() = Uri.Builder().scheme("snowremote").authority("app").appendPath(appId)
             .appendQueryParameter("host", hostId)
             .appendQueryParameter("name", appName)
             .appendQueryParameter("computer", hostName)
@@ -31,7 +31,7 @@ data class RemoteAppLink(val hostId: String, val hostName: String, val appId: St
 
     companion object {
         fun parse(uri: Uri?): RemoteAppLink? {
-            if (uri == null || uri.scheme != "anyremote" || uri.host != "app") return null
+            if (uri == null || (uri.scheme != "snowremote" && uri.scheme != "anyremote") || uri.host != "app") return null
             val id = uri.path?.trim('/').orEmpty()
             if (id.isEmpty()) return null
             val name = uri.getQueryParameter("name").orEmpty()
@@ -130,7 +130,7 @@ class AppLinks private constructor(private val model: AppModel) {
         publishShortcuts()
     }
 
-    /// The first four become the shortcuts on AnyRemote's launcher icon.
+    /// The first four become the shortcuts on SnowRemote's launcher icon.
     private fun publishShortcuts() {
         val several = recent.map { it.hostId }.toSet().size > 1
         val max = ShortcutManagerCompat.getMaxShortcutCountPerActivity(app).coerceAtMost(4)

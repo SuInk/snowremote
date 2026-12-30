@@ -23,7 +23,7 @@ func PictureNet(ip netip.Addr) bool {
 }
 
 // ListenUDP opens a socket on local, the address (PictureNet) a connection came in on: on the same port when it
-// is free, since a tailnet's rules or a firewall may let only AnyRemote's own port in, else on any.
+// is free, since a tailnet's rules or a firewall may let only SnowRemote's own port in, else on any.
 func ListenUDP(local netip.AddrPort) (net.PacketConn, error) {
 	ip := local.Addr().Unmap()
 	if !PictureNet(ip) {

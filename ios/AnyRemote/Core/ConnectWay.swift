@@ -1,6 +1,6 @@
 import Foundation
 
-/// How a computer is connected to: AnyRemote on it, or what the system itself has. The Android app's
+/// How a computer is connected to: SnowRemote on it, or what the system itself has. The Android app's
 /// is the same (ConnectWay.kt).
 enum ConnectWay: String, CaseIterable, Identifiable {
     case auto = "", anyremote, vnc, ssh
@@ -10,20 +10,20 @@ enum ConnectWay: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .auto: return "自动"
-        case .anyremote: return "AnyRemote"
+        case .anyremote: return "SnowRemote"
         case .vnc: return "屏幕共享（VNC）"
         case .ssh: return "SSH（只有终端）"
         }
     }
 
-    /// The one to use now. 自动 is AnyRemote, unless only the computer's own services answer.
-    /// answers: AnyRemote on it was found, or is still being looked for.
+    /// The one to use now. 自动 is SnowRemote, unless only the computer's own services answer.
+    /// answers: SnowRemote on it was found, or is still being looked for.
     static func use(_ picked: ConnectWay, answers: Bool, services: [ConnectWay]) -> ConnectWay {
         if picked != .auto { return picked }
         return answers ? .anyremote : other(services) ?? .anyremote
     }
 
-    /// What there is besides AnyRemote: the screen before a terminal.
+    /// What there is besides SnowRemote: the screen before a terminal.
     static func other(_ services: [ConnectWay]) -> ConnectWay? { [.vnc, .ssh].first(where: services.contains) }
 }
 

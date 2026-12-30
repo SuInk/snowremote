@@ -22,9 +22,10 @@ import (
 // iOS is excluded from this build tag (ios implies darwin): the phone cannot exec, and its Go core keeps
 // the key in identity.json inside the app sandbox.
 const (
-	keychainService = "net.0oq.anyremote"
-	keychainAccount = "device-identity-ed25519"
-	keychainLabel   = "AnyRemote device identity"
+	keychainService       = "net.0oq.snowremote"
+	legacyKeychainService = "net.0oq.anyremote"
+	keychainAccount       = "device-identity-ed25519"
+	keychainLabel         = "SnowRemote device identity"
 
 	// securityItemNotFound is the exit status /usr/bin/security returns when an item is absent.
 	securityItemNotFound = 44
@@ -43,8 +44,22 @@ func platformKeyStore(dir string) keyStore {
 type keychainStore struct{ service, account string }
 
 func (c keychainStore) load() (ed25519.PrivateKey, error) {
+	key, err := loadFromKeychainService(c.service, c.account)
+	if err != nil || key != nil {
+		return key, err
+	}
+	if c.service == keychainService {
+		if legacy, lerr := loadFromKeychainService(legacyKeychainService, c.account); lerr == nil && legacy != nil {
+			_ = c.save(legacy)
+			return legacy, nil
+		}
+	}
+	return nil, nil
+}
+
+func loadFromKeychainService(service, account string) (ed25519.PrivateKey, error) {
 	cmd := exec.Command("/usr/bin/security", "find-generic-password",
-		"-s", c.service, "-a", c.account, "-w")
+		"-s", service, "-a", account, "-w")
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	if err := cmd.Run(); err != nil {

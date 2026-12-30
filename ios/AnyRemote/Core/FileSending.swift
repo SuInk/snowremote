@@ -51,7 +51,7 @@ struct PickedFile: Transferable {
 extension AppModel {
     /// Sends files to the connected computer, one after another. With window set, each is pasted
     /// into it (a picture lands in a chat box as a picture); otherwise it's only saved in the
-    /// computer's ~/Downloads/AnyRemote. done gets the saved paths.
+    /// computer's ~/Downloads/SnowRemote. done gets the saved paths.
     func send(files: [URL], pasteInto window: UInt32?, done: (([String]) -> Void)? = nil) {
         guard let core, connection.phase == .connected else {
             alert = "先连接一台电脑，再发送文件"
@@ -139,7 +139,7 @@ struct UploadCapsule: View {
                 Text("\(upload.name) 没发出去：\(error)").lineLimit(2)
             } else if upload.done {
                 Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
-                Text(upload.pasted ? "已发到电脑并粘贴" : "已存到电脑的 下载/AnyRemote").lineLimit(1)
+                Text(upload.pasted ? "已发到电脑并粘贴" : "已存到电脑的 下载/SnowRemote").lineLimit(1)
             } else {
                 ProgressView(value: upload.fraction).progressViewStyle(.circular).controlSize(.small)
                 Text("正在发送 \(upload.name)  \(Int(upload.fraction * 100))%").lineLimit(1)
@@ -202,7 +202,7 @@ struct AttachPicker: ViewModifier {
     }
 }
 
-/// Files shared to AnyRemote from another app: which computer window they go into, or just saved.
+/// Files shared to SnowRemote from another app: which computer window they go into, or just saved.
 struct IncomingFilesView: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.dismiss) private var dismiss
@@ -223,7 +223,7 @@ struct IncomingFilesView: View {
                 if model.connection.phase == .connected {
                     Section {
                         Picker("发到", selection: $target) {
-                            Text("只存到电脑的 下载/AnyRemote").tag(UInt32(0))
+                            Text("只存到电脑的 下载/SnowRemote").tag(UInt32(0))
                             ForEach(windows, id: \.1.windowID) { app, w in
                                 Text(w.title.isEmpty || w.title == app.name ? "粘贴到 \(app.name)" : "粘贴到 \(app.name) · \(w.title)")
                                     .tag(w.windowID)

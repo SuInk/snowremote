@@ -198,7 +198,7 @@ func (a *App) viewerTitled(win protocol.WindowInfo) {
 		return // the Dock's icon is the main app's
 	}
 	if protocol.IsDisplayStream(win.WindowID) {
-		// A tab with the whole desktop. The Dock keeps the app's icon: AnyRemote's own there would be
+		// A tab with the whole desktop. The Dock keeps the app's icon: SnowRemote's own there would be
 		// a second one beside the main app's.
 		return
 	}
@@ -207,7 +207,7 @@ func (a *App) viewerTitled(win protocol.WindowInfo) {
 	}
 	if win.AppPath != "" {
 		if raw, err := mygo.Shell.FileIcon(win.AppPath, 256); err == nil && len(raw) > 0 {
-			_ = mygo.App.Dock.SetIcon(withAnyRemoteBadge(raw))
+			_ = mygo.App.Dock.SetIcon(withSnowRemoteBadge(raw))
 		}
 	}
 	a.viewerAppID = win.AppID
@@ -221,12 +221,12 @@ func (a *App) onViewerIcon(ic protocol.AppIcon) {
 	if !a.viewer || a.beside || a.win == nil || ic.AppID == "" || ic.AppID != a.viewerAppID || len(ic.PNG) == 0 {
 		return
 	}
-	_ = mygo.App.Dock.SetIcon(withAnyRemoteBadge(ic.PNG))
+	_ = mygo.App.Dock.SetIcon(withSnowRemoteBadge(ic.PNG))
 }
 
-// withAnyRemoteBadge puts AnyRemote's icon small in the bottom right corner of an app's icon, as
-// macOS marks an alias: the Dock shows Codex, and that it's Codex through AnyRemote.
-func withAnyRemoteBadge(icon []byte) []byte {
+// withSnowRemoteBadge puts SnowRemote's icon small in the bottom right corner of an app's icon, as
+// macOS marks an alias: the Dock shows Codex, and that it's Codex through SnowRemote.
+func withSnowRemoteBadge(icon []byte) []byte {
 	base, _, err := image.Decode(bytes.NewReader(icon))
 	if err != nil {
 		return icon

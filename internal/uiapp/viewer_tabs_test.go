@@ -39,7 +39,7 @@ func TestViewerTabs(t *testing.T) {
 		t.Skip("starts a host")
 	}
 	plat := fakeDesktop{newFakeComputer(color.RGBA{40, 90, 160, 255},
-		protocol.WindowInfo{WindowID: 701, PID: 9001, AppName: "Safari", BundleID: "com.apple.Safari", Title: "AnyRemote — 首页", Bounds: protocol.Rect{Width: 1600, Height: 1000}},
+		protocol.WindowInfo{WindowID: 701, PID: 9001, AppName: "Safari", BundleID: "com.apple.Safari", Title: "SnowRemote — 首页", Bounds: protocol.Rect{Width: 1600, Height: 1000}},
 		protocol.WindowInfo{WindowID: 702, PID: 9002, AppName: "Preview", BundleID: "com.apple.Preview", Title: "plan.pdf", Bounds: protocol.Rect{Width: 900, Height: 700}})}
 	_, ep := startFakeHost(t, plat)
 	app, err := New(Options{ConfigDir: t.TempDir()})

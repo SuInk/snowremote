@@ -28,7 +28,7 @@ func (c *Channel) pictureKeysLocked(generation uint64) ([]byte, error) {
 	}
 	state := c.conn.ConnectionState()
 	// transport.newPictureSRTP takes a key, salt and SSRC per direction.
-	params, err := state.ExportKeyingMaterial("EXPORTER-AnyRemote-Picture-SRTP", binary.BigEndian.AppendUint64(nil, generation), 2*(32+12+4))
+	params, err := state.ExportKeyingMaterial("EXPORTER-SnowRemote-Picture-SRTP", binary.BigEndian.AppendUint64(nil, generation), 2*(32+12+4))
 	if err != nil {
 		return nil, err
 	}

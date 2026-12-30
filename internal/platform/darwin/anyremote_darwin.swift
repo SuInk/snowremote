@@ -456,7 +456,7 @@ final class WindowStreamSession: NSObject, SCStreamOutput, SCStreamDelegate, @un
         lock.lock()
         slowPixels = min(slowPixels, pixels)
         lock.unlock()
-        NSLog("AnyRemote: %.1f ms a picture is too slow for 120 a second, back to 60", encodeMs)
+        NSLog("SnowRemote: %.1f ms a picture is too slow for 120 a second, back to 60", encodeMs)
         refit()
     }
 
@@ -621,7 +621,7 @@ final class WindowStreamSession: NSObject, SCStreamOutput, SCStreamDelegate, @un
                 return false
             }
             // Another device is watching (the host refuses itself): bring the window forward even
-            // when AnyRemote happens to be the frontmost app here.
+            // when SnowRemote happens to be the frontmost app here.
             unminimizeAndFocusWindow(
                 windowID: self.windowID,
                 pid: pid_t(target.owningApplication?.processID ?? 0),
@@ -850,7 +850,7 @@ enum DisplayLink {
             }
             Thread.sleep(forTimeInterval: 0.5)
         }
-        NSLog("AnyRemote: display %u did not go back to mode %d", d, mode)
+        NSLog("SnowRemote: display %u did not go back to mode %d", d, mode)
     }
 }
 
@@ -969,7 +969,7 @@ final class PrivacyCurtain: @unchecked Sendable {
             }
         }
         if !AXIsProcessTrusted() {
-            NSLog("AnyRemote: privacy curtain: not trusted for Accessibility, Esc comes through the hot key alone")
+            NSLog("SnowRemote: privacy curtain: not trusted for Accessibility, Esc comes through the hot key alone")
         }
         if let g = NSEvent.addGlobalMonitorForEvents(matching: .keyDown, handler: handle) { keyMonitors.append(g) }
         if let l = NSEvent.addLocalMonitorForEvents(matching: .keyDown, handler: { e in handle(e); return e }) {
@@ -1024,7 +1024,7 @@ final class CurtainHotKey: @unchecked Sendable {
             if RegisterEventHotKey(UInt32(kVK_Escape), 0, id, GetApplicationEventTarget(), 0, &r) == noErr {
                 ref = r
             } else {
-                NSLog("AnyRemote: privacy curtain: Esc hot key not registered")
+                NSLog("SnowRemote: privacy curtain: Esc hot key not registered")
             }
         } else if !on, let r = ref {
             UnregisterEventHotKey(r)
@@ -1052,7 +1052,7 @@ final class CurtainHotKey: @unchecked Sendable {
 
 let curtainHotKey = CurtainHotKey()
 
-/// What a whole display's picture shows: everything including AnyRemote's own main window,
+/// What a whole display's picture shows: everything including SnowRemote's own main window,
 /// excluding only the privacy curtain windows (which also set sharingType = .none so they are
 /// never captured even before ScreenCaptureKit refreshes its window list).
 func displayFilter(_ d: SCDisplay, selfApp: SCRunningApplication?, curtain: [SCWindow]) -> SCContentFilter {
@@ -1073,7 +1073,7 @@ struct CurtainLook: Equatable {
 
 /// What the privacy curtain shows: a blue "updating" screen, which asks nobody anything and
 /// explains why the computer can't be used for now, or the black or picture chosen in 设置, with
-/// words of the user's own. AnyRemote's mark is at the bottom of each, so that someone new to it
+/// words of the user's own. SnowRemote's mark is at the bottom of each, so that someone new to it
 /// knows where the screen comes from.
 final class CurtainView: NSView {
     static let blue = NSColor(srgbRed: 0, green: 0.47, blue: 0.84, alpha: 1)
@@ -1151,7 +1151,7 @@ final class CurtainView: NSView {
 
     private func addBrand() {
         let mark = AppMark()
-        let name = NSTextField(labelWithString: "AnyRemote")
+        let name = NSTextField(labelWithString: "SnowRemote")
         name.textColor = .white
         name.font = .systemFont(ofSize: 20, weight: .medium)
         let brand = NSStackView(views: [mark, name])
@@ -1194,7 +1194,7 @@ final class CurtainView: NSView {
     }
 }
 
-/// AnyRemote's icon (assets/icon.png), drawn: a screen with a phone in front of its corner.
+/// SnowRemote's icon (assets/icon.png), drawn: a screen with a phone in front of its corner.
 final class AppMark: NSView {
     override var isFlipped: Bool { true }
 
@@ -1518,12 +1518,12 @@ final class PhoneScreen: @unchecked Sendable {
     private static func wakeDisplay() {
         guard CGDisplayIsAsleep(CGMainDisplayID()) != 0 else { return }
         var id: IOPMAssertionID = 0
-        _ = IOPMAssertionDeclareUserActivity("AnyRemote phone screen" as CFString, kIOPMUserActiveLocal, &id)
+        _ = IOPMAssertionDeclareUserActivity("SnowRemote phone screen" as CFString, kIOPMUserActiveLocal, &id)
         for _ in 0..<100 where CGDisplayIsAsleep(CGMainDisplayID()) != 0 { Thread.sleep(forTimeInterval: 0.02) }
         Thread.sleep(forTimeInterval: 0.3) // a Mac without a monitor makes its stand-in anew
     }
 
-    /// A serial number no phone screen there is now has (another AnyRemote's, or one still going
+    /// A serial number no phone screen there is now has (another SnowRemote's, or one still going
     /// away): macOS doesn't bring up a second screen with the same one.
     private static func freeSerial() -> UInt32 {
         let taken = Set(onlineDisplays().filter { CGDisplayVendorNumber($0) == vendor }.map { CGDisplaySerialNumber($0) })
@@ -1553,7 +1553,7 @@ final class PhoneScreen: @unchecked Sendable {
         }
         let desc = descClass.init()
         desc.setValue(queue, forKey: "queue")
-        desc.setValue("AnyRemote 手机屏", forKey: "name")
+        desc.setValue("SnowRemote 手机屏", forKey: "name")
         desc.setValue(NSNumber(value: UInt32(Self.maxPixels)), forKey: "maxPixelsWide")
         desc.setValue(NSNumber(value: UInt32(Self.maxPixels)), forKey: "maxPixelsHigh")
         // About a phone's density, 460 pixels an inch: what the Mac takes the screen's size for.
@@ -1630,7 +1630,7 @@ final class PhoneScreen: @unchecked Sendable {
                 let needRepair = display != nil && online.contains(physicalID) && virtualID == id && users > 0 && CGDisplayMirrorsDisplay(physicalID) != id
                 var repaired = false
                 if needRepair {
-                    NSLog("AnyRemote: display %u stopped showing the phone's screen, once more", physicalID)
+                    NSLog("SnowRemote: display %u stopped showing the phone's screen, once more", physicalID)
                     repaired = mirrorLocked()
                     if repaired { fillSoonLocked() }
                 }
@@ -1799,7 +1799,7 @@ final class PhoneScreen: @unchecked Sendable {
                 done.signal()
             }
         }
-        if done.wait(timeout: .now() + 15) == .timedOut { NSLog("AnyRemote: quit before the display was settled") }
+        if done.wait(timeout: .now() + 15) == .timedOut { NSLog("SnowRemote: quit before the display was settled") }
     }
 
     /// Finishes giving a display back, unless a stream takes it again first.
@@ -1954,14 +1954,14 @@ final class PhoneScreen: @unchecked Sendable {
                 ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == id
             }) ?? NSScreen.screens.first(where: { $0.frame.size == size }) else {
                 arranged(token: token)
-                NSLog("AnyRemote: the phone's screen %u isn't among AppKit's: %@", id, NSScreen.screens.map { "\($0.frame) \($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] ?? "")" }.joined(separator: ", "))
+                NSLog("SnowRemote: the phone's screen %u isn't among AppKit's: %@", id, NSScreen.screens.map { "\($0.frame) \($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] ?? "")" }.joined(separator: ", "))
                 return
             }
             let frame = screen.frame, dock = screen.visibleFrame.minY - frame.minY, bar = frame.maxY - screen.visibleFrame.maxY
             settleQueue.async { [self] in
                 let bounds = CGDisplayBounds(id)
                 guard bounds.size == frame.size else { // turned meanwhile, or AppKit is behind
-                    NSLog("AnyRemote: the phone's screen %u is %.0f×%.0f, %.0f×%.0f to AppKit", id, bounds.width, bounds.height, frame.width, frame.height)
+                    NSLog("SnowRemote: the phone's screen %u is %.0f×%.0f, %.0f×%.0f to AppKit", id, bounds.width, bounds.height, frame.width, frame.height)
                     return
                 }
                 for (num, now) in Self.windowFrames(on: bounds) {
@@ -2662,7 +2662,7 @@ public func ar_set_prevent_sleep(_ enable: Int32) -> Int32 {
         let kr = IOPMAssertionCreateWithName(
             kIOPMAssertionTypePreventUserIdleDisplaySleep as CFString,
             IOPMAssertionLevel(kIOPMAssertionLevelOn),
-            "AnyRemote Active Remote Session" as CFString,
+            "SnowRemote Active Remote Session" as CFString,
             &aid
         )
         if kr == kIOReturnSuccess {
@@ -2710,14 +2710,14 @@ public func ar_unlock_screen(_ cPassword: UnsafePointer<CChar>?, _ verifyOnly: I
 
     if !isScreenLockedNow() {
         var wakeID: IOPMAssertionID = 0
-        _ = IOPMAssertionDeclareUserActivity("AnyRemote Wake Display" as CFString, kIOPMUserActiveLocal, &wakeID)
+        _ = IOPMAssertionDeclareUserActivity("SnowRemote Wake Display" as CFString, kIOPMUserActiveLocal, &wakeID)
         setLastError("")
         return check == .valid ? 0 : 1
     }
 
     // Wake sleeping display immediately
     var wakeAssertionID: IOPMAssertionID = 0
-    _ = IOPMAssertionDeclareUserActivity("AnyRemote Unlock Mac" as CFString, kIOPMUserActiveLocal, &wakeAssertionID)
+    _ = IOPMAssertionDeclareUserActivity("SnowRemote Unlock Mac" as CFString, kIOPMUserActiveLocal, &wakeAssertionID)
 
     if !AXIsProcessTrusted() {
         setLastError("远端 Mac 已点亮屏幕，但尚未开启「辅助功能」权限，无法自动输入锁屏密码")
@@ -2997,13 +2997,13 @@ public func ar_list_windows_json() -> UnsafeMutablePointer<CChar>? {
         }
         guard let wid = entry[kCGWindowNumber as String] as? UInt32 else { continue }
         let pid = (entry[kCGWindowOwnerPID as String] as? Int) ?? 0
-        // Hide AnyRemote's own client window from remote capture list to prevent mirror hall-of-mirrors!
+        // Hide SnowRemote's own client window from remote capture list to prevent mirror hall-of-mirrors!
         if pid_t(pid) == myPID {
             continue
         }
         let ownerName = (entry[kCGWindowOwnerName as String] as? String) ?? ""
         let ignoredOwners: Set<String> = [
-            "AnyRemote", "anyremote",
+            "SnowRemote", "snowremote", "AnyRemote", "anyremote",
             "Window Server", "Dock", "Control Center", "Notification Center",
             "SystemUIServer", "universalAccessAuthWarn", "CoreServicesUIAgent",
             "UserNotificationCenter", "SecurityAgent", "Spotlight", "WallpaperAgent"
@@ -3408,8 +3408,8 @@ public func ar_inject_input_json(_ cJson: UnsafePointer<CChar>?) -> Int32 {
 
     LocalUse.injected()
     // Input always comes from another device: the host refuses a connection from itself. So
-    // AnyRemote being the frontmost app here (just launched, say) must not change anything: the
-    // target window is raised and the events go to the screen, or clicks would land on AnyRemote.
+    // SnowRemote being the frontmost app here (just launched, say) must not change anything: the
+    // target window is raised and the events go to the screen, or clicks would land on SnowRemote.
     let localSelfActive = false
 
     let rx = min(1.0, max(0.0, ev.rx ?? 0.5))
@@ -4110,7 +4110,7 @@ private func wallpaperJPEG(
     _ outLen: UnsafeMutablePointer<Int32>?
 ) -> UnsafeMutableRawPointer? {
     var image: CGImage?
-    // Not through the main queue: nothing runs it in anyremoted, and waiting on it would hang forever.
+    // Not through the main queue: nothing runs it in snowremoted, and waiting on it would hang forever.
     if let screen = NSScreen.screens.first, let url = NSWorkspace.shared.desktopImageURL(for: screen),
        let src = CGImageSourceCreateWithURL(url as CFURL, nil) {
         image = CGImageSourceCreateThumbnailAtIndex(src, 0, [
@@ -4253,7 +4253,7 @@ public func ar_lock_screen() -> Int32 {
 // MARK: - The computer's sound (远程声音)
 
 
-/// Captures what the Mac plays (less AnyRemote's own sound) with ScreenCaptureKit and encodes it
+/// Captures what the Mac plays (less SnowRemote's own sound) with ScreenCaptureKit and encodes it
 /// as AAC-LC, 48 kHz stereo. Packets wait in a short queue for ar_audio_poll; when nobody takes
 /// them the oldest go, so the sound never falls behind.
 final class AudioCapture: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
@@ -5003,7 +5003,7 @@ private enum Skydive {
     }
 
     static func perform(_ action: String, _ text: String) -> String? {
-        guard AXIsProcessTrusted() else { return "请在 Mac 的辅助功能中允许 AnyRemote" }
+        guard AXIsProcessTrusted() else { return "请在 Mac 的辅助功能中允许 SnowRemote" }
         guard !isScreenLockedNow() else { return "请先解锁 Mac" }
         if action == "open", running(skyID) == nil, !launch() {
             return "请在 ChatGPT 侧栏打开 Skydive，完成首次设置后再试"
@@ -5213,7 +5213,7 @@ private final class VirtualMicrophone {
     struct Failure: Error { let message: String }
     init(rate: Int32) throws {
         var id = Self.lookup()
-        guard id != 0 else { throw Failure(message: "请在 Mac 的 AnyRemote「设置 → 设备连接」里安装 AnyRemote Mic，然后重启 Mac") }
+        guard id != 0 else { throw Failure(message: "请在 Mac 的 SnowRemote「设置 → 设备连接」里安装 AnyRemote Mic，然后重启 Mac") }
         let hz = Self.property(id, kAudioDevicePropertyNominalSampleRate, 0.0)
         guard (8000...192000).contains(hz), (8000...96000).contains(rate) else {
             throw Failure(message: "虚拟麦克风采样率不可用")

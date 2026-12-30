@@ -15,7 +15,7 @@ import (
 
 // A device on the computer's Tailscale account is asked about until it was allowed, whatever name it
 // has there: before that it gets nothing, not even a still. Only one let in unasked by an older version
-// as the Tailscale built into AnyRemote keeps coming in, by its key.
+// as the Tailscale built into SnowRemote keeps coming in, by its key.
 func TestSameTailscaleAccountAsksFirst(t *testing.T) {
 	srv, err := host.NewServer(host.Config{ListenAddr: "127.0.0.1:0", ConfigDir: t.TempDir()})
 	if err != nil {
@@ -104,7 +104,7 @@ func TestSameTailscaleAccountAsksFirst(t *testing.T) {
 	peer.Store(ownApp)
 	refused("removed", connect(pc, false, false), 1)
 
-	// A name like the Tailscale built into AnyRemote gives itself opens nothing.
+	// A name like the Tailscale built into SnowRemote gives itself opens nothing.
 	phone := device()
 	peer.Store(builtIn)
 	refused("only named so", connect(phone, false, false), 1)

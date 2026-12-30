@@ -61,7 +61,7 @@ class ClipboardShare(private val app: Application, private val model: AppModel) 
         if (prefs.getString(KEY, null) == h) return
         prefs.edit().putString(KEY, h).apply() // off too: turned on again, it takes only what is copied from then on
         if (!syncOf(model.connection.host.hostId)) return
-        cm.setPrimaryClip(ClipData.newPlainText("AnyRemote", text))
+        cm.setPrimaryClip(ClipData.newPlainText("SnowRemote", text))
         show("已拿到电脑上复制的文字")
     }
 

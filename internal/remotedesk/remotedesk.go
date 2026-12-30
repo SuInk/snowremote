@@ -1,5 +1,5 @@
-// Package remotedesk opens the whole screen of a computer that doesn't run AnyRemote, over VNC (macOS
-// Screen Sharing, x11vnc, TigerVNC, a Raspberry Pi) or RDP (Windows), and turns AnyRemote's input
+// Package remotedesk opens the whole screen of a computer that doesn't run SnowRemote, over VNC (macOS
+// Screen Sharing, x11vnc, TigerVNC, a Raspberry Pi) or RDP (Windows), and turns SnowRemote's input
 // events into theirs. The phones (mobilecore) and the desktop app (uiapp) both show it.
 package remotedesk
 

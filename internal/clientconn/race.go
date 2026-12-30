@@ -27,7 +27,7 @@ const (
 	tailnetWaitTimeout = 20 * time.Second
 
 	lanAnswer  = 4 * time.Second // a computer on the local network answers in far less, a lost packet or two included
-	lanUpgrade = 6 * time.Second // … and AnyRemote on it, once it took the connection
+	lanUpgrade = 6 * time.Second // … and SnowRemote on it, once it took the connection
 	secondTry  = 4 * time.Second // more for an address that had all of overlayRaceTimeout just now
 )
 

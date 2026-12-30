@@ -387,7 +387,7 @@ func convert(st *ipnstate.Status) Status {
 		}
 		s.Peers = append(s.Peers, pe)
 	}
-	// AnyRemote's own nodes (anyremote-…) first: those are the ones it connects through.
+	// SnowRemote's own nodes (anyremote-…) first: those are the ones it connects through.
 	sort.Slice(s.Peers, func(i, j int) bool {
 		ai, aj := strings.HasPrefix(s.Peers[i].Name, "anyremote-"), strings.HasPrefix(s.Peers[j].Name, "anyremote-")
 		if ai != aj {
@@ -601,7 +601,7 @@ var HTTPClient = &http.Client{Transport: &http.Transport{
 	IdleConnTimeout:     30 * time.Second,
 }}
 
-// namePrefix starts the names of the nodes AnyRemote runs.
+// namePrefix starts the names of the nodes SnowRemote runs.
 const namePrefix = "anyremote-"
 
 var notHostname = regexp.MustCompile(`[^a-z0-9-]+`)
@@ -624,7 +624,7 @@ func Hostname(name string) string {
 type Owned struct {
 	Login string // the Tailscale account it is on
 	Same  bool   // that is this machine's account too
-	// BuiltIn: it is named as the Tailscale built into AnyRemote names itself. Anyone can take such a
+	// BuiltIn: it is named as the Tailscale built into SnowRemote names itself. Anyone can take such a
 	// name, so it is never a reason to let a device in.
 	BuiltIn bool
 }
@@ -679,7 +679,7 @@ func ownerVia(ctx context.Context, lc whoIser, remoteAddr string) (p Owned, ok b
 	return p, true
 }
 
-// builtIn reports whether a node is one AnyRemote runs itself, by the name it gives (Hostname) or has
+// builtIn reports whether a node is one SnowRemote runs itself, by the name it gives (Hostname) or has
 // on the tailnet. Tailscale vouches for the account, not for this name.
 func builtIn(node *tailcfg.Node) bool {
 	return strings.HasPrefix(node.Name, namePrefix) ||

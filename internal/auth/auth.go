@@ -118,11 +118,71 @@ func FormatPairingCode(code string) string {
 }
 
 func DefaultConfigDir() string {
+	var dir, legacy string
 	if cfg, err := os.UserConfigDir(); err == nil && cfg != "" {
-		return filepath.Join(cfg, "anyremote")
+		dir = filepath.Join(cfg, "snowremote")
+		legacy = filepath.Join(cfg, "anyremote")
+	} else {
+		home, _ := os.UserHomeDir()
+		dir = filepath.Join(home, ".snowremote")
+		legacy = filepath.Join(home, ".anyremote")
 	}
-	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".anyremote")
+	migrateLegacyDir(dir, legacy)
+	return dir
+}
+
+// migrateLegacyDir copies an existing pre-rename "anyremote" config directory into the new
+// "snowremote" directory on first launch when the new directory does not exist yet, preserving
+// device identity, trusted peers, account tokens, embedded Tailscale state, and WireGuard config.
+func migrateLegacyDir(dst, src string) {
+	if dst == "" || src == "" || dst == src {
+		return
+	}
+	if _, err := os.Stat(dst); err == nil {
+		return
+	}
+	info, err := os.Stat(src)
+	if err != nil || !info.IsDir() {
+		return
+	}
+	_ = copyDirRecursive(dst, src)
+}
+
+func copyDirRecursive(dst, src string) error {
+	entries, err := os.ReadDir(src)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(dst, 0o700); err != nil {
+		return err
+	}
+	for _, e := range entries {
+		sPath := filepath.Join(src, e.Name())
+		dPath := filepath.Join(dst, e.Name())
+		if e.Type()&os.ModeSymlink != 0 {
+			continue
+		}
+		if e.IsDir() {
+			if err := copyDirRecursive(dPath, sPath); err != nil {
+				return err
+			}
+			continue
+		}
+		fi, err := e.Info()
+		if err != nil || !fi.Mode().IsRegular() {
+			continue
+		}
+		data, err := os.ReadFile(sPath)
+		if err != nil {
+			continue
+		}
+		perm := fi.Mode().Perm()
+		if perm == 0 {
+			perm = 0o600
+		}
+		_ = os.WriteFile(dPath, data, perm)
+	}
+	return nil
 }
 
 func LoadOrCreateStore(dir string, fixedPIN string) (*Store, error) {

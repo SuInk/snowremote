@@ -52,14 +52,14 @@ func (a *App) renderHostPermAlert(c *ui.Context) {
 		sf(c, "exclamationmark.triangle.fill", svgShield, 18).Color(t.Danger)
 		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 			ui.Textf(c, tr("还没授权 %s"), quoted).FontSize(13.5).Bold().TextColor(t.Danger).SingleLine()
-			ui.Text(c, msg+tr("。在「系统设置 › 隐私与安全性」里打开 AnyRemote 的开关。")).FontSize(12).TextColor(t.Text.Alpha(0.8))
+			ui.Text(c, msg+tr("。在「系统设置 › 隐私与安全性」里打开 SnowRemote 的开关。")).FontSize(12).TextColor(t.Text.Alpha(0.8))
 		})
 		if macButton(c.Key("host-perm-go"), tr("去授权…"), true).Shrink(0).Clicked() {
 			a.triggerMissingPermissionsGuide()
 		}
 		if !a.permScreenOK {
 			// macOS only tells a running app about 屏幕录制 once it is opened again.
-			if macButton(c.Key("host-perm-relaunch"), tr("已打开，重新启动"), false).Shrink(0).Tooltip(tr("打开屏幕录制后，要重新启动 AnyRemote 才生效")).Clicked() {
+			if macButton(c.Key("host-perm-relaunch"), tr("已打开，重新启动"), false).Shrink(0).Tooltip(tr("打开屏幕录制后，要重新启动 SnowRemote 才生效")).Clicked() {
 				a.relaunchSelf(0)
 			}
 		}
@@ -97,7 +97,7 @@ func renderRemotePermsNeeded(c *ui.Context, h protocol.HostInfo) {
 			if !h.AccessibilityGranted {
 				ui.Text(c, tr("辅助功能：点击和打字都用不了")).FontSize(12)
 			}
-			ui.Text(c, tr("在那台电脑上打开「系统设置 › 隐私与安全性」，在对应的项目里打开 AnyRemote；已经打开的，先关掉再重新打开。")).FontSize(12).TextColor(t.TextMuted)
+			ui.Text(c, tr("在那台电脑上打开「系统设置 › 隐私与安全性」，在对应的项目里打开 SnowRemote；已经打开的，先关掉再重新打开。")).FontSize(12).TextColor(t.TextMuted)
 		})
 	})
 }

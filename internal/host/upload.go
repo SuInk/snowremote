@@ -13,7 +13,7 @@ import (
 	"anyremote/internal/protocol"
 )
 
-// Files the phone sends the computer: saved in ~/Downloads/AnyRemote, then, when asked, put on
+// Files the phone sends the computer: saved in ~/Downloads/SnowRemote, then, when asked, put on
 // the clipboard and pasted into the window being watched.
 
 const maxUploadSize = 2 << 30 // 2 GiB
@@ -77,7 +77,7 @@ func uploadDir() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	dir := filepath.Join(home, "Downloads", "AnyRemote")
+	dir := filepath.Join(home, "Downloads", "SnowRemote")
 	return dir, os.MkdirAll(dir, 0o755)
 }
 

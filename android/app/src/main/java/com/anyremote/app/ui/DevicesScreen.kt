@@ -439,7 +439,7 @@ fun ComputerList(
                 }
             } else if (groupBy == DeviceGroupBy.PROTO) {
                 if (all.isNotEmpty()) {
-                    SectionHeading("AnyRemote ${all.size}")
+                    SectionHeading("SnowRemote ${all.size}")
                     all.forEach { androidx.compose.runtime.key(it.id) { row(it) } }
                 }
                 for ((kind, label) in listOf("rdp" to "RDP", "vnc" to "VNC", "ssh" to "SSH")) {
@@ -480,7 +480,7 @@ fun ComputerList(
                 Box(Modifier.clip(RoundedCornerShape(8.dp)).clickable { failure = f }.padding(horizontal = 8.dp, vertical = 12.dp)) { FailureLabel(f.label) }
             }
             if (query.isEmpty() && all.isEmpty() && !model.group.joined) {
-                Text("在电脑上打开 AnyRemote。两端连接同一 Wi-Fi，或登录同一 Tailscale 账号。通过 Tailscale 首次发现可能需要约一分钟。",
+                Text("在电脑上打开 SnowRemote。两端连接同一 Wi-Fi，或登录同一 Tailscale 账号。通过 Tailscale 首次发现可能需要约一分钟。",
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp))
             }
@@ -1078,7 +1078,7 @@ internal fun ComputerEditPage(model: AppModel, c: Computer, close: () -> Unit) {
                     }
                 }
             }
-            Note("自动：先用 AnyRemote，连不到再用电脑自带的。")
+            Note("自动：先用 SnowRemote，连不到再用电脑自带的。")
         }
         item {
             Group("看它的画面时") {
@@ -1284,7 +1284,7 @@ private fun NearbyDiscoverySheet(model: AppModel, onDismiss: () -> Unit, onManua
                     Text("暂时没有发现新设备", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        "请确认电脑已打开 AnyRemote，两端连接了同一 Wi-Fi 或登录了同一 Tailscale 账号。",
+                        "请确认电脑已打开 SnowRemote，两端连接了同一 Wi-Fi 或登录了同一 Tailscale 账号。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,
@@ -1292,7 +1292,7 @@ private fun NearbyDiscoverySheet(model: AppModel, onDismiss: () -> Unit, onManua
                 }
             } else {
                 if (computers.isNotEmpty()) {
-                    Text("AnyRemote 电脑", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 6.dp))
+                    Text("SnowRemote 电脑", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 6.dp))
                     Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.5f), modifier = Modifier.fillMaxWidth().padding(bottom = 14.dp)) {
                         Column {
                             computers.forEachIndexed { i, comp ->
@@ -1312,9 +1312,9 @@ private fun NearbyDiscoverySheet(model: AppModel, onDismiss: () -> Unit, onManua
                                         Text(comp.name, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         Text(
                                             when {
-                                                comp.nearby?.hasGui == false -> "AnyRemote · 仅终端"
-                                                comp.reach == Computer.Reach.TAILSCALE -> "AnyRemote · Tailscale"
-                                                else -> "AnyRemote · ${comp.reachText}"
+                                                comp.nearby?.hasGui == false -> "SnowRemote · 仅终端"
+                                                comp.reach == Computer.Reach.TAILSCALE -> "SnowRemote · Tailscale"
+                                                else -> "SnowRemote · ${comp.reachText}"
                                             },
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,

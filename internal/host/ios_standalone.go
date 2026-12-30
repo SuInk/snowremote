@@ -13,7 +13,7 @@ import (
 var touchIconPNG []byte
 
 func (s *Server) checkMobilePIN(r *http.Request) bool {
-	got := strings.TrimSpace(r.Header.Get("X-AnyRemote-PIN"))
+	got := strings.TrimSpace(r.Header.Get("X-SnowRemote-PIN"))
 	if got == "" {
 		got = strings.TrimSpace(r.URL.Query().Get("pin"))
 	}

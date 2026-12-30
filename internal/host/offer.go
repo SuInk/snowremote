@@ -21,7 +21,7 @@ const offerQuiet = 45 * time.Second
 
 var (
 	ErrDeviceAway   = errors.New("它没有连着这台电脑")
-	ErrDeviceTooOld = errors.New("它上面的 AnyRemote 要先更新")
+	ErrDeviceTooOld = errors.New("它上面的 SnowRemote 要先更新")
 )
 
 // offers is the file on its way to one device. They go one after another.

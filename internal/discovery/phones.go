@@ -21,7 +21,7 @@ const phoneNotice = BeaconMagic + " tailnet"
 const sourcePhone = "system-tailnet"
 
 // NotifyPhones reverses discovery for the system Tailscale apps on phones,
-// which route traffic but don't give AnyRemote a peer list.
+// which route traffic but don't give SnowRemote a peer list.
 func NotifyPhones(ctx context.Context, system bool, skip func(netip.Addr) bool) {
 	tailnet.NotifyPhones(ctx, DiscoveryUDPPort, []byte(phoneNotice), system, skip)
 }

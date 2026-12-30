@@ -1,4 +1,4 @@
-// Package sshconn opens a terminal on a server over SSH, for servers that don't run AnyRemote.
+// Package sshconn opens a terminal on a server over SSH, for servers that don't run SnowRemote.
 //
 // Each device has a key of its own, made on first use, whose public half the user puts in the
 // server's authorized_keys; a password works too. On a desktop the user's own keys in ~/.ssh and

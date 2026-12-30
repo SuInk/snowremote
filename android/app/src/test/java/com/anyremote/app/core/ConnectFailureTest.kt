@@ -6,7 +6,7 @@ import org.junit.Test
 
 class ConnectFailureTest {
     @Test fun upgradeIsNotShownAsAnOfflineComputer() {
-        val state = ConnectionState(errorCode = "upgrade_required", errorMessage = "请升级远端电脑上的 AnyRemote，再重新连接。")
+        val state = ConnectionState(errorCode = "upgrade_required", errorMessage = "请升级远端电脑上的 SnowRemote，再重新连接。")
         val failure = ConnectFailure.of(state, signedOut = true)
         assertEquals(state.errorMessage, failure.reason)
         assertEquals(true, failure.answered)

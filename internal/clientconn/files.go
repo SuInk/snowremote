@@ -173,7 +173,7 @@ func (c *Client) AnswerOffer(id string, err error) error {
 	return c.sendControl(protocol.MsgFileOfferResult, res)
 }
 
-// SendFileTo is SendFile into a folder of the computer instead of ~/Downloads/AnyRemote.
+// SendFileTo is SendFile into a folder of the computer instead of ~/Downloads/SnowRemote.
 func (c *Client) SendFileTo(uploadID, name, dir string, r io.Reader, size int64) (protocol.FileResult, error) {
 	return c.sendFile(uploadID, name, dir, r, size, 0, false)
 }

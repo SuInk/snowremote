@@ -17,8 +17,8 @@ func TestClientRegistration(t *testing.T) {
 		client            Client
 		initial, conflict string
 	}{
-		{Codex, "# keep me\n[mcp_servers.other]\ncommand = 'other program'", "[mcp_servers.anyremote]\nurl = 'https://example.org'"},
-		{ClaudeCode, `{"other":9007199254740993,"mcpServers":{"existing":{"command":"other program"}}}`, `{"mcpServers":{"anyremote":{"command":"custom"}}}`},
+		{Codex, "# keep me\n[mcp_servers.other]\ncommand = 'other program'", "[mcp_servers.snowremote]\nurl = 'https://example.org'"},
+		{ClaudeCode, `{"other":9007199254740993,"mcpServers":{"existing":{"command":"other program"}}}`, `{"mcpServers":{"snowremote":{"command":"custom"}}}`},
 	} {
 		t.Run(string(tc.client), func(t *testing.T) {
 			dir := t.TempDir()

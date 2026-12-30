@@ -27,7 +27,7 @@ import java.util.UUID
 import java.util.WeakHashMap
 
 // 聊天: everything that goes between this phone and the connected computer, as a conversation: text
-// typed here lands on the computer's clipboard; photos and files are saved in its 下载/AnyRemote;
+// typed here lands on the computer's clipboard; photos and files are saved in its 下载/SnowRemote;
 // what the computer copies arrives here, ready to copy. The Mac app has the same (mac_chat.go).
 // Kept in memory only: what was copied is never saved.
 
@@ -130,7 +130,7 @@ class ChatModel private constructor(private val model: AppModel) {
         }
     }
 
-    /// The computer sends a file: it goes in the phone's 下载/AnyRemote, and a notice says so.
+    /// The computer sends a file: it goes in the phone's 下载/SnowRemote, and a notice says so.
     private fun offered(payload: String) {
         val core = model.core ?: return
         val o = runCatching { json.parseToJsonElement(payload).jsonObject }.getOrNull() ?: return
@@ -192,7 +192,7 @@ class ChatModel private constructor(private val model: AppModel) {
         }
     }
 
-    /// Sends photos and files to the computer's 下载/AnyRemote, one item each.
+    /// Sends photos and files to the computer's 下载/SnowRemote, one item each.
     fun sendFiles(uris: List<Uri>) {
         val core = model.core ?: return
         if (!model.connection.connected) {
@@ -253,7 +253,7 @@ class ChatModel private constructor(private val model: AppModel) {
     fun clear() { log = log.clear(currentHost()) }
 
     /// 拷贝: an arrived text onto this phone's clipboard.
-    fun copy(item: ChatItem) = clipboard.setPrimaryClip(ClipData.newPlainText("AnyRemote", item.text))
+    fun copy(item: ChatItem) = clipboard.setPrimaryClip(ClipData.newPlainText("SnowRemote", item.text))
 
     private fun fail(id: Long, why: String) {
         log = log.update(id) { it.copy(state = ChatItem.State.FAILED, error = why) }

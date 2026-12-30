@@ -109,7 +109,7 @@ func fileError(err error) string {
 	case errors.Is(err, os.ErrNotExist):
 		return "找不到这个文件或文件夹"
 	case errors.Is(err, os.ErrPermission):
-		return "没有权限打开（可在电脑的「系统设置 › 隐私与安全性 › 完全磁盘访问权限」里允许 AnyRemote）"
+		return "没有权限打开（可在电脑的「系统设置 › 隐私与安全性 › 完全磁盘访问权限」里允许 SnowRemote）"
 	}
 	return err.Error()
 }

@@ -25,7 +25,7 @@ func (a *App) NewWindow() *mygo.Window {
 		w, h, x, y = int(f.W), int(f.H), int(f.X), int(f.Y)
 	}
 	return mygo.NewWindow(mygo.WindowOptions{
-		Title:          "AnyRemote",
+		Title:          "SnowRemote",
 		Width:          w,
 		Height:         h,
 		X:              x,

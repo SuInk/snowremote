@@ -14,7 +14,7 @@ final class ComputerMenuTests: XCTestCase {
     func testUpdateIsNotShownAsAnOfflineComputer() {
         var state = ConnectionState()
         state.errorCode = "upgrade_required"
-        state.errorMessage = "请升级远端电脑上的 AnyRemote，再重新连接。"
+        state.errorMessage = "请升级远端电脑上的 SnowRemote，再重新连接。"
         let f = ConnectFailure(state, signedOut: true)
         XCTAssertEqual(f.reason, state.errorMessage)
         XCTAssertTrue(f.answered)

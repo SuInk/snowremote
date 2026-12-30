@@ -14,7 +14,7 @@ const winAppsFolder = `shell:AppsFolder\`
 func winStartApp(name, id, target, args string) (InstalledApp, bool) {
 	name, id = strings.TrimSpace(name), strings.TrimSpace(id)
 	low := strings.ToLower(name)
-	if name == "" || id == "" || strings.Contains(id, "://") || low == "anyremote" {
+	if name == "" || id == "" || strings.Contains(id, "://") || low == "snowremote" || low == "anyremote" {
 		return InstalledApp{}, false
 	}
 	for _, w := range []string{"uninstall", "卸载", "readme", "release notes", "documentation"} {

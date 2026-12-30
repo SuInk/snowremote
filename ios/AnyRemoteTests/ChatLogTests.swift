@@ -49,7 +49,7 @@ final class ChatLogTests: XCTestCase {
     }
 
     func testPaths() {
-        XCTAssertEqual(shortHomePath("/Users/me/Downloads/AnyRemote/a.png"), "~/Downloads/AnyRemote/a.png")
+        XCTAssertEqual(shortHomePath("/Users/me/Downloads/SnowRemote/a.png"), "~/Downloads/SnowRemote/a.png")
         XCTAssertEqual(shortHomePath("/tmp/a"), "/tmp/a")
     }
 

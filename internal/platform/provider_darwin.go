@@ -478,7 +478,7 @@ func (p *darwinProvider) HasSkydive() bool {
 
 func (p *darwinProvider) Skydive(action, text string) error {
 	if p.skyAction == nil {
-		return errors.New("请更新 Mac 上的 AnyRemote")
+		return errors.New("请更新 Mac 上的 SnowRemote")
 	}
 	if ptr := p.skyAction(action, text); ptr != 0 {
 		defer p.freeBuffer(ptr)
@@ -967,7 +967,7 @@ func (p *darwinProvider) CaptureName() string { return "ScreenCaptureKit" }
 
 func (p *darwinProvider) OpenMicrophone(rate int) error {
 	if p.micOpen == nil {
-		return errors.New("请更新 Mac 上的 AnyRemote 音频组件")
+		return errors.New("请更新 Mac 上的 SnowRemote 音频组件")
 	}
 	if msg := p.micOpen(int32(rate)); msg != 0 {
 		defer p.freeBuffer(msg)

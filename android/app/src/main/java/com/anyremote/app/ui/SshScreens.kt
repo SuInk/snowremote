@@ -145,7 +145,7 @@ internal fun ServersSection(model: AppModel, query: String = "", sort: ListSort 
     }
 }
 
-/// 附近: computers found without AnyRemote, but with screen sharing or SSH on.
+/// 附近: computers found without SnowRemote, but with screen sharing or SSH on.
 @Composable
 internal fun FoundServersSection(model: AppModel) {
     val found = model.foundServers
@@ -300,7 +300,7 @@ internal fun SshHostSheet(model: AppModel, editing: SshHost?, saved: (SshHost) -
                                     Spacer(Modifier.width(12.dp))
                                     Column(Modifier.weight(1f)) {
                                         Text(c.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Text("AnyRemote · ${c.reachText}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text("SnowRemote · ${c.reachText}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
                                     Text("连接", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                                 }
@@ -329,7 +329,7 @@ internal fun SshHostSheet(model: AppModel, editing: SshHost?, saved: (SshHost) -
                 when (kind) {
                     "vnc" -> "看整个桌面：Mac 的「屏幕共享」、Linux 的 VNC、树莓派。"
                     "rdp" -> "看整个桌面：Windows 远程桌面（3389）。"
-                    else -> "不用在服务器上装 AnyRemote，开着 SSH 就行。"
+                    else -> "不用在服务器上装 SnowRemote，开着 SSH 就行。"
                 },
                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

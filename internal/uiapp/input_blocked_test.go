@@ -53,7 +53,7 @@ func TestInputBlockedNotice(t *testing.T) {
 	}
 	shows("an administrator's window", "白银之城", true)
 	if !slices.ContainsFunc(tt.Texts(), func(s string) bool {
-		return s == "最前面的「白银之城」有管理员权限，Windows 不让 AnyRemote 操作它。"
+		return s == "最前面的「白银之城」有管理员权限，Windows 不让 SnowRemote 操作它。"
 	}) {
 		t.Errorf("it doesn't say which window: %v", tt.Texts())
 	}

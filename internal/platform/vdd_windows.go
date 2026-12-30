@@ -372,7 +372,7 @@ func shapeVDD(dev string, pw, ph int) error {
 // vddScreen represents an active MttVDD display opened for a phone session.
 type vddScreen struct {
 	Dev       string
-	WasActive bool // true if the user already had the virtual display enabled before AnyRemote
+	WasActive bool // true if the user already had the virtual display enabled before SnowRemote
 }
 
 func (v *vddScreen) undo() {

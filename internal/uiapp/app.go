@@ -66,7 +66,7 @@ const (
 	navDeviceGroup // paired devices (group_ui.go)
 )
 
-// App holds the pure mobile-first UI state of AnyRemote:
+// App holds the pure mobile-first UI state of SnowRemote:
 // - Split Handheld Console (edge-to-edge top video + ergonomic bottom thumbpad & scroll strip)
 // - 1-Tap Portrait Full-Screen Reflow (auto-resizes remote AI/IDE windows to phone screen & restores on exit)
 // - Native iOS 4-Tab Navigation (窗口 · 终端 · 设备 · 设置)
@@ -737,7 +737,7 @@ func (a *App) cleanup() {
 }
 
 // OnAppSuspendOrExit immediately restores any mobile-resized Mac desktop windows when the iPhone app
-// enters background (Home swipe / screen lock) or when AnyRemote quits.
+// enters background (Home swipe / screen lock) or when SnowRemote quits.
 func (a *App) OnAppSuspendOrExit() {
 	if a.mode == modeWindowStream && (runtime.GOOS == "ios" || runtime.GOOS == "android") {
 		a.leaveStreamToBrowser()
@@ -764,7 +764,7 @@ func (a *App) hasAnyShrunkRemoteWindows() bool {
 	}
 	for _, app := range a.snapshot.Apps {
 		for _, w := range app.Windows {
-			if w.BundleID == "dev.anyremote.app" || strings.EqualFold(w.AppName, "AnyRemote") {
+			if w.BundleID == "dev.snowremote.app" || w.BundleID == "dev.anyremote.app" || strings.EqualFold(w.AppName, "SnowRemote") || strings.EqualFold(w.AppName, "AnyRemote") {
 				continue
 			}
 			if w.OriginalBounds != nil || (w.Bounds.Width >= 460 && w.Bounds.Width <= 540 && w.Bounds.Height >= 760 && w.Bounds.Height <= 880) {

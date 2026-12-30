@@ -118,7 +118,7 @@ struct ChatView: View {
     private var empty: some View {
         VStack(spacing: 8) {
             Text("和这台电脑互传文字、图片和文件").fontWeight(.semibold)
-            Text("文件存到电脑的 下载/AnyRemote")
+            Text("文件存到电脑的 下载/SnowRemote")
                 .font(.footnote).foregroundStyle(Color.secondary)
         }
         .multilineTextAlignment(.center)

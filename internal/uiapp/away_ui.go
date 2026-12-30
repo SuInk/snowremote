@@ -74,7 +74,7 @@ func (a *App) renderOfflineHome(c *ui.Context, d sideDevice) {
 				})
 			}
 			ui.Column(c).Absolute().Fill().Center().Padding(0, 24).Gap(12).Children(func() {
-				ui.Text(c, tr("不在线，可能睡着了，或没打开 AnyRemote")).FontSize(13.5).FontWeight(500).
+				ui.Text(c, tr("不在线，可能睡着了，或没打开 SnowRemote")).FontSize(13.5).FontWeight(500).
 					TextColor(ui.RGB(255, 255, 255)).TextAlign(ui.Center)
 				if !a.canWake(id) {
 					return

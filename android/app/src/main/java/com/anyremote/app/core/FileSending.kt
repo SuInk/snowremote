@@ -34,7 +34,7 @@ data class Upload(
 }
 
 /// Sends files to the connected computer, one after another: from the remote screen's 发送文件
-/// (pasted into the window shown) and from Android's share sheet (saved in ~/Downloads/AnyRemote,
+/// (pasted into the window shown) and from Android's share sheet (saved in ~/Downloads/SnowRemote,
 /// or pasted into the window shown when one is). Files shared before a computer is connected wait
 /// for one.
 class FileSender private constructor(private val model: AppModel) {

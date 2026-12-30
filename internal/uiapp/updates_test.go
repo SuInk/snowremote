@@ -119,8 +119,8 @@ func TestInstallAndRelaunchWaitsIdleBeforeInstall(t *testing.T) {
 
 func TestClearRunningOldFile(t *testing.T) {
 	dir := t.TempDir()
-	exe := filepath.Join(dir, "AnyRemote.exe")
-	oldPath := filepath.Join(dir, ".AnyRemote.exe.old-4412")
+	exe := filepath.Join(dir, "SnowRemote.exe")
+	oldPath := filepath.Join(dir, ".SnowRemote.exe.old-4412")
 	if err := os.WriteFile(oldPath, []byte("old-image"), 0o644); err != nil {
 		t.Fatalf("write oldPath: %v", err)
 	}
@@ -134,7 +134,7 @@ func TestClearRunningOldFile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("glob: %v", err)
 	}
-	if len(matches) != 1 || !strings.HasPrefix(filepath.Base(matches[0]), ".AnyRemote.exe.old-4412-") {
-		t.Fatalf("moved files = %v, want one .AnyRemote.exe.old-4412-* file", matches)
+	if len(matches) != 1 || !strings.HasPrefix(filepath.Base(matches[0]), ".SnowRemote.exe.old-4412-") {
+		t.Fatalf("moved files = %v, want one .SnowRemote.exe.old-4412-* file", matches)
 	}
 }

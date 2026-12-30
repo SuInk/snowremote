@@ -45,7 +45,7 @@ class ChatLogTest {
     }
 
     @Test fun `paths and sizes`() {
-        assertEquals("~/Downloads/AnyRemote/a.png", shortHomePath("/Users/me/Downloads/AnyRemote/a.png"))
+        assertEquals("~/Downloads/SnowRemote/a.png", shortHomePath("/Users/me/Downloads/SnowRemote/a.png"))
         assertEquals("/tmp/a", shortHomePath("/tmp/a"))
         assertEquals("2 KB", humanSize(2048))
         assertEquals("12 B", humanSize(12))

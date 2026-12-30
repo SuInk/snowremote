@@ -401,7 +401,7 @@ private struct OtherNetworksLink: View {
     }
 }
 
-/// 其他组网方式: a computer with AnyRemote on a network another app makes, by its address there.
+/// 其他组网方式: a computer with SnowRemote on a network another app makes, by its address there.
 struct OtherNetworkView: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.dismiss) private var dismiss
@@ -440,7 +440,7 @@ struct OtherNetworkView: View {
                 } else if busy {
                     Text("正在连接电脑…")
                 } else {
-                    Text(say("请在电脑上打开 AnyRemote。旧版可填写 100.101.102.103:7890，连接成功后会记住地址。", "Open AnyRemote on the computer. For older versions, include the port, e.g. 100.101.102.103:7890. The address is saved after connecting."))
+                    Text(say("请在电脑上打开 SnowRemote。旧版可填写 100.101.102.103:7890，连接成功后会记住地址。", "Open SnowRemote on the computer. For older versions, include the port, e.g. 100.101.102.103:7890. The address is saved after connecting."))
                 }
             }
         }

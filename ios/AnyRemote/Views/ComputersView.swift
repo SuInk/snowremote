@@ -229,7 +229,7 @@ struct ComputerList: View {
                             }
                             if unlisted { CurrentConnectionRow(editing: $editing).cardRow() }
                         } header: {
-                            Text("AnyRemote \(anyCount)").font(.subheadline.weight(.semibold)).foregroundStyle(Color.secondary)
+                            Text("SnowRemote \(anyCount)").font(.subheadline.weight(.semibold)).foregroundStyle(Color.secondary)
                         }
                     }
                     ForEach([("rdp", "RDP"), ("vnc", "VNC"), ("ssh", "SSH")], id: \.0) { kind, label in
@@ -287,7 +287,7 @@ struct ComputerList: View {
                 if q.isEmpty {
                     Section {
                         if all.isEmpty && !model.grouped {
-                            Text("在电脑上打开 AnyRemote。两端连接同一 Wi-Fi，或登录同一 Tailscale 账号。通过 Tailscale 首次发现可能需要约一分钟。")
+                            Text("在电脑上打开 SnowRemote。两端连接同一 Wi-Fi，或登录同一 Tailscale 账号。通过 Tailscale 首次发现可能需要约一分钟。")
                                 .font(.subheadline).foregroundStyle(.secondary)
                         }
                         Button { signingIn = true } label: {
@@ -1231,7 +1231,7 @@ struct ComputerEditView: View {
                         Label("连接方式", systemImage: "point.3.connected.trianglepath.dotted")
                     }
                 } footer: {
-                    Text("自动：先用 AnyRemote，连不到再用电脑自带的。")
+                    Text("自动：先用 SnowRemote，连不到再用电脑自带的。")
                 }
                 Section {
                     NavigationLink {
@@ -1954,7 +1954,7 @@ private struct NearbyDiscoverySheet: View {
                                 .foregroundStyle(.secondary)
                             Text("暂时没有发现新设备")
                                 .font(.subheadline.weight(.medium))
-                            Text("请确认电脑已打开 AnyRemote，两端连接了同一 Wi-Fi 或登录了同一 Tailscale 账号。")
+                            Text("请确认电脑已打开 SnowRemote，两端连接了同一 Wi-Fi 或登录了同一 Tailscale 账号。")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                                 .multilineTextAlignment(.center)
@@ -1964,7 +1964,7 @@ private struct NearbyDiscoverySheet: View {
                     }
                 } else {
                     if !computers.isEmpty {
-                        Section("AnyRemote 电脑") {
+                        Section("SnowRemote 电脑") {
                             ForEach(computers) { computer in
                                 HStack(spacing: 12) {
                                     Image(systemName: computer.nearby?.hasGUI == false ? "terminal" : "laptopcomputer")
@@ -1975,8 +1975,8 @@ private struct NearbyDiscoverySheet: View {
                                         Text(computer.name)
                                             .font(.body.weight(.medium))
                                             .lineLimit(1)
-                                        Text(computer.nearby?.hasGUI == false ? "AnyRemote · 仅终端" :
-                                             computer.reach == .tailscale ? "AnyRemote · Tailscale" : "AnyRemote · \(computer.reach.text)")
+                                        Text(computer.nearby?.hasGUI == false ? "SnowRemote · 仅终端" :
+                                             computer.reach == .tailscale ? "SnowRemote · Tailscale" : "SnowRemote · \(computer.reach.text)")
                                             .font(.caption)
                                             .foregroundStyle(.secondary)
                                     }

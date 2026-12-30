@@ -76,7 +76,7 @@ class LiveMicrophone : Service() {
         val stop = PendingIntent.getService(this, 0, Intent(this, LiveMicrophone::class.java).setAction("stop"), PendingIntent.FLAG_IMMUTABLE)
         val notification = Notification.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
-            .setContentTitle("AnyRemote 正在共享麦克风")
+            .setContentTitle("SnowRemote 正在共享麦克风")
             .setContentText("正在把手机的声音实时传到电脑")
             .addAction(Notification.Action.Builder(null, "停止传音", stop).build())
             .setOngoing(true).build()

@@ -1,4 +1,4 @@
-// Package portfwd carries TCP connections inside an AnyRemote connection, the way tailcat forwards a
+// Package portfwd carries TCP connections inside an SnowRemote connection, the way tailcat forwards a
 // port: a connection to a port on the phone comes out at a port on the computer's loopback (a dev
 // server at localhost:3000, say). Both ends run a Mux over the end-to-end encrypted channel; the
 // phone opens streams, the computer dials them.

@@ -33,11 +33,11 @@ import (
 // not run with the system's rights.
 
 const (
-	adminService      = "AnyRemoteAdmin"
+	adminService      = "SnowRemoteAdmin"
 	adminVersion      = 3 // service follows session changes through transient WTS failures
 	adminLoginVersion = 2 // first registration explicitly authorizing console sign-in
-	adminExe          = "AnyRemoteAdmin.exe"
-	adminKey          = `SOFTWARE\AnyRemote\AdminControl` // a key for each user (SID) that turned it on
+	adminExe          = "SnowRemoteAdmin.exe"
+	adminKey          = `SOFTWARE\SnowRemote\AdminControl` // a key for each user (SID) that turned it on
 	adminGone         = 10 * time.Minute                  // an app missing for as long was uninstalled
 )
 
@@ -196,7 +196,7 @@ func runElevated(exe, args string) (uint32, error) {
 
 func adminDir() (string, error) {
 	pf, err := windows.KnownFolderPath(windows.FOLDERID_ProgramFiles, 0)
-	return filepath.Join(pf, "AnyRemote Admin"), err
+	return filepath.Join(pf, "SnowRemote Admin"), err
 }
 
 // installAdmin puts the service in place for a user, over an older one.
@@ -240,8 +240,8 @@ func installAdmin(sid string) error {
 	if s == nil {
 		s, err = m.CreateService(adminService, to, mgr.Config{
 			StartType:   mgr.StartAutomatic,
-			DisplayName: "AnyRemote 管理员权限",
-			Description: "让 AnyRemote 能操作以管理员身份运行的窗口、Windows 的确认框和锁屏。在 AnyRemote 的设置里关闭。",
+			DisplayName: "SnowRemote 管理员权限",
+			Description: "让 SnowRemote 能操作以管理员身份运行的窗口、Windows 的确认框和锁屏。在 SnowRemote 的设置里关闭。",
 		}, "-admin-service")
 		if err != nil {
 			return adminStep{6, err}
@@ -287,7 +287,7 @@ func removeAdmin(sid string) error {
 // next start: under another name, as by then it may be installed anew.
 func cleanAdmin() {
 	_ = registry.DeleteKey(registry.LOCAL_MACHINE, adminKey)
-	_ = registry.DeleteKey(registry.LOCAL_MACHINE, `SOFTWARE\AnyRemote`)
+	_ = registry.DeleteKey(registry.LOCAL_MACHINE, `SOFTWARE\SnowRemote`)
 	dir, err := adminDir()
 	if err != nil {
 		return

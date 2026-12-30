@@ -1,4 +1,4 @@
-// Package terminalmcp exposes selected AnyRemote and SSH terminals to one local
+// Package terminalmcp exposes selected SnowRemote and SSH terminals to one local
 // MCP client over stdio. Only local settings and launch flags can select destinations.
 package terminalmcp
 
@@ -37,12 +37,12 @@ type config struct {
 
 // Run handles the mcp subcommand before either the desktop UI or host starts.
 func Run(args []string) error {
-	fs := flag.NewFlagSet("anyremote mcp", flag.ContinueOnError)
-	dir := fs.String("config-dir", auth.DefaultConfigDir(), "AnyRemote configuration directory")
+	fs := flag.NewFlagSet("snowremote mcp", flag.ContinueOnError)
+	dir := fs.String("config-dir", auth.DefaultConfigDir(), "SnowRemote configuration directory")
 	settings := fs.Bool("settings", false, "Follow the desktop MCP switch and selected targets")
 	list := fs.Bool("list", false, "List saved target IDs locally and exit")
 	var hosts, servers []string
-	fs.Func("host", "Allow an AnyRemote device ID, optionally ID=host:port (repeatable)", func(v string) error {
+	fs.Func("host", "Allow an SnowRemote device ID, optionally ID=host:port (repeatable)", func(v string) error {
 		hosts = append(hosts, v)
 		return nil
 	})
@@ -138,7 +138,7 @@ func selectTargets(dir string, hosts, servers []string, strict bool) (config, er
 				if !strict {
 					continue
 				}
-				return cfg, fmt.Errorf("unknown or local device %q, connect in AnyRemote first", id)
+				return cfg, fmt.Errorf("unknown or local device %q, connect in SnowRemote first", id)
 			}
 			if fixed && strings.TrimSpace(ep) == "" {
 				return cfg, errors.New("missing host address")

@@ -162,7 +162,7 @@ fun ChatScreen(model: AppModel) {
                     ) {
                         Text("和这台电脑互传文字、图片和文件", fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
                         Text(
-                            "文件存到电脑的 下载/AnyRemote",
+                            "文件存到电脑的 下载/SnowRemote",
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center, modifier = Modifier.padding(top = 8.dp),
                         )
@@ -297,7 +297,7 @@ private fun ChatRow(
                     if (it.state == ChatItem.State.SENDING) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
                 }
                 if (it.kind == ChatItem.Kind.GOT) GotStatus(model, it)
-                else Status(model, it, if (it.savedAs.isNotEmpty()) "已存到电脑：" + shortHomePath(it.savedAs) else "已存到电脑的 下载/AnyRemote")
+                else Status(model, it, if (it.savedAs.isNotEmpty()) "已存到电脑：" + shortHomePath(it.savedAs) else "已存到电脑的 下载/SnowRemote")
             }
         }
         }

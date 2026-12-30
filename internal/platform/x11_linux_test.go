@@ -50,7 +50,7 @@ func newTestWindow(t *testing.T, x, y, w, h int, color uint32) *testWindow {
 		ty, _ := xproto.InternAtom(c, false, uint16(len(typ)), typ).Reply()
 		xproto.ChangeProperty(c, xproto.PropModeReplace, win, a.Atom, ty.Atom, format, uint32(n), data)
 	}
-	title := "AnyRemote 测试窗口"
+	title := "SnowRemote 测试窗口"
 	set("_NET_WM_NAME", "UTF8_STRING", 8, []byte(title), len(title))
 	set("WM_CLASS", "STRING", 8, []byte("artest\x00ARTest\x00"), 14)
 	pid := make([]byte, 4)
@@ -140,7 +140,7 @@ func TestX11ListWindowsAndDisplay(t *testing.T) {
 	p := x11Provider(t)
 	tw := newTestWindow(t, 50, 60, 320, 200, 0xff0000)
 	w := findWindow(t, p, uint32(tw.win))
-	if w.Title != "AnyRemote 测试窗口" || w.AppName != "ARTest" || w.PID != os.Getpid() {
+	if w.Title != "SnowRemote 测试窗口" || w.AppName != "ARTest" || w.PID != os.Getpid() {
 		t.Fatalf("window info = %+v", w)
 	}
 	if w.Bounds.Width != 320 || w.Bounds.Height != 200 {
@@ -351,7 +351,7 @@ func TestX11Clipboard(t *testing.T) {
 	}
 	defer b.Close()
 	_, last, _ := a.ReadClipboard(-1)
-	text := "AnyRemote 剪贴板 ✓"
+	text := "SnowRemote 剪贴板 ✓"
 	if err := b.WriteClipboard(text); err != nil {
 		t.Fatal(err)
 	}

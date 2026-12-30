@@ -118,7 +118,7 @@ final class ServerProber: ObservableObject {
     }
 }
 
-// SSH servers: machines that don't run AnyRemote, reached with this phone's keys or a password
+// SSH servers: machines that don't run SnowRemote, reached with this phone's keys or a password
 // (asked each time unless remembered; 设置 › 密码和密钥). One SSH terminal is open at a time (mobilecore/ssh.go).
 
 /// The 服务器 section of the computers list: the servers added, and a way to add one.
@@ -208,7 +208,7 @@ struct PickedServer: ViewModifier {
     }
 }
 
-/// 附近: computers found without AnyRemote, but with screen sharing or SSH on.
+/// 附近: computers found without SnowRemote, but with screen sharing or SSH on.
 struct FoundServersSection: View {
     @EnvironmentObject private var model: AppModel
 
@@ -416,7 +416,7 @@ struct SSHHostEditor: View {
                     switch kind {
                     case "vnc": Text("看整个桌面：Mac 的「屏幕共享」、Linux 的 VNC、树莓派。")
                     case "rdp": Text("看整个桌面：Windows 远程桌面。")
-                    default: Text("不用在服务器上装 AnyRemote，开着 SSH 就行。")
+                    default: Text("不用在服务器上装 SnowRemote，开着 SSH 就行。")
                     }
                 }
                 Section {

@@ -544,7 +544,7 @@ private fun WindowSheet(model: AppModel, app: AppEntry, w: WindowInfo, onDismiss
         if (link != null) {
             SheetItem(Icons.Outlined.AddToHomeScreen, "放到主屏幕") {
                 onDismiss()
-                if (!model.appLinks.pin(link)) model.alert = "这个桌面不支持添加快捷方式；长按 AnyRemote 的图标，最近用过的应用在那里"
+                if (!model.appLinks.pin(link)) model.alert = "这个桌面不支持添加快捷方式；长按 SnowRemote 的图标，最近用过的应用在那里"
             }
         }
         SheetItem(Icons.Outlined.ContentCopy, "拷贝窗口标题") { onDismiss(); clipboard.setText(AnnotatedString(w.title)) }
@@ -665,7 +665,7 @@ fun PermissionBanner(host: HostInfo, modifier: Modifier = Modifier, compact: Boo
         if (!compact) {
             Spacer(Modifier.height(6.dp))
             Text(
-                "在电脑上打开「系统设置 › 隐私与安全性」，在对应的项目里打开 AnyRemote；已经打开的，先关掉再重新打开。",
+                "在电脑上打开「系统设置 › 隐私与安全性」，在对应的项目里打开 SnowRemote；已经打开的，先关掉再重新打开。",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }

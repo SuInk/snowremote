@@ -10,7 +10,7 @@ SDK_PATH="$(xcrun --sdk iphoneos --show-sdk-path)"
 CLANG_PATH="$(xcrun --sdk iphoneos --find clang)"
 TARGET="arm64-apple-ios17.0"
 
-HOST_ID="$(python3 -c 'import json,os; p=os.path.expanduser("~/Library/Application Support/anyremote/identity.json"); print(json.load(open(p))["device_id"])' 2>/dev/null || echo "")"
+HOST_ID="$(python3 -c 'import json,os; p=(lambda s,a: s if os.path.exists(s) else a)(os.path.expanduser("~/Library/Application Support/snowremote/identity.json"), os.path.expanduser("~/Library/Application Support/anyremote/identity.json")); print(json.load(open(p))["device_id"])' 2>/dev/null || echo "")"
 CAND_IPS="$(ifconfig | awk '/inet / && $2 != "127.0.0.1" && $2 !~ /^198\.18\./ {print $2}' | paste -sd ',' -)"
 DEFAULT_EP=""
 if [[ -n "$CAND_IPS" ]]; then
@@ -35,7 +35,7 @@ GOOS=ios GOARCH=arm64 CGO_ENABLED=1 \
   CC="$CLANG_PATH -target $TARGET -isysroot $SDK_PATH" \
   go build -trimpath -buildmode=c-archive \
   -ldflags="$LDFLAGS" \
-  -o "$OUT_DIR/libapp.a" ./cmd/anyremote
+  -o "$OUT_DIR/libapp.a" ./cmd/snowremote
 
 echo "2/4 正在提取 MyGo UIKit + Metal 120Hz 原生 Swift 宿主与权限插件..."
 MOD_DIR="$(go list -m -f '{{.Dir}}' github.com/egoist/mygo)"
@@ -160,7 +160,7 @@ cat > "$OUT_DIR/Info.plist" <<PLIST
 <plist version="1.0">
 <dict>
   <key>CFBundleDisplayName</key>
-  <string>AnyRemote</string>
+  <string>SnowRemote</string>
   <key>CFBundleExecutable</key>
   <string>\$(EXECUTABLE_NAME)</string>
   <key>CFBundleIdentifier</key>
@@ -202,9 +202,9 @@ cat > "$OUT_DIR/Info.plist" <<PLIST
   <array>
     <dict>
       <key>CFBundleURLName</key>
-      <string>net.0oq.anyremote</string>
+      <string>net.0oq.snowremote</string>
       <key>CFBundleURLSchemes</key>
-      <array><string>anyremote</string></array>
+      <array><string>snowremote</string><string>anyremote</string></array>
     </dict>
   </array>
   <key>NSLocalNetworkUsageDescription</key>
@@ -386,7 +386,7 @@ pbx = f"""// !$*UTF8*$!
 					"-framework", "Network",
 					"-framework", "AVFoundation"
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = net.0oq.anyremote;
+				PRODUCT_BUNDLE_IDENTIFIER = net.0oq.snowremote;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
 				SWIFT_OBJC_BRIDGING_HEADER = MyGo.h;
@@ -421,7 +421,7 @@ pbx = f"""// !$*UTF8*$!
 					"-framework", "Network",
 					"-framework", "AVFoundation"
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = net.0oq.anyremote;
+				PRODUCT_BUNDLE_IDENTIFIER = net.0oq.snowremote;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
 				SWIFT_OBJC_BRIDGING_HEADER = MyGo.h;

@@ -33,7 +33,7 @@ func TestGotFilesAreToldOfTogether(t *testing.T) {
 	}
 }
 
-// A computer takes what the one it is connected to sends into its own 下载/AnyRemote, and shows it in 会话.
+// A computer takes what the one it is connected to sends into its own 下载/SnowRemote, and shows it in 会话.
 func TestTakesFileFromComputer(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("ANYREMOTE_UPLOAD_DIR", dir)

@@ -40,6 +40,26 @@ class AppUpdaterTest {
         assertEquals(listOf("协议 3 升级", "自定义分辨率"), rel.notes)
     }
 
+    @Test fun parsesSnowRemoteAndroidReleaseFromFeed() {
+        val payload = """
+            {
+              "stable": {
+                "version": "0.2.24",
+                "notes": ["SnowRemote 品牌升级"],
+                "available": ["/download/mac", "/download/android"],
+                "files": {"/download/android": "snowremote.apk"},
+                "sizes": {"/download/android": "12.6 MB"},
+                "revs": {"/download/android": "def456"}
+              }
+            }
+        """.trimIndent()
+        val rel = AppUpdater.parseReleasesPayload(json, payload)
+        assertNotNull(rel)
+        assertEquals("0.2.24", rel!!.version)
+        assertEquals("https://dl.0oq.net/anyremote/download/v0.2.24/snowremote.apk?rev=def456", rel.apkUrl)
+        assertEquals("12.6 MB", rel.sizeLabel)
+    }
+
     @Test fun returnsNullWhenAndroidNotAvailable() {
         val payload = """
             {

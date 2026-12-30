@@ -109,7 +109,7 @@ func (a *App) applyKeepAwake() {
 		// systemd-inhibit holds a sleep lock while its child runs; the child is this app's pid
 		// waiter, so the lock ends with the app.
 		if path, err := exec.LookPath("systemd-inhibit"); err == nil {
-			cmd := exec.Command(path, "--what=sleep:idle", "--who=AnyRemote", "--why="+tr("保持唤醒"), "--mode=block",
+			cmd := exec.Command(path, "--what=sleep:idle", "--who=SnowRemote", "--why="+tr("保持唤醒"), "--mode=block",
 				"sh", "-c", "while kill -0 "+strconv.Itoa(os.Getpid())+" 2>/dev/null; do sleep 5; done")
 			if cmd.Start() == nil {
 				a.awakeCmd = cmd
@@ -286,7 +286,7 @@ func (a *App) renderPhonePrefs(c *ui.Context) {
 			prefsSection(c, g.title, card)
 		}
 	}
-	ui.Text(c, "AnyRemote "+shownVersion()).FontSize(11.5).TextColor(t.TextMuted).TextAlign(ui.Center).FillWidth()
+	ui.Text(c, "SnowRemote "+shownVersion()).FontSize(11.5).TextColor(t.TextMuted).TextAlign(ui.Center).FillWidth()
 }
 
 // renderControlPrefs is how other computers are shown and heard here, in the narrow layout; beside
@@ -516,7 +516,7 @@ func (a *App) macMicRow(c *ui.Context) {
 		bundle := viewerBundle()
 		pkg := filepath.Join(bundle, "Contents", "Resources", "AnyRemoteMic.pkg")
 		if info, err := os.Stat(pkg); bundle == "" || err != nil || !info.Mode().IsRegular() {
-			c.Toast(tr("找不到内置麦克风插件，请使用完整的 AnyRemote.app。"))
+			c.Toast(tr("找不到内置麦克风插件，请使用完整的 SnowRemote.app。"))
 			return
 		}
 		if err := exec.Command("/usr/bin/open", "-b", "com.apple.installer", pkg).Run(); err != nil {
@@ -671,7 +671,7 @@ func (a *App) sshServerRows() []func(*ui.Context) {
 }
 
 func (a *App) addServerRow(c *ui.Context) {
-	macSettingRow(c, tr("添加服务器"), tr("没装 AnyRemote 的电脑：SSH、VNC 或远程桌面"), func() {
+	macSettingRow(c, tr("添加服务器"), tr("没装 SnowRemote 的电脑：SSH、VNC 或远程桌面"), func() {
 		if macButton(c.Key("adv-ssh-add"), tr("添加…"), true).Clicked() {
 			a.editSSH("")
 		}

@@ -34,7 +34,7 @@ const (
 type codexServer struct {
 	dir   string // private: the socket and the recordings
 	sock  string
-	stdin io.Closer // the server ends when this closes, so it never outlives AnyRemote
+	stdin io.Closer // the server ends when this closes, so it never outlives SnowRemote
 	done  chan struct{}
 }
 
@@ -64,7 +64,7 @@ func startCodexServer(codex, cwd string) (*codexServer, error) {
 	}
 	s := &codexServer{dir: dir, sock: filepath.Join(dir, "s"), done: make(chan struct{})}
 	cmd := exec.Command("/bin/sh", "-c",
-		`"$0" app-server --listen "unix://$1" </dev/null >/dev/null 2>&1 & p=$!; read _; kill $p 2>/dev/null; wait $p; rm -rf "$2"`, codex, s.sock, dir) // the shell cleans up even when AnyRemote is killed
+		`"$0" app-server --listen "unix://$1" </dev/null >/dev/null 2>&1 & p=$!; read _; kill $p 2>/dev/null; wait $p; rm -rf "$2"`, codex, s.sock, dir) // the shell cleans up even when SnowRemote is killed
 	cmd.Dir = cwd // the screen takes its folder from the server
 	cmd.Env = env
 	in, err := cmd.StdinPipe()
@@ -151,7 +151,7 @@ func (s *codexServer) dial() (*codexConn, error) {
 	}
 	c := &codexConn{ws: ws}
 	err = c.call("initialize", map[string]any{
-		"clientInfo":   map[string]any{"name": "anyremote", "title": "AnyRemote", "version": "1"},
+		"clientInfo":   map[string]any{"name": "anyremote", "title": "SnowRemote", "version": "1"},
 		"capabilities": map[string]any{"experimentalApi": true},
 	}, nil)
 	if err == nil {

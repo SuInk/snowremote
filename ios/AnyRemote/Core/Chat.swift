@@ -6,7 +6,7 @@ import UIKit
 import UserNotifications
 
 // 会话: everything that goes between this phone and the connected computer, as a conversation: text
-// typed here lands on the computer's clipboard; photos and files are saved in its 下载/AnyRemote;
+// typed here lands on the computer's clipboard; photos and files are saved in its 下载/SnowRemote;
 // what the computer copies arrives here, ready to copy. The Mac app has the same (mac_chat.go), and
 // the Android app (Chat.kt). Kept in memory only: what was copied is never saved.
 
@@ -160,7 +160,7 @@ final class ChatModel: ObservableObject {
         }
     }
 
-    /// Sends photos and files to the computer's 下载/AnyRemote, one item each.
+    /// Sends photos and files to the computer's 下载/SnowRemote, one item each.
     func send(files: [URL], _ model: AppModel) {
         guard let core = model.core, model.connection.phase == .connected else {
             model.alert = "先连接一台电脑，再发送文件"
@@ -325,7 +325,7 @@ enum ChatNotifications {
     static func post(host: String, name: String, file: Bool) {
         guard !host.isEmpty else { return }
         let content = UNMutableNotificationContent()
-        content.title = name.isEmpty ? "AnyRemote" : name
+        content.title = name.isEmpty ? "SnowRemote" : name
         content.body = file ? "收到一个新文件" : "收到一条新消息"
         content.sound = .default
         content.threadIdentifier = "chat-" + host

@@ -25,7 +25,7 @@ import (
 //
 // Everything that goes between this Mac and the connected computer, as a conversation: text typed
 // here lands on the computer's clipboard; files and pictures (picked, dropped, or copied here) are
-// saved in its 下载/AnyRemote; what the computer copies arrives here, ready to copy. The 同步剪贴板
+// saved in its 下载/SnowRemote; what the computer copies arrives here, ready to copy. The 同步剪贴板
 // switch in the bar is the same setting as 粘贴时自动同步本机剪贴板. A phone's page is the same
 // conversation (phone_files.go), only that the phone is the one connected to this Mac.
 
@@ -352,7 +352,7 @@ func (a *App) pickAndSendFiles(to chatTo) {
 	}()
 }
 
-// sendChatFiles sends files to the computer's 下载/AnyRemote, or a phone, one chat item each.
+// sendChatFiles sends files to the computer's 下载/SnowRemote, or a phone, one chat item each.
 func (a *App) sendChatFiles(to chatTo, paths []string) {
 	if to.id == "" {
 		return
@@ -755,7 +755,7 @@ func (a *App) renderChatItem(c *ui.Context, it chatItem, to chatTo) {
 				} else {
 					chatFileCard(c, to.fits(300), it.name, humanSize(it.size), it.state == chatSending)
 				}
-				where := tr("已存到电脑的 下载/AnyRemote")
+				where := tr("已存到电脑的 下载/SnowRemote")
 				switch {
 				case phone:
 					where = tr("已发到手机")

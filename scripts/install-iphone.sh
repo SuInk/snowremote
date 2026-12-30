@@ -6,7 +6,7 @@ ROOT_DIR="$PWD"
 export DEVELOPER_DIR="/Applications/Xcode.app/Contents/Developer"
 export PATH="$ROOT_DIR/.toolchains/go/bin:$PATH"
 
-echo "=== AnyRemote iOS 纯原生真机一键编译、签名与安装 ==="
+echo "=== SnowRemote iOS 纯原生真机一键编译、签名与安装 ==="
 
 if [[ ! -d "/Applications/Xcode.app" ]]; then
   echo "未在 /Applications 中检测到 Xcode.app，请先从 App Store 安装 Xcode。"
@@ -60,5 +60,5 @@ xcodebuild -project "$ROOT_DIR/build/ios-xcode/AnyRemote.xcodeproj" \
 
 echo "6/6 正在安装并启动到 iPhone 真机..."
 xcrun devicectl device install app --device "$TARGET_DEVICE" "$ROOT_DIR/build/ios-derived/Build/Products/Release-iphoneos/AnyRemote.app"
-xcrun devicectl device process launch --device "$TARGET_DEVICE" --terminate-existing net.0oq.anyremote || \
-  echo "✓ 已安装完成（若手机当前处于锁屏状态，解锁手机点击桌面 AnyRemote 图标即可打开）。"
+xcrun devicectl device process launch --device "$TARGET_DEVICE" --terminate-existing net.0oq.snowremote || \
+  echo "✓ 已安装完成（若手机当前处于锁屏状态，解锁手机点击桌面 SnowRemote 图标即可打开）。"

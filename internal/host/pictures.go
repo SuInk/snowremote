@@ -237,7 +237,7 @@ func (c *clientConn) listenPictures() (net.PacketConn, *net.TCPAddr) {
 	}
 	pc, err := c.srv.listenUDP(local.AddrPort())
 	if err != nil {
-		log.Printf("[anyremoted] no UDP for pictures on %s: %v", local.IP, err)
+		log.Printf("[snowremoted] no UDP for pictures on %s: %v", local.IP, err)
 		return nil, nil
 	}
 	if _, ok := pc.LocalAddr().(*net.UDPAddr); !ok {

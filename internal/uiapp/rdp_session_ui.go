@@ -22,7 +22,7 @@ type rdpUI struct {
 }
 
 func (a *App) rdpRow(c *ui.Context) {
-	sub := tr("结束 RDP 连接，保留打开的程序，继续用 AnyRemote 控制。")
+	sub := tr("结束 RDP 连接，保留打开的程序，继续用 SnowRemote 控制。")
 	if a.rdp.err != "" {
 		sub = tr("未能交回本机，请检查管理员权限后重试。") + " " + a.rdp.err
 	}
@@ -65,7 +65,7 @@ func (a *App) renderRDPConfirm(c *ui.Context) {
 }
 
 func sessionHelp() string {
-	return tr("请稍候。若未显示登录界面，请用同一账号登录本机或重新连接 RDP，在 Windows 端 AnyRemote「设置 › 通用」中开启或更新「控制管理员窗口和锁屏」。")
+	return tr("请稍候。若未显示登录界面，请用同一账号登录本机或重新连接 RDP，在 Windows 端 SnowRemote「设置 › 通用」中开启或更新「控制管理员窗口和锁屏」。")
 }
 
 func sessionOverlay(c *ui.Context) {

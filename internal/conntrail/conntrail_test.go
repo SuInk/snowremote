@@ -35,7 +35,7 @@ func TestReport(t *testing.T) {
 	tr.Tried(ts, 8*time.Second, fmt.Errorf("dial tcp %s: i/o timeout", ts))
 	tr.Tried(relay, time.Second, fmt.Errorf(`relay wss://relay.example.com/r/0123456789abcdef said "Alice's Mac" is gone: %w`, io.ErrUnexpectedEOF))
 	got := tr.Report(same, true)
-	for _, want := range []string{"还没连上", "试了 1 次", "Tailscale：开着", "AnyRemote：0.2.11", "- 局域网 + Tailscale + 中继 · 2.0 秒 · 没有回应",
+	for _, want := range []string{"还没连上", "试了 1 次", "Tailscale：开着", "SnowRemote：0.2.11", "- 局域网 + Tailscale + 中继 · 2.0 秒 · 没有回应",
 		"- 局域网 · 0.3 秒 · 电脑没有允许", "- Tailscale · 8.0 秒 · 没有回应", "- 中继 · 1.0 秒 · 出错 · ", "unexpected EOF"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("no %q in:\n%s", want, got)

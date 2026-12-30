@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-// An update starts AnyRemote again with NUL as its standard streams, as exec.Command does here with
+// An update starts SnowRemote again with NUL as its standard streams, as exec.Command does here with
 // the test program: the shell must still talk to its pseudo console.
 func TestShellWithNulStreams(t *testing.T) {
 	if os.Getenv("ANYREMOTE_NUL_STREAMS") == "" {

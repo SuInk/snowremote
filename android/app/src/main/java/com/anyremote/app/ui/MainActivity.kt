@@ -89,7 +89,7 @@ class MainActivity : ComponentActivity() {
 
     /// Debug builds only, for testing without a Tailscale sign-in:
     ///   adb shell am start -n com.anyremote.app/.ui.MainActivity --es testPin <code> --es testHost <host:port>
-    /// against a computer started with `anyremoted -pin <code>`. An empty testPin asks the person at the
+    /// against a computer started with `snowremoted -pin <code>`. An empty testPin asks the person at the
     /// computer instead, as tapping it does. --es testNearby '<JSON>' has these computers found nearby, and
     private fun testConnect(intent: Intent?) {
         if (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE == 0) return

@@ -4,7 +4,7 @@ import SwiftTerm
 import SwiftUI
 import UIKit
 
-/// Visual palette for AnyRemote's terminal (shared by computer terminals and SSH servers).
+/// Visual palette for SnowRemote's terminal (shared by computer terminals and SSH servers).
 enum TerminalTheme {
     static let backgroundUI = UIColor(red: 14 / 255, green: 16 / 255, blue: 20 / 255, alpha: 1)
     static let background = SwiftUI.Color(red: 14 / 255, green: 16 / 255, blue: 20 / 255)

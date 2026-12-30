@@ -480,7 +480,7 @@ struct StreamView: View {
             } else {
                 Image(systemName: "exclamationmark.shield.fill").font(.largeTitle).foregroundStyle(.orange)
                 Text("电脑没有开启屏幕录制权限")
-                Text("在电脑的「系统设置 › 隐私与安全性 › 屏幕录制」里打开 AnyRemote")
+                Text("在电脑的「系统设置 › 隐私与安全性 › 屏幕录制」里打开 SnowRemote")
                     .font(.footnote).foregroundStyle(Color.secondary).multilineTextAlignment(.center)
             }
         }
@@ -820,7 +820,7 @@ final class LazyMenuUIButton: UIButton {
 }
 
 /// How to give one app of the computer its own icon on the phone's home screen: a Shortcuts
-/// action that opens it, added to the home screen. Long-pressing AnyRemote's icon lists recent
+/// action that opens it, added to the home screen. Long-pressing SnowRemote's icon lists recent
 /// apps too.
 struct HomeScreenHelp: View {
     let link: RemoteAppLink
@@ -846,7 +846,7 @@ struct HomeScreenHelp: View {
                 }
                 Section("变成主屏幕上的一个图标") {
                     step(1, "打开「快捷指令」，点右上角 +")
-                    step(2, "搜索 AnyRemote，选「打开电脑上的应用」，应用选 \(link.appName)")
+                    step(2, "搜索 SnowRemote，选「打开电脑上的应用」，应用选 \(link.appName)")
                     step(3, "点底部的分享按钮 →「添加到主屏幕」，可以改名字和图标")
                     Button {
                         openURL(URL(string: "shortcuts://create-shortcut")!)
@@ -1557,7 +1557,7 @@ private struct StreamFilesMenu: View {
     }
 }
 
-/// RDP and VNC have no AnyRemote host. Only local display controls and input are available.
+/// RDP and VNC have no SnowRemote host. Only local display controls and input are available.
 struct DesktopControls: ToolbarStyling {
     @ObservedObject var session: RemoteDesktopSession
     @Binding var typing: Bool
@@ -1682,7 +1682,7 @@ private extension ToolbarStyling {
 }
 
 /// The same row, editor and input panels for all desktop protocols. The native stream supplies
-/// additional controls (apps, files, audio, etc.) that need the AnyRemote host.
+/// additional controls (apps, files, audio, etc.) that need the SnowRemote host.
 private struct StreamToolbar<Back: View, Face: View, ExtraButton: View, ExtraRow: View, ExtraPanel: View>: ToolbarStyling {
     @Binding var typing: Bool
     @Binding var panel: StreamPanel?

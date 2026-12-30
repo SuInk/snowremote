@@ -84,7 +84,7 @@ func (a *App) trayState() (trayIcon, []trayItem) {
 			a.bringForward()
 		}},
 		trayItem{},
-		trayItem{label: tr("打开 AnyRemote"), click: a.bringForward},
+		trayItem{label: tr("打开 SnowRemote"), click: a.bringForward},
 		trayItem{label: tr("偏好设置…"), click: func() {
 			a.OpenPreferences()
 			a.bringForward()
@@ -114,7 +114,7 @@ func (a *App) syncTray() {
 	}
 	icon, items := a.trayState()
 	if a.tray == nil {
-		t, err := mygo.NewTray(mygo.TrayOptions{ID: "main", Icon: trayPNG(icon), IconIsTemplate: true, ToolTip: "AnyRemote"})
+		t, err := mygo.NewTray(mygo.TrayOptions{ID: "main", Icon: trayPNG(icon), IconIsTemplate: true, ToolTip: "SnowRemote"})
 		if err != nil {
 			log.Printf("menu bar icon: %v", err)
 			a.trayFailed = true
@@ -166,7 +166,7 @@ func (a *App) trayMenu(items []trayItem) *mygo.Menu {
 		}
 		out = append(out, mi)
 	}
-	out = append(out, &mygo.MenuItem{Type: mygo.MenuItemSeparator}, &mygo.MenuItem{Role: mygo.RoleQuit, Label: tr("退出 AnyRemote")})
+	out = append(out, &mygo.MenuItem{Type: mygo.MenuItemSeparator}, &mygo.MenuItem{Role: mygo.RoleQuit, Label: tr("退出 SnowRemote")})
 	return mygo.NewMenu(out)
 }
 

@@ -73,7 +73,7 @@ type Callbacks struct {
 	OnDisconnect     func(err error)
 }
 
-// Client manages a weak-network-hardened session to a remote anyremoted Host:
+// Client manages a weak-network-hardened session to a remote snowremoted Host:
 // - Automatic WebRTC P2P upgrade + instant 0ms fallback to WebSocket if UDP stalls
 // - FrameAck pacing feedback for zero TCP bufferbloat & Host Adaptive Bitrate (ABR)
 // - Priority input delivery with high-RTT mouse/scroll coalescing
@@ -451,7 +451,7 @@ func connect(opts ConnectOptions, preConn net.Conn, preViaTailnet bool) (*Client
 	if chal.Approval {
 		if chal.CodeCommit == "" {
 			_ = ws.Close()
-			return nil, protocol.StateSnapshot{Host: chal.Host}, &ErrPairingDenied{Reason: "那台电脑上的 AnyRemote 太旧，请先更新它，再重新连接"}
+			return nil, protocol.StateSnapshot{Host: chal.Host}, &ErrPairingDenied{Reason: "那台电脑上的 SnowRemote 太旧，请先更新它，再重新连接"}
 		}
 		if codeNonce, err = securechan.NewCodeNonce(); err != nil {
 			_ = ws.Close()
@@ -821,7 +821,7 @@ func (c *Client) StreamCodec() string {
 
 const fileChunkSize = 256 * 1024
 
-// SendFile sends a file to the computer, which saves it in ~/Downloads/AnyRemote and, with paste,
+// SendFile sends a file to the computer, which saves it in ~/Downloads/SnowRemote and, with paste,
 // pastes it into windowID. It returns once the computer has it.
 func (c *Client) SendFile(uploadID, name string, r io.Reader, size int64, windowID uint32, paste bool) (protocol.FileResult, error) {
 	return c.sendFile(uploadID, name, "", r, size, windowID, paste)

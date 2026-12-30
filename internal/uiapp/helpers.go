@@ -30,7 +30,7 @@ func macLink(c *ui.Context, key, text string) bool {
 }
 
 // sendFilesToWindow sends dropped files to the computer, which saves them in its
-// ~/Downloads/AnyRemote and pastes them into windowID.
+// ~/Downloads/SnowRemote and pastes them into windowID.
 func (a *App) sendFilesToWindow(c *ui.Context, files []string, windowID uint32) {
 	conn := a.conn
 	if conn == nil {
@@ -67,7 +67,7 @@ func (a *App) sendFilesToWindow(c *ui.Context, files []string, windowID uint32) 
 			case pasted:
 				a.pendingToast = fmt.Sprintf(tr("已发到电脑并粘贴（%d 个）"), sent)
 			default:
-				a.pendingToast = fmt.Sprintf(tr("已存到电脑的 下载/AnyRemote（%d 个）"), sent)
+				a.pendingToast = fmt.Sprintf(tr("已存到电脑的 下载/SnowRemote（%d 个）"), sent)
 			}
 		})
 	}()

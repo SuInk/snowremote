@@ -128,7 +128,7 @@ fun SettingsScreen(model: AppModel) {
                     Divider(56.dp)
                     IconRow(
                         Icons.Outlined.Info,
-                        "关于 AnyRemote",
+                        "关于 SnowRemote",
                         value = model.updater.available?.let { "有新版 v${it.version}" } ?: appVersion(),
                     ) { page = "about" }
                 }
@@ -369,7 +369,7 @@ private fun DisplayPreferencesPage(close: () -> Unit) {
 
     SubPage("画面与操作", close) {
         item {
-            Group("AnyRemote 远程画面") {
+            Group("SnowRemote 远程画面") {
                 PipMode.entries.forEachIndexed { i, m ->
                     if (i > 0) Divider()
                     Row(

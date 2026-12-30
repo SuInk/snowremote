@@ -172,7 +172,7 @@ func (a *App) renderPermStatusRow(c *ui.Context, title, desc string, ok bool, p 
 			return
 		}
 		if showRestart && a.permAsked(p) && macButton(c.Key("rel-"+title), tr("重启生效"), false).
-			Tooltip(tr("打开屏幕录制后，要重新启动 AnyRemote 才生效")).Clicked() {
+			Tooltip(tr("打开屏幕录制后，要重新启动 SnowRemote 才生效")).Clicked() {
 			a.relaunchSelf(0)
 		}
 		if macButton(c.Key("open-"+title), tr("去开启…"), true).Clicked() {
@@ -184,7 +184,7 @@ func (a *App) renderPermStatusRow(c *ui.Context, title, desc string, ok bool, p 
 		}
 		more.Children(func() { sf(c, "ellipsis", svgMore, 14).Color(t.Text.Alpha(0.8)) })
 		more.PopoverMenuButton(func(m *ui.Menu) {
-			if showRestart && m.Item(tr("重新启动 AnyRemote")).Chosen() {
+			if showRestart && m.Item(tr("重新启动 SnowRemote")).Chosen() {
 				a.relaunchSelf(0)
 			}
 			if m.Item(tr("开关已打开仍无效：重置授权")).Chosen() {
@@ -235,7 +235,7 @@ func (a *App) InstallAppMenuBar() {
 	menuBar.app = a
 	menu := mygo.NewMenu([]*mygo.MenuItem{
 		{
-			Label: "AnyRemote",
+			Label: "SnowRemote",
 			Submenu: []*mygo.MenuItem{
 				{Role: mygo.RoleAbout},
 				updateMenuItem(),

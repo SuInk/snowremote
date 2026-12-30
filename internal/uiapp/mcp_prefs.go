@@ -104,7 +104,7 @@ func (a *App) renderMCPPreferences(c *ui.Context) {
 		ui.Text(c, p.problem).FontSize(12).TextColor(c.Theme().Warning)
 	}
 	devices, servers := a.mcpChoices(p.access)
-	a.mcpChoiceGroup(c, tr("允许访问的设备"), tr("先用 AnyRemote 连接一次要授权的电脑。"), devices, false)
+	a.mcpChoiceGroup(c, tr("允许访问的设备"), tr("先用 SnowRemote 连接一次要授权的电脑。"), devices, false)
 	a.mcpChoiceGroup(c, tr("允许访问的 SSH 服务器"), tr("在「全部设备」添加 SSH 服务器并验证指纹。"), servers, true)
 	active := func(choice mcpChoice) bool { return choice.checked }
 	ready := p.access.Enabled && (slices.ContainsFunc(devices, active) || slices.ContainsFunc(servers, active))
@@ -199,10 +199,10 @@ func (a *App) mcpPromptRow(c *ui.Context) {
 		if macButton(c.Key("mcp-copy-prompt"), tr("复制安装提示词"), false).Clicked() {
 			entry, err := terminalmcp.LaunchJSON(a.configDir)
 			if err != nil {
-				c.Toast(tr("找不到 AnyRemote 程序，请重新打开应用。"))
+				c.Toast(tr("找不到 SnowRemote 程序，请重新打开应用。"))
 				return
 			}
-			c.WriteClipboard(tr("请为当前 AI 客户端安装本机的 AnyRemote MCP 服务，使用当前用户范围和 stdio 传输。按客户端支持的格式添加下面的配置，保留其他设置。若已存在不同的 anyremote 配置，请先告诉我，不要覆盖。不要更改设备授权、读取凭据或自动批准工具。安装后只验证服务能否连接并列出工具，不要打开终端或执行远程命令。") + "\n\n" + entry)
+			c.WriteClipboard(tr("请为当前 AI 客户端安装本机的 SnowRemote MCP 服务，使用当前用户范围和 stdio 传输。按客户端支持的格式添加下面的配置，保留其他设置。若已存在不同的 snowremote 配置，请先告诉我，不要覆盖。不要更改设备授权、读取凭据或自动批准工具。安装后只验证服务能否连接并列出工具，不要打开终端或执行远程命令。") + "\n\n" + entry)
 			c.Toast(tr("已复制"))
 		}
 	})

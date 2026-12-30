@@ -1,4 +1,4 @@
-// Package rdpconn is a small RDP client for showing a Windows computer that doesn't run AnyRemote,
+// Package rdpconn is a small RDP client for showing a Windows computer that doesn't run SnowRemote,
 // written from Microsoft's published protocol documents ([MS-RDPBCGR], [MS-CSSP], [MS-NLMP],
 // [MS-RDPEGDI]).
 //
@@ -123,7 +123,7 @@ func Handshake(raw net.Conn, o Options) (*Conn, error) {
 	}
 	o.Width &^= 3 // a multiple of 4
 	if o.Name == "" {
-		o.Name = "AnyRemote"
+		o.Name = "SnowRemote"
 	}
 	c := &Conn{raw: raw, o: o}
 	if err := c.negotiate(); err != nil {

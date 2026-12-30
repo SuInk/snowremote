@@ -32,7 +32,7 @@ enum PowerAction: String, CaseIterable, Identifiable {
         switch self {
         case .lock, .displaySleep: nil
         case .sleep: "唤醒后才能再连上。"
-        case .restart: "有没保存的文稿时，可能会停下来问。AnyRemote 设了开机打开，重启后才能连上。"
+        case .restart: "有没保存的文稿时，可能会停下来问。SnowRemote 设了开机打开，重启后才能连上。"
         case .shutdown: "要有人在电脑旁开机，才能再连上。"
         case .logout: "有没保存的文稿时，可能会停下来问。"
         }

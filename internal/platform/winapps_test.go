@@ -18,7 +18,7 @@ func TestWinStartApp(t *testing.T) {
 		{"Remove it", "x", `C:\a\unins000.exe`, "", "", false},
 		{"Website", "https://example.com/", "", "", "", false},
 		{"Manual", "x", `C:\a\manual.chm`, "", "", false},
-		{"AnyRemote", "x", `C:\a\AnyRemote.exe`, "", "", false},
+		{"SnowRemote", "x", `C:\a\SnowRemote.exe`, "", "", false},
 	} {
 		a, ok := winStartApp(c.name, c.id, c.target, c.args)
 		store := c.target == "" && c.exe == "" && ok

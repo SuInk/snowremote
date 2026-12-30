@@ -193,7 +193,7 @@ func (a *App) renderMacDialogs(c *ui.Context) {
 
 func (a *App) renderMacAddDialog(c *ui.Context) {
 	t := c.Theme()
-	macDialog(c, &a.addOpen, tr("添加电脑"), tr("那台电脑要开着 AnyRemote。"), func() {
+	macDialog(c, &a.addOpen, tr("添加电脑"), tr("那台电脑要开着 SnowRemote。"), func() {
 		localEP := fmt.Sprintf("127.0.0.1:%d", protocol.DefaultPort)
 		selfID := a.authStore.Identity().DeviceID
 		n := 0
@@ -270,7 +270,7 @@ func (a *App) renderMacAddDialog(c *ui.Context) {
 				sf(c, "terminal", svgTerminal, 15).Color(t.Text.Alpha(0.75))
 				ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
 					ui.Text(c, tr("SSH、VNC、RDP")).FontSize(13)
-					ui.Text(c, tr("没装 AnyRemote 的电脑和服务器")).FontSize(11.5).TextColor(t.TextMuted)
+					ui.Text(c, tr("没装 SnowRemote 的电脑和服务器")).FontSize(11.5).TextColor(t.TextMuted)
 				})
 				sf(c, "chevron.right", svgChevronRight, 10).Color(t.TextMuted)
 			})

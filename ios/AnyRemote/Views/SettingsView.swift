@@ -86,7 +86,7 @@ struct MeView: View {
                                 Text(Self.version)
                             }
                         } label: {
-                            Label("关于 AnyRemote", systemImage: "info.circle")
+                            Label("关于 SnowRemote", systemImage: "info.circle")
                         }
                     }
                 }
@@ -487,7 +487,7 @@ struct AboutView: View {
                     Image(systemName: "laptopcomputer.and.iphone")
                         .font(.system(size: 44))
                         .foregroundStyle(Color.accentColor)
-                    Text("AnyRemote").font(.title2.weight(.semibold))
+                    Text("SnowRemote").font(.title2.weight(.semibold))
                     let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String
                     Text("版本 \(MeView.version)\(build.map { " (\($0))" } ?? "")")
                         .font(.subheadline).foregroundStyle(Color.secondary)

@@ -70,7 +70,7 @@ const (
 	CurtainPicture  CurtainStyle = "picture"
 )
 
-// CurtainLook is how a privacy curtain looks. AnyRemote's mark is on it whatever the look.
+// CurtainLook is how a privacy curtain looks. SnowRemote's mark is on it whatever the look.
 type CurtainLook struct {
 	Style   CurtainStyle
 	Text    string // words in the middle, for CurtainBlack and CurtainPicture; "": none
@@ -294,7 +294,7 @@ type AudioPacket struct {
 }
 
 // AudioCapturer is a Provider that can send the computer's sound (what its speakers play, less
-// AnyRemote's own). StartAudio calls onPacket until ctx ends.
+// SnowRemote's own). StartAudio calls onPacket until ctx ends.
 type AudioCapturer interface {
 	StartAudio(ctx context.Context, onPacket func(AudioPacket)) error
 }

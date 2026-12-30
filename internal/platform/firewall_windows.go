@@ -16,7 +16,7 @@ import (
 )
 
 // A new device is let in by the person at this computer, who is asked only when it comes over the local
-// network: with Windows Firewall in the way there, nobody is ever asked and nothing says why. AnyRemote
+// network: with Windows Firewall in the way there, nobody is ever asked and nothing says why. SnowRemote
 // adds the one rule it needs, for itself and the local network only. That takes an administrator:
 //
 //	-allow-lan   run as administrator: adds the rule
@@ -131,7 +131,7 @@ func openLAN(exe string, over bool) error {
 			log.Printf("firewall: %v", err)
 		}
 	}
-	return netsh("add", "rule", "name=AnyRemote", "dir=in", "action=allow", "program="+exe,
+	return netsh("add", "rule", "name=SnowRemote", "dir=in", "action=allow", "program="+exe,
 		"remoteip=LocalSubnet", "profile=any", "enable=yes")
 }
 

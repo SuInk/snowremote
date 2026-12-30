@@ -1,4 +1,4 @@
-// Package devicechain is the read-only verifier from AnyRemote 0.2.23.
+// Package devicechain is the read-only verifier from SnowRemote 0.2.23.
 // Keep the original record encoding and both signature checks for upgrades.
 // Nothing from the client is accepted as a source of membership.
 package devicechain

@@ -109,7 +109,7 @@ func (t *Trail) Tried(endpoint string, took time.Duration, err error) {
 	t.add(step{way: route(endpoint), took: took, result: r, detail: detail})
 }
 
-// Connected ends it: hostID runs this version of AnyRemote ("" when it doesn't say).
+// Connected ends it: hostID runs this version of SnowRemote ("" when it doesn't say).
 func (t *Trail) Connected(endpoint, hostID, version string, took time.Duration) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -180,7 +180,7 @@ func (t *Trail) Report(tr func(string) string, tailscale bool) string {
 	}
 	b.WriteString("\n" + fmt.Sprintf(tr("这台设备的 Tailscale：%s"), on))
 	if v := t.versions[t.key]; v != "" {
-		b.WriteString("\n" + fmt.Sprintf(tr("电脑上的 AnyRemote：%s"), v))
+		b.WriteString("\n" + fmt.Sprintf(tr("电脑上的 SnowRemote：%s"), v))
 	}
 	if d := t.direct; d != nil {
 		way := tr("还在试")
@@ -301,7 +301,7 @@ func result(err error) (word, detail string) {
 	case errors.Is(err, context.Canceled):
 		return "取消了", ""
 	case errors.Is(err, syscall.ECONNREFUSED), strings.Contains(msg, "connection refused"):
-		return "地址通，但 AnyRemote 没在运行", ""
+		return "地址通，但 SnowRemote 没在运行", ""
 	case errors.Is(err, syscall.EHOSTUNREACH), errors.Is(err, syscall.ENETUNREACH), strings.Contains(msg, "no route to host"), strings.Contains(msg, "network is unreachable"), strings.Contains(msg, "host is down"):
 		return "网络到不了那里", ""
 	case errors.As(err, &ne) && ne.Timeout(), errors.Is(err, context.DeadlineExceeded), strings.Contains(msg, "i/o timeout"), strings.Contains(msg, "deadline exceeded"):

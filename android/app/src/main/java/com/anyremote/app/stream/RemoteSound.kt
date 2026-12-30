@@ -225,5 +225,5 @@ private class AudioPlayer : AudioSink {
         track = null
     }
 
-    private companion object { const val TAG = "AnyRemoteSound" }
+    private companion object { const val TAG = "SnowRemoteSound" }
 }

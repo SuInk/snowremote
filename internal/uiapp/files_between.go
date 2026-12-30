@@ -125,7 +125,7 @@ func (a *App) noteOffer(o protocol.FileOffer) {
 	})
 }
 
-// takeOffer takes a file the connected computer sends into 下载/AnyRemote here, without asking when it is
+// takeOffer takes a file the connected computer sends into 下载/SnowRemote here, without asking when it is
 // on the same account; from any other it takes none.
 func (a *App) takeOffer(cli *clientconn.Client, id, name string, o protocol.FileOffer) {
 	var path string

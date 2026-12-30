@@ -81,7 +81,7 @@ func tailnetAddrs(endpoint string, h protocol.HostInfo) []string {
 	return out
 }
 
-// keyAt asks the person's own device at addr for its AnyRemote key, "" when there is no answer.
+// keyAt asks the person's own device at addr for its SnowRemote key, "" when there is no answer.
 func keyAt(ctx context.Context, addr string) string {
 	return infoAt(ctx, addr, dialOwn).PublicKey
 }

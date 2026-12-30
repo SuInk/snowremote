@@ -623,7 +623,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     /// The computer's own screen sharing and SSH, as found on this network.
     private fun servicesOf(c: Computer) = services.found.filter { it.isOn(namesOf(c), endpoints(c).split(",")) }
 
-    /// Screen sharing and SSH of computers without AnyRemote, not added yet.
+    /// Screen sharing and SSH of computers without SnowRemote, not added yet.
     val foundServers: List<FoundService>
         get() = if (testNearby != null) emptyList() else FoundService.strangers(services.found, (computers.first + computers.second).map { namesOf(it) to endpoints(it).split(",") }, ssh.hosts.map { it.addr })
 

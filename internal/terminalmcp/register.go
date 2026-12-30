@@ -18,7 +18,7 @@ const (
 	ClaudeCode Client = "Claude Code"
 )
 
-var ErrConflict = errors.New("an unrelated anyremote MCP server is already configured")
+var ErrConflict = errors.New("an unrelated snowremote MCP server is already configured")
 
 type registration struct {
 	Command string   `toml:"command" json:"command"`
@@ -71,12 +71,12 @@ func LaunchJSON(dir string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	raw, err := json.MarshalIndent(map[string]map[string]registration{"mcpServers": {"anyremote": entry}}, "", "  ")
+	raw, err := json.MarshalIndent(map[string]map[string]registration{"mcpServers": {"snowremote": entry}}, "", "  ")
 	return string(raw), err
 }
 
 // Register checks or adds one user-scoped stdio entry. The selection stays
-// in AnyRemote, so a change never needs a second edit to a client's config.
+// in SnowRemote, so a change never needs a second edit to a client's config.
 func (c Client) Register(dir string, install bool) (bool, error) {
 	path, err := c.path()
 	if err != nil {
@@ -104,14 +104,14 @@ func (c Client) Register(dir string, install bool) (bool, error) {
 		if err = toml.Unmarshal(raw, &cfg); err != nil {
 			return false, err
 		}
-		old, exists = cfg.Servers["anyremote"]
+		old, exists = cfg.Servers["snowremote"]
 		if !exists && install {
 			// Append only our table. Preserve all comments and unrelated sections.
 			entry, err := toml.Marshal(want)
 			if err != nil {
 				return false, err
 			}
-			updated = append(slices.Clone(raw), []byte("\n[mcp_servers.anyremote]\n")...)
+			updated = append(slices.Clone(raw), []byte("\n[mcp_servers.snowremote]\n")...)
 			updated = append(updated, entry...)
 			if err = toml.Unmarshal(updated, &cfg); err != nil {
 				return false, err
@@ -137,13 +137,13 @@ func (c Client) Register(dir string, install bool) (bool, error) {
 				return false, errors.New("expected an mcpServers object")
 			}
 		}
-		if data, ok := servers["anyremote"]; ok {
+		if data, ok := servers["snowremote"]; ok {
 			exists = true
 			if err = json.Unmarshal(data, &old); err != nil {
 				return false, err
 			}
 		} else if install {
-			servers["anyremote"], _ = json.Marshal(want)
+			servers["snowremote"], _ = json.Marshal(want)
 			root["mcpServers"], _ = json.Marshal(servers)
 			updated, err = json.MarshalIndent(root, "", "  ")
 			if err != nil {

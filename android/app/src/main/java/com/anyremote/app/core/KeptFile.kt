@@ -16,7 +16,7 @@ data class KeptFile(val uri: Uri, val where: String)
 fun mimeOf(name: String): String =
     MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase()) ?: "application/octet-stream"
 
-/// Puts a file that arrived in the phone's 下载/AnyRemote; before Android 10, which wants a permission
+/// Puts a file that arrived in the phone's 下载/SnowRemote; before Android 10, which wants a permission
 /// for that, in the app's own folder. A name taken there gets a number.
 fun keepFile(context: Context, file: File): KeptFile {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
@@ -29,7 +29,7 @@ fun keepFile(context: Context, file: File): KeptFile {
     val values = ContentValues().apply {
         put(MediaStore.Downloads.DISPLAY_NAME, file.name)
         put(MediaStore.Downloads.MIME_TYPE, mimeOf(file.name))
-        put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/AnyRemote")
+        put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/SnowRemote")
         put(MediaStore.Downloads.IS_PENDING, 1)
     }
     val uri = cr.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: error("存不进手机的下载文件夹")
@@ -40,7 +40,7 @@ fun keepFile(context: Context, file: File): KeptFile {
         cr.delete(uri, null, null)
         throw e
     }
-    return KeptFile(uri, "已存到手机的 下载/AnyRemote")
+    return KeptFile(uri, "已存到手机的 下载/SnowRemote")
 }
 
 /// name in dir, or "name (2)" and so on when that is taken.

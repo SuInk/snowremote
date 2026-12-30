@@ -12,7 +12,7 @@ android {
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "com.anyremote.app"
+        applicationId = "com.snowremote.app"
         minSdk = 26
         targetSdk = 36
         // scripts/build-android.sh release sets these from the version in mygo.json.
@@ -29,7 +29,12 @@ android {
     val envAlias = System.getenv("ANDROID_KEY_ALIAS")
     val envStorePass = System.getenv("ANDROID_KEYSTORE_PASSWORD")
     val envKeyPass = System.getenv("ANDROID_KEY_PASSWORD")?.takeIf { it.isNotEmpty() } ?: envStorePass
-    val signingDir = File(System.getProperty("user.home"), "Library/Application Support/AnyRemote-signing")
+    val primarySigningDir = File(System.getProperty("user.home"), "Library/Application Support/SnowRemote-signing")
+    val signingDir = if (File(primarySigningDir, "signing.properties").isFile) {
+        primarySigningDir
+    } else {
+        File(System.getProperty("user.home"), "Library/Application Support/AnyRemote-signing")
+    }
     val signingProps = File(signingDir, "signing.properties")
     if (!envKeystore.isNullOrBlank() && !envAlias.isNullOrBlank() && !envStorePass.isNullOrBlank()) {
         signingConfigs.create("release") {

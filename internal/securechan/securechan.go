@@ -35,7 +35,7 @@ var (
 	ErrHostIDMismatch = errors.New("host identity does not match the expected host ID")
 	ErrCodeCommit     = errors.New("the computer changed its part of the approval code: someone may be in between")
 	ErrOpen           = errors.New("invalid message inside TLS")
-	ErrLegacy         = errors.New("对端不支持新版端到端加密，请更新两端的 AnyRemote")
+	ErrLegacy         = errors.New("对端不支持新版端到端加密，请更新两端的 SnowRemote")
 )
 
 type Channel struct {
@@ -250,7 +250,7 @@ func (ch *Channel) CodeCommit(hostNonceB64 string) (string, error) {
 		return "", err
 	}
 	state := ch.conn.ConnectionState()
-	commit, err := state.ExportKeyingMaterial("EXPORTER-AnyRemote-Approval-Commit", n, 32)
+	commit, err := state.ExportKeyingMaterial("EXPORTER-SnowRemote-Approval-Commit", n, 32)
 	if err != nil {
 		return "", err
 	}
@@ -281,7 +281,7 @@ func (ch *Channel) ApprovalCode(clientNonceB64, hostNonceB64 string) (string, er
 	}
 	state := ch.conn.ConnectionState()
 	// Fixed-size client and host values, in wire order.
-	code, err := state.ExportKeyingMaterial("EXPORTER-AnyRemote-Approval-Code", append(c, n...), 8)
+	code, err := state.ExportKeyingMaterial("EXPORTER-SnowRemote-Approval-Code", append(c, n...), 8)
 	if err != nil {
 		return "", err
 	}

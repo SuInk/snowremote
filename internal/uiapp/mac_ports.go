@@ -259,7 +259,7 @@ func (a *App) renderMacPorts(c *ui.Context) {
 					})
 				}
 			})
-			ui.Text(c, tr("只有这台 Mac 能打开，退出 AnyRemote 就停止。")).FontSize(11.5).TextColor(t.TextMuted).Padding(0, 4)
+			ui.Text(c, tr("只有这台 Mac 能打开，退出 SnowRemote 就停止。")).FontSize(11.5).TextColor(t.TextMuted).Padding(0, 4)
 		})
 		if away { // the form needs the computer
 			return

@@ -26,7 +26,7 @@ final class WebAuth: NSObject, ASWebAuthenticationPresentationContextProviding {
             session = s
             if !s.start() {
                 session = nil
-                cont.resume(throwing: NSError(domain: "AnyRemote", code: 0, userInfo: [NSLocalizedDescriptionKey: "无法打开登录页面"]))
+                cont.resume(throwing: NSError(domain: "SnowRemote", code: 0, userInfo: [NSLocalizedDescriptionKey: "无法打开登录页面"]))
             }
         }
     }

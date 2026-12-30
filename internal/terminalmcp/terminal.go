@@ -18,7 +18,7 @@ const (
 	readSize   = 16 << 10
 )
 
-// A slow reader must never block an SSH stream or the AnyRemote control loop.
+// A slow reader must never block an SSH stream or the SnowRemote control loop.
 type terminal struct {
 	target     target
 	writeMu    sync.Mutex

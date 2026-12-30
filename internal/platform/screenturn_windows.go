@@ -307,7 +307,7 @@ func (t *turnedScreen) undo() {
 	}
 }
 
-// undoLeftTurn puts back a display that an AnyRemote which ended all at once left turned.
+// undoLeftTurn puts back a display that an SnowRemote which ended all at once left turned.
 func undoLeftTurn() {
 	b, err := os.ReadFile(turnedNote())
 	if err != nil {

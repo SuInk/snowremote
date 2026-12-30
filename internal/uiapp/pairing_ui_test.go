@@ -331,7 +331,7 @@ func TestPreferencesAreFew(t *testing.T) {
 	click("反馈问题或建议", "提交反馈")
 	click("返回 关于", "反馈问题或建议")
 	a.settings.TailnetOn = true
-	if tt.HasText("AnyRemote " + shownVersion()) {
+	if tt.HasText("SnowRemote " + shownVersion()) {
 		t.Error("the version is at the foot of 设置's sidebar; it is in 关于")
 	}
 	click("设备组与网络", "登录 Tailscale", "用自建服务器", "其他网络", "WireGuard")

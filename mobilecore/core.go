@@ -1,4 +1,4 @@
-// Package mobilecore is AnyRemote's connection core for the native iOS app, bound to Swift with
+// Package mobilecore is SnowRemote's connection core for the native iOS app, bound to Swift with
 // gomobile (scripts/build-ios-native.sh). It wraps the same packages the desktop app uses —
 // clientconn (the end-to-end encrypted session), auth (this device's identity), discovery and the
 // app's Tailscale node and device group behind an API of strings, numbers and JSON, which is what
@@ -807,16 +807,16 @@ func classify(err error) (code, message string) {
 	case errors.Is(err, clientconn.ErrSelfConnect):
 		return ErrCodeSelf, "这是本机自己，不能连接并控制本机"
 	case errors.Is(err, securechan.ErrLegacy):
-		return ErrCodeUpgradeRequired, "请升级远端电脑上的 AnyRemote，再重新连接。"
+		return ErrCodeUpgradeRequired, "请升级远端电脑上的 SnowRemote，再重新连接。"
 	case errors.Is(err, clientconn.ErrHandshakeSealed):
 		return ErrCodeDenied, "未能验证配对码，请核对后重试"
 	case errors.Is(err, securechan.ErrHostIDMismatch):
 		return ErrCodeWrongHost, "这个地址上不是你要连的那台电脑，已停止连接"
-	case errors.As(err, &denied) && strings.Contains(denied.Reason, "AnyRemote 太旧"):
+	case errors.As(err, &denied) && (strings.Contains(denied.Reason, "SnowRemote 太旧") || strings.Contains(denied.Reason, "AnyRemote 太旧")):
 		return ErrCodeUpgradeRequired, denied.Reason
 	case errors.As(err, &denied) && denied.Reason != "":
 		return ErrCodeDenied, denied.Reason
-	case errors.Is(err, clientconn.ErrPINRequired), strings.Contains(msg, "Tailscale"), strings.Contains(msg, "请先用匹配码"), strings.Contains(msg, "同一账号"), strings.Contains(msg, "AnyRemote 账号"):
+	case errors.Is(err, clientconn.ErrPINRequired), strings.Contains(msg, "Tailscale"), strings.Contains(msg, "请先用匹配码"), strings.Contains(msg, "同一账号"), strings.Contains(msg, "SnowRemote 账号"), strings.Contains(msg, "AnyRemote 账号"):
 		// Older hosts may still describe the failure using the former account wording.
 		return ErrCodeNotOnAccount, "请先用匹配码关联设备，再在电脑上允许连接"
 	}
@@ -1806,7 +1806,7 @@ func (c *Core) StopDiscovery() {
 }
 
 // SendFile sends the file at path to the computer under name (its own name when empty), which
-// saves it in ~/Downloads/AnyRemote and, with paste, pastes it into windowID (a picture lands in a
+// saves it in ~/Downloads/SnowRemote and, with paste, pastes it into windowID (a picture lands in a
 // chat box). It blocks until the computer has it and returns protocol.FileResult as JSON; progress
 // comes as EventFileProgress for uploadID.
 func (c *Core) SendFile(uploadID, path, name string, windowID int64, paste bool) (string, error) {
@@ -1894,7 +1894,7 @@ func (c *Core) pumpAudio() {
 }
 
 // SetPIN sets a pairing code to send when connecting, "" for none: for a computer started with
-// anyremoted -pin, which also lets in devices off the Tailscale account that know the code
+// snowremoted -pin, which also lets in devices off the Tailscale account that know the code
 // (debug builds and tests).
 func (c *Core) SetPIN(pin string) {
 	c.mu.Lock()

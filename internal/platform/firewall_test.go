@@ -8,10 +8,10 @@ import (
 )
 
 func TestLANState(t *testing.T) {
-	const app = `C:\Users\me\AppData\Local\Programs\AnyRemote\AnyRemote.exe`
+	const app = `C:\Users\me\AppData\Local\Programs\SnowRemote\SnowRemote.exe`
 	expand := func(s string) string { return strings.ReplaceAll(s, "%USERPROFILE%", `C:\Users\me`) }
 	rule := func(action, rest string) string { return "v2.33|Action=" + action + "|Active=TRUE|Dir=In|" + rest }
-	const own = `Protocol=6|App=` + app + `|Name=AnyRemote|`
+	const own = `Protocol=6|App=` + app + `|Name=SnowRemote|`
 	for _, c := range []struct {
 		name  string
 		on    int
@@ -19,7 +19,7 @@ func TestLANState(t *testing.T) {
 		want  LANState
 	}{
 		{"no rules", fwPublic, nil, LANClosed},
-		{"ours", fwPrivate | fwPublic, []string{rule("Allow", `App=`+app+`|RA4=LocalSubnet|RA6=LocalSubnet|Name=AnyRemote|`)}, LANOpen},
+		{"ours", fwPrivate | fwPublic, []string{rule("Allow", `App=`+app+`|RA4=LocalSubnet|RA6=LocalSubnet|Name=SnowRemote|`)}, LANOpen},
 		{"another case, a variable", fwPublic, []string{rule("Allow", `Protocol=6|App=%UserProfile%\x.exe|Name=x|`), rule("Allow", strings.ReplaceAll(own, `C:\Users\me`, `%USERPROFILE%`))}, LANOpen},
 		{"only at home, on a public network too", fwPrivate | fwPublic, []string{rule("Allow", "Profile=Private|"+own)}, LANClosed},
 		{"only at home, and there", fwPrivate, []string{rule("Allow", "Profile=Private|"+own)}, LANOpen},

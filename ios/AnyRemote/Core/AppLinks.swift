@@ -4,8 +4,8 @@ import UIKit
 import UserNotifications
 
 /// One app on one computer, opened on its own — straight into its window, the way you'd open an
-/// app on the phone. Reached from a home-screen quick action (long-press AnyRemote's icon), an
-/// `anyremote://app/<app>?host=<computer>` link, or a Shortcuts action you can put on the home
+/// app on the phone. Reached from a home-screen quick action (long-press SnowRemote's icon), a
+/// `snowremote://app/<app>?host=<computer>` link, or a Shortcuts action you can put on the home
 /// screen as an icon of its own.
 struct RemoteAppLink: Codable, Hashable, Identifiable {
     var hostID: String
@@ -17,7 +17,7 @@ struct RemoteAppLink: Codable, Hashable, Identifiable {
 
     var url: URL {
         var c = URLComponents()
-        c.scheme = "anyremote"
+        c.scheme = "snowremote"
         c.host = "app"
         c.path = "/" + appID
         c.queryItems = [
@@ -36,7 +36,7 @@ struct RemoteAppLink: Codable, Hashable, Identifiable {
     }
 
     init?(url: URL) {
-        guard url.scheme == "anyremote", url.host == "app",
+        guard (url.scheme == "snowremote" || url.scheme == "anyremote"), url.host == "app",
               let c = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
         let id = c.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         guard !id.isEmpty else { return nil }
@@ -62,7 +62,7 @@ enum RecentApps {
         }
     }
 
-    /// The first four become the quick actions on AnyRemote's home-screen icon.
+    /// The first four become the quick actions on SnowRemote's home-screen icon.
     @MainActor
     static func publishQuickActions(_ list: [RemoteAppLink]) {
         let several = Set(list.map(\.hostID)).count > 1

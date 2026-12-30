@@ -83,7 +83,7 @@ var (
 func updateDataDir() string {
 	dir, err := mygo.App.Path(mygo.PathUserData)
 	if err != nil || dir == "" {
-		dir = filepath.Join(os.TempDir(), "AnyRemote")
+		dir = filepath.Join(os.TempDir(), "SnowRemote")
 	}
 	return dir
 }

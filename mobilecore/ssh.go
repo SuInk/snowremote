@@ -12,7 +12,7 @@ import (
 	"anyremote/internal/sshconn"
 )
 
-// SSH: terminals on servers that don't run AnyRemote. The phone signs in with a key of its own
+// SSH: terminals on servers that don't run SnowRemote. The phone signs in with a key of its own
 // (SSHPublicKey, for the server's authorized_keys) or a password; a server's key is trusted once
 // the user has checked its fingerprint. One SSH terminal is open at a time, beside the computer's.
 
@@ -111,7 +111,7 @@ func (c *Core) SSHPublicKey() string {
 	if err != nil {
 		return ""
 	}
-	line, _ := st.PublicKey("anyremote@" + c.deviceName)
+	line, _ := st.PublicKey("snowremote@" + c.deviceName)
 	return line
 }
 
@@ -381,7 +381,7 @@ func (c *Core) SSHKeysJSON() string {
 		out = append(out, st.Keys()...)
 		for i := range out {
 			if out[i].ID == sshconn.DeviceKeyID {
-				out[i].PublicKey += " anyremote@" + strings.Join(strings.Fields(c.deviceName), "-")
+				out[i].PublicKey += " snowremote@" + strings.Join(strings.Fields(c.deviceName), "-")
 			}
 		}
 	}

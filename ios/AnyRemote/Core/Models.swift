@@ -625,7 +625,7 @@ struct UnlockStatus: Codable, Equatable {
     }
 }
 
-/// A server reached over SSH (mobilecore/ssh.go): it doesn't run AnyRemote, the phone opens a shell on it.
+/// A server reached over SSH (mobilecore/ssh.go): it doesn't run SnowRemote, the phone opens a shell on it.
 struct SSHHost: Codable, Identifiable, Hashable {
     var id: String = ""
     var name: String = ""

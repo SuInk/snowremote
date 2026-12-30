@@ -309,7 +309,7 @@ func (a *App) renderSidebarSettings(c *ui.Context) {
 			words string // what searching finds it by, besides its name
 		}
 		places := map[string]place{
-			"account":     {"person.crop.circle", svgUser, tr("设备组 匹配码 关联设备 控制服务器 在线设备") + " Tailscale Headscale WireGuard AnyRemote " + tr("自己的网络")},
+			"account":     {"person.crop.circle", svgUser, tr("设备组 匹配码 关联设备 控制服务器 在线设备") + " Tailscale Headscale WireGuard SnowRemote " + tr("自己的网络")},
 			"general":     {"gearshape", svgGear, tr("被控制 远程控制 权限 保持唤醒 合盖 开机时打开 菜单栏 关闭窗口 语言") + " " + thisComputerName()},
 			"connections": {"laptopcomputer.and.iphone", svgLaptop, tr("局域网 陌生设备 请求连接 连接记录 有设备连上、收到消息或文件时通知 本机地址")},
 			"mcp":         {"apple.terminal", svgTerminal, "Codex Claude Code SSH AI " + tr("终端")},
@@ -502,7 +502,7 @@ func (a *App) renderSidebarFoot(c *ui.Context) {
 	selfSelected := a.page == navDevices && a.mode != modeWindowStream && !a.showingAllDevices() && a.chosenDevice().kind == devSelf
 	ui.Row(c).FillWidth().Padding(6, sideInset, 10, sideInset).Gap(4).Shrink(0).AlignItems(ui.Center).Children(func() {
 		b := ui.ButtonBase(c.Key("side-tailnet")).Grow(1).MinWidth(0).Height(44).Padding(0, 8).Radius(9).Gap(9).
-			AlignItems(ui.Center).Label(name + " " + sub).Tooltip("AnyRemote v" + shownVersion()).FocusRing(false)
+			AlignItems(ui.Center).Label(name + " " + sub).Tooltip("SnowRemote v" + shownVersion()).FocusRing(false)
 		sideFill(c, b, selfSelected)
 		b.Children(func() {
 			if signed {

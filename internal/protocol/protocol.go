@@ -274,7 +274,7 @@ type AppEntry struct {
 	Windows      []WindowInfo `json:"windows,omitempty"`
 }
 
-// TermSessionInfo describes a persistent headless PTY session managed by anyremoted.
+// TermSessionInfo describes a persistent headless PTY session managed by snowremoted.
 type TermSessionInfo struct {
 	SessionID string `json:"session_id"`
 	PresetID  string `json:"preset_id,omitempty"`
@@ -541,7 +541,7 @@ type StreamStats struct {
 	Encoder    string   `json:"encoder,omitempty"`     // "hardware" or "software"
 	EncoderIs  string   `json:"encoder_is,omitempty"`  // the video encoder's name: "VideoToolbox", "NVIDIA NVENC"…
 	Capture    string   `json:"capture,omitempty"`     // what takes the pictures: "ScreenCaptureKit", "X11", "DXGI"…
-	AppVersion string   `json:"app_version,omitempty"` // the computer's AnyRemote
+	AppVersion string   `json:"app_version,omitempty"` // the computer's SnowRemote
 	System     string   `json:"system,omitempty"`      // the computer's system: "macOS 15.1 (arm64)"
 	ClientIP   string   `json:"client_ip,omitempty"`   // the device's address, as the computer sees it
 
@@ -763,7 +763,7 @@ type StopWindowStreamRequest struct {
 }
 
 // FileChunk is part of a file the phone sends the computer, in order. The computer saves it in
-// ~/Downloads/AnyRemote; with Paste set, it then puts it on the clipboard and pastes it into
+// ~/Downloads/SnowRemote; with Paste set, it then puts it on the clipboard and pastes it into
 // WindowID (an image lands in a chat box as a picture).
 type FileChunk struct {
 	UploadID string `json:"upload_id"`
@@ -775,7 +775,7 @@ type FileChunk struct {
 	Paste    bool   `json:"paste,omitempty"`
 	WindowID uint32 `json:"window_id,omitempty"`
 	// Dir, on the first chunk, saves the file in that folder of the computer instead of
-	// ~/Downloads/AnyRemote (sent from the phone's file browser).
+	// ~/Downloads/SnowRemote (sent from the phone's file browser).
 	Dir string `json:"dir,omitempty"`
 }
 

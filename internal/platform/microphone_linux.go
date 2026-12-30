@@ -48,7 +48,7 @@ func openDesktopMic(rate int) (micSink, error) {
 				return openPipeWire(rate)
 			}
 		}
-		return nil, errors.New("请在运行 PipeWire 或 PulseAudio 的 Linux 桌面用户会话中启动 AnyRemote")
+		return nil, errors.New("请在运行 PipeWire 或 PulseAudio 的 Linux 桌面用户会话中启动 SnowRemote")
 	}
 	m := &pulseMic{client: client, conn: conn, fd: -1}
 	ok := false

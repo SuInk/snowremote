@@ -15,7 +15,7 @@ import (
 
 // MARK: - 设置 › 设备连接 › 隐私屏保
 //
-// What this Mac's own screens show while a device covers them. AnyRemote's mark is on all of them.
+// What this Mac's own screens show while a device covers them. SnowRemote's mark is on all of them.
 
 var privacyStyles = []platform.CurtainStyle{platform.CurtainUpdating, platform.CurtainBlack, platform.CurtainPicture}
 

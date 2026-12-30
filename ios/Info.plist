@@ -5,7 +5,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>zh_CN</string>
 	<key>CFBundleDisplayName</key>
-	<string>AnyRemote</string>
+	<string>SnowRemote</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -26,9 +26,10 @@
 	<array>
 		<dict>
 			<key>CFBundleURLName</key>
-			<string>net.0oq.anyremote</string>
+			<string>net.0oq.snowremote</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
+				<string>snowremote</string>
 				<string>anyremote</string>
 			</array>
 		</dict>
@@ -45,6 +46,7 @@
 	<string>用来把你说的话转成文字，发给电脑。</string>
 	<key>NSBonjourServices</key>
 	<array>
+		<string>_snowremote._tcp</string>
 		<string>_anyremote._tcp</string>
 		<string>_rfb._tcp</string>
 		<string>_ssh._tcp</string>

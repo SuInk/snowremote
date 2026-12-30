@@ -316,7 +316,7 @@ func (a *App) pairControls(c *ui.Context) {
 			}
 			return
 		}
-		hint("两台设备都打开 AnyRemote。生成匹配码后，在另一台设备的「关联设备」里输入。")
+		hint("两台设备都打开 SnowRemote。生成匹配码后，在另一台设备的「关联设备」里输入。")
 
 		if macButton(c.Key("group-code"), tr("生成匹配码"), false).Clicked() {
 			a.group.Command("create", "")
@@ -386,7 +386,7 @@ func (a *App) groupMark(c *ui.Context, size float32) {
 	sf(c, "network", svgNetwork, size).Color(c.Theme().Accent)
 }
 func (a *App) HandleOpenURL(raw string) {
-	if raw == "anyremote://pair" {
+	if raw == "snowremote://pair" || raw == "anyremote://pair" {
 		a.runUI(a.openPairDialog)
 	}
 }

@@ -37,7 +37,7 @@ func TestOpenSSHCodes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if k := c.SSHPublicKey(); !strings.HasPrefix(k, "ssh-ed25519 ") || !strings.HasSuffix(k, "anyremote@iPhone") {
+	if k := c.SSHPublicKey(); !strings.HasPrefix(k, "ssh-ed25519 ") || !strings.HasSuffix(k, "snowremote@iPhone") {
 		t.Fatalf("public key %q", k)
 	}
 	saved, err := c.SaveSSHHost(fmt.Sprintf(`{"name":"box","addr":%q,"port":%d,"user":"me","auth":"password"}`, srv.Addr, srv.Port))

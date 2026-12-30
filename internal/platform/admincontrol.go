@@ -2,7 +2,7 @@ package platform
 
 import "errors"
 
-// AdminState is how far this computer lets AnyRemote reach what Windows keeps from ordinary apps: the
+// AdminState is how far this computer lets SnowRemote reach what Windows keeps from ordinary apps: the
 // windows of programs run as administrator, the prompt that allows one, and the lock screen.
 type AdminState int
 

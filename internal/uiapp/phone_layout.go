@@ -13,7 +13,7 @@ import (
 
 // MARK: - The phone layout
 //
-// A window too narrow for the sidebar is laid out as the iPhone app is (ios/AnyRemote/Views): three
+// A window too narrow for the sidebar is laid out as the iPhone app is (ios/SnowRemote/Views): three
 // tabs, 电脑 · 工作台 · 设置, a centered title, computers as cards with their screen, and 工作台
 // unifying windows, terminals, and SSH servers. What a remote window looks like once open is mobile_ux.go's.
 
@@ -648,7 +648,7 @@ func (a *App) renderPhoneWorkspace(c *ui.Context) {
 						a.editSSH("")
 					}
 				})
-				ui.Text(c, tr("没装 AnyRemote 的电脑和服务器")).FontSize(12.5).
+				ui.Text(c, tr("没装 SnowRemote 的电脑和服务器")).FontSize(12.5).
 					TextColor(c.Theme().TextMuted).Padding(0, 16)
 			})
 		} else if found == 0 {
@@ -933,7 +933,7 @@ func (a *App) renderPhoneTerminals(c *ui.Context) {
 					a.editSSH("")
 				}
 			})
-			ui.Text(c, tr("没装 AnyRemote 的电脑和服务器")).FontSize(12.5).
+			ui.Text(c, tr("没装 SnowRemote 的电脑和服务器")).FontSize(12.5).
 				TextColor(c.Theme().TextMuted).Padding(0, 16)
 		})
 	})

@@ -7,7 +7,7 @@ struct AppStoreUpdateCard: View {
     private var title: String {
         switch release.destination {
         case .testFlight: say("测试版 \(release.displayVersion)", "Beta \(release.displayVersion)")
-        case .appStore: say("AnyRemote \(release.version) 已发布", "AnyRemote \(release.version) is available")
+        case .appStore: say("SnowRemote \(release.version) 已发布", "SnowRemote \(release.version) is available")
         }
     }
 

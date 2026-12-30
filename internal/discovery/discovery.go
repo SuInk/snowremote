@@ -32,12 +32,12 @@ type BeaconPacket struct {
 	Host  protocol.HostInfo `json:"host,omitempty"`
 }
 
-// DiscoveredHost represents a reachable anyremoted host on LAN or Tailscale.
+// DiscoveredHost represents a reachable snowremoted host on LAN or Tailscale.
 type DiscoveredHost struct {
 	Host     protocol.HostInfo `json:"host"`
 	Endpoint string            `json:"endpoint"` // host:port
 	// Others are more addresses of the same computer found the same way (each of its Tailscale
-	// nodes: the system app's and AnyRemote's own), to try alongside Endpoint.
+	// nodes: the system app's and SnowRemote's own), to try alongside Endpoint.
 	Others   []string  `json:"others,omitempty"`
 	Source   string    `json:"source"` // "lan", "tailscale", "manual"
 	LastSeen time.Time `json:"last_seen"`
@@ -384,7 +384,7 @@ func (s *Scanner) pollTailscaleAndLoopback(ctx context.Context, defaultPort int)
 		}
 
 		// Probe every online Tailscale / WireGuard peer concurrently and publish each answering
-		// computer immediately — never wait for unrelated non-AnyRemote peers to time out (8s).
+		// computer immediately — never wait for unrelated non-SnowRemote peers to time out (8s).
 		ips := tailnetPeerIPs()
 		if len(ips) == 0 {
 			return
@@ -495,7 +495,7 @@ func (s *Scanner) pollTailscaleAndLoopback(ctx context.Context, defaultPort int)
 	}
 }
 
-// Most devices on a tailnet don't run AnyRemote, and asking each of them every few seconds costs a
+// Most devices on a tailnet don't run SnowRemote, and asking each of them every few seconds costs a
 // phone data and battery, more so through a relay. One that doesn't answer is left alone for longer
 // each time, up to silentMax; a computer that answered within knownFor is always asked.
 const (
@@ -521,7 +521,7 @@ func (s silence) again(now time.Time) silence {
 const overlayProbeTimeout = 8 * time.Second
 
 // groupByHost makes one entry per computer from the answers to probing ips (found[i] answered for
-// ips[i]): every address that reached it, one on a direct path first, then AnyRemote's own node
+// ips[i]): every address that reached it, one on a direct path first, then SnowRemote's own node
 // (found last in ips) before the system Tailscale app's.
 func groupByHost(ips []string, found []*protocol.HostInfo, port int, path func(ip string) (string, string)) []DiscoveredHost {
 	type entry struct {
@@ -590,7 +590,7 @@ func probeHTTPInfo(ctx context.Context, endpoint string, timeout time.Duration) 
 // tailnetPeerIPs lists the peers of the Tailscale app and of the in-process Tailscale node
 // (internal/tailnet), each address once. A computer running both answers on each; the built-in
 // node's address comes last, so its probe is the one a computer is listed under (Upsert keeps the
-// last), as the way AnyRemote itself runs.
+// last), as the way SnowRemote itself runs.
 func tailnetPeerIPs() []string {
 	seen := map[string]bool{}
 	var out []string

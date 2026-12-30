@@ -11,10 +11,10 @@ func TestInstalledAt(t *testing.T) {
 		goos, bundle string
 		want         bool
 	}{
-		{"darwin", "/Applications/AnyRemote.app", true},
-		{"darwin", "/Users/me/Applications/AnyRemote.app", true},
-		{"darwin", "/Volumes/AnyRemote/AnyRemote.app", false},
-		{"darwin", "/Users/me/anyremote/dist/AnyRemote.app", false},
+		{"darwin", "/Applications/SnowRemote.app", true},
+		{"darwin", "/Users/me/Applications/SnowRemote.app", true},
+		{"darwin", "/Volumes/SnowRemote/SnowRemote.app", false},
+		{"darwin", "/Users/me/anyremote/dist/SnowRemote.app", false},
 		{"darwin", "", false},
 		{"windows", "", true},
 		{"linux", "", true},

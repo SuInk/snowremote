@@ -12,5 +12,5 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "AnyRemote"
+rootProject.name = "SnowRemote"
 include(":app")

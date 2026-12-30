@@ -30,7 +30,7 @@ data class AppRelease(
     val notes: List<String>,
 )
 
-/// Checks https://ar.0oq.net/download/releases.json for newer Android APK releases, downloads the
+/// Checks https://sr.0oq.net/download/releases.json for newer Android APK releases, downloads the
 /// APK into cache/updates/ with live progress, and hands it to Android's package installer.
 class AppUpdater(private val context: Context, private val scope: CoroutineScope) {
     private val prefs = context.getSharedPreferences("anyremote", Context.MODE_PRIVATE)
@@ -116,7 +116,7 @@ class AppUpdater(private val context: Context, private val scope: CoroutineScope
         val rel = available ?: return
         if (downloading) return
         val dir = File(context.cacheDir, "updates").apply { mkdirs() }
-        val target = File(dir, "anyremote-${rel.version}.apk")
+        val target = File(dir, "snowremote-${rel.version}.apk")
         // Reuse an already downloaded APK of the exact same version.
         if (target.exists() && target.length() > 100_000L) {
             readyApk = target
@@ -134,14 +134,14 @@ class AppUpdater(private val context: Context, private val scope: CoroutineScope
         needsInstallPermission = false
 
         downloadJob = scope.launch {
-            val part = File(dir, "anyremote-${rel.version}.apk.part")
+            val part = File(dir, "snowremote-${rel.version}.apk.part")
             val result = withContext(Dispatchers.IO) {
                 runCatching {
                     val conn = (URL(rel.apkUrl).openConnection() as HttpURLConnection).apply {
                         instanceFollowRedirects = true
                         connectTimeout = 12_000
                         readTimeout = 30_000
-                        setRequestProperty("User-Agent", "AnyRemote-Android/$currentVersion")
+                        setRequestProperty("User-Agent", "SnowRemote-Android/$currentVersion")
                     }
                     try {
                         val code = conn.responseCode
@@ -236,7 +236,7 @@ class AppUpdater(private val context: Context, private val scope: CoroutineScope
     }
 
     companion object {
-        const val FEED_URL = "https://ar.0oq.net/download/releases.json"
+        const val FEED_URL = "https://sr.0oq.net/download/releases.json"
         const val MIRROR_BASE = "https://dl.0oq.net/anyremote"
         private const val KEY_LAST_CHECK = "androidUpdateLastCheckMs"
         private const val KEY_SKIPPED = "androidUpdateSkippedVer"
@@ -269,7 +269,10 @@ class AppUpdater(private val context: Context, private val scope: CoroutineScope
             val revs = stable["revs"]?.jsonObject
             val rev = revs?.get("/download/android")?.jsonPrimitive?.content?.takeIf { it.isNotBlank() }
             val notes = stable["notes"]?.jsonArray?.mapNotNull { it.jsonPrimitive.content.takeIf(String::isNotBlank) }.orEmpty()
-            val base = "$MIRROR_BASE/download/v$version/anyremote.apk"
+            val files = stable["files"]?.jsonObject
+            val fileName = files?.get("/download/android")?.jsonPrimitive?.content?.takeIf { it.isNotBlank() }
+                ?: defaultApkFilename(version)
+            val base = "$MIRROR_BASE/download/v$version/$fileName"
             val apkUrl = if (rev != null) "$base?rev=${URLEncoder.encode(rev, "UTF-8")}" else base
             return AppRelease(version = version, apkUrl = apkUrl, sizeLabel = sizeLabel, notes = notes)
         }
@@ -286,6 +289,15 @@ class AppUpdater(private val context: Context, private val scope: CoroutineScope
                 if (rv != cv) return rv > cv
             }
             return false
+        }
+
+        internal fun defaultApkFilename(version: String): String {
+            val parts = parseVersionParts(version)
+            val maj = parts.getOrElse(0) { 0 }
+            val min = parts.getOrElse(1) { 0 }
+            val pat = parts.getOrElse(2) { 0 }
+            val legacy = maj == 0 && (min < 2 || (min == 2 && pat <= 23))
+            return if (legacy) "anyremote.apk" else "snowremote.apk"
         }
 
         private fun parseVersionParts(raw: String): List<Int> {

@@ -395,7 +395,7 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
         model.setPrefs(hostId, model.prefsOf(hostId).copy(privacy = privacy))
     }
     fun pinHome() {
-        if (link != null && !model.appLinks.pin(link)) model.alert = "这个桌面不支持添加快捷方式；长按 AnyRemote 的图标，最近用过的应用在那里"
+        if (link != null && !model.appLinks.pin(link)) model.alert = "这个桌面不支持添加快捷方式；长按 SnowRemote 的图标，最近用过的应用在那里"
     }
     fun shareLink() {
         val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, (link ?: return).uri.toString())
@@ -454,7 +454,7 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
             StreamBarItem.QUALITY -> RowButton(cell, item.icon, "画质：${quality.title}", label = "画质", on = over == Over.QUALITY) { toggle(Over.QUALITY) }
             StreamBarItem.PIP -> RowButton(cell, item.icon, item.title) {
                 over = null
-                if (pip?.enter() == false && events.stats != null) model.alert = "请在系统设置里允许 AnyRemote 使用画中画"
+                if (pip?.enter() == false && events.stats != null) model.alert = "请在系统设置里允许 SnowRemote 使用画中画"
             }
             StreamBarItem.SOUND -> RowButton(cell, soundIcon, item.title, on = model.sound.on) { model.sound.turn(!model.sound.on) }
             StreamBarItem.NETWORK -> RowButton(cell, item.icon, item.title, label = "网络", on = networkPinned) { networkShown = true }
@@ -1336,7 +1336,7 @@ fun UploadCapsule(upload: Upload, modifier: Modifier = Modifier) {
                     Icon(Icons.Outlined.CheckCircle, null, tint = Color(0xFF30D158), modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        if (upload.pasted) "${upload.name} 已粘贴到电脑上" else "${upload.name} 已存到电脑的「下载/AnyRemote」",
+                        if (upload.pasted) "${upload.name} 已粘贴到电脑上" else "${upload.name} 已存到电脑的「下载/SnowRemote」",
                         maxLines = 2, style = MaterialTheme.typography.bodySmall,
                     )
                 }

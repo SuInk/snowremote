@@ -61,7 +61,7 @@ func newConnLog(dir string) *connLog {
 // via is how a connection from remote (host:port) came.
 func via(remote string) (string, string) {
 	if remote == "relay" {
-		return "relay", "AnyRemote"
+		return "relay", "SnowRemote"
 	}
 	host, _, err := net.SplitHostPort(remote)
 	if err != nil {

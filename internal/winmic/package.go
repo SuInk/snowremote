@@ -39,7 +39,7 @@ func unpack(data []byte) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	dir, err := os.MkdirTemp("", "AnyRemote-Mic-")
+	dir, err := os.MkdirTemp("", "SnowRemote-Mic-")
 	if err != nil {
 		return "", err
 	}

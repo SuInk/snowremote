@@ -10,7 +10,7 @@ import (
 func TestGroupByHostKeepsEveryAddress(t *testing.T) {
 	mac := &protocol.HostInfo{HostID: "mac", Hostname: "plan.local"}
 	other := &protocol.HostInfo{HostID: "pc", Hostname: "pc"}
-	// The system app's address first, AnyRemote's own node's last (tailnetPeerIPs order).
+	// The system app's address first, SnowRemote's own node's last (tailnetPeerIPs order).
 	ips := []string{"100.71.61.107", "100.9.9.9", "100.126.190.86"}
 	found := []*protocol.HostInfo{mac, other, mac}
 	noPath := func(string) (string, string) { return "", "" }
@@ -21,7 +21,7 @@ func TestGroupByHostKeepsEveryAddress(t *testing.T) {
 	}
 	m := got[0]
 	if m.Host.HostID != "mac" || m.Endpoint != "100.126.190.86:24946" || len(m.Others) != 1 || m.Others[0] != "100.71.61.107:24946" {
-		t.Fatalf("AnyRemote's node first, then the system one: %+v", m)
+		t.Fatalf("SnowRemote's node first, then the system one: %+v", m)
 	}
 
 	direct := func(ip string) (string, string) {

@@ -87,7 +87,7 @@ func (k *adminKeeper) keepLogin(sessions map[uint32]adminSession, users map[stri
 	k.login, k.loginChild = next, child
 }
 
-func loginPipe(source uint32) string { return fmt.Sprintf(`\\.\pipe\AnyRemoteLogin-%d`, source) }
+func loginPipe(source uint32) string { return fmt.Sprintf(`\\.\pipe\SnowRemoteLogin-%d`, source) }
 
 var (
 	loginRetryAfter atomic.Int64

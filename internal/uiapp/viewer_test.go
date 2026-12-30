@@ -6,8 +6,8 @@ import (
 	"testing"
 )
 
-func TestAnyRemoteBadgeOnIcon(t *testing.T) {
-	out := withAnyRemoteBadge(appIconPNG)
+func TestSnowRemoteBadgeOnIcon(t *testing.T) {
+	out := withSnowRemoteBadge(appIconPNG)
 	img, _, err := image.Decode(bytes.NewReader(out))
 	if err != nil {
 		t.Fatal(err)
@@ -15,7 +15,7 @@ func TestAnyRemoteBadgeOnIcon(t *testing.T) {
 	if b := img.Bounds(); b.Dx() != 512 || b.Dy() != 512 {
 		t.Fatalf("badged icon %v, want 512x512", b)
 	}
-	if got := withAnyRemoteBadge([]byte("not a png")); string(got) != "not a png" {
+	if got := withSnowRemoteBadge([]byte("not a png")); string(got) != "not a png" {
 		t.Fatal("an undecodable icon should come back as it was")
 	}
 }

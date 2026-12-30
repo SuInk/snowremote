@@ -54,7 +54,7 @@ type desktopStreamState struct {
 }
 
 // localDisplayScale returns the physical pixel backing scale (1.0 on 1x QHD monitors, 2.0 on Retina)
-// of the monitor currently holding this AnyRemote window.
+// of the monitor currently holding this SnowRemote window.
 func (a *App) localDisplayScale() float64 {
 	if a.win == nil {
 		return 2.0

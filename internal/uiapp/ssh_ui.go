@@ -20,7 +20,7 @@ import (
 
 // MARK: - SSH servers
 //
-// Servers that don't run AnyRemote are reached over SSH, for a terminal, or over VNC and RDP, for
+// Servers that don't run SnowRemote are reached over SSH, for a terminal, or over VNC and RDP, for
 // their desktop (remote_desk_ui.go): they are listed with the computers, and a click opens them. This computer signs in with a key of its own, the user's
 // keys in ~/.ssh and their ssh-agent, or a password asked for each time.
 
@@ -563,7 +563,7 @@ func (a *App) renderSSHDialog(c *ui.Context) {
 	if f.id != "" {
 		title = tr("编辑服务器")
 	}
-	macDialog(c, &f.open, title, tr("没装 AnyRemote 也能连。"), func() {
+	macDialog(c, &f.open, title, tr("没装 SnowRemote 也能连。"), func() {
 		t := c.Theme()
 		// The input is made inside its column, after the label: made as an argument, it would land
 		// in the row around.

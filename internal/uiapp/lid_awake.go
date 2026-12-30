@@ -88,7 +88,7 @@ func installLidRule() error {
 		return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(s) + `"`
 	}
 	out, err := exec.Command("/usr/bin/osascript", "-e", "do shell script "+quote(lidRuleScript(os.Getuid()))+
-		" with prompt "+quote(tr("AnyRemote 要让这台 Mac 合上盖子也不睡眠。只需授权这一次。"))+
+		" with prompt "+quote(tr("SnowRemote 要让这台 Mac 合上盖子也不睡眠。只需授权这一次。"))+
 		" with administrator privileges").CombinedOutput()
 	if lidRuleInstalled() {
 		return nil

@@ -1,11 +1,11 @@
 {
-  "name": "AnyRemote",
-  "slug": "anyremote",
-  "identifier": "dev.anyremote.app",
+  "name": "SnowRemote",
+  "slug": "snowremote",
+  "identifier": "dev.snowremote.app",
   "version": "0.2.23",
-  "copyright": "Copyright © 2026 AnyRemote",
+  "copyright": "Copyright © 2026 SnowRemote",
   "license": "LicenseRef-SuInk-Limited-Redistribution",
-  "main": "./cmd/anyremote",
+  "main": "./cmd/snowremote",
   "icon": "resources/icon.png",
   "resourcesExclude": [
     "macos.entitlements",
@@ -14,6 +14,7 @@
   ],
   "out": "dist",
   "urlSchemes": [
+    "snowremote",
     "anyremote"
   ],
   "updates": {

@@ -173,7 +173,7 @@ private fun AppUpdateHost(updater: AppUpdater) {
                 }
                 if (updater.needsInstallPermission) {
                     Spacer(Modifier.height(10.dp))
-                    Text("请先在系统设置中允许 AnyRemote「安装未知应用」，授权后返回点「继续安装」。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                    Text("请先在系统设置中允许 SnowRemote「安装未知应用」，授权后返回点「继续安装」。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
                 }
                 updater.statusMessage?.let { msg ->
                     Spacer(Modifier.height(8.dp))
