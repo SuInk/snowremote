@@ -385,7 +385,7 @@ data class ConnectFailure(
             )
             Mobilecore.ErrCodeDenied -> ConnectFailure(
                 say("连不上", "Can't connect"), if ("被允许" in s.errorMessage || "还没在" in s.errorMessage) say("电脑上还没点「允许」。", "Allow wasn't clicked on the computer.") else s.errorMessage, // an older computer says it at length
-                if ("太旧" in s.errorMessage) "" else say("过半分钟再点「重新连接」。", "Wait half a minute, then tap Reconnect."), answered = true,
+                if ("太旧" in s.errorMessage || "校验" in s.errorMessage || "版本" in s.errorMessage) "" else say("过半分钟再点「重新连接」。", "Wait half a minute, then tap Reconnect."), answered = true,
             )
             Mobilecore.ErrCodeSelf -> ConnectFailure(say("连不上", "Can't connect"), say(s.errorMessage.removePrefix("连不上：").removePrefix("连接失败："), "That is this phone."), "")
             else -> {
@@ -395,7 +395,7 @@ data class ConnectFailure(
                     ConnectFailure(
                         say("未找到地址", "No address found"),
                         say("手机还没有这台电脑可用的连接地址。", "This phone has no address for this computer yet."),
-                        say("已用系统 Tailscale 组网？在「电脑」页点「+」→「用 IP 或域名连接」，填入电脑的 Tailscale IP。", "Using the Tailscale app? In Computers, tap +, then Connect by IP or hostname and enter the computer’s Tailscale IP."),
+                        say("已用系统 Tailscale 组网？在「电脑」页点「+」→「发现同网络设备」→「手动输入 IP 或域名连接」，填入电脑的 Tailscale IP。", "Using the Tailscale app? In Computers, tap +, Find nearby devices, then Connect by IP or hostname and enter the computer’s Tailscale IP."),
                         offerSignIn = signedOut, offerTailscale = !onTailscale, offerFeedback = true,
                     )
                 } else if (signedOut && !reachedHost) {

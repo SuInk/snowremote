@@ -405,6 +405,7 @@ struct OtherNetworksLink: View {
 struct OtherNetworkView: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.dismiss) private var dismiss
+    var onConnected: (() -> Void)? = nil
     @State private var address = ""
     @State private var name = ""
     @State private var wrong: String?
@@ -452,7 +453,9 @@ struct OtherNetworkView: View {
             }
         }
         .onChange(of: model.connection.phase) { _, p in
-            if tried, p == .connected { dismiss() }
+            if tried, p == .connected {
+                if let onConnected { onConnected() } else { dismiss() }
+            }
         }
     }
 

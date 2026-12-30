@@ -63,3 +63,37 @@ func TestApprovalCode(t *testing.T) {
 		}
 	}
 }
+
+func TestApprovalCodeAlternateBrandCompat(t *testing.T) {
+	phone, host := store(t), store(t)
+	client, server, err := pair(t, phone, host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, _ := NewCodeNonce()
+	h, _ := NewCodeNonce()
+	h2, _ := NewCodeNonce()
+
+	altCommit, err := server.codeCommitWith(altApprovalCommitLabel, h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := client.CheckCodeCommit(altCommit, h); err != nil {
+		t.Fatalf("alternate brand commit rejected: %v", err)
+	}
+	if err := client.CheckCodeCommit(altCommit, h2); !errors.Is(err, ErrCodeCommit) {
+		t.Fatalf("tampered nonce should fail: %v", err)
+	}
+	server.approvalAlt = true
+	wantCode, err := server.ApprovalCode(c, h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotCode, err := client.ApprovalCode(c, h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotCode != wantCode {
+		t.Fatalf("approval code mismatch: got %q want %q", gotCode, wantCode)
+	}
+}

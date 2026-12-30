@@ -783,7 +783,8 @@ struct ConnectFailure: Identifiable, Equatable {
             label = say("连不上", "Can't connect")
             // An older computer says it at length.
             reason = s.errorMessage.contains("被允许") || s.errorMessage.contains("还没在") ? say("电脑上还没点「允许」。", "Allow wasn't clicked on the computer.") : s.errorMessage
-            tip = s.errorMessage.contains("太旧") ? "" : say("过半分钟再点「重新连接」。", "Wait half a minute, then tap Reconnect.")
+            let noCooldown = s.errorMessage.contains("太旧") || s.errorMessage.contains("校验") || s.errorMessage.contains("版本")
+            tip = noCooldown ? "" : say("过半分钟再点「重新连接」。", "Wait half a minute, then tap Reconnect.")
             offerSignIn = false
             answered = true
             offerTailscale = false
@@ -797,7 +798,7 @@ struct ConnectFailure: Identifiable, Equatable {
             if s.errorCode == MobilecoreErrCodeNetwork, s.endpoint.isEmpty {
                 label = say("未找到地址", "No address found")
                 reason = say("手机还没有这台电脑可用的连接地址。", "This phone has no address for this computer yet.")
-                tip = say("已用系统 Tailscale 组网？在「电脑」页点「+」→「用 IP 或域名连接」，填入电脑的 Tailscale IP。", "Using the Tailscale app? In Computers, tap +, then Connect by IP or hostname and enter the computer’s Tailscale IP.")
+                tip = say("已用系统 Tailscale 组网？在「电脑」页点「+」→「发现同网络设备」→「手动输入 IP 或域名连接」，填入电脑的 Tailscale IP。", "Using the Tailscale app? In Computers, tap +, Find nearby devices, then Connect by IP or hostname and enter the computer’s Tailscale IP.")
             } else if !self_ && signedOut && !reachedHost {
                 label = say("无法连接", "Cannot connect")
                 reason = say("当前网络无法连接电脑。", "The computer is unreachable.")

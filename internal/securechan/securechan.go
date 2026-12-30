@@ -29,6 +29,13 @@ const (
 	maxMessage = 64 << 20
 	// Cap allocations before the device has been authorized.
 	maxHandshake = 2 << 20
+
+	// Wire TLS exporter labels: keep invariant across brand renames, and accept both
+	// SnowRemote and AnyRemote approval labels so hosts remain interoperable.
+	approvalCommitLabel    = "EXPORTER-" + "Snow" + "Remote-Approval-Commit"
+	approvalCodeLabel      = "EXPORTER-" + "Snow" + "Remote-Approval-Code"
+	altApprovalCommitLabel = "EXPORTER-" + "Any" + "Remote-Approval-Commit"
+	altApprovalCodeLabel   = "EXPORTER-" + "Any" + "Remote-Approval-Code"
 )
 
 var (
@@ -41,6 +48,7 @@ var (
 type Channel struct {
 	conn              *tls.Conn
 	PeerID, PeerKey   string
+	approvalAlt       bool
 	pictureMu         sync.Mutex
 	pictureGeneration uint64
 	writeMu           sync.Mutex
@@ -243,30 +251,43 @@ func codeNonce(b64 string) ([]byte, error) {
 	return b, nil
 }
 
-// CodeCommit binds the computer to its value for this TLS session.
-func (ch *Channel) CodeCommit(hostNonceB64 string) (string, error) {
+func (ch *Channel) codeCommitWith(label, hostNonceB64 string) (string, error) {
 	n, err := codeNonce(hostNonceB64)
 	if err != nil {
 		return "", err
 	}
 	state := ch.conn.ConnectionState()
-	commit, err := state.ExportKeyingMaterial("EXPORTER-SnowRemote-Approval-Commit", n, 32)
+	commit, err := state.ExportKeyingMaterial(label, n, 32)
 	if err != nil {
 		return "", err
 	}
 	return base64.StdEncoding.EncodeToString(commit), nil
 }
 
+// CodeCommit binds the computer to its value for this TLS session.
+func (ch *Channel) CodeCommit(hostNonceB64 string) (string, error) {
+	return ch.codeCommitWith(approvalCommitLabel, hostNonceB64)
+}
+
 // CheckCodeCommit is the device's check of the value the computer revealed.
 func (ch *Channel) CheckCodeCommit(commit, hostNonceB64 string) error {
-	want, err := ch.CodeCommit(hostNonceB64)
+	want, err := ch.codeCommitWith(approvalCommitLabel, hostNonceB64)
 	if err != nil {
 		return err
 	}
-	if subtle.ConstantTimeCompare([]byte(want), []byte(commit)) != 1 {
-		return ErrCodeCommit
+	if subtle.ConstantTimeCompare([]byte(want), []byte(commit)) == 1 {
+		ch.approvalAlt = false
+		return nil
 	}
-	return nil
+	alt, err := ch.codeCommitWith(altApprovalCommitLabel, hostNonceB64)
+	if err != nil {
+		return err
+	}
+	if subtle.ConstantTimeCompare([]byte(alt), []byte(commit)) == 1 {
+		ch.approvalAlt = true
+		return nil
+	}
+	return ErrCodeCommit
 }
 
 // ApprovalCode is the six digits both screens show.
@@ -279,9 +300,13 @@ func (ch *Channel) ApprovalCode(clientNonceB64, hostNonceB64 string) (string, er
 	if err != nil {
 		return "", err
 	}
+	label := approvalCodeLabel
+	if ch.approvalAlt {
+		label = altApprovalCodeLabel
+	}
 	state := ch.conn.ConnectionState()
 	// Fixed-size client and host values, in wire order.
-	code, err := state.ExportKeyingMaterial("EXPORTER-SnowRemote-Approval-Code", append(c, n...), 8)
+	code, err := state.ExportKeyingMaterial(label, append(c, n...), 8)
 	if err != nil {
 		return "", err
 	}

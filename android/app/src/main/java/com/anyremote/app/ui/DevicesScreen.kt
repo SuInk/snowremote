@@ -179,6 +179,7 @@ fun DevicesScreen(model: AppModel, arranging: Boolean, arrange: (Boolean) -> Uni
     }
     var adding by remember { mutableStateOf(false) }
     var byAddress by remember { mutableStateOf(false) }
+    var showingDiscovery by remember { mutableStateOf(false) }
     var newGroup by remember { mutableStateOf(false) }
     // 编辑: computers are dragged by their handles to another place or group, and ticked to be moved or
     // deleted together; 完成 puts the cards back.
@@ -223,9 +224,9 @@ fun DevicesScreen(model: AppModel, arranging: Boolean, arrange: (Boolean) -> Uni
                         IconButton(onClick = { plus = true }) { Icon(Icons.Filled.Add, "添加电脑或分组") }
                         DropdownMenu(expanded = plus, onDismissRequest = { plus = false }) {
                             DropdownMenuItem(
-                                text = { Text(say("用 IP 或域名连接", "Connect by IP or hostname")) },
-                                leadingIcon = { Icon(Icons.Outlined.Lan, null) },
-                                onClick = { plus = false; byAddress = true },
+                                text = { Text(say("发现同网络设备", "Find nearby devices")) },
+                                leadingIcon = { Icon(Icons.Outlined.WifiTethering, null) },
+                                onClick = { plus = false; showingDiscovery = true },
                             )
                             DropdownMenuItem(text = { Text(say("添加 SSH、VNC 或 RDP", "Add SSH, VNC or RDP")) }, leadingIcon = { Icon(Icons.Outlined.Laptop, null) }, onClick = { plus = false; adding = true })
                             DropdownMenuItem(text = { Text("新建分组") }, leadingIcon = { Icon(Icons.Outlined.Folder, null) }, onClick = { plus = false; newGroup = true })
@@ -250,6 +251,14 @@ fun DevicesScreen(model: AppModel, arranging: Boolean, arrange: (Boolean) -> Uni
                 ComputerList(model, query = bar.q, servers = true, arranging = arranging, ticked = ticked, groupBy = groupBy) { ticked = if (it in ticked) ticked - it else ticked + it }
             }
         }
+    }
+    if (showingDiscovery) {
+        NearbyDiscoverySheet(
+            model = model,
+            onDismiss = { showingDiscovery = false },
+            onManualAddress = { showingDiscovery = false; byAddress = true },
+            onManualAdd = { showingDiscovery = false; adding = true },
+        )
     }
     if (byAddress) OtherNetworkPage(model) { byAddress = false }
     if (adding) SshHostSheet(model, null) { adding = false }
@@ -320,12 +329,15 @@ fun ComputerList(
     var editingServer by remember { mutableStateOf<com.anyremote.app.core.SshHost?>(null) }
     var deletingServer by remember { mutableStateOf<com.anyremote.app.core.SshHost?>(null) }
     var showingDiscovery by remember { mutableStateOf(false) }
+    var byAddress by remember { mutableStateOf(false) }
     var addingManual by remember { mutableStateOf(false) }
+    if (byAddress) OtherNetworkPage(model) { byAddress = false }
     if (addingManual) SshHostSheet(model, null) { addingManual = false }
     if (showingDiscovery) {
         NearbyDiscoverySheet(
             model = model,
             onDismiss = { showingDiscovery = false },
+            onManualAddress = { showingDiscovery = false; byAddress = true },
             onManualAdd = { showingDiscovery = false; addingManual = true },
         )
     }
@@ -1286,7 +1298,12 @@ private fun NearbyDiscoveryBanner(count: Int, previewNames: List<String>, onClic
 /// Dedicated bottom sheet listing newly discovered LAN devices for one-tap connect or add.
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun NearbyDiscoverySheet(model: AppModel, onDismiss: () -> Unit, onManualAdd: () -> Unit) {
+private fun NearbyDiscoverySheet(
+    model: AppModel,
+    onDismiss: () -> Unit,
+    onManualAddress: () -> Unit,
+    onManualAdd: () -> Unit,
+) {
     val computers = model.computers.second.filter { it.found }
     val servers = model.foundServers
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -1300,7 +1317,7 @@ private fun NearbyDiscoverySheet(model: AppModel, onDismiss: () -> Unit, onManua
                 .padding(bottom = 20.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
-                Text("发现设备", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                Text(say("发现同网络设备", "Nearby devices"), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                 TextButton(onClick = onDismiss) { Text("完成") }
             }
             if (computers.isEmpty() && servers.isEmpty()) {
@@ -1394,12 +1411,20 @@ private fun NearbyDiscoverySheet(model: AppModel, onDismiss: () -> Unit, onManua
                 }
             }
             TextButton(
+                onClick = onManualAddress,
+                modifier = Modifier.align(Alignment.CenterHorizontally),
+            ) {
+                Icon(Icons.Outlined.Lan, null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(say("手动输入 IP 或域名连接", "Connect by IP or hostname"))
+            }
+            TextButton(
                 onClick = onManualAdd,
                 modifier = Modifier.align(Alignment.CenterHorizontally),
             ) {
                 Icon(Icons.Filled.Add, null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
-                Text("手动添加其他电脑（SSH / VNC / RDP）")
+                Text(say("手动添加 SSH / VNC / RDP", "Add SSH / VNC / RDP"))
             }
         }
     }

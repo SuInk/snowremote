@@ -49,7 +49,6 @@ struct ComputerList: View {
     /// Where the titles ("g:…") and the cards ("c:…") are in the list, to tell where a dragged card goes.
     @State private var frames = CardFrames()
     @State private var adding = false
-    @State private var byAddress = false
     @State private var showingDiscovery = false
     @State private var selectedNearby: Computer?
     @State private var selectedService: FoundService?
@@ -481,8 +480,8 @@ struct ComputerList: View {
                             .accessibilityLabel("分组与排序")
                         }
                         Menu {
-                            Button { byAddress = true } label: {
-                                Label(say("用 IP 或域名连接", "Connect by IP or hostname"), systemImage: "network")
+                            Button { showingDiscovery = true } label: {
+                                Label(say("发现同网络设备", "Find nearby devices"), systemImage: "dot.radiowaves.left.and.right")
                             }
                             Button { adding = true } label: {
                                 Label(say("添加 SSH、VNC 或 RDP", "Add SSH, VNC or RDP"), systemImage: "laptopcomputer")
@@ -518,14 +517,6 @@ struct ComputerList: View {
                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { adding = true }
                     }
                 )
-            }
-            .sheet(isPresented: $byAddress) {
-                NavigationStack {
-                    OtherNetworkView()
-                        .toolbar {
-                            ToolbarItem(placement: .cancellationAction) { Button("取消") { byAddress = false } }
-                        }
-                }
             }
             .sheet(isPresented: $adding) { SSHHostEditor(host: SSHHost()) }
             .presentsServers()
@@ -2048,14 +2039,19 @@ private struct NearbyDiscoverySheet: View {
                     }
                 }
                 Section {
+                    NavigationLink {
+                        OtherNetworkView(onConnected: { dismiss() })
+                    } label: {
+                        Label(say("手动输入 IP 或域名连接", "Connect by IP or hostname"), systemImage: "network")
+                    }
                     Button {
                         onManualAdd()
                     } label: {
-                        Label("手动添加其他电脑（SSH / VNC / RDP）", systemImage: "plus.circle")
+                        Label(say("手动添加 SSH / VNC / RDP", "Add SSH / VNC / RDP"), systemImage: "plus.circle")
                     }
                 }
             }
-            .navigationTitle("发现设备")
+            .navigationTitle(say("发现同网络设备", "Nearby devices"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {

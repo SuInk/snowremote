@@ -253,7 +253,7 @@ func readApprovalCode(sec *securechan.Channel, commit, own string) (string, erro
 		return "", errors.New("unexpected approval code message")
 	}
 	if err := sec.CheckCodeCommit(commit, hc.Nonce); err != nil {
-		return "", &ErrPairingDenied{Reason: "两边的核对信息对不上，可能有人在中间，已停止连接"}
+		return "", &ErrPairingDenied{Reason: "连接安全校验未通过，请确认两端已更新到最新版本后重试"}
 	}
 	return sec.ApprovalCode(own, hc.Nonce)
 }
