@@ -11,9 +11,8 @@ import (
 	"anyremote/internal/host"
 )
 
-// The computer refuses the phone on the local network and Tailscale doesn't get through: the phone asks
-// there when the person picked the computer, and otherwise says why, never as a network failure that is
-// tried again and again.
+// A manual LAN retry still needs a verified account or pairing. Background
+// retries must surface the Tailscale refusal without opening a prompt.
 func TestRefusedThenNoTailscale(t *testing.T) {
 	for _, tapped := range []bool{true, false} {
 		t.Run(fmt.Sprintf("tapped %v", tapped), func(t *testing.T) {
@@ -30,7 +29,10 @@ func TestRefusedThenNoTailscale(t *testing.T) {
 			srv.SetAccess(true, false)
 			srv.SetAccountOnly(true)
 			srv.SetLANAsking(true)
-			srv.SetPairingApprover(func(context.Context, host.PairingRequest) bool { return true })
+			srv.SetPairingApprover(func(context.Context, host.PairingRequest) bool {
+				t.Error("current phone requested legacy approval")
+				return false
+			})
 			dead, err := net.Listen("tcp", "127.0.0.1:0") // answers nobody, like a tailnet that is down
 			if err != nil {
 				t.Fatal(err)
@@ -54,8 +56,9 @@ func TestRefusedThenNoTailscale(t *testing.T) {
 				}
 			}
 			s := r.last()
-			if tapped && s.Phase != PhaseConnected {
-				t.Fatalf("not asked at the computer: %+v", s)
+			if tapped && (s.Phase != PhaseFailed || s.Endpoint != lan || s.ErrorCode != ErrCodeNotOnAccount ||
+				!strings.Contains(s.ErrorMessage, "匹配码") || s.ApprovalCode != "") {
+				t.Fatalf("expected pairing guidance at the original LAN address: %+v", s)
 			}
 			if !tapped && (s.Phase != PhaseFailed || s.ErrorCode != ErrCodeDenied || s.Endpoint != lan || !strings.Contains(s.ErrorMessage, "Tailscale")) {
 				t.Fatalf("want a refusal that says why: %+v", s)

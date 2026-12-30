@@ -7,10 +7,11 @@ import (
 	"testing"
 	"time"
 
+	"anyremote/internal/devicegroup"
 	"anyremote/internal/host"
 )
 
-// Refused over the Tailscale app, a computer is asked at its local address, where it has a person to ask.
+// A failed Tailscale route can fall back to a local address.
 func TestLANAddress(t *testing.T) {
 	const ts, lan = "100.64.0.9:7890", "192.168.1.9:7890"
 	for _, tc := range []struct {
@@ -31,9 +32,9 @@ func TestLANAddress(t *testing.T) {
 	}
 }
 
-// Tapped, and refused at an address that isn't the local one: the person at the computer is asked at
-// that one, and lets the phone in.
-func TestAsksAtLocalAddress(t *testing.T) {
+// A phone already paired with the local host can connect on the LAN
+// after another route refuses it, without requesting click-to-allow.
+func TestPairedPhoneRetriesLocalAddress(t *testing.T) {
 	var home string
 	ifs, _ := net.InterfaceAddrs()
 	for _, a := range ifs {
@@ -57,7 +58,10 @@ func TestAsksAtLocalAddress(t *testing.T) {
 		srv.SetAccess(true, false)
 		srv.SetAccountOnly(true)
 		srv.SetLANAsking(asking)
-		srv.SetPairingApprover(func(context.Context, host.PairingRequest) bool { return true })
+		srv.SetPairingApprover(func(context.Context, host.PairingRequest) bool {
+			t.Error("current phone requested legacy approval")
+			return false
+		})
 		return srv
 	}
 	away, local := start(false), start(true)
@@ -67,6 +71,10 @@ func TestAsksAtLocalAddress(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer c.Disconnect()
+	id := c.store.Identity()
+	local.SetGroup(devicegroup.State{Connected: true, Devices: []devicegroup.Device{
+		{ID: id.DeviceID, Key: id.PublicKeyBase64()},
+	}}, nil)
 	c.SetAskToConnect(true)
 	seq, ctx := c.begin()
 	ep := fmt.Sprintf("%s:%d", home, local.Port())
@@ -77,6 +85,6 @@ func TestAsksAtLocalAddress(t *testing.T) {
 		}
 	}
 	if s := r.last(); s.Phase != PhaseConnected || s.Endpoint != ep {
-		t.Fatalf("not asked at %s: %+v", ep, s)
+		t.Fatalf("failed to connect at %s: %+v", ep, s)
 	}
 }

@@ -85,82 +85,29 @@ func TestShortcutsAreTheComputersOwn(t *testing.T) {
 	}
 }
 
-// A computer on nobody's account asks the other one's person, as a phone does: both show the same
-// digits, and the answer (or giving up) ends the wait.
-func TestDesktopAsksToConnect(t *testing.T) {
-	for _, answer := range []string{"allow", "deny", "cancel"} {
-		t.Run(answer, func(t *testing.T) {
-			srv, err := host.NewServer(host.Config{ListenAddr: "127.0.0.1:0", ConfigDir: t.TempDir(), Platform: newFakeComputer(color.RGBA{40, 90, 160, 255})})
-			if err != nil {
-				t.Fatal(err)
-			}
-			ctx, cancel := context.WithCancel(context.Background())
-			defer cancel()
-			if err := srv.Start(ctx); err != nil {
-				t.Fatal(err)
-			}
-			defer srv.Shutdown()
-			srv.SetAccess(true, false)
-			srv.SetAccountOnly(true)
-			srv.SetLANAsking(true)
-			asked, say, ended := make(chan string, 1), make(chan bool, 1), make(chan struct{})
-			srv.SetPairingApprover(func(ctx context.Context, r host.PairingRequest) bool {
-				defer close(ended)
-				asked <- r.Code
-				select {
-				case ok := <-say:
-					return ok
-				case <-ctx.Done():
-					return false
-				}
-			})
-
-			a, err := New(Options{ConfigDir: t.TempDir()})
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer a.cleanup()
-			tt := ui.NewTesterWith(a.View, 1280, 820, ui.TesterOptions{Dark: true})
-			a.connectToEndpoint(hostEP(srv))
-			var code string
-			select {
-			case code = <-asked:
-			case <-time.After(5 * time.Second):
-				t.Fatal("the other computer wasn't asked")
-			}
-			if !pump(t, tt, 3*time.Second, func() bool { return tt.HasText(code) }) {
-				t.Fatalf("the digits %s aren't shown: %v", code, tt.Texts())
-			}
-			saveSnap(t, tt, "asking.png")
-			switch answer {
-			case "allow":
-				say <- true
-				if !pump(t, tt, 5*time.Second, func() bool { return a.conn != nil }) {
-					t.Fatalf("not connected: %q", a.failedMsg)
-				}
-			case "deny":
-				say <- false
-				if !pump(t, tt, 5*time.Second, func() bool { return a.failedMsg == "电脑上拒绝了这台设备" }) {
-					t.Fatalf("the refusal isn't told: %q", a.failedMsg)
-				}
-			case "cancel":
-				if err := tt.Click("取消"); err != nil {
-					t.Fatal(err)
-				}
-				tt.Frame()
-				select {
-				case <-ended:
-				case <-time.After(10 * time.Second):
-					t.Fatal("the question stayed up on the other computer")
-				}
-				if a.conn != nil || a.connecting {
-					t.Fatal("still connecting")
-				}
-			}
-			if !pump(t, tt, time.Second, func() bool { return !tt.HasText(code) }) {
-				t.Fatal("the digits stayed up")
-			}
-		})
+// A modern controller must not ask for the retired click-to-allow flow,
+// even if an older host still offers it. TestLANAskSheet and TestLANAsking
+// cover the original protocol's allow, deny, and cancellation paths.
+func TestDesktopShowsPairingGuidance(t *testing.T) {
+	srv := startHost(t, host.Config{Platform: newFakeComputer(color.RGBA{40, 90, 160, 255})})
+	srv.SetAccess(true, false)
+	srv.SetAccountOnly(true)
+	srv.SetLANAsking(true)
+	srv.SetPairingApprover(func(context.Context, host.PairingRequest) bool {
+		t.Error("current desktop requested legacy approval")
+		return false
+	})
+	a, err := New(Options{ConfigDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.cleanup()
+	tt := ui.NewTesterWith(a.View, 1280, 820, ui.TesterOptions{Dark: true})
+	a.connectToEndpoint(hostEP(srv))
+	if !pump(t, tt, 5*time.Second, func() bool { return a.failedMsg != "" }) ||
+		!strings.Contains(a.failedMsg, "匹配码") || strings.Contains(a.failedMsg, "TestFlight") ||
+		a.conn != nil || a.askingCode != "" || a.reconnecting {
+		t.Fatalf("expected pairing guidance without an approval prompt or retry, got %q", a.failedMsg)
 	}
 }
 
