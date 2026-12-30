@@ -73,8 +73,8 @@ func (a *App) renderMergeSheet(c *ui.Context) {
 	if name != "" && name[0] < 0x80 { // a Latin name stands apart from the Chinese around it
 		name = " " + name + " "
 	}
-	note := strings.Join(strings.Fields(fmt.Sprintf(tr("这个%s以前单独登录过 SnowRemote，有自己的设备。合并后，两边的登录方式和设备会在一起。"), name)), " ")
-	macDialog(c, &a.mergeAsk, tr("合并到一起？"), note, func() {
+	note := strings.Join(strings.Fields(fmt.Sprintf(tr("此%s已关联另一个 SnowRemote 账号。合并后，以下登录方式和设备将转入当前账号。"), name)), " ")
+	macDialog(c, &a.mergeAsk, tr("合并账号？"), note, func() {
 		t := c.Theme()
 		list := func(title string, items []string) {
 			if len(items) == 0 {
@@ -85,9 +85,9 @@ func (a *App) renderMergeSheet(c *ui.Context) {
 				ui.Text(c, strings.Join(items, tr("、"))).FontSize(13).LineHeight(1.45).FillWidth()
 			})
 		}
-		list(tr("一起过来的登录方式"), ways)
-		list(tr("一起过来的设备"), o.Devices)
-		ui.Text(c, tr("合并后不能再分开。装着旧版 App 的设备要重新登录一次。")).
+		list(tr("将转入的登录方式"), ways)
+		list(tr("将转入的设备"), o.Devices)
+		ui.Text(c, tr("合并后无法撤销。使用旧版应用的设备需要重新登录。")).
 			FontSize(12).LineHeight(1.45).TextColor(t.TextMuted).FillWidth()
 		a.sheetButtons(c, "merge", &a.mergeAsk, func() bool {
 			return macButton(c.Key("merge-go"), tr("合并"), true).Clicked()
@@ -124,7 +124,7 @@ func (a *App) mergeAccount() {
 		a.mergeAsk, a.acctMerge = false, nil
 		a.acctLinkPassword, a.acctNewPassDraft = false, ""
 		a.acctStatus = st
-		a.acctNote = tr("已合并。那些设备联网后会自动过来。")
+		a.acctNote = tr("账号已合并。设备联网后会自动同步。")
 		a.pushChainToHost()
 		a.refreshAccount()
 	})

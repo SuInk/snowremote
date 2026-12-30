@@ -856,10 +856,6 @@ private fun ComputerRow(model: AppModel, c: Computer, currentId: String, ask: (G
                     }
                     Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                if (!conn.connecting && model.upgradeForPairing(c.id)) {
-                    Text(say("可直连，升级电脑端后可用匹配码", "Direct connection available. Update the computer to pair by code."),
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
             }
             // What holding the card opens, in plain sight.
             if (edit != null) RowHandle(edit, c.name) else Box {

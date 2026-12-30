@@ -137,7 +137,7 @@ fun Root(model: AppModel) {
         AlertDialog(
             onDismissRequest = { model.tailnet.dismissAnyRemoteRemind() },
             title = { Text("$service 已登录，顺便登录 SnowRemote 吗？") },
-            text = { Text("登录同一个 SnowRemote 账号后，你的电脑和手机会自动互信、免配对码（不含中继功能，跨网需配合 Tailscale 等服务）。") },
+            text = { Text("同一账号设备自动互信；跨网搭配内置 Tailscale。") },
             confirmButton = {
                 TextButton(onClick = {
                     model.tailnet.dismissAnyRemoteRemind()
@@ -149,19 +149,35 @@ fun Root(model: AppModel) {
             },
         )
     }
-    if (model.account.remindTailscale && !model.tailnet.status.running && !model.wireguard.on && !signInFromTailnet) {
+    var showTailscaleRemind by remember { mutableStateOf(false) }
+    LaunchedEffect(model.account.remindTailscale, signInFromTailnet, model.showSignInSheet) {
+        if (model.account.remindTailscale && !signInFromTailnet && !model.showSignInSheet) {
+            kotlinx.coroutines.delay(220)
+            showTailscaleRemind = true
+        } else {
+            showTailscaleRemind = false
+        }
+    }
+    if (showTailscaleRemind && model.account.remindTailscale && !model.tailnet.status.running && !model.wireguard.on && !signInFromTailnet && !model.showSignInSheet) {
         AlertDialog(
-            onDismissRequest = { model.account.dismissTailscaleRemind() },
+            onDismissRequest = {
+                showTailscaleRemind = false
+                model.account.dismissTailscaleRemind()
+            },
             title = { Text("SnowRemote 已登录，顺便连接内置 Tailscale 吗？") },
-            text = { Text("SnowRemote 账号不具备中继功能；如需跨网互联，请连接内置 Tailscale 等服务。") },
+            text = { Text("已开启同账号自动互信；出门跨网连接，可继续登录内置 Tailscale。") },
             confirmButton = {
                 TextButton(onClick = {
+                    showTailscaleRemind = false
                     model.account.dismissTailscaleRemind()
                     model.tailnet.login(ctx)
                 }) { Text("用 Tailscale 登录") }
             },
             dismissButton = {
-                TextButton(onClick = { model.account.dismissTailscaleRemind() }) { Text("暂不") }
+                TextButton(onClick = {
+                    showTailscaleRemind = false
+                    model.account.dismissTailscaleRemind()
+                }) { Text("暂不") }
             },
         )
     }

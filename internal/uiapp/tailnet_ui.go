@@ -113,7 +113,7 @@ func (a *App) renderTailnetSection(c *ui.Context) {
 	// that nothing asks someone signed in to sign in.
 	if a.tailnetSignedIn() && !a.signedIn() {
 		groupedCard(c, func() {
-			macSettingRow(c, tr("登录 SnowRemote"), tr("同一账号设备自动互信、免配对码；不含中继功能，跨网互联需使用内置 Tailscale 等服务"), func() {
+			macSettingRow(c, tr("登录 SnowRemote"), tr("同一账号设备自动互信；跨网搭配内置 Tailscale"), func() {
 				if macButton(c.Key("tailnet-anyremote"), tr("登录…"), false).Clicked() {
 					a.openSignIn()
 				}
@@ -237,7 +237,7 @@ func (a *App) followTailnetLogin(c *ui.Context, st tailnet.Status) {
 func (a *App) renderTailnetAnyRemoteRemindDialog(c *ui.Context) {
 	open := a.tn.remindAnyRemote
 	macDialog(c, &open, tr("Tailscale 已登录，顺便登录 SnowRemote 吗？"),
-		tr("登录同一个 SnowRemote 账号后，你的电脑和手机会自动互信、免配对码（不含中继功能，跨网互联需使用内置 Tailscale 等服务）。"), func() {
+		tr("同一账号设备自动互信；跨网搭配内置 Tailscale。"), func() {
 			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 				ui.Spacer(c)
 				if macButton(c.Key("tailnet-remind-later"), tr("暂不"), false).Clicked() {

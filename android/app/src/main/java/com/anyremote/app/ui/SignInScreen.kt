@@ -146,7 +146,7 @@ fun SignInScreen(model: AppModel, close: (() -> Unit)? = null, anyRemoteOnly: Bo
             Text(
                 when {
                     acct.usingExisting -> "登录后，${wayName(acct.newWay?.provider ?: "")} 也会绑上，以后两种方式都能用"
-                    showAnyRemoteFocus -> say("同一账号的电脑和手机会自动互信、免配对码（不含中继功能，跨网互联需使用内置 Tailscale 等服务）", "Devices on the same account trust each other automatically with no pairing code (no relay; use built-in Tailscale across networks)")
+                    showAnyRemoteFocus -> say("同一账号设备自动互信；跨网搭配内置 Tailscale", "Devices on the same account trust each other automatically; use built-in Tailscale across networks.")
                     else -> say("两边登录同一个 Tailscale 账号", "Use the same Tailscale account on both")
                 },
                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
@@ -179,7 +179,7 @@ fun SignInScreen(model: AppModel, close: (() -> Unit)? = null, anyRemoteOnly: Bo
             }
             if (!acct.usingExisting && !showAnyRemoteFocus && ways.isNotEmpty()) {
                 Text(
-                    say("SnowRemote 账号不具备中继功能，如需跨网互联请使用内置 Tailscale 等服务。", "SnowRemote accounts do not provide traffic relaying; use built-in Tailscale or another network service across networks."),
+                    say("仅用于设备自动互信；跨网连接请搭配内置 Tailscale。", "Used for automatic device trust; use built-in Tailscale across networks."),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,

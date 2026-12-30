@@ -113,8 +113,8 @@ func (a *App) renderSignInHome(c *ui.Context) {
 	t := c.Theme()
 	if a.tailscaleOffered() {
 		ui.Text(c, a.tailscaleSub()).FontSize(12.5).LineHeight(1.45).TextColor(t.TextMuted).FillWidth()
-	} else if !a.acctUseExisting {
-		ui.Text(c, tr("登录同一个 SnowRemote 账号后，你的电脑和手机会自动互信、免配对码（不含中继功能，跨网互联需使用内置 Tailscale 等服务）。")).FontSize(12.5).LineHeight(1.45).TextColor(t.TextMuted).FillWidth()
+	} else {
+		ui.Text(c, tr("同一账号设备自动互信；跨网搭配内置 Tailscale")).FontSize(12.5).LineHeight(1.45).TextColor(t.TextMuted).FillWidth()
 	}
 	ui.Box(c).Height(8)
 	a.renderSignInChoices(c)
@@ -198,7 +198,7 @@ func (a *App) renderSignInChoices(c *ui.Context) {
 		})
 	}
 	if a.tailscaleOffered() && len(ways) > 0 {
-		ui.Text(c, tr("SnowRemote 账号不具备中继功能，如需跨网互联请搭配内置 Tailscale 等服务。")).FontSize(11.5).LineHeight(1.4).TextColor(t.TextMuted).TextAlign(ui.Center).FillWidth().Padding(4, 4, 0, 4)
+		ui.Text(c, tr("仅用于设备自动互信；跨网连接请搭配内置 Tailscale。")).FontSize(11.5).LineHeight(1.4).TextColor(t.TextMuted).TextAlign(ui.Center).FillWidth().Padding(4, 4, 0, 4)
 	}
 	if a.acctErr != "" {
 		ui.Text(c, a.acctErr).FontSize(12).LineHeight(1.4).TextColor(t.Danger).Padding(0, 2)

@@ -175,15 +175,11 @@ func TestMacSignInWithGitHub(t *testing.T) {
 	gh.code, gh.verifier = "the-code", a.oauth.flow.Verifier
 	gh.mu.Unlock()
 	a.HandleOpenURL("anyremote://auth/github?code=the-code&state=" + url.QueryEscape(a.oauth.flow.State))
-	// GitHub is new to the service: nothing is made before the person says so.
-	if !pump(t, tt, 10*time.Second, func() bool { return tt.HasText("以前用过 SnowRemote 吗？") }) || a.signedIn() {
-		t.Fatalf("not asked; signed in %v, err %q; texts: %v", a.signedIn(), a.acctErr, tt.Texts())
-	}
-	snap(t, tt, "desktop_newway_ask.png")
-	if err := tt.Click("第一次用"); err != nil {
-		t.Fatal(err)
-	}
+	// The first callback completes sign-in without a second prompt.
 	if !pump(t, tt, 10*time.Second, func() bool { return a.signedIn() && !a.signInOpen && !tt.HasText("请抄下恢复码") }) {
 		t.Fatalf("after GitHub: signed in %v, dialog %v, err %q; texts: %v", a.signedIn(), a.signInOpen, a.acctErr, tt.Texts())
+	}
+	if a.settings.LastSignInWay != "github" || a.acctStatus.AccountID == "" || len(a.acctStatus.Identities) != 1 {
+		t.Fatalf("first GitHub sign-in: %+v", a.acctStatus)
 	}
 }
