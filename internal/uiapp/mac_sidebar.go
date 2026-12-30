@@ -113,6 +113,7 @@ func (a *App) renderSidebarCard(c *ui.Context, barH float32) {
 			return // 我的设备 at the top goes back, and 关于 has the version
 		}
 		a.renderSidebarPhoneFiles(c)
+		a.renderSidebarUpdateNotice(c)
 		// Padding, not a margin, which would push the full-width line out over the card's right edge.
 		ui.Box(c).FillWidth().Shrink(0).Padding(0, sideInset+4).Children(func() {
 			ui.Box(c).FillWidth().Height(0.5).Background(t.Text.Alpha(0.07))

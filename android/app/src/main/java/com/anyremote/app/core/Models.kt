@@ -288,10 +288,10 @@ fun cardsPlaced(rows: List<Pair<String?, List<String>>>, id: String, group: Stri
 /// The one connected, and those only found nearby, stay. passwords: the computers with an unlock password
 /// saved here, which goes with them. The same as the iPhone app's.
 class DeletePlan(picked: List<Computer>, current: String, passwords: Set<String> = emptySet()) {
-    val computers = picked.filter { it.saved != null && it.id != current }
+    val computers = picked.filter { (it.saved != null || it.onAccount) && it.id != current }
     val title = if (computers.isEmpty()) "没有可删除的电脑" else "删除 ${computers.size} 台电脑？"
     val note = if (computers.isEmpty()) "正连着或没存在手机里的电脑不能删。" else (if (computers.any { it.id in passwords }) PASSWORD_TOO else "") +
-        (if (computers.any { it.onAccount }) "账号或设备组里的仍会显示。" else "下次要重新连接。") +
+        (if (computers.any { it.onAccount }) "会同时从当前账号或设备组中移除。" else "下次要重新连接。") +
         (picked.size - computers.size).let { if (it > 0) "另有 $it 台正连着或没存在手机里，不删。" else "" }
 
     companion object {
@@ -299,7 +299,7 @@ class DeletePlan(picked: List<Computer>, current: String, passwords: Set<String>
 
         /// What is said before one computer is deleted.
         fun note(c: Computer, password: Boolean) =
-            (if (password) PASSWORD_TOO else "") + if (c.onAccount) "它在你的账号或设备组里，仍会显示。" else "下次要重新连接。"
+            (if (password) PASSWORD_TOO else "") + if (c.onAccount) "会同时从当前账号或设备组中移除。" else "下次要重新连接。"
     }
 }
 
@@ -358,9 +358,10 @@ data class ConnectFailure(
     val offerSignIn: Boolean = false,
     /// The computer was reached: it isn't offline, whatever the list knows.
     val answered: Boolean = false,
-    /// Not reached, and the phone isn't on Tailscale: away from home that is the way there; the
-    /// account's relay is only a fallback, with little bandwidth.
+    /// Not reached, and the phone isn't on Tailscale: away from home that is the way there.
     val offerTailscale: Boolean = false,
+    /// No reachable endpoint was discovered for this computer: offer direct IP entry.
+    val offerManualAddress: Boolean = false,
     /// Nothing the person can surely put right: 反馈 is offered. One that was refused says what to do.
     val offerFeedback: Boolean = false,
 ) {
@@ -376,31 +377,44 @@ data class ConnectFailure(
             )
             Mobilecore.ErrCodeNotOnAccount -> ConnectFailure(
                 say("需要授权", "Approval required"), say("请登录同一账号，或使用匹配码关联设备。", "Sign in to the same account, or pair with a matching code."), "",
-                offerSignIn = signedOut, answered = true,
+                offerSignIn = true, answered = true,
             )
             Mobilecore.ErrCodeWrongHost -> ConnectFailure(
                 say("不是这台", "Not this one"), say("这个地址上不是你要连的电脑，已停止连接。", "Another computer answered at this address, so it stopped."),
                 say("电脑重装过的话，删掉它再重新添加。", "If you reinstalled the computer, delete it here and add it again."),
                 offerFeedback = true,
             )
-            Mobilecore.ErrCodeDenied -> ConnectFailure(
-                say("需要授权", "Approval required"), if ("被允许" in s.errorMessage || "还没在" in s.errorMessage) say("请登录同一账号，或使用匹配码关联设备。", "Sign in to the same account, or pair with a matching code.") else s.errorMessage, // an older computer says it at length
-                if ("太旧" in s.errorMessage || "校验" in s.errorMessage || "版本" in s.errorMessage) "" else say("过半分钟再点「重新连接」。", "Wait half a minute, then tap Reconnect."), answered = true,
-            )
-            Mobilecore.ErrCodeSelf -> ConnectFailure(say("连不上", "Can't connect"), say(s.errorMessage.removePrefix("连不上：").removePrefix("连接失败："), "That is this phone."), "")
+            Mobilecore.ErrCodeDenied -> {
+                val needsAuth = "被允许" in s.errorMessage || "还没在" in s.errorMessage || "还没允许" in s.errorMessage || "匹配码" in s.errorMessage || "同一账号" in s.errorMessage
+                val noCooldown = "太旧" in s.errorMessage || "校验" in s.errorMessage || "版本" in s.errorMessage
+                ConnectFailure(
+                    say("连接失败", "Connection failed"),
+                    if (needsAuth) say("请登录同一账号，或使用匹配码关联设备。", "Sign in to the same account, or pair with a matching code.") else s.errorMessage,
+                    if (noCooldown) "" else say("关联匹配码或登录同一账号后可直接连接；若仅在电脑弹窗确认，请过半分钟再点「重新连接」。", "Pair with a code or sign in to the same account to connect right away, or wait half a minute to ask again."),
+                    offerSignIn = !noCooldown,
+                    answered = true,
+                )
+            }
+            Mobilecore.ErrCodeSelf -> ConnectFailure(say("连接失败", "Connection failed"), say(s.errorMessage.removePrefix("连不上：").removePrefix("连接失败："), "That is this phone."), "")
             else -> {
                 val t = s.errorMessage.removePrefix("连不上：").removePrefix("连接失败：")
                 val reachedHost = "没在运行" in t
                 if (s.errorCode == Mobilecore.ErrCodeNetwork && s.endpoint.isEmpty()) {
                     ConnectFailure(
-                        say("未找到地址", "No address found"),
-                        say("手机还没有这台电脑可用的连接地址。", "This phone has no address for this computer yet."),
-                        say("已用系统 Tailscale 组网？在「电脑」页点「+」→「发现同网络设备」→「手动输入 IP 或域名连接」，填入电脑的 Tailscale IP。", "Using the Tailscale app? In Computers, tap +, Find nearby devices, then Connect by IP or hostname and enter the computer’s Tailscale IP."),
-                        offerSignIn = signedOut, offerTailscale = !onTailscale, offerFeedback = true,
+                        say("未找到可用地址", "No reachable address"),
+                        say("这台电脑可能未打开 SnowRemote，或与手机不在同一网络。", "This computer may not have SnowRemote open, or is on another network."),
+                        if (onTailscale) {
+                            say("SnowRemote 账号不含中继功能：跨网请确认电脑端也已启用同一「内置 Tailscale」；若使用系统 Tailscale 等其他组网，可在「+」→「手动添加」或点下方直接输入电脑 IP 连接。",
+                                "SnowRemote accounts have no relay: make sure built-in Tailscale is enabled on the computer too, or enter its IP manually if using system Tailscale / another VPN.")
+                        } else {
+                            say("SnowRemote 账号不含中继功能：跨网请在两端启用同一「内置 Tailscale」；若使用系统 Tailscale 等其他组网，可在「+」→「手动添加」或点下方直接输入电脑 IP 连接。",
+                                "SnowRemote accounts have no relay: enable built-in Tailscale on both devices across networks, or enter its IP manually if using system Tailscale / another VPN.")
+                        },
+                        offerSignIn = signedOut, offerTailscale = !onTailscale, offerManualAddress = true, offerFeedback = true,
                     )
                 } else if (signedOut && !reachedHost) {
                     ConnectFailure(
-                        label = say("无法连接", "Cannot connect"),
+                        label = say("连接失败", "Connection failed"),
                         reason = say("当前网络无法连接电脑。", "The computer is unreachable."),
                         tip = say("检查电脑是否在线，或用匹配码关联设备。", "Check the computer is online or pair it with a code."),
                         offerSignIn = true,
@@ -409,7 +423,7 @@ data class ConnectFailure(
                     )
                 } else {
                     ConnectFailure(
-                        say("连不上", "Can't connect"), say(t, "The computer may be off, or not on this network."),
+                        say("连接失败", "Connection failed"), say(t, "The computer may be off, or not on this network."),
                         say("看看电脑是不是开着、连着网。", "Check that it is on and online."),
                         offerSignIn = signedOut,
                         offerTailscale = !onTailscale,

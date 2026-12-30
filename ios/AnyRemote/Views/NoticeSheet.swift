@@ -35,6 +35,7 @@ struct FailureSheet: View {
     var note = ""
     let retry: () -> Void
     @State private var feedback = false
+    @State private var manualAdd = false
     @State private var height: CGFloat = 320
 
     var body: some View {
@@ -50,12 +51,35 @@ struct FailureSheet: View {
                 if !failure.tip.isEmpty {
                     Text(failure.tip).font(.subheadline).foregroundStyle(.secondary).padding(.top, 8)
                 }
-                if failure.offerSignIn, !model.grouped {
-                    Button { dismiss(); model.openDevices() } label: {
-                        Text(say("关联设备", "Pair device")).font(.headline).frame(maxWidth: .infinity, minHeight: 40)
+                if failure.offerSignIn {
+                    HStack(spacing: 10) {
+                        Button {
+                            dismiss()
+                            model.openPairCode(showOwnCode: false)
+                        } label: {
+                            Text(say("输入匹配码", "Enter code")).font(.headline).frame(maxWidth: .infinity, minHeight: 40)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        Button {
+                            dismiss()
+                            model.openPairCode(showOwnCode: true)
+                        } label: {
+                            Text(say("显示匹配码", "Show code")).font(.headline).frame(maxWidth: .infinity, minHeight: 40)
+                        }
+                        .buttonStyle(.bordered)
                     }
-                    .buttonStyle(.borderedProminent)
                     .padding(.top, 24)
+                    Button {
+                        dismiss()
+                        model.openAccountFromPrompt()
+                    } label: {
+                        let acctTitle = model.signedIn
+                            ? say("查看当前账号（\(model.accountName)）", "Account (\(model.accountName))")
+                            : say("登录 SnowRemote 账号", "Sign in to SnowRemote")
+                        Text(acctTitle).font(.headline).lineLimit(1).frame(maxWidth: .infinity, minHeight: 40)
+                    }
+                    .buttonStyle(.bordered)
+                    .padding(.top, 10)
                     Button { dismiss(); retry() } label: {
                         Text(say("重新连接", "Reconnect")).font(.headline).frame(maxWidth: .infinity, minHeight: 40)
                     }
@@ -73,7 +97,16 @@ struct FailureSheet: View {
                         dismiss()
                         model.tailnetLogin()
                     } label: {
-                        Text(say("用 Tailscale 登录", "Sign in with Tailscale")).font(.headline).frame(maxWidth: .infinity, minHeight: 40)
+                        Text(say("启用内置 Tailscale", "Enable built-in Tailscale")).font(.headline).frame(maxWidth: .infinity, minHeight: 40)
+                    }
+                    .buttonStyle(.bordered)
+                    .padding(.top, 10)
+                }
+                if failure.offerManualAddress {
+                    Button {
+                        manualAdd = true
+                    } label: {
+                        Text(say("手动输入 IP 连接", "Connect by IP manually")).font(.headline).frame(maxWidth: .infinity, minHeight: 40)
                     }
                     .buttonStyle(.bordered)
                     .padding(.top, 10)
@@ -87,6 +120,14 @@ struct FailureSheet: View {
         .modifier(BottomPanel(height: height))
         .onChange(of: model.grouped) { _, signedIn in
             if signedIn { dismiss() }
+        }
+        .onChange(of: model.connection.phase) { _, p in
+            if p == .connected { dismiss() }
+        }
+        .sheet(isPresented: $manualAdd) {
+            var host = SSHHost()
+            let _ = { host.name = name }()
+            SSHHostEditor(host: host, allowSnowRemote: true)
         }
         .connectFeedback($feedback, "连不上电脑。")
     }

@@ -41,11 +41,11 @@ struct DeletePlan {
 
     /// passwords: the computers with an unlock password saved here, which goes with them.
     init(picked: [Computer], current: String, passwords: Set<String> = []) {
-        computers = picked.filter { $0.saved != nil && $0.id != current }
+        computers = picked.filter { ($0.saved != nil || $0.onAccount) && $0.id != current }
         let kept = picked.count - computers.count
         title = computers.isEmpty ? "没有可删除的电脑" : "删除 \(computers.count) 台电脑？"
         note = computers.isEmpty ? "正连着或没存在手机里的电脑不能删。" : (computers.contains { passwords.contains($0.id) } ? Self.passwordToo : "")
-            + (computers.contains(where: \.onAccount) ? "账号或设备组里的仍会显示。" : "下次要重新连接。")
+            + (computers.contains(where: \.onAccount) ? "会同时从当前账号或设备组中移除。" : "下次要重新连接。")
             + (kept > 0 ? "另有 \(kept) 台正连着或没存在手机里，不删。" : "")
     }
 
@@ -53,7 +53,7 @@ struct DeletePlan {
 
     /// What is said before one computer is deleted.
     static func note(for c: Computer, password: Bool) -> String {
-        (password ? passwordToo : "") + (c.onAccount ? "它在你的账号或设备组里，仍会显示。" : "下次要重新连接。")
+        (password ? passwordToo : "") + (c.onAccount ? "会同时从当前账号或设备组中移除。" : "下次要重新连接。")
     }
 }
 
@@ -66,11 +66,44 @@ final class AppModel: ObservableObject {
     @Published var showComputers = false
     /// Opens 设置 → 设备互联 directly from pairing prompts on 电脑.
     @Published var openDevicesPage = false
+    /// Opens 设置 → SnowRemote 账号 directly from authorization prompts.
+    @Published var openAccountPage = false
+    /// Presents the matching-code drawer or SnowRemote sign-in sheet from connection failure prompts.
+    @Published var showPairSheet = false
+    @Published var showSignInSheet = false
 
     func openDevices() {
         showComputers = false
         tab = .me
         openDevicesPage = true
+    }
+
+    func openPairCode(showOwnCode: Bool = false) {
+        showComputers = false
+        connectPrompt = nil
+        if showOwnCode {
+            groupCommand("create")
+        } else {
+            groupCommand("dismiss")
+        }
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(220))
+            showPairSheet = true
+        }
+    }
+
+    func openAccountFromPrompt() {
+        showComputers = false
+        connectPrompt = nil
+        if signedIn {
+            tab = .me
+            openAccountPage = true
+        } else {
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(220))
+                showSignInSheet = true
+            }
+        }
     }
     @Published private(set) var connection = ConnectionState()
     @Published private(set) var snapshot: StateSnapshot?
@@ -137,12 +170,77 @@ final class AppModel: ObservableObject {
     private let webAuth = WebAuth()
     private let appleAuth = AppleAuth()
 
+    @Published private var pendingRemovedAccountIDs: Set<String> = []
+
     var linkedDevices: [GroupDevice] {
         let active = signedIn && account?.active == true
-        return GroupDevice.merged(group?.devices ?? [], account: active ? account?.devices ?? [] : [])
+        let groupList = (group?.devices ?? []).filter { !pendingRemovedAccountIDs.contains($0.deviceID) }
+        let acctList = (active ? account?.devices ?? [] : []).filter { !pendingRemovedAccountIDs.contains($0.deviceID) }
+        return GroupDevice.merged(groupList, account: acctList)
     }
 
     func isGroupDevice(_ id: String) -> Bool { group?.devices?.contains { $0.id == id } == true }
+
+    func isAccountDevice(_ id: String) -> Bool {
+        signedIn && account?.active == true && account?.devices.contains { $0.deviceID == id } == true
+    }
+
+    func isSavedComputer(_ id: String) -> Bool {
+        saved.contains { $0.hostID == id }
+    }
+
+    func canRemoveDevice(_ id: String, isSelf: Bool = false) -> Bool {
+        isSelf ? isGroupDevice(id) : (isGroupDevice(id) || isAccountDevice(id) || isSavedComputer(id))
+    }
+
+    func removeDeviceMessage(id: String, isSelf: Bool) -> String {
+        if isSelf { return "退出后需重新关联才能使用设备组连接。" }
+        let inGroup = isGroupDevice(id)
+        let inAcct = isAccountDevice(id)
+        let pwd = unlockSaved.contains(id) ? DeletePlan.passwordToo : ""
+        if inGroup && inAcct {
+            return pwd + "会将该设备移出设备组，并从当前 SnowRemote 账号中移除。"
+        } else if inAcct {
+            return pwd + "会将该设备从当前 SnowRemote 账号中移除（该设备会退出账号）。"
+        } else if inGroup {
+            return pwd + "会将该设备移出设备组。"
+        }
+        return pwd + "将从本机移除已保存的记录，下次需重新连接。"
+    }
+
+    func removeLinkedDevice(_ id: String, isSelf: Bool = false) {
+        if isSelf {
+            if isGroupDevice(id) {
+                group?.devices = nil
+                groupCommand("remove", id)
+            }
+            return
+        }
+        let hadGroup = isGroupDevice(id)
+        let hadAcct = signedIn && (account == nil || account?.devices.contains { $0.deviceID == id } == true)
+        if hadGroup {
+            group?.devices?.removeAll { $0.deviceID == id }
+            groupCommand("remove", id)
+        }
+        if let c = (computers.mine + computers.nearbyOnly).first(where: { $0.id == id }) {
+            forget(c)
+        } else {
+            forget(Computer(id: id, name: "", reach: .offline, onAccount: false))
+        }
+        if hadAcct {
+            pendingRemovedAccountIDs.insert(id)
+            account?.devices.removeAll { $0.deviceID == id }
+            Task {
+                let res = await accountCall { core in try core.accountRemoveDevice(id) }
+                await refreshAccount()
+                pendingRemovedAccountIDs.remove(id)
+                if case .failure(let err) = res,
+                   account?.devices.contains(where: { $0.deviceID == id }) == true {
+                    alert = err.localizedDescription
+                }
+            }
+        }
+    }
 
     var grouped: Bool { !(group?.devices ?? []).isEmpty }
     func groupCommand(_ action: String, _ value: String = "") { core?.groupCommand(action, value: value) }
@@ -1215,7 +1313,7 @@ final class AppModel: ObservableObject {
                 if let self, let c = self.computer(id) { self.switchTo(c) }
             }
         } else {
-            alert = "连不上 \(name)：\(f.reason)" + (f.tip.isEmpty ? "" : "\n" + f.tip)
+            alert = "连接失败 \(name)：\(f.reason)" + (f.tip.isEmpty ? "" : "\n" + f.tip)
         }
     }
 
@@ -2081,14 +2179,19 @@ final class AppModel: ObservableObject {
         PinnedApps.forget(c.id)
         saved.removeAll { $0.hostID == c.id }
         persistSaved()
-        if !nearby.contains(where: { $0.hostID == c.id }) {
-            onTop.remove(c.id)
-            seenNearby[c.id] = nil
-        }
+        lookAtSaved()
+        nearby.removeAll { $0.hostID == c.id && $0.source == "group" }
+        onTop.remove(c.id)
+        seenNearby[c.id] = nil
+        UserDefaults.standard.set(onTop.sorted(), forKey: "computersOnTop")
+        UserDefaults.standard.set(try? JSONEncoder().encode(seenNearby), forKey: "seenNearby")
         computerOrder.removeAll { $0 == c.id }
         UserDefaults.standard.set(computerOrder, forKey: "computerOrder")
         // Its last failed try is no news once it's forgotten: no leftover error under the list.
-        if connection.phase == .failed, connection.host.hostID == c.id {
+        if connection.phase == .failed,
+           (connection.host.hostID == c.id || dialing.id == c.id) {
+            failureCleared = true
+            dialing = ("", "")
             stopReconnecting()
             core?.disconnect()
         }

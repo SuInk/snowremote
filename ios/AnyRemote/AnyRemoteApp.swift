@@ -181,7 +181,14 @@ struct RootView: View {
         } message: {
             Text("连接同一个 Tailscale 账号后，出门在外也能随时连上家里的电脑。")
         }
-        .signInSheet($showAnyRemoteSignIn)
+        .signInSheet(Binding(
+            get: { showAnyRemoteSignIn || model.showSignInSheet },
+            set: {
+                showAnyRemoteSignIn = $0
+                model.showSignInSheet = $0
+            }
+        ))
+        .pairSheet($model.showPairSheet)
         .modifier(ApprovalAlert())
     }
 }

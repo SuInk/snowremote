@@ -598,9 +598,16 @@ class AccountModel(private val core: Core?, private val prefs: SharedPreferences
         call({ c.accountDeny(a.id) }) { approvals = approvals - a }
     }
 
-    fun removeDevice(d: AccountDevice) {
-        val c = core ?: return
-        call({ c.accountRemoveDevice(d.deviceId) }) { refresh() }
+    fun removeDevice(d: AccountDevice) = removeDeviceById(d.deviceId)
+
+    fun removeDeviceById(deviceId: String, onDone: (String?) -> Unit = {}) {
+        val c = core ?: run { onDone(null); return }
+        status = status?.copy(devices = status?.devices.orEmpty().filterNot { it.deviceId == deviceId })
+        scope.launch {
+            val res = withContext(Dispatchers.IO) { runCatching { c.accountRemoveDevice(deviceId) } }
+            refresh()
+            onDone(res.exceptionOrNull()?.message)
+        }
     }
 
     fun changePassword(old: String, new: String, done: () -> Unit) {

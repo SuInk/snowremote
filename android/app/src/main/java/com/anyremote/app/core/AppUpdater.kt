@@ -240,7 +240,7 @@ class AppUpdater(private val context: Context, private val scope: CoroutineScope
         const val MIRROR_BASE = "https://dl.0oq.net/anyremote"
         private const val KEY_LAST_CHECK = "androidUpdateLastCheckMs"
         private const val KEY_SKIPPED = "androidUpdateSkippedVer"
-        private const val AUTO_CHECK_INTERVAL_MS = 6L * 60 * 60 * 1000
+        private const val AUTO_CHECK_INTERVAL_MS = 30L * 60 * 1000
 
         private fun fetchLatestRelease(json: Json): Result<AppRelease?> = runCatching {
             val conn = (URL(FEED_URL).openConnection() as HttpURLConnection).apply {

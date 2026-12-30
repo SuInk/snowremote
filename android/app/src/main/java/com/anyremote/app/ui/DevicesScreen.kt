@@ -286,7 +286,7 @@ private fun ArrangeBar(model: AppModel, picked: List<Computer>, clear: () -> Uni
         title = { Text(plan.title) },
         text = { Text(plan.note) },
         confirmButton = {
-            if (plan.computers.isNotEmpty()) TextButton(onClick = { deleting = false; plan.computers.forEach(model::forget); clear() }) { Text("删除", color = MaterialTheme.colorScheme.error) }
+            if (plan.computers.isNotEmpty()) TextButton(onClick = { deleting = false; plan.computers.forEach { model.removeLinkedDevice(it.id) }; clear() }) { Text("删除", color = MaterialTheme.colorScheme.error) }
         },
         dismissButton = { TextButton(onClick = { deleting = false }) { Text(if (plan.computers.isEmpty()) "好" else "取消") } },
     )
@@ -741,7 +741,7 @@ fun ComputerDots(model: AppModel, c: Computer, page: AppModel.Tab) {
 @Composable
 private fun ComputerMenu(model: AppModel, c: Computer, open: Boolean, close: () -> Unit, edit: () -> Unit, group: () -> Unit, page: AppModel.Tab? = null) {
     var deleting by remember { mutableStateOf(false) }
-    if (deleting) ConfirmDialog("删除「${c.name}」？", DeletePlan.note(c, c.id in model.unlock.savedIds), "删除", { deleting = false }) { model.forget(c) }
+    if (deleting) ConfirmDialog("删除「${c.name}」？", DeletePlan.note(c, c.id in model.unlock.savedIds), "删除", { deleting = false }) { model.removeLinkedDevice(c.id) }
     DropdownMenu(expanded = open, onDismissRequest = close) {
         val conn = model.connection
         val live = c.id == currentComputer(model)
@@ -764,7 +764,7 @@ private fun ComputerMenu(model: AppModel, c: Computer, open: Boolean, close: () 
         }
         val sections = ComputerMenuItem.sections(
             live = live || model.retainedHost(c.id), failed = model.failure(c) != null, gui = c.nearby?.hasGui != false,
-            power = live && conn.connected && PowerAction.of(conn.host).isNotEmpty(), wakes = model.tools.canWake(c), saved = c.saved != null,
+            power = live && conn.connected && PowerAction.of(conn.host).isNotEmpty(), wakes = model.tools.canWake(c), saved = c.saved != null || c.onAccount,
         )
         val pick = { item: ComputerMenuItem ->
             close()
@@ -1025,7 +1025,15 @@ internal fun AskingSheet(model: AppModel) {
 @Composable
 internal fun FailureSheet(model: AppModel, name: String, f: ConnectFailure, close: () -> Unit, retry: () -> Unit) {
     var feedback by remember { mutableStateOf(false) }
+    var manualAdd by remember { mutableStateOf(false) }
     if (feedback) FeedbackPage(model, message = "连不上电脑。", report = remember { model.connectReport }) { feedback = false; close() }
+    if (manualAdd) {
+        SshHostSheet(model, com.anyremote.app.core.SshHost(name = name), allowSnowRemote = true) {
+            manualAdd = false
+            if (model.connection.connected) close()
+        }
+    }
+    LaunchedEffect(model.connection.connected) { if (model.connection.connected) close() }
     ModalBottomSheet(onDismissRequest = close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).navigationBarsPadding().padding(bottom = 16.dp)) {
             FailureLabel(f.label)
@@ -1037,9 +1045,28 @@ internal fun FailureSheet(model: AppModel, name: String, f: ConnectFailure, clos
                 Text(f.tip, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Spacer(Modifier.height(24.dp))
-            LaunchedEffect(model.group.joined) { if (model.group.joined && f.offerSignIn) close() }
-            if (f.offerSignIn && !model.group.joined) {
-                Button(onClick = { close(); model.openDevices() }, modifier = Modifier.fillMaxWidth().height(48.dp)) { Text(say("关联设备", "Pair device")) }
+            if (f.offerSignIn) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Button(
+                        onClick = { close(); model.openPairCode(showOwnCode = false) },
+                        modifier = Modifier.weight(1f).height(48.dp),
+                    ) { Text(say("输入匹配码", "Enter code"), maxLines = 1) }
+                    FilledTonalButton(
+                        onClick = { close(); model.openPairCode(showOwnCode = true) },
+                        modifier = Modifier.weight(1f).height(48.dp),
+                    ) { Text(say("显示匹配码", "Show code"), maxLines = 1) }
+                }
+                Spacer(Modifier.height(10.dp))
+                val acctName = model.account.profile.name.ifEmpty { "SnowRemote" }
+                val acctLabel = if (model.account.signedIn) {
+                    say("查看当前账号（$acctName）", "Account ($acctName)")
+                } else {
+                    say("登录 SnowRemote 账号", "Sign in to SnowRemote")
+                }
+                FilledTonalButton(
+                    onClick = { close(); model.openAccountFromPrompt() },
+                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                ) { Text(acctLabel, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                 Spacer(Modifier.height(10.dp))
                 FilledTonalButton(onClick = { close(); retry() }, modifier = Modifier.fillMaxWidth().height(48.dp)) { Text(say("重新连接", "Reconnect")) }
             } else {
@@ -1048,7 +1075,11 @@ internal fun FailureSheet(model: AppModel, name: String, f: ConnectFailure, clos
             if (f.offerTailscale && !model.tailnet.status.running) {
                 val context = LocalContext.current
                 Spacer(Modifier.height(10.dp))
-                FilledTonalButton(onClick = { close(); model.tailnet.login(context) }, modifier = Modifier.fillMaxWidth().height(48.dp)) { Text(say("用 Tailscale 登录", "Sign in with Tailscale")) }
+                FilledTonalButton(onClick = { close(); model.tailnet.login(context) }, modifier = Modifier.fillMaxWidth().height(48.dp)) { Text(say("启用内置 Tailscale", "Enable built-in Tailscale")) }
+            }
+            if (f.offerManualAddress) {
+                Spacer(Modifier.height(10.dp))
+                FilledTonalButton(onClick = { manualAdd = true }, modifier = Modifier.fillMaxWidth().height(48.dp)) { Text(say("手动输入 IP 连接", "Connect by IP manually")) }
             }
             if (f.offerFeedback) FeedbackLink(modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 4.dp)) { feedback = true }
         }

@@ -155,10 +155,20 @@ fun Root(model: AppModel) {
             },
         )
     }
-    if (signInFromTailnet) {
-        val close = { model.account.error = null; signInFromTailnet = false }
+    if (signInFromTailnet || model.showSignInSheet) {
+        val close = {
+            model.account.error = null
+            signInFromTailnet = false
+            model.showSignInSheet = false
+        }
         Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
             SignInScreen(model, close, anyRemoteOnly = true)
+        }
+    }
+    if (model.showPairSheet) {
+        val close = { model.showPairSheet = false }
+        Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+            PairScreen(model, close)
         }
     }
 

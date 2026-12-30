@@ -34,7 +34,7 @@ import (
 // as before.
 
 const (
-	firstAutoCheck  = 30 * time.Second
+	firstAutoCheck  = 5 * time.Second
 	autoCheckEvery  = 30 * time.Minute
 	idlePoll        = 30 * time.Second
 	healthyAfter    = 30 * time.Second
@@ -113,17 +113,16 @@ func setUpdatePrefs(fn func(*updatePrefs)) {
 	p := updPrefs
 	updMu.Unlock()
 	mygo.Updater.SetPrereleases(p.Channel == channelCanary)
-	// The update window checks on its own only while the app doesn't install by itself.
-	updater.SetAutomaticChecks(p.ManualInstall)
+	// Keep our own background check loop in charge of update reminders (always on) so the
+	// updater plugin does not pop up its own modal behind our back; the sidebar badge opens it.
+	updater.SetAutomaticChecks(false)
 	if b, err := json.MarshalIndent(p, "", "  "); err == nil {
 		_ = os.MkdirAll(updateDataDir(), 0o755)
 		if err := os.WriteFile(updatePath("update-prefs.json"), b, 0o644); err != nil {
 			log.Printf("updates: saving the update settings: %v", err)
 		}
 	}
-	if !p.ManualInstall {
-		go autoUpdateOnce()
-	}
+	go autoUpdateOnce()
 }
 
 // failedTries is how many times version was rolled back (update-failed.log,
@@ -151,9 +150,9 @@ func startAutoUpdates() {
 			log.Printf("updates: the device key stays in its file: %v", err)
 		}
 	}()
-	if !currentUpdatePrefs().ManualInstall {
-		updater.SetAutomaticChecks(false)
-	}
+	// Always check on our own schedule so update reminders cannot be disabled; only automatic
+	// background installation is governed by ManualInstall.
+	updater.SetAutomaticChecks(false)
 	go func() {
 		time.Sleep(firstAutoCheck)
 		for {
@@ -198,10 +197,10 @@ func confirmHealthy() bool {
 
 func healthyMarker(version string) string { return updatePath("update-healthy-" + version) }
 
-// autoUpdateOnce installs a newer version, if there is one, and relaunches
-// into it when the app is idle.
+// autoUpdateOnce checks for a newer version (always updating the sidebar reminder), and when
+// automatic install is enabled, installs and relaunches into it once the app is idle.
 func autoUpdateOnce() {
-	if !updatesOn.Load() || !mygo.Updater.Enabled() || currentUpdatePrefs().ManualInstall {
+	if !updatesOn.Load() || !mygo.Updater.Enabled() {
 		return
 	}
 	if !autoRunning.TryLock() {
@@ -215,7 +214,7 @@ func autoUpdateOnce() {
 		log.Printf("updates: %v", err)
 		return
 	}
-	if up == nil {
+	if up == nil || currentUpdatePrefs().ManualInstall {
 		return
 	}
 	if n := failedTries(up.Version); n >= maxInstallTries {

@@ -197,28 +197,54 @@ func (a *App) updateRows() []func(*ui.Context) {
 			}
 		})
 	}}
-	if prefs.ManualInstall {
-		rows = append(rows, func(c *ui.Context) {
-			macSettingRow(c, tr("自动检查更新"), tr("有新版本时提醒你"), func() {
-				on := updater.AutomaticChecks()
-				if macSwitch(c.Key("pref-update-auto"), &on).Label(tr("自动检查更新")).Changed() {
-					updater.SetAutomaticChecks(on)
-				}
-			})
-		})
-	}
 	return append(rows, func(c *ui.Context) {
 		macSettingRow(c, tr("抢先用测试版"), tr("新功能更早，但可能不稳定"), func() {
 			on := prefs.Channel == channelCanary
 			if macSwitch(c.Key("pref-update-channel"), &on).Label(tr("抢先用测试版")).Changed() {
 				setUpdatePrefs(func(p *updatePrefs) {
-					p.Channel = channelStable
-					if on {
-						p.Channel = channelCanary
+					p.Channel = channelCanary
+					if !on {
+						p.Channel = channelStable
 					}
 				})
 			}
 		})
+	})
+}
+
+// renderSidebarUpdateNotice shows a compact reminder card at the bottom-left of the sidebar
+// whenever a newer version is available, so updates are visible without opening 设置.
+func (a *App) renderSidebarUpdateNotice(c *ui.Context) {
+	if !updatesOn.Load() || !mygo.Updater.Enabled() {
+		return
+	}
+	a.watchUpdates()
+	newer, _ := updateStatus()
+	if newer == "" {
+		return
+	}
+	t := c.Theme()
+	accent := macAccent(t)
+	title := fmt.Sprintf(tr("发现新版本 %s"), newer)
+	ui.Box(c.Key("side-update-notice")).FillWidth().Shrink(0).Padding(4, sideInset, 6, sideInset).Children(func() {
+		b := ui.ButtonBase(c.Key("side-update-btn")).FillWidth().Padding(8, 10).Gap(8).Radius(10).
+			AlignItems(ui.Center).Label(title).Tooltip(tr("点击查看并更新")).FocusRing(false)
+		bg := accent.Alpha(0.11)
+		if b.Hovered() {
+			bg = accent.Alpha(0.17)
+		}
+		b.Background(bg).Children(func() {
+			ui.Box(c).Size(18, 18).Shrink(0).Center().Children(func() {
+				sf(c, "arrow.down.circle.fill", svgRefresh, 15).Color(accent)
+			})
+			ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
+				ui.Text(c, title).FontSize(12.5).FontWeight(600).TextColor(t.Text.Alpha(0.94)).SingleLine()
+				ui.Text(c, tr("点击查看并更新")).FontSize(11).TextColor(t.TextMuted).SingleLine()
+			})
+		})
+		if b.Clicked() {
+			updater.CheckForUpdates()
+		}
 	})
 }
 

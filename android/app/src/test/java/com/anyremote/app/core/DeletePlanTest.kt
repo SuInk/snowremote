@@ -21,8 +21,10 @@ class DeletePlanTest {
         assertTrue(plan.note.endsWith("另有 2 台正连着或没存在手机里，不删。"))
     }
 
-    @Test fun onesOnTheAccountStayListed() {
-        assertTrue("账号或设备组里的仍会显示。" in DeletePlan(listOf(computer("a", onAccount = true)), "").note)
+    @Test fun onesOnTheAccountAreRemovedToo() {
+        val plan = DeletePlan(listOf(computer("a", saved = false, onAccount = true)), "")
+        assertEquals(listOf("a"), plan.computers.map { it.id })
+        assertTrue("会同时从当前账号或设备组中移除。" in plan.note)
     }
 
     @Test fun savedPasswordsGoWithThem() {
@@ -34,7 +36,7 @@ class DeletePlanTest {
 
     @Test fun oneIsAskedAbout() {
         assertEquals("下次要重新连接。", DeletePlan.note(computer("a"), password = false))
-        assertEquals("开机密码也会删掉。它在你的账号或设备组里，仍会显示。", DeletePlan.note(computer("a", onAccount = true), password = true))
+        assertEquals("开机密码也会删掉。会同时从当前账号或设备组中移除。", DeletePlan.note(computer("a", onAccount = true), password = true))
     }
 
     @Test fun noneToDeleteSaysWhy() {
