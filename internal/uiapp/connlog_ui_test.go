@@ -42,7 +42,7 @@ func TestConnectionLogPage(t *testing.T) {
 	}
 	app.prefsSub = "connlog"
 	tt.Frame()
-	if !tt.HasText("还没有设备连过这台 Mac") {
+	if !tt.HasText(tr("还没有设备连过这台 Mac")) {
 		t.Fatalf("empty log: %v", tt.Texts())
 	}
 

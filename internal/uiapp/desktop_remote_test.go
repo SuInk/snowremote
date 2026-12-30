@@ -302,6 +302,11 @@ func TestDesktopAppsByComputer(t *testing.T) {
 	tt.TypeKey(0, ui.KeyA, "a")
 	tt.Frame()
 
+	// Super is the Windows key between two PCs, Command on a Mac.
+	super := "cmd"
+	if localOS != "darwin" && pcKeys(app.snapshot.Host.OS) {
+		super = "win"
+	}
 	want := map[string]bool{}
 	if !pump(3*time.Second, func() bool {
 		for _, ev := range aPlat.got() {
@@ -319,8 +324,8 @@ func TestDesktopAppsByComputer(t *testing.T) {
 				want["right"] = true
 			case ev.Kind == protocol.InputMouseScroll && ev.DeltaY < 0:
 				want["scroll"] = true
-			case ev.Kind == protocol.InputKeyShortcut && ev.Key == "k" && slices.Equal(ev.Modifiers, []string{"cmd"}):
-				want["cmdk"] = true
+			case ev.Kind == protocol.InputKeyShortcut && ev.Key == "k" && slices.Equal(ev.Modifiers, []string{super}):
+				want["super+k"] = true
 			case ev.Kind == protocol.InputKeyDown && ev.Key == "enter":
 				want["enter"] = true
 			case ev.Kind == protocol.InputKeyUp && ev.Key == "enter":

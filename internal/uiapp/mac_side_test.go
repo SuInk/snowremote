@@ -34,7 +34,12 @@ func pairAs(t *testing.T, srv *host.Server, ep, name string) {
 }
 
 func macApp(t *testing.T) (*App, *host.Server, *ui.Tester) {
-	srv := startHost(t, host.Config{FixedPIN: "246810"})
+	return desktopAppWithPlatform(t, nil)
+}
+
+func desktopAppWithPlatform(t *testing.T, plat platform.Provider) (*App, *host.Server, *ui.Tester) {
+	t.Helper()
+	srv := startHost(t, host.Config{FixedPIN: "246810", Platform: plat})
 	a := newTestApp(t)
 	a.simulateMobile = false
 	a.localHost, a.localHostOn, a.page = srv, true, navDevices
