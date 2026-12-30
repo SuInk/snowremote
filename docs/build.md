@@ -18,6 +18,7 @@ make check-all    # make check + 编译 iOS 模拟器版 & Android 调试版（�
 
 - 推送客户端代码或构建配置到 `main` 时自动运行。只改文档不会触发打包。
 - 推送 `v` 开头的版本标签时，标签必须与 `mygo.json` 对应，例如版本 `0.2.24` 对应 `v0.2.24`。五个平台全部成功并通过校验后，工作流在 [Releases](https://github.com/SuInk/snowremote/releases) 创建对应版本，置顶官网下载入口，并附上 10 个测试包和 `SHA256SUMS`。重跑不会覆盖已有 Release。
+- 从第二个版本起，发布说明在下载指南下列出自上一版以来的提交，包括直接推送的改动，跳过合并提交。每条显示作者、PR 或提交链接，有正文时摘录首段，末尾提供完整版本对比。
 - 在 Actions 页面选择 **Package clients → Run workflow** 可以手动打包。`main` 和手动运行只生成测试包，不发布 Release。成功任务的产物在该次运行的 **Artifacts** 中保留 7 天。
 
 | 平台 | 产物 |
