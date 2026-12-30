@@ -36,12 +36,27 @@ case "$platform" in
     ;;
   macos)
     make build-app-libs
+    SIGN_ID="${MACOS_SIGN_IDENTITY:--}"
     GOFLAGS="-tags=$(cat scripts/go-build-tags.txt)" CGO_ENABLED=0 \
       go run github.com/egoist/mygo/cmd/mygo@v0.10.0 build \
-      -platform darwin/arm64,darwin/amd64 -sign - -o ./dist
+      -platform darwin/arm64,darwin/amd64 -sign "$SIGN_ID" -o ./dist
     for arch in arm64 amd64; do
+      if [ "$SIGN_ID" != "-" ]; then
+        ./scripts/codesign-local.sh "dist/darwin-$arch/SnowRemote.app"
+      fi
       codesign --verify --deep --strict "dist/darwin-$arch/SnowRemote.app"
       image="dist/darwin-$arch/snowremote-$version-$arch.dmg"
+      if [ "$SIGN_ID" != "-" ]; then
+        codesign --force --timestamp --sign "$SIGN_ID" "$image"
+        if [ -n "${APPLE_ID:-}" ] && [ -n "${APPLE_TEAM_ID:-}" ] && [ -n "${APPLE_APP_PASSWORD:-}" ]; then
+          xcrun notarytool submit "$image" \
+            --apple-id "$APPLE_ID" \
+            --team-id "$APPLE_TEAM_ID" \
+            --password "$APPLE_APP_PASSWORD" \
+            --wait
+          xcrun stapler staple "$image"
+        fi
+      fi
       hdiutil verify "$image"
       cp "$image" "$out/snowremote-macos-$arch-$version.dmg"
     done
