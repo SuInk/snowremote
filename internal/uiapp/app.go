@@ -1658,13 +1658,6 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 			}
 		}
 		mayAsk := !isAutoResume && !a.viewer
-		onApproval := func(code string, _ protocol.HostInfo) {
-			a.runUI(func() {
-				if seq == a.reconnectSeq {
-					a.askingCode = code
-				}
-			})
-		}
 		began = time.Now()
 		dialWait, tcpWait := clientconn.Patience(ep, len(clientconn.DedupeEndpoints(cands)) > 1, preConn != nil)
 		cli, snap, err := clientconn.Connect(clientconn.ConnectOptions{
@@ -1680,11 +1673,9 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 			ExpectedHostID:      expect,
 			Callbacks:           makeCallbacks(),
 			Context:             dialCtx,
-			// Only for a computer the user picked, never for a connection the app makes by itself.
-			// With a Tailscale address left to try, that comes first: the computer may know this device there.
+			// Interactive click-Allow approval codes are retired: connect only via same account or manual matching code.
 			UserInitiated: mayAsk,
-			AskApproval:   mayAsk && overlayFallback(cands, ep) == "",
-			OnApproval:    onApproval,
+			AskApproval:   false,
 		})
 		if err != nil && dialCtx.Err() == nil {
 			a.trail.Tried(ep, time.Since(began), err)
@@ -1708,7 +1699,7 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 					ICEServers:  protocol.DefaultSTUN(),
 					ForceTCP:    forceTCP,
 					Callbacks:   makeCallbacks(),
-					Context:     dialCtx, ExpectedHostID: expect, AskApproval: mayAsk, OnApproval: onApproval,
+					Context:     dialCtx, ExpectedHostID: expect, UserInitiated: mayAsk, AskApproval: false,
 				})
 				if err != nil && dialCtx.Err() == nil {
 					a.trail.Tried(fb, time.Since(began), err)
