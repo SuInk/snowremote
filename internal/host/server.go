@@ -1539,6 +1539,13 @@ func (c *clientConn) performHandshake() bool {
 			c.sendSyncError(env.RequestID, protocol.ErrCodePairingDenied, "电脑上刚拒绝过连接请求，过半分钟再试")
 			return false
 		}
+		// Old controllers request click-to-allow on a manual dial. They display a
+		// pairing denial verbatim, but replace auth_failed with sign-in advice.
+		if hello.AskApproval && !hello.Peek && (hello.Intent == "" || hello.Intent == protocol.ConnectManual) &&
+			c.srv.isAccountOnly() && !c.srv.canAsk() {
+			c.sendSyncError(env.RequestID, protocol.ErrCodePairingDenied, "AnyRemote 太旧，请先更新再连接。iPhone 和 iPad 请在 TestFlight 中更新 AnyRemote，更新后显示为 SnowRemote。")
+			return false
+		}
 		if firstTime { // A Tailscale identity alone cannot authorize a new device.
 			log.Printf("[snowremoted] %s (%s) is on this computer's account but not allowed here yet", hello.DeviceName, who)
 			reason := "请登录同一账号，或使用匹配码关联设备"
