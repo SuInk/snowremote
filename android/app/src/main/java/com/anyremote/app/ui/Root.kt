@@ -121,7 +121,6 @@ fun Root(model: AppModel) {
     ComputerToolsHost(model)
     GotNotice(model)
 
-    model.account.linkResult?.let { LinkResultDialog(model.account, it) }
     model.account.mergeOffer?.let { MergeDialog(model.account, it) }
     model.account.approvals.firstOrNull()?.let { ApprovalDialog(model.account, it) }
     UnlockHost(model)

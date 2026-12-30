@@ -65,16 +65,11 @@ data class AccountStatus(
     val devices: List<AccountDevice> = emptyList(),
     /// The way this phone signed in ("github", …); "" when not known.
     val provider: String = "",
-    /// Set, and nothing else, when a sign-in's way has no account yet: the phone is not signed in.
-    @SerialName("new_way") val newWay: NewWay? = null,
-    /// The way AccountModel.useExisting's sign-in added, or why it couldn't be.
-    val linked: String = "",
     /// The account's nickname, or a name its sign-ins give; nameSet when it isn't such a fallback.
     val name: String = "",
     @SerialName("name_set") val nameSet: Boolean = false,
     /// The account's picture: AccountModel.profile holds it once fetched.
     @SerialName("avatar_url") val avatarUrl: String = "",
-    @SerialName("link_error") val linkError: String = "",
     /// Set when binding a way to sign in found that it is another account's: nothing was added.
     val merge: MergeOffer? = null,
 ) {
@@ -83,10 +78,6 @@ data class AccountStatus(
     /// The account's sign-in with provider ("password", "github", "google", "apple"), if any.
     fun identity(provider: String): AccountIdentity? = identities.firstOrNull { it.provider == provider }
 }
-
-/// A way to sign in that no account has yet; label is whose it is (an address or a name).
-@Serializable
-data class NewWay(val provider: String = "", val label: String = "")
 
 /// The other account, which can be merged into this one.
 @Serializable
@@ -169,22 +160,11 @@ class AccountModel(private val core: Core?, private val prefs: SharedPreferences
         remindTailscale = false
         tailscaleRemindDismissed = true
     }
-    /// The way just signed in with has no account yet: the sign-in page asks whether there is one.
-    var newWay by mutableStateOf<NewWay?>(null)
-        private set
-    /// … and there is: the next sign-in, the old way, adds it to that account.
-    var usingExisting by mutableStateOf(false)
-        private set
-    /// What such a sign-in did, to say once.
-    var linkResult by mutableStateOf<LinkResult?>(null)
     /// The way just bound is another account's: asks whether to merge the two.
     var mergeOffer by mutableStateOf<MergeOffer?>(null)
     /// The way this phone signed in last: the sign-in page marks it 上次使用.
     var lastWay by mutableStateOf(prefs.getString(KEY_WAY, "") ?: "")
         private set
-
-    /// The new way was added to the account (error empty), or why not.
-    class LinkResult(val provider: String, val error: String)
 
     /// The ways the service takes besides a password (null: not known, so no buttons).
     var providers by mutableStateOf<SignInProviders?>(null)
@@ -303,15 +283,6 @@ class AccountModel(private val core: Core?, private val prefs: SharedPreferences
     /// A sign-in answered AccountStatus JSON: on the account (maybe still waiting to be let in).
     private fun signedInWith(s: String) {
         val st = json.decodeFromString(AccountStatus.serializer(), s)
-        st.newWay?.let {
-            newWay = it
-            usingExisting = false
-            return
-        }
-        if (st.linked.isNotEmpty()) linkResult = LinkResult(st.linked, "")
-        else if (st.linkError.isNotEmpty()) linkResult = LinkResult(newWay?.provider.orEmpty(), st.linkError)
-        newWay = null
-        usingExisting = false
         rememberWay(st.provider)
         status = st
         signedIn = true
@@ -323,31 +294,6 @@ class AccountModel(private val core: Core?, private val prefs: SharedPreferences
         if (provider.isEmpty() || provider == lastWay) return
         lastWay = provider
         prefs.edit().putString(KEY_WAY, provider).apply()
-    }
-
-    /// 第一次用: legacy flow removed in mobilecore (first sign-in now creates an account directly).
-    fun createNew() {
-        newWay = null
-        usingExisting = false
-    }
-
-    /// 以前用过: legacy flow removed in mobilecore.
-    fun useExisting() {
-        error = null
-        usingExisting = true
-    }
-
-    /// 返回: from the old way's page to the question, from the question to the ways.
-    fun leaveNewWay() {
-        error = null
-        if (usingExisting) usingExisting = false else forgetNewWay()
-    }
-
-    /// The sign-in was given up.
-    fun forgetNewWay() {
-        if (newWay == null) return
-        newWay = null
-        usingExisting = false
     }
 
     fun loadProviders(force: Boolean = false) {

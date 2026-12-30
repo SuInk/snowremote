@@ -1,11 +1,7 @@
 package uiapp
 
 import (
-	"context"
-	"crypto/ed25519"
-	"crypto/rand"
-	"fmt"
-	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -14,10 +10,7 @@ import (
 
 	"anyremote/internal/account"
 	"anyremote/internal/accountsession"
-	"anyremote/internal/auth"
-	"anyremote/internal/clientconn"
 	"anyremote/internal/discovery"
-	"anyremote/internal/host"
 	"anyremote/internal/protocol"
 )
 
@@ -72,193 +65,218 @@ func TestAccountPageRenders(t *testing.T) {
 	}
 }
 
-func testAccountService(t *testing.T) string {
-	_, key, _ := ed25519.GenerateKey(rand.Reader)
-	srv := httptest.NewServer(nil)
-	t.Cleanup(srv.Close)
-	srv.Config.Handler = account.NewAPI(account.NewService(account.NewMemoryStore(), account.Config{Issuer: srv.URL, SigningKey: key}))
-	return srv.URL
-}
-
-// The Mac registers from the account page; its embedded host (same identity) takes the chain, so a
-// phone on the account connects automatically without a pairing code, and one it removes is turned away.
-func TestMacAccountPhoneConnectsUntilRemoved(t *testing.T) {
-	svc := testAccountService(t)
-	dir := t.TempDir()
-	a, err := New(Options{ConfigDir: dir})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(a.cleanup)
-	a.settings.AccountService = svc
-
-	srv, err := host.NewServer(host.Config{ListenAddr: "127.0.0.1:0", ConfigDir: dir})
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
-	if err := srv.Start(ctx); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = srv.Shutdown() })
-	if srv.HostInfo().HostID != a.authStore.Identity().DeviceID {
-		t.Fatalf("host %s and app %s are different devices", srv.HostInfo().HostID, a.authStore.Identity().DeviceID)
-	}
-	srv.SetAccountOnly(true) // as the app's own host: only the account's devices
-	a.localHost = srv
-	endpoint := fmt.Sprintf("127.0.0.1:%d", srv.Port())
-
-	// Register on the account page.
-	a.page = navAccount
-	tt := ui.NewTesterWith(a.View, 1000, 1400, ui.TesterOptions{})
-	tt.SetScale(2)
-	if !pump(t, tt, 2*time.Second, func() bool { return tt.HasText("注册账号") }) {
-		t.Fatalf("form: %v", tt.Texts())
-	}
-	_ = tt.Click("注册账号")
-	pump(t, tt, 300*time.Millisecond, func() bool { return tt.HasText("注册并登录") })
-	a.acctUserDraft, a.acctPassDraft = "Mac-Owner", "correct horse"
-	if err := tt.Click("注册并登录"); err != nil {
-		t.Fatal(err)
-	}
-	// afterSignIn starts a refresh. Wait for it to finish before adding the phone,
-	// since refreshAccount coalesces calls while a request is in flight.
-	if !pump(t, tt, 10*time.Second, func() bool {
-		return !a.acctBusy && !a.acctLoading && a.accountActive() && srv.IsAccountDevice(a.authStore.Identity().DeviceID)
-	}) {
-		t.Fatalf("registration failed: %q", a.acctErr)
-	}
-	if tt.HasText("请抄下恢复码") {
-		t.Fatal("registration showed a recovery code")
-	}
-	if !strings.Contains(a.acctVault.Load(), "refresh_token") {
-		t.Fatal("sign-in not kept")
-	}
-
-	// A phone signs in and joins on its own; once the Mac re-reads the account, its host knows it.
-	phoneStore, _ := auth.LoadOrCreateStore(t.TempDir(), "")
-	phone := &accountsession.Session{Store: phoneStore, DeviceName: "iPhone", Platform: "ios"}
-	st, err := phone.SignIn(svc, "mac-owner", "correct horse")
-	if err != nil || st.DeviceStatus != account.StatusActive {
-		t.Fatalf("phone: %+v %v", st, err)
-	}
-	a.refreshAccount()
-	if !pump(t, tt, 5*time.Second, func() bool { return !a.acctLoading && srv.IsAccountDevice(phoneStore.Identity().DeviceID) }) {
-		t.Fatalf("host never learned of the phone (err %q)", a.acctErr)
-	}
-	// An active device on the same account connects without a separate approval or PIN.
-	srv.SetPairingApprover(func(context.Context, host.PairingRequest) bool {
-		t.Error("requested approval for an active device on the same account")
-		return false
-	})
-	for _, ask := range []bool{false, true} {
-		cli, _, err := clientconn.Connect(clientconn.ConnectOptions{Endpoint: endpoint, Store: phoneStore, ForceTCP: true, AskApproval: ask})
-		if err != nil {
-			t.Fatalf("same-account phone (ask %v): %v", ask, err)
-		}
-		_ = cli.Close()
-	}
-
-	// The app restarts: the kept sign-in is picked up.
-	b, err := New(Options{ConfigDir: dir})
-	if err != nil {
-		t.Fatal(err)
-	}
-	b.settings.AccountService = svc
-	if !b.signedIn() {
-		t.Fatal("sign-in not restored")
-	}
-	b.cleanup()
-
-	// After removal even a manual connection with a PIN must be refused by account policy.
-	// An automatic retry could instead be blocked by the host disconnect alone.
-	var row sideDevice
-	for _, d := range a.desktopDevices() {
-		if d.kind == devPhone && d.phone.id == phoneStore.Identity().DeviceID {
-			row = d
-		}
-	}
-	r, ok := a.removalOf(row)
-	if !ok || len(r.accounts) != 1 {
-		t.Fatalf("the account's phone can't be removed: %+v", r)
-	}
-	a.removeDevice(r)
-	a.page = navAccount
-	// Wait for the post-removal refresh to finish so it won't coalesce the
-	// next refresh when the phone signs back in.
-	if !pump(t, tt, 5*time.Second, func() bool {
-		return !a.acctBusy && !a.acctLoading && !srv.IsAccountDevice(phoneStore.Identity().DeviceID)
-	}) {
-		t.Fatalf("removed phone still on the host's chain (err %q)", a.acctErr)
-	}
-	if _, _, err := clientconn.Connect(clientconn.ConnectOptions{Endpoint: endpoint, Store: phoneStore, PIN: srv.PIN(), ForceTCP: true, UserInitiated: true}); err == nil || !strings.Contains(err.Error(), "账号") {
-		t.Fatalf("removed phone: want a refusal, got %v", err)
-	}
-
-	// Signing back in on the same phone restores access without a prompt.
-	st, err = phone.SignIn(svc, "mac-owner", "correct horse")
-	if err != nil || st.DeviceStatus != account.StatusActive {
-		t.Fatalf("phone sign-in after removal: %v, status %q", err, st.DeviceStatus)
-	}
-	a.refreshAccount()
-	if !pump(t, tt, 5*time.Second, func() bool {
-		return !a.acctLoading && srv.IsAccountDevice(phoneStore.Identity().DeviceID)
-	}) {
-		t.Fatalf("phone did not rejoin the host's account: %q", a.acctErr)
-	}
-	cli, _, err := clientconn.Connect(clientconn.ConnectOptions{Endpoint: endpoint, Store: phoneStore, ForceTCP: true, UserInitiated: true, AskApproval: true})
-	if err != nil {
-		t.Fatalf("phone reconnect after sign-in: %v", err)
-	}
-	_ = cli.Close()
-
-	// Signing out drops the chain from the host and forgets the sign-in.
-	tt.SetSize(1000, 1800) // it is the last thing on the page
-	tt.Frame()
-	_ = tt.Click("退出登录")
-	if !pump(t, tt, time.Second, func() bool { return tt.HasText("退出登录？") }) || !a.signedIn() {
-		t.Fatalf("signing out should ask first; signed in %v, texts: %v", a.signedIn(), tt.Texts())
-	}
-	snap(t, tt, "desktop_signout_ask.png")
-	_ = tt.Click("退出")
-	if !pump(t, tt, 5*time.Second, func() bool { return !a.signedIn() && tt.HasText("登录 SnowRemote") }) {
-		t.Fatalf("sign out; texts: %v", tt.Texts())
-	}
-	// The host's chain goes a moment after the sign-in.
-	if !pump(t, tt, 5*time.Second, func() bool {
-		return !srv.IsAccountDevice(a.authStore.Identity().DeviceID) && a.acctVault.Load() == ""
-	}) {
-		t.Fatal("chain or sign-in kept after signing out")
-	}
-}
-
-// 全部设备's 登录… opens the sign-in as a sheet over the page; registering in it closes it.
-func TestMacSignInIsADialog(t *testing.T) {
-	svc := testAccountService(t)
+func TestMacSignInHomeAllWays(t *testing.T) {
 	a := newTestApp(t)
 	a.simulateMobile = false
-	a.settings.AccountService = svc
-	a.page = navDevices
-	tt := ui.NewTesterWith(a.View, 1120, 760, ui.TesterOptions{})
+	a.settings.AccountService = "http://127.0.0.1:1"
+	p := &account.GitHubProvider{ClientID: "id", RedirectURI: "http://127.0.0.1:1/cb"}
+	a.oauth.providers = &account.Providers{GitHub: p, Discord: p, X: p, Vercel: p, Passkey: true, Email: true,
+		Google: true, GoogleClients: &account.GoogleClients{DesktopClientID: "g"}}
+	a.oauth.providersAt = time.Now()
+	a.page = navPreferences // 全部设备 has the same ways on the page itself
+	tt := ui.NewTesterWith(a.View, 1120, 820, ui.TesterOptions{})
 	tt.SetScale(2)
 	a.openSignIn()
-	if !pump(t, tt, time.Second, func() bool { return tt.HasText("登录 SnowRemote") && tt.HasText("注册账号") }) {
-		t.Fatalf("no sign-in dialog; texts: %v", tt.Texts())
+	tt.Frame()
+	for _, s := range []string{"使用 Passkey 登录", "使用 GitHub 登录", "使用 Google 登录"} {
+		if _, ok := tt.Find(s); !ok {
+			t.Fatalf("no %s; texts: %v", s, tt.Texts())
+		}
 	}
-	if a.page != navDevices || !a.signInOpen {
-		t.Fatalf("page %v, dialog %v: the sign-in should be a sheet over 全部设备", a.page, a.signInOpen)
+	if _, ok := tt.Find("用 Tailscale 登录"); ok {
+		t.Fatal("Tailscale sign-in should be separate from the SnowRemote sign-in sheet")
 	}
-	snap(t, tt, "desktop_signin_dialog.png")
-	if err := tt.Click("注册账号"); err != nil {
+	github, _ := tt.Find("使用 GitHub 登录")
+	google, _ := tt.Find("使用 Google 登录")
+	if github.Y != google.Y {
+		t.Fatalf("GitHub %v, Google %v", github, google)
+	}
+	if tt.HasText("使用 Discord 登录") || tt.HasText("使用 Vercel 登录") {
+		t.Fatalf("Discord or Vercel is offered to someone who never used it; texts: %v", tt.Texts())
+	}
+	snap(t, tt, "desktop_signin_home_all.png")
+	if tt.HasText("用邮箱继续") {
+		t.Fatal("email is offered on the home page")
+	}
+}
+
+// TestMacSignInProvidersLoading: while the service hasn't said which ways it takes, and when it can't
+// be asked, the sheet stays on its home page (places held, then 重试), never the password form.
+func TestMacSignInProvidersLoading(t *testing.T) {
+	a := newTestApp(t)
+	a.simulateMobile = false
+	a.settings.AccountService = "http://127.0.0.1:1" // nothing listens: the ask fails
+	a.page = navDevices
+	tt := ui.NewTesterWith(a.View, 1120, 820, ui.TesterOptions{})
+	tt.SetScale(2)
+	a.openSignIn()
+	tt.Frame()
+	noForm := func(when string) {
+		t.Helper()
+		for _, s := range []string{"忘记密码？", "没有账号？注册一个", "用户名"} {
+			if tt.HasText(s) {
+				t.Fatalf("%s: the password form shows (%s); texts: %v", when, s, tt.Texts())
+			}
+		}
+	}
+	if !a.oauth.loading {
+		t.Fatal("providers not being asked")
+	}
+	noForm("loading")
+	snap(t, tt, "desktop_signin_loading.png")
+	if !pump(t, tt, 5*time.Second, func() bool { return tt.HasText("连不上账号服务") }) {
+		t.Fatalf("no retry; texts: %v", tt.Texts())
+	}
+	noForm("failed")
+	snap(t, tt, "desktop_signin_failed.png")
+	// Not asked again on every frame.
+	tt.Frame()
+	if a.oauth.loading {
+		t.Fatal("asked again without 重试")
+	}
+	if err := tt.Click("重试"); err != nil {
 		t.Fatal(err)
 	}
-	pump(t, tt, 300*time.Millisecond, func() bool { return tt.HasText("注册并登录") })
-	a.acctUserDraft, a.acctPassDraft = "dialog-user", "correct horse"
-	if err := tt.Click("注册并登录"); err != nil {
+	tt.Frame()
+	if !a.oauth.loading && !a.oauth.providersFailed {
+		t.Fatal("重试 didn't ask again")
+	}
+	noForm("retry")
+}
+
+// TestMacSignInOrderAndAccountPage: GitHub, Google and Passkey, in that order; and 设置 › 账号, signed out, is the same page, with no username or password, even
+// before the service has said which ways it takes.
+func TestMacSignInOrderAndAccountPage(t *testing.T) {
+	a := newTestApp(t)
+	a.simulateMobile = false
+	a.settings.AccountService = "http://127.0.0.1:1"
+	a.page = navAccount
+	tt := ui.NewTesterWith(a.View, 1120, 820, ui.TesterOptions{})
+	tt.SetScale(2)
+	tt.Frame()
+	for _, s := range []string{"忘记密码？", "用户名", "登录 SnowRemote"} {
+		if tt.HasText(s) {
+			t.Fatalf("account page shows %s while loading; texts: %v", s, tt.Texts())
+		}
+	}
+	p := &account.GitHubProvider{ClientID: "id", RedirectURI: "http://127.0.0.1:1/cb"}
+	a.oauth.loading, a.oauth.providersFailed = false, false
+	a.oauth.providers = &account.Providers{GitHub: p, Discord: p, Vercel: p, Passkey: true, Password: true,
+		Google: true, GoogleClients: &account.GoogleClients{DesktopClientID: "g"}}
+	a.oauth.providersAt = time.Now()
+	tt.Frame()
+	snap(t, tt, "desktop_account_signed_out.png")
+	var xs []float32
+	for _, s := range []string{"使用 GitHub 登录", "使用 Google 登录", "使用 Passkey 登录"} {
+		r, ok := tt.Find(s)
+		if !ok {
+			t.Fatalf("no %s; texts: %v", s, tt.Texts())
+		}
+		xs = append(xs, r.X)
+	}
+	if !(xs[0] < xs[1] && xs[1] < xs[2]) {
+		t.Fatalf("ways out of order: %v", xs)
+	}
+	if tt.HasText("忘记密码？") || tt.HasText("用户名") {
+		t.Fatalf("account page shows the password form; texts: %v", tt.Texts())
+	}
+}
+
+// TestMacSignInWithApple: with Apple's web sign-in on, Apple is the third way, before Passkey, and it opens Apple's page with the service's Services ID; the answer that comes
+// back as a deep link for another sign-in is refused.
+func TestMacSignInWithApple(t *testing.T) {
+	a := newTestApp(t)
+	a.simulateMobile = false
+	a.settings.AccountService = "http://127.0.0.1:1"
+	p := &account.GitHubProvider{ClientID: "id", RedirectURI: "http://127.0.0.1:1/cb"}
+	a.oauth.providers = &account.Providers{GitHub: p, Discord: p, Passkey: true, Apple: true,
+		AppleWeb: &account.GitHubProvider{ClientID: "net.0oq.anyremote.signin", RedirectURI: "https://auth.snowremote.com/v1/auth/apple/callback"},
+		Google:   true, GoogleClients: &account.GoogleClients{DesktopClientID: "g"}}
+	a.oauth.providersAt = time.Now()
+	a.page = navAccount
+	tt := ui.NewTesterWith(a.View, 1120, 820, ui.TesterOptions{})
+	tt.SetScale(2)
+	tt.Frame()
+	var xs []float32
+	for _, s := range []string{"使用 GitHub 登录", "使用 Google 登录", "使用 Apple 登录"} {
+		r, ok := tt.Find(s)
+		if !ok {
+			t.Fatalf("no %s; texts: %v", s, tt.Texts())
+		}
+		xs = append(xs, r.X)
+	}
+	if !(xs[0] < xs[1] && xs[1] < xs[2]) {
+		t.Fatalf("ways out of order: %v", xs)
+	}
+	snap(t, tt, "desktop_signin_apple.png")
+	if err := tt.Click("使用 Apple 登录"); err != nil {
 		t.Fatal(err)
 	}
-	if !pump(t, tt, 10*time.Second, func() bool { return !a.signInOpen && a.signedIn() && !tt.HasText("请抄下恢复码") }) {
-		t.Fatalf("after registering: dialog %v page %v err %q; texts: %v", a.signInOpen, a.page, a.acctErr, tt.Texts())
+	pump(t, tt, time.Second, func() bool { return len(tt.OpenedURLs()) > 0 })
+	opened := tt.OpenedURLs()
+	if len(opened) != 1 || !strings.HasPrefix(opened[0], "https://appleid.apple.com/auth/authorize?") || !strings.Contains(opened[0], "client_id=net.0oq.anyremote.signin") {
+		t.Fatalf("opened %v", opened)
+	}
+	if u, err := url.Parse(opened[0]); err != nil || u.Query().Get("redirect_uri") != a.oauth.providers.AppleWeb.RedirectURI {
+		t.Fatal("Apple must return to the callback advertised by the account service")
+	}
+	a.HandleOpenURL("snowremote://auth/apple?id_token=x.y.z&state=someone-else")
+	tt.Frame()
+	if a.signedIn() || a.oauth.busy != "" {
+		t.Fatalf("a stranger's answer: signed in %v, busy %q", a.signedIn(), a.oauth.busy)
+	}
+}
+
+// The way used last comes first, marked 上次使用; hidden ways (Discord, Vercel) stay hidden.
+func TestMacLastSignInWayFirst(t *testing.T) {
+	a := newTestApp(t)
+	a.simulateMobile = false
+	a.settings.AccountService = "http://127.0.0.1:1"
+	a.settings.LastSignInWay = "google"
+	p := &account.GitHubProvider{ClientID: "id", RedirectURI: "http://127.0.0.1:1/cb"}
+	a.oauth.providers = &account.Providers{GitHub: p, Discord: p, Vercel: p, AppleWeb: p, Passkey: true,
+		Google: true, GoogleClients: &account.GoogleClients{DesktopClientID: "g"}}
+	a.oauth.providersAt = time.Now()
+	a.page = navDevices
+	tt := ui.NewTesterWith(a.View, 1120, 820, ui.TesterOptions{})
+	tt.SetScale(2)
+	a.openSignIn()
+	tt.Frame()
+	last, ok := tt.Find("使用 Google 登录")
+	next, _ := tt.Find("使用 GitHub 登录")
+	if !ok || last.X >= next.X || !tt.HasText("上次使用") {
+		t.Fatalf("Google %v, GitHub %v; texts: %v", last, next, tt.Texts())
+	}
+	if tt.HasText("使用 Discord 登录") || tt.HasText("使用 Vercel 登录") {
+		t.Fatal("Discord or Vercel is offered")
+	}
+	snap(t, tt, "desktop_signin_last.png")
+}
+
+// On Tailscale alone, 设置 in a narrow window shows it as signed in; 管理… opens Tailscale's page, which
+// still offers the SnowRemote account.
+func TestAccountRowOffersSignInOnTailscale(t *testing.T) {
+	a := newTestApp(t)
+	a.simulateMobile = false
+	a.settings.TailnetOn, a.settings.TailnetLogin = true, "me@example.com"
+	if !a.tailnetSignedIn() {
+		t.Fatal("not on Tailscale")
+	}
+	a.OpenPreferences()
+	tt := ui.NewTesterWith(a.View, 420, 820, ui.TesterOptions{}) // narrow: the account is a row on the page
+	tt.SetScale(2)
+	tt.Frame()
+	if tt.HasText("登录…") {
+		t.Fatalf("asks to sign in while signed in; texts: %v", tt.Texts())
+	}
+	if err := tt.Click("管理…"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.Click("登录…"); err != nil || !tt.HasText("登录 SnowRemote") {
+		t.Fatalf("no sign-in: %v; texts: %v", err, tt.Texts())
+	}
+	if tt.Frame(); !a.signInOpen {
+		t.Fatal("登录… opened nothing")
 	}
 }

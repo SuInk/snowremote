@@ -5,16 +5,23 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+
+	"anyremote/internal/account"
+	"anyremote/internal/accountsession"
 )
 
 // 账号 lists the account's sign-ins: this Mac's, marked 本机, with how it signed in.
 func TestMacSignInHistory(t *testing.T) {
 	a := newTestApp(t)
 	a.simulateMobile = false
-	a.settings.AccountService = testAccountService(t)
-	if _, err := a.acct.Register(a.settings.AccountService, "alice", "password123"); err != nil {
+	a.settings.AccountService = "http://127.0.0.1:1"
+	self := a.authStore.Identity().DeviceID
+	if err := a.acct.Restore(accountsession.Saved{ServiceURL: a.settings.AccountService, AccountID: "acct", DeviceID: self, RefreshToken: "r", Username: "alice"}); err != nil {
 		t.Fatal(err)
 	}
+	a.acctStatus = accountsession.Status{AccountID: "acct", DeviceID: self, DeviceStatus: account.StatusActive, Identities: []account.IdentitySummary{{Provider: account.ProviderPassword, Username: "alice"}}}
+	a.acctFetchedAt = time.Now()
+	a.acctSignIns = []account.SignIn{{At: time.Now(), DeviceID: self, ThisDevice: true, Provider: account.ProviderPassword}}
 	a.page = navAccount
 	tt := ui.NewTesterWith(a.View, 1120, 900, ui.TesterOptions{})
 	tt.SetScale(2)

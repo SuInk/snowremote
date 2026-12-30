@@ -337,3 +337,17 @@ func (c *Client) Messages(ctx context.Context, platform, version string, feature
 func (c *Client) SendFeedback(ctx context.Context, f FeedbackView) error {
 	return c.call(ctx, http.MethodPost, "/v1/feedback", "", f, nil)
 }
+
+func (c *Client) CreateFromTicket(ctx context.Context, ticket string, proof DeviceProof) (SignInResult, error) {
+	var out SignInResult
+	err := c.call(ctx, http.MethodPost, "/v1/auth/new", "", map[string]any{"ticket": ticket, "device": proof}, &out)
+	return out, err
+}
+
+func (c *Client) LinkTicket(ctx context.Context, access, ticket string) error {
+	return c.call(ctx, http.MethodPost, "/v1/identities/ticket", access, map[string]string{"ticket": ticket}, nil)
+}
+
+func (c *Client) MergeAccount(ctx context.Context, access, ticket string) error {
+	return c.call(ctx, http.MethodPost, "/v1/account/merge", access, map[string]string{"ticket": ticket}, nil)
+}

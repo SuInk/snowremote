@@ -86,11 +86,16 @@ func TestRefusedByAnother(t *testing.T) {
 	restarting := dead.Addr().String()
 	_ = dead.Close()
 	there := fmt.Sprintf("127.0.0.1:%d", srv.Port())
-	for _, tc := range []struct{ name, expect, addrs, want string }{
-		{"another computer, and the picked one away", "0123456789abcdef", there + "," + restarting, ErrCodeNetwork},
-		{"only another computer", "0123456789abcdef", there, ErrCodeWrongHost},
-		{"the picked one itself", srv.HostInfo().HostID, there, ErrCodeNotOnAccount},
-		{"an address typed in", "", there, ErrCodeNotOnAccount},
+	for _, tc := range []struct {
+		name, expect, addrs, want string
+		ask                       bool
+	}{
+		{"another computer, and the picked one away", "0123456789abcdef", there + "," + restarting, ErrCodeNetwork, true},
+		{"only another computer", "0123456789abcdef", there, ErrCodeWrongHost, true},
+		{"the picked one itself", srv.HostInfo().HostID, there, ErrCodeNotOnAccount, false},
+		{"an address typed in", "", there, ErrCodeNotOnAccount, false},
+		{"legacy approval on the picked computer", srv.HostInfo().HostID, there, ErrCodeUpgradeRequired, true},
+		{"legacy approval at a typed address", "", there, ErrCodeUpgradeRequired, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := &recorder{}
@@ -99,7 +104,7 @@ func TestRefusedByAnother(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer c.Disconnect()
-			c.SetAskToConnect(true)
+			c.SetAskToConnect(tc.ask)
 			c.SetExpectedHost(tc.expect)
 			c.Connect(tc.addrs)
 			for end := time.Now().Add(20 * time.Second); time.Now().Before(end) && r.last().Phase != PhaseFailed; time.Sleep(20 * time.Millisecond) {

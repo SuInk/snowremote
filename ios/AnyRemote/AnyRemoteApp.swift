@@ -148,7 +148,6 @@ struct RootView: View {
             ChatView(chat: model.chat)
         }
         .modelPrompts(when: !model.showComputers && !model.chatSheet && model.streaming == nil) // over a remote screen, StreamView shows it
-        .noticeSheet("已登录", text: $model.signInNote)
         .alert("\(model.tailnetShown?.service ?? "Tailscale") 已登录，顺便登录 SnowRemote 吗？", isPresented: Binding(
             get: { model.tailnetRemindAnyRemote && !model.signedIn && !showAnyRemoteSignIn },
             set: { if !$0 { model.tailnetRemindAnyRemote = false; model.tailnetRemindDismissed = true } }

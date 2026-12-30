@@ -1414,23 +1414,25 @@ private struct SignInMethodsSection: View {
             if !adding, !missing.isEmpty {
                 NavigationLink {
                     Form { SignInMethodsSection(adding: true) }
-                        .navigationTitle("绑定其他登录方式")
+                        .navigationTitle(say("绑定登录方式或合并账号", "Link or merge accounts"))
                         .navigationBarTitleDisplayMode(.inline)
                 } label: {
                     HStack(spacing: 12) {
                         Image(systemName: "plus").foregroundStyle(Color.accentColor).frame(width: 28)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("绑定其他登录方式")
+                            Text(say("绑定登录方式或合并账号", "Link or merge accounts"))
                             Text(missing.joined(separator: "、")).font(.subheadline).foregroundStyle(Color.secondary)
                         }
                     }
                 }
             }
         } header: {
-            if !adding { Text("登录方式") }
+            if !adding { Text(say("登录方式", "Sign-in methods")) }
         } footer: {
-            if adding { Text("绑定后，用哪个登录都是这个账号") } else {
-            Text(ids.count <= 1 ? "绑定后，用哪个登录都是这个账号" : "左滑解绑，至少留一种")
+            if adding {
+                Text(say("绑定另一账号的登录方式，验证后可选择是否合并。", "Choose how you sign in to your other account. After verification, you can decide whether to merge."))
+            } else {
+                Text(ids.count <= 1 ? say("绑定后，用哪个登录都是这个账号", "All linked methods sign in to this account.") : say("左滑解绑，至少留一种", "Swipe left to unlink. Keep at least one sign-in method."))
             }
         }
         .task { await model.fetchAccountProviders() }
@@ -1478,7 +1480,7 @@ private struct SignInMethodsSection: View {
             }
             Spacer()
             if !removable {
-                Text("唯一方式").font(.footnote).foregroundStyle(Color.secondary)
+                Text(say("唯一方式", "Only method")).font(.footnote).foregroundStyle(Color.secondary)
             }
         }
         .swipeActions {
@@ -1499,7 +1501,7 @@ private struct SignInMethodsSection: View {
                 .frame(width: 28)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
-                Text(bound?.detail ?? "未绑定")
+                Text(bound?.detail ?? say("未绑定", "Not linked"))
                     .font(.subheadline)
                     .foregroundStyle(Color.secondary)
                     .lineLimit(1)
@@ -1510,13 +1512,13 @@ private struct SignInMethodsSection: View {
                 if model.oauthBusy?.rawValue == provider {
                     ProgressView()
                 } else if available {
-                    Button("绑定", action: bind)
+                    Button(say("绑定", "Link"), action: bind)
                         .buttonStyle(.bordered)
                         .buttonBorderShape(.capsule)
                         .disabled(model.accountBusy || model.oauthBusy != nil)
                 }
             } else if only {
-                Text("唯一方式").font(.footnote).foregroundStyle(Color.secondary)
+                Text(say("唯一方式", "Only method")).font(.footnote).foregroundStyle(Color.secondary)
             }
         }
         .swipeActions {
@@ -1538,16 +1540,16 @@ private struct MergeSheet: View {
         NavigationStack {
             Form {
                 Section {
-                    Text("这个 \(SignInMethodsSection.wayName(offer.provider)) 以前单独登录过 SnowRemote，有自己的设备。合并后，两边的登录方式和设备会在一起。")
+                    Text(say("此 \(SignInMethodsSection.wayName(offer.provider)) 已关联另一个 SnowRemote 账号。合并后，以下登录方式和设备将转入当前账号。", "This \(SignInMethodsSection.wayName(offer.provider)) sign-in belongs to another SnowRemote account. The following sign-in methods and devices will move to your current account."))
                         .foregroundStyle(.secondary)
                 }
-                Section("一起过来的登录方式") {
+                Section(say("将转入的登录方式", "Sign-in methods to transfer")) {
                     ForEach(offer.identities) { i in
                         LabeledContent(SignInMethodsSection.wayName(i.provider), value: i.detail)
                     }
                 }
                 if !offer.devices.isEmpty {
-                    Section("一起过来的设备") {
+                    Section(say("将转入的设备", "Devices to transfer")) {
                         ForEach(Array(offer.devices.enumerated()), id: \.offset) { Text($0.element) }
                     }
                 }
@@ -1555,19 +1557,19 @@ private struct MergeSheet: View {
                     if let err = model.accountError {
                         Text(err).foregroundStyle(.red)
                     } else {
-                        Text("合并后不能再分开。装着旧版 App 的设备要重新登录一次。")
+                        Text(say("合并后无法撤销。使用旧版应用的设备需要重新登录。", "Merging is permanent. Devices running older versions will need to sign in again."))
                     }
                 }
             }
-            .navigationTitle("合并到一起？")
+            .navigationTitle(say("合并账号？", "Merge accounts?"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() }.disabled(model.accountBusy) }
+                ToolbarItem(placement: .cancellationAction) { Button(say("取消", "Cancel")) { dismiss() }.disabled(model.accountBusy) }
                 ToolbarItem(placement: .confirmationAction) {
                     if model.accountBusy {
                         ProgressView()
                     } else {
-                        Button("合并") { Task { if await model.mergeAccount() { dismiss() } } }
+                        Button(say("确认合并", "Merge accounts")) { Task { if await model.mergeAccount() { dismiss() } } }
                     }
                 }
             }
@@ -1735,9 +1737,7 @@ struct SignInForm: View {
 
     var body: some View {
         Group {
-            if let w = model.newWay, !model.usingExisting {
-                NewWayView(way: w)
-            } else if home {
+            if home {
                 SignInHome(ways: ways)
             } else {
                 Form {
@@ -1749,15 +1749,8 @@ struct SignInForm: View {
                 }
             }
         }
-        .navigationBarBackButtonHidden(model.newWay != nil || !home && !ways.isEmpty)
-        .onDisappear { model.forgetNewWay() }
+        .navigationBarBackButtonHidden(!home && !ways.isEmpty)
         .toolbar {
-            if model.newWay != nil {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("返回") { model.leaveNewWay() }
-                        .disabled(model.accountBusy || model.oauthBusy != nil)
-                }
-            }
             if !home, !ways.isEmpty {
                 ToolbarItem(placement: .topBarLeading) {
                     Button {
@@ -2189,27 +2182,15 @@ private struct SignInHome: View {
                 .accessibilityHidden(true)
                 .padding(.top, 12)
 
-                if model.usingExisting {
-                    Text("用原来的方式登录")
-                        .font(.title2.weight(.bold))
-                        .padding(.top, 16)
-                    Text("登录后，\(SignInRecord.wayName(model.newWay?.provider ?? "")) 也会绑上，以后两种方式都能用")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                        .padding(.top, 6)
-                        .padding(.bottom, 20)
-                } else {
-                    Text(say("登录 SnowRemote 账号", "Sign in to SnowRemote"))
-                        .font(.title2.weight(.bold))
-                        .padding(.top, 16)
-                    Text(say("同一账号设备自动互信；跨网搭配内置 Tailscale", "Devices on the same account trust each other automatically; use built-in Tailscale across networks."))
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                        .padding(.top, 6)
-                        .padding(.bottom, 12)
-                }
+                Text(say("登录 SnowRemote 账号", "Sign in to SnowRemote"))
+                    .font(.title2.weight(.bold))
+                    .padding(.top, 16)
+                Text(say("同一账号设备自动互信；跨网搭配内置 Tailscale", "Devices on the same account trust each other automatically; use built-in Tailscale across networks."))
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .padding(.top, 6)
+                    .padding(.bottom, 12)
 
                 Group {
                     if ways.isEmpty, model.accountProvidersState == .failed {
@@ -2258,7 +2239,7 @@ private struct SignInHome: View {
                 }
                 .padding(.top, 14)
 
-                if !model.usingExisting, !model.tailnet.running, !ways.isEmpty {
+                if !model.tailnet.running, !ways.isEmpty {
                     Text(say("仅用于设备自动互信；跨网连接请搭配内置 Tailscale。", "Used for automatic device trust; use built-in Tailscale across networks."))
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -2317,54 +2298,6 @@ private struct SignInHome: View {
         case .x: Image(systemName: "xmark").font(.system(size: 16))
         case .tailscale: Image(systemName: "network").font(.system(size: 17))
         case .vercel: Image("BrandVercel").resizable().scaledToFit().frame(width: 17, height: 17)
-        }
-    }
-}
-
-/// A way to sign in that no account has yet. One person has one account, and the ways are only doors into
-/// it, so the page asks before it makes a second one.
-private struct NewWayView: View {
-    @EnvironmentObject private var model: AppModel
-    let way: AccountStatus.NewWay
-
-    var body: some View {
-        let name = SignInRecord.wayName(way.provider)
-        Form {
-            Section {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("以前用过 SnowRemote 吗？").font(.title2.weight(.bold))
-                    Text("这是你第一次用 \(name)\(way.label.map { "（\($0)）" } ?? " ")登录。以前用别的方式登录过，就选「以前用过」。")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                }
-                .listRowBackground(Color.clear)
-                .listRowInsets(EdgeInsets(top: 8, leading: 4, bottom: 8, trailing: 4))
-            }
-            Section {
-                choice("以前用过", "用原来的方式登录一次") { model.useExistingAccount() }
-                choice("第一次用", "直接开始") { Task { await model.createNewAccount() } }
-            } footer: {
-                if let err = model.accountError {
-                    Text(err).foregroundStyle(.red)
-                } else if model.accountBusy {
-                    ProgressView().frame(maxWidth: .infinity).padding(.top, 8)
-                }
-            }
-            .disabled(model.accountBusy)
-        }
-    }
-
-    private func choice(_ title: String, _ sub: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(title).font(.body.weight(.semibold)).foregroundStyle(Color.primary)
-                    Text(sub).font(.subheadline).foregroundStyle(Color.secondary)
-                }
-                Spacer()
-                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Color(.tertiaryLabel))
-            }
-            .padding(.vertical, 4)
         }
     }
 }
