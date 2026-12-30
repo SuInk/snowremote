@@ -40,7 +40,7 @@ case "$platform" in
     fi
     identity="$(./scripts/macos-identity.sh)"
     ./scripts/check-macos-notary.sh
-    MIC_DRIVER_SIGN_IDENTITY="$identity" make build-app-libs
+    make build-app-libs
     GOFLAGS="-tags=$(cat scripts/go-build-tags.txt)" CGO_ENABLED=0 \
       go run github.com/egoist/mygo/cmd/mygo@v0.10.0 build \
       -platform darwin/arm64,darwin/amd64 -sign "$identity" -o ./dist

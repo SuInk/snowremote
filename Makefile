@@ -24,7 +24,6 @@ SWIFT_DARWIN_FLAGS = -module-cache-path /tmp/anyremote-swift-modcache -emit-libr
 	-framework CoreVideo -framework Carbon -framework AVFoundation -framework Accelerate
 
 build-app-libs:
-	./scripts/build-mac-mic.sh
 	mkdir -p resources/darwin-arm64 resources/darwin-amd64
 	swiftc -target arm64-apple-macos13.0 $(SWIFT_DARWIN_FLAGS) -o resources/darwin-arm64/libanyremote_darwin.dylib & \
 	P1=$$!; \

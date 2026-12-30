@@ -9,9 +9,9 @@
 | Linux 桌面 | 以桌面登录用户运行 SnowRemote。开始说话后在应用中选择 **AnyRemote Mic**。停止时设备自动移除。支持已有的 PipeWire 和带 `module-pipe-source` 的 PulseAudio。 |
 | Windows 系统麦克风 | 在 SnowRemote 的「设置 → 设备连接 → 手机麦克风设备」中点「安装驱动…」。已有标准 VB-CABLE 时可直接在应用里选 **CABLE Output**。 |
 | Windows 无虚拟音频线 | 直接向当前 Windows 账户的本机命名管道 `\\.\pipe\AnyRemoteMic` 提供实时 WAV 流。适用于支持流式音频的 Agent。只接受系统麦克风的应用需要已有的虚拟音频设备。 |
-| macOS | 首次使用在 SnowRemote「设置 → 设备连接 → AnyRemote Mic → 安装插件…」中授权，重启 Mac。之后说话时系统会自动用 **AnyRemote Mic**；应用里单独指定过麦克风的，要改成它。插件随应用提供。 |
+| macOS | 不再内置虚拟麦克风插件。附近的 iPhone 可通过 [Apple 连续互通](https://support.apple.com/zh-cn/guide/mac-help/mchl77879b8a/mac) 直接作为输入设备。 |
 
-应用需要打开语音模式，例如 Skydive 的 Start Voice。只接收文字的接口无法收听。请保持日常使用的扬声器输出。在 Mac 上，说话期间 SnowRemote 会把系统的默认麦克风切到 AnyRemote Mic，停下就切回原来的，跟随系统设置的应用不用另外选麦克风。其他系统上不改默认输入，任何系统上都不改默认输出，也不会在找不到指定设备时把声音播放到扬声器。附近的 iPhone 还可以直接使用 [Apple 连续互通](https://support.apple.com/zh-cn/guide/mac-help/mchl77879b8a/mac)，在 Mac 应用中选择那台 iPhone 即可，无需安装插件，也不用点「说话」。
+应用需要打开语音模式，例如 Skydive 的 Start Voice。只接收文字的接口无法收听。请保持日常使用的扬声器输出。系统默认输出不会更改，也不会在找不到指定设备时把声音播放到扬声器。
 
 **传音与停止**　锁屏或切换应用时可继续传音。点「停止传音」或退出远程画面即可结束，断线或连续 4 秒没有音频时电脑会释放接收端。停止传音和停止 Agent 任务是两个独立操作。SnowRemote 通过加密连接传输单声道 PCM，不转写、不保存录音、不模拟键盘输入。工具栏「听写」是独立的语音转文字功能。
 
@@ -35,8 +35,6 @@ Windows 桌面安装版和便携版内置 [VB-Audio 的 VB-CABLE 标准版](http
 
 手机显示「Windows 本机管道」后，支持流式 WAV 输入的程序可用二进制模式打开 `\\.\pipe\AnyRemoteMic`。每个读取端从连接时开始收音，前 44 字节为 RIFF/WAVE 头，长度字段为 `0xffffffff`，之后为单声道 PCM16 小端音频。采样率从 WAV 头读取。停止时连接关闭，下次开启需要重新打开管道。最多同时接入 16 个读取端，读取过慢时会丢弃积压帧。不开放 TCP 端口。
 
-## macOS 插件管理
+## 卸载旧版 macOS 插件
 
 **卸载插件**时先停止传音并切换回其他麦克风。在 Finder 中按 ⇧⌘G 前往 `/Library/Audio/Plug-Ins/HAL/`，仅将 `AnyRemoteMic.driver` 移到废纸篓，然后重启 Mac。删除 SnowRemote.app 不会移除已安装的系统插件。
-
-**开发测试**时，`make build-app-libs` 会一并构建 [Core Audio 插件](https://developer.apple.com/documentation/coreaudio/creating-an-audio-server-driver-plug-in)和内置安装包。运行 `./scripts/test-mac-mic.sh` 可在未安装驱动的情况下验证插件加载及多路读取。默认开发构建使用临时签名，安装包未签名。对外分发时可通过 `MIC_DRIVER_SIGN_IDENTITY` 和 `MIC_INSTALLER_SIGN_IDENTITY` 分别指定驱动和安装包签名身份，另行完成公证。

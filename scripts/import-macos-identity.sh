@@ -25,4 +25,4 @@ fingerprint="$(printf '%s\n' "$cert" | openssl x509 -outform der | shasum -a 256
 [[ "$fingerprint" == "$MACOS_CERT_SHA256" ]] || { echo "Unexpected signing certificate" >&2; exit 1; }
 identity="$(printf '%s\n' "$cert" | openssl x509 -outform der | shasum -a 1 | awk '{print toupper($1)}')"
 security find-identity -v -p codesigning "$kc" | grep -F "$identity" | grep -q 'Developer ID Application:'
-printf 'MACOS_SIGN_IDENTITY=%s\nMIC_DRIVER_SIGN_IDENTITY=%s\n' "$identity" "$identity" >> "$GITHUB_ENV"
+printf 'MACOS_SIGN_IDENTITY=%s\n' "$identity" >> "$GITHUB_ENV"
