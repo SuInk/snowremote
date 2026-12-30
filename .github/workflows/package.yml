@@ -109,6 +109,7 @@ jobs:
             echo "Release already exists. Keeping its original assets."
             exit 0
           fi
+          python3 scripts/release-notes.py > "$RUNNER_TEMP/NOTES.md"
           gh release create "$GITHUB_REF_NAME" --verify-tag \
             --title "SnowRemote $GITHUB_REF_NAME · 测试包 / Test builds" \
-            --notes-file .github/release-notes.md packages/SHA256SUMS packages/snowremote*
+            --notes-file "$RUNNER_TEMP/NOTES.md" packages/SHA256SUMS packages/snowremote*
