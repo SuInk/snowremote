@@ -13,15 +13,8 @@ import (
 	"time"
 )
 
-// Updates come from the GitHub releases of SuInk/anyremote-releases (updates
-// in mygo.json): a public repository that holds only the signed builds, as
-// magpie's magpie-releases does, so the source can stay private and
-// publishing stays apart from it. GitHub's downloads are slow or time out
-// from some networks, mainland China among them. dl.0oq.net is a mirror of them on Cloudflare
-// (deploy/update-mirror): the app tries it first and goes to GitHub when it
-// fails. The mirror only passes the files on, and the updater checks them
-// against the key built into the app, so a mirror can't make the app install
-// anything that wasn't signed for it.
+// The desktop updater tries the download mirror before GitHub and verifies
+// downloaded files against the public key in mygo.json.
 const (
 	updateMirror  = "https://dl.0oq.net/anyremote"
 	updateRelease = "https://github.com/SuInk/anyremote-releases/releases/"
