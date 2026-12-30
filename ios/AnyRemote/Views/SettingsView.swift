@@ -36,7 +36,7 @@ struct MeView: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(model.signedIn ? model.accountName : "登录 SnowRemote")
                                     .font(.body.weight(.semibold))
-                                Text(model.signedIn ? (model.accountPending ? "等待设备批准" : "管理账号与设备（不含中继，跨网需内置 Tailscale 等）") : "设备自动互信、免配对码（不含中继，跨网需内置 Tailscale 等）")
+                                Text(model.signedIn ? (model.accountPending ? "等待设备批准" : "管理账号与设备") : "同一账号设备自动互信；跨网搭配内置 Tailscale")
                                     .font(.footnote).foregroundStyle(.secondary)
                             }
                         }.padding(.vertical, 2)
@@ -144,7 +144,7 @@ struct AccountsSection: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(model.signedIn ? model.accountName : "登录 SnowRemote")
                             .font(.body.weight(.semibold))
-                        Text(model.signedIn ? (model.accountPending ? "等待设备批准" : "管理账号与设备（不含中继，跨网需内置 Tailscale 等）") : "设备自动互信、免配对码（不含中继，跨网需内置 Tailscale 等）")
+                        Text(model.signedIn ? (model.accountPending ? "等待设备批准" : "管理账号与设备") : "同一账号设备自动互信；跨网搭配内置 Tailscale")
                             .font(.footnote).foregroundStyle(.secondary)
                     }
                 }.padding(.vertical, 2)
@@ -249,7 +249,7 @@ private struct MyDevicesView: View {
         }
         if model.canRemoveDevice(d.deviceID, isSelf: d.isSelf) {
             Button(role: .destructive) { removing = d } label: {
-                Label(d.isSelf ? "退出设备组" : "移除设备", systemImage: d.isSelf ? "rectangle.portrait.and.arrow.right" : "trash")
+                Label(d.isSelf ? "解除互联" : "移除设备", systemImage: d.isSelf ? "rectangle.portrait.and.arrow.right" : "trash")
             }
         }
     }
@@ -270,7 +270,6 @@ private struct MyDevicesView: View {
                         HStack(spacing: 5) {
                             if !d.isSelf && (connected || online) { Circle().fill(.green).frame(width: 6, height: 6) }
                             Text(status)
-                            if !d.isPhone && model.upgradeForPairing(d.id) { Text("· 升级电脑端可用匹配码") }
                             if !d.isPhone && model.unlockSaved.contains(d.id) { Image(systemName: "key.fill") }
                         }.font(.caption).foregroundStyle(.secondary)
                     }
@@ -395,7 +394,7 @@ private struct MyDevicesView: View {
             let ips = d.isSelf ? Array(Set(localIPs + tsIPs)).sorted() : deviceIPList(for: d.deviceID)
             DeviceEditSheet(device: d, ips: ips, onRemove: d.isSelf || !model.canRemoveDevice(d.deviceID) ? nil : { removing = d })
         }
-        .alert(removing?.isSelf == true ? "退出设备组？" : "移除「\(removing.map(model.title) ?? "")」？", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } })) {
+        .alert(removing?.isSelf == true ? "解除互联？" : "移除「\(removing.map(model.title) ?? "")」？", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } })) {
             Button("取消", role: .cancel) {}
             Button(removing?.isSelf == true ? "退出" : "移除", role: .destructive) {
                 if let d = removing { model.removeLinkedDevice(d.deviceID, isSelf: d.isSelf) }
@@ -1222,7 +1221,7 @@ private struct SignedInView: View {
                         Button("取消", role: .cancel) {}
                         Button("注销", role: .destructive) { Task { await model.deleteAccount() } }
                     } message: {
-                        Text("账号会立即删除，不能恢复。\(max(1, model.account?.devices.count ?? 1)) 台设备都会退出登录。已有设备组会保留。")
+                        Text("账号会立即删除，不能恢复。\(max(1, model.account?.devices.count ?? 1)) 台设备都会退出登录。")
                     }
             } footer: {
                 Text("删除账号和里面的所有内容，不能恢复。")
@@ -1234,7 +1233,7 @@ private struct SignedInView: View {
             Button("取消", role: .cancel) {}
             Button("退出", role: .destructive) { Task { await model.signOut() } }
         } message: {
-            Text("退出后仍可用匹配码关联设备。已有设备组会保留。")
+            Text("退出后仍可在同一 Wi-Fi 下通过电脑端「允许」弹窗直连。")
         }
         .sheet(isPresented: $changePassword) { ChangePasswordSheet() }
         .sheet(isPresented: $editingProfile) { ProfileEditSheet() }
@@ -1320,7 +1319,7 @@ private struct AccountDevicesSection: View {
             } header: {
                 Text("登录的设备")
             } footer: {
-                Text("SnowRemote 账号仅提供设备互信与免配对码，不具备中继功能；如需跨网互联，请在「设备互联」使用内置 Tailscale 等服务。")
+                Text("SnowRemote 账号用于设备自动互信；跨网连接请在「设备互联」使用内置 Tailscale 或 WireGuard。")
             }
             .alert("踢出「\(kicking.map { let t = model.title($0); return t.isEmpty ? "设备" : t } ?? "")」？",
                    isPresented: Binding(get: { kicking != nil }, set: { if !$0 { kicking = nil } })) {
@@ -1329,7 +1328,7 @@ private struct AccountDevicesSection: View {
                     if let d = kicking { Task { await model.removeFromAccount(d) } }
                 }
             } message: {
-                Text("该设备会退出账号。要撤销设备组连接，请同时在「我的设备」中移除它。")
+                Text("该设备会退出账号，之后不再自动免确认直连。")
             }
         }
     }
@@ -2204,7 +2203,7 @@ private struct SignInHome: View {
                     Text(say("登录 SnowRemote 账号", "Sign in to SnowRemote"))
                         .font(.title2.weight(.bold))
                         .padding(.top, 16)
-                    Text(say("同一账号的电脑和手机会自动互信、免配对码（不含中继功能，跨网互联需使用内置 Tailscale 等服务）", "Devices on the same account trust each other automatically with no pairing code (no relay; use built-in Tailscale across networks)"))
+                    Text(say("同一账号设备自动互信；跨网搭配内置 Tailscale", "Devices on the same account trust each other automatically; use built-in Tailscale across networks."))
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
@@ -2260,7 +2259,7 @@ private struct SignInHome: View {
                 .padding(.top, 14)
 
                 if !model.usingExisting, !model.tailnet.running, !ways.isEmpty {
-                    Text(say("SnowRemote 账号不具备中继功能，如需跨网互联请使用内置 Tailscale 等服务。", "SnowRemote accounts do not provide traffic relaying; use built-in Tailscale or another network service across networks."))
+                    Text(say("仅用于设备自动互信；跨网连接请搭配内置 Tailscale。", "Used for automatic device trust; use built-in Tailscale across networks."))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)

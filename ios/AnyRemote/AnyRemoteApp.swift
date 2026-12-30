@@ -79,6 +79,7 @@ struct RootView: View {
     @EnvironmentObject private var announcements: AnnouncementsModel
     @EnvironmentObject private var model: AppModel
     @State private var showAnyRemoteSignIn = false
+    @State private var showTailscaleRemind = false
     @AppStorage(WorkspacePrefs.showWindowsKey) private var showWindows = true
     @AppStorage(WorkspacePrefs.showUrgentKey) private var showUrgent = true
 
@@ -162,23 +163,35 @@ struct RootView: View {
                 model.tailnetRemindDismissed = true
             }
         } message: {
-            Text("登录同一个 SnowRemote 账号后，你的电脑和手机会自动互信、免配对码（不含中继功能，跨网需配合 Tailscale 等服务）。")
+            Text("同一账号设备自动互信；跨网搭配内置 Tailscale。")
         }
         .alert("SnowRemote 已登录，顺便连接内置 Tailscale 吗？", isPresented: Binding(
-            get: { model.accountRemindTailscale && !model.tailnet.running && !model.wireguardOn && !showAnyRemoteSignIn },
-            set: { if !$0 { model.accountRemindTailscale = false; model.accountRemindTailscaleDismissed = true } }
+            get: { showTailscaleRemind && model.accountRemindTailscale && !model.tailnet.running && !model.wireguardOn && !showAnyRemoteSignIn && !model.showSignInSheet },
+            set: { if !$0 { showTailscaleRemind = false; model.accountRemindTailscale = false; model.accountRemindTailscaleDismissed = true } }
         )) {
             Button("用 Tailscale 登录") {
+                showTailscaleRemind = false
                 model.accountRemindTailscale = false
                 model.accountRemindTailscaleDismissed = true
                 model.tailnetLogin()
             }
             Button("暂不", role: .cancel) {
+                showTailscaleRemind = false
                 model.accountRemindTailscale = false
                 model.accountRemindTailscaleDismissed = true
             }
         } message: {
-            Text("SnowRemote 账号不具备中继功能；如需跨网互联，请连接内置 Tailscale 等服务。")
+            Text("已开启同账号自动互信；出门跨网连接，可继续登录内置 Tailscale。")
+        }
+        .task(id: "\(model.accountRemindTailscale)-\(showAnyRemoteSignIn)-\(model.showSignInSheet)") {
+            guard model.accountRemindTailscale && !showAnyRemoteSignIn && !model.showSignInSheet else {
+                showTailscaleRemind = false
+                return
+            }
+            try? await Task.sleep(for: .milliseconds(320))
+            if !Task.isCancelled && model.accountRemindTailscale && !showAnyRemoteSignIn && !model.showSignInSheet {
+                showTailscaleRemind = true
+            }
         }
         .signInSheet(Binding(
             get: { showAnyRemoteSignIn || model.showSignInSheet },

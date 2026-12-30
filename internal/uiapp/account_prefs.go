@@ -136,7 +136,7 @@ func (a *App) renderAccountDevices(c *ui.Context) {
 				a.accountDeviceRow(c, d, true)
 			}
 		})
-		ui.Text(c, tr("移除后该设备会退出账号。SnowRemote 账号仅提供免配对码互信，不含中继功能；跨网互联请使用内置 Tailscale 等服务。")).FontSize(macOr(12, 12.5)).TextColor(c.Theme().TextMuted).Padding(0, macOr(2, 4))
+		ui.Text(c, tr("移除后该设备会退出账号。SnowRemote 账号用于设备自动互信；跨网连接请搭配内置 Tailscale。")).FontSize(macOr(12, 12.5)).TextColor(c.Theme().TextMuted).Padding(0, macOr(2, 4))
 	})
 }
 
@@ -216,7 +216,7 @@ func (a *App) renderAccountsPrefs(c *ui.Context) {
 		ui.Column(c).FillWidth().Gap(6).Children(func() {
 			groupedCard(c, func() {
 				if !a.signedIn() {
-					macSettingRow(c, tr("登录 SnowRemote"), tr("同一账号设备自动互信、免配对码；不含中继功能，跨网互联需使用内置 Tailscale 等服务"), func() {
+					macSettingRow(c, tr("登录 SnowRemote"), tr("同一账号设备自动互信；跨网搭配内置 Tailscale"), func() {
 						if macButton(c.Key("tailnet-anyremote"), tr("登录…"), false).Clicked() {
 							a.openSignIn()
 						}
@@ -242,7 +242,7 @@ func (a *App) renderAccountsPrefs(c *ui.Context) {
 				}
 			})
 			if a.signedIn() {
-				ui.Text(c, tr("SnowRemote 账号不具备中继功能，如需跨网互联请搭配内置 Tailscale 等服务。")).FontSize(12).TextColor(t.TextMuted).Padding(0, 2)
+				ui.Text(c, tr("SnowRemote 账号用于设备自动互信；跨网连接请搭配内置 Tailscale。")).FontSize(12).TextColor(t.TextMuted).Padding(0, 2)
 			}
 		})
 	})

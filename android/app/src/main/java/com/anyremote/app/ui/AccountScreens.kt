@@ -288,7 +288,7 @@ private fun AccountDevicesGroup(model: AppModel) {
         }
     }
     Text(
-        "SnowRemote 账号仅提供设备互信与免配对码，不具备中继功能；如需跨网互联，请在「设备互联」使用内置 Tailscale 等服务。",
+        "SnowRemote 账号用于设备自动互信；跨网连接请在「设备互联」使用内置 Tailscale 或 WireGuard。",
         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
     )

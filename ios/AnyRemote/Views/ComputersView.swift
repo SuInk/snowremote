@@ -962,10 +962,6 @@ private struct ComputerRow: View {
                         .foregroundStyle(Color.secondary)
                     } else if shownFailure == nil {
                         Text(subtitle).font(.subheadline).foregroundStyle(Color.secondary).lineLimit(1)
-                        if model.upgradeForPairing(computer.id) {
-                            Text(say("可直连，升级电脑端后可用匹配码", "Direct connection available. Update the computer to pair by code."))
-                                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                        }
                     }
                 }
                 Spacer(minLength: 0)

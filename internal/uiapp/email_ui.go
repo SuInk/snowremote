@@ -204,7 +204,7 @@ func (a *App) emailTitle() (title, note string) {
 	case a.emailMode == "forgot":
 		return tr("重设密码"), tr("填写注册时的邮箱，我们会发一个设置新密码的链接。")
 	}
-	return tr("登录 SnowRemote"), tr("同一账号设备自动互信、免配对码；不含中继功能，跨网互联需使用内置 Tailscale 等服务")
+	return tr("登录 SnowRemote"), tr("同一账号设备自动互信；跨网搭配内置 Tailscale")
 }
 
 // renderEmailForm is the email way's fields, button and links (the title is the caller's).

@@ -63,7 +63,7 @@ func desktopPrefsTitle(page string) string {
 	case "anyremote":
 		return tr("SnowRemote 账号")
 	case "signin-ways":
-		return tr("绑定其他登录方式")
+		return tr("绑定登录方式或合并账号")
 	case "signins":
 		return tr("登录记录")
 	case "wireguard":

@@ -529,7 +529,7 @@ func (a *App) renderDeviceGroup(c *ui.Context) {
 
 	ui.Column(c).FillWidth().Gap(10).Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Padding(0, 2).Children(func() {
-			ui.Text(c, tr("设备组")).FontSize(13).FontWeight(600).TextColor(t.Text.Alpha(0.88)).Grow(1).SingleLine()
+			ui.Text(c, tr("我的设备")).FontSize(13).FontWeight(600).TextColor(t.Text.Alpha(0.88)).Grow(1).SingleLine()
 		})
 
 		var rows []func(*ui.Context)
@@ -541,7 +541,7 @@ func (a *App) renderDeviceGroup(c *ui.Context) {
 				action := tr("移除")
 				if d.Self {
 					status, dot = tr("本机"), macAccent(t)
-					action = tr("退出设备组")
+					action = tr("解除互联")
 				} else if d.Online {
 					status, dot = tr("在线"), t.Success
 				}

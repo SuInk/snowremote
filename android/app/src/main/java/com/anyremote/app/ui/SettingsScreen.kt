@@ -128,7 +128,7 @@ fun SettingsScreen(model: AppModel) {
                     AccountRow(
                         { AccountAvatar(acct, 40.dp) },
                         if (acct.signedIn) acct.profile.name.ifEmpty { "SnowRemote 账号" } else "登录 SnowRemote",
-                        if (acct.signedIn) "${accountSub(model)} · 不含中继" else "设备自动互信、免配对码（不含中继，跨网需内置 Tailscale 等）",
+                        if (acct.signedIn) accountSub(model) else "同一账号设备自动互信；跨网搭配内置 Tailscale",
                     ) { page = if (acct.signedIn) "account" else "signin" }
                     Divider(56.dp)
                     IconRow(Icons.Outlined.Devices, "设备互联", value = if (deviceCount > 0) "$deviceCount" else "") { page = "devices" }
@@ -312,7 +312,7 @@ private fun MyDevicesPage(model: AppModel, close: () -> Unit) {
                             Column(Modifier.weight(1f).padding(end = 6.dp)) {
                                 Text(title, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(if (!d.isPhone && model.upgradeForPairing(d.deviceId)) "$status · 升级电脑端可用匹配码" else status, style = MaterialTheme.typography.bodySmall,
+                                    Text(status, style = MaterialTheme.typography.bodySmall,
                                         color = if (connected) PairGreen else MaterialTheme.colorScheme.onSurfaceVariant)
                                     if (d.deviceId in hasUnlock) {
                                         Spacer(Modifier.width(4.dp))
@@ -338,7 +338,7 @@ private fun MyDevicesPage(model: AppModel, close: () -> Unit) {
                                         if (current) model.disconnect() else model.core?.disconnectRetained(d.deviceId)
                                     })
                                     if (model.canRemoveDevice(d.deviceId, isSelf = d.isSelf)) DropdownMenuItem(
-                                        text = { Text(if (d.isSelf) "退出设备组" else "移除设备", color = MaterialTheme.colorScheme.error) },
+                                        text = { Text(if (d.isSelf) "解除互联" else "移除设备", color = MaterialTheme.colorScheme.error) },
                                         onClick = { menu = false; removing = d },
                                     )
                                 }
@@ -427,7 +427,7 @@ private fun MyDevicesPage(model: AppModel, close: () -> Unit) {
     removing?.let { d ->
         AlertDialog(
             onDismissRequest = { removing = null },
-            title = { Text(if (d.isSelf) "退出设备组？" else "移除「${model.title(d)}」？") },
+            title = { Text(if (d.isSelf) "解除互联？" else "移除「${model.title(d)}」？") },
             text = { Text(model.removeDeviceMessage(d.deviceId, d.isSelf)) },
             confirmButton = { TextButton(onClick = { removing = null; model.removeLinkedDevice(d.deviceId, d.isSelf) }) { Text(if (d.isSelf) "退出" else "移除", color = MaterialTheme.colorScheme.error) } },
             dismissButton = { TextButton(onClick = { removing = null }) { Text("取消") } },

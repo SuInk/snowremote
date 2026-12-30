@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"log"
 	"os"
 	"path/filepath"
@@ -53,10 +52,7 @@ type accountState struct {
 	acctLinkPassword  bool   // the set-a-password form (for an account made with GitHub/Google) is open
 	acctConfirmUnlink string // the sign-in whose 解绑 was clicked once: the next click removes it
 
-	acctNewWay      *accountsession.NewWay // the way just signed in with has no account yet (newway_ui.go)
-	acctUseExisting bool                   // … and the person has one: they sign in to it the old way
-	acctMerge       *account.MergeOffer    // the way just bound is another account's (merge_ui.go)
-	acctDoneText    string                 // what the sign-in sheet says as it closes
+	acctMerge *account.MergeOffer // the way just bound is another account's (merge_ui.go)
 
 	acctBusy       bool
 	acctErr        string
@@ -252,16 +248,8 @@ func (a *App) submitAccount(register bool) {
 
 // afterSignIn takes a sign-in that went through, however it was made.
 func (a *App) afterSignIn(st accountsession.Status) {
-	if a.newWayAsked(st) {
-		return
-	}
 	a.reportActivity()
 	a.cancelOAuth()
-	a.acctDoneText = signInDoneText(st, a.acctNewWay)
-	if st.Linked != "" || st.LinkError != "" {
-		a.acctNote = a.acctDoneText
-	}
-	a.acctNewWay, a.acctUseExisting = nil, false
 	if st.Provider != "" {
 		a.settings.LastSignInWay = st.Provider
 	}
@@ -534,7 +522,6 @@ func (a *App) openSignIn() {
 	a.addOpen = false
 	a.oauth.providersFailed = false // opening it again asks the service again
 	a.acctErr, a.acctNote = "", ""
-	a.forgetNewWay()
 	a.signInOpen, a.signInMore = true, false
 }
 
@@ -543,7 +530,7 @@ func (a *App) renderMacSignInDialog(c *ui.Context) {
 	if a.signedIn() && !a.acctBusy {
 		a.signInOpen = false
 		a.acctPassDraft = ""
-		c.Toast(firstNonEmpty(a.acctDoneText, tr("已登录")))
+		c.Toast(tr("已登录"))
 		if !a.tailnetSignedIn() && !a.tn.tailscaleRemindDismissed {
 			a.tn.remindTailscale = true
 		}
@@ -553,7 +540,6 @@ func (a *App) renderMacSignInDialog(c *ui.Context) {
 		ui.Column(c).FillWidth().Gap(10).Padding(2, 4, 0, 4).Children(func() {
 			a.renderMacSignIn(c, func() {
 				a.cancelOAuth()
-				a.forgetNewWay()
 				a.signInOpen, a.acctPassDraft, a.acctErr = false, "", ""
 			})
 		})
@@ -800,14 +786,9 @@ func (a *App) renderMacSignIn(c *ui.Context, close func()) {
 		a.acctUserDraft = a.settings.AccountUser
 	}
 	home := a.signInHome(c)
-	title, action, note := tr("登录 SnowRemote"), tr("登录"), tr("同一账号设备自动互信、免配对码；不含中继功能，跨网互联需使用内置 Tailscale 等服务")
+	title, action, note := tr("登录 SnowRemote"), tr("登录"), tr("同一账号设备自动互信；跨网搭配内置 Tailscale")
 	email := a.emailForm()
-	asking := a.askingNewWay()
 	switch {
-	case asking:
-		title = tr("以前用过 SnowRemote 吗？")
-	case a.acctUseExisting:
-		title = tr("用原来的方式登录")
 	case home:
 		title = tr("登录")
 	case email:
@@ -816,7 +797,7 @@ func (a *App) renderMacSignIn(c *ui.Context, close func()) {
 		title, action, note = tr("注册 SnowRemote 账号"), tr("注册并登录"), tr("请妥善保存密码，注册后建议绑定其他登录方式。")
 	}
 	// Behind the home page, the way back to it; the email pages that went somewhere have their own.
-	back := asking || a.acctUseExisting || !home && a.signInMore && len(a.signInWays(c)) > 0
+	back := !home && a.signInMore && len(a.signInWays(c)) > 0
 	ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
 		if back {
 			b := ui.ButtonBase(c.Key("signin-back")).Size(26, 26).Radius(13).Center().Label(tr("返回")).Tooltip(tr("返回")).FocusRing(false).Margin(0, 0, 0, -6)
@@ -826,11 +807,6 @@ func (a *App) renderMacSignIn(c *ui.Context, close func()) {
 			b.Children(func() { sf(c, "chevron.left", svgChevronLeft, 13).Color(t.Text.Alpha(0.7)) })
 			if b.Clicked() && !a.acctBusy {
 				a.cancelOAuth()
-				if a.acctUseExisting {
-					a.acctUseExisting = false // back to the question
-				} else {
-					a.forgetNewWay()
-				}
 				a.signInMore, a.acctErr, a.acctNote = false, "", ""
 				a.emailSent, a.emailUnverified = "", false
 			}
@@ -848,16 +824,6 @@ func (a *App) renderMacSignIn(c *ui.Context, close func()) {
 			}
 		}
 	})
-	if asking {
-		if a.askingNewWay() { // 返回 may just have dropped it
-			a.renderNewWay(c)
-		}
-		return
-	}
-	if a.acctUseExisting {
-		ui.Text(c, fmt.Sprintf(tr("登录后，%s 也会绑上，以后两种方式都能用。"), providerName(a.acctNewWay.Provider))).
-			FontSize(12.5).LineHeight(1.45).TextColor(t.TextMuted).FillWidth()
-	}
 	if home {
 		a.renderSignInHome(c)
 		return

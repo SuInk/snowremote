@@ -170,7 +170,9 @@ func (a *App) renderSignInMethods(c *ui.Context, which signInWaysShown) {
 	}
 
 	ui.Column(c).FillWidth().Gap(8).Children(func() {
-		if which != waysOther { // its page says it
+		if which == waysOther {
+			ui.Text(c, tr("绑定另一账号的登录方式，验证后可选择是否合并。")).FontSize(12).LineHeight(1.45).TextColor(t.TextMuted).FillWidth()
+		} else {
 			sectionHeader(c, tr("登录方式"), "")
 		}
 		groupedCard(c, func() {
@@ -328,7 +330,7 @@ func (a *App) renderSignInMethods(c *ui.Context, which signInWaysShown) {
 		})
 		if which == waysBound {
 			prefsRows(c, func(c *ui.Context) {
-				if prefsLinkRow(c, "id-more", tr("绑定其他登录方式"), strings.Join(a.unboundWays(), tr("、"))) {
+				if prefsLinkRow(c, "id-more", tr("绑定登录方式或合并账号"), strings.Join(a.unboundWays(), tr("、"))) {
 					a.OpenPreferences()
 					a.prefsSub = "signin-ways"
 				}
@@ -336,6 +338,9 @@ func (a *App) renderSignInMethods(c *ui.Context, which signInWaysShown) {
 			ui.Text(c, tr("用哪一个登录，进的都是这个账号。")).FontSize(12).TextColor(t.TextMuted).Padding(0, 2)
 			return
 		}
-		ui.Text(c, tr("至少留一种")).FontSize(12.5).TextColor(t.TextMuted).Padding(0, 4)
+		if which == waysAll {
+			ui.Text(c, tr("绑定另一账号的登录方式，验证后可选择是否合并。")).FontSize(12).LineHeight(1.45).TextColor(t.TextMuted).FillWidth()
+			ui.Text(c, tr("至少留一种")).FontSize(12.5).TextColor(t.TextMuted).Padding(0, 4)
+		}
 	})
 }
