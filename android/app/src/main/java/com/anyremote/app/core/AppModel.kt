@@ -44,9 +44,26 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     var tab by mutableStateOf(Tab.DEVICES)
     var openDevicesPage by mutableStateOf(false)
+    var openAccountPage by mutableStateOf(false)
+    var showPairSheet by mutableStateOf(false)
+    var showSignInSheet by mutableStateOf(false)
     fun openDevices() {
         tab = Tab.SETTINGS
         openDevicesPage = true
+    }
+    fun openPairCode(showOwnCode: Boolean = false) {
+        connectPrompt = null
+        if (showOwnCode) group.command("create") else group.command("dismiss")
+        showPairSheet = true
+    }
+    fun openAccountFromPrompt() {
+        connectPrompt = null
+        if (account.signedIn) {
+            tab = Tab.SETTINGS
+            openAccountPage = true
+        } else {
+            showSignInSheet = true
+        }
     }
     var connection by mutableStateOf(ConnectionState())
         private set
@@ -712,7 +729,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         val f = ConnectFailure.of(s, !account.signedIn && !group.joined, onTailscale)
         val c = (computers.first + computers.second).firstOrNull { it.id == s.host.hostId.ifEmpty { dialedHost } }
         if (c != null) connectPrompt = ConnectPrompt(c, f)
-        else alert = "连不上 ${s.host.hostname.ifEmpty { "电脑" }}：${f.reason}" + if (f.tip.isEmpty()) "" else "\n${f.tip}"
+        else alert = "连接失败 ${s.host.hostname.ifEmpty { "电脑" }}：${f.reason}" + if (f.tip.isEmpty()) "" else "\n${f.tip}"
     }
 
     /// Connecting, or trying again by itself, has gone on for so long that the person can only wonder:
@@ -1348,11 +1365,13 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     fun title(d: AccountDevice): String =
         if (d.isPhone || d.isSelf) d.name else computers.let { it.first + it.second }.firstOrNull { it.id == d.deviceId }?.name ?: d.name
 
+    private var pendingRemovedAccountIds by mutableStateOf(emptySet<String>())
+
     val linkedDevices: List<GroupDevice>
         get() {
-            val members = group.state?.devices.orEmpty()
+            val members = group.state?.devices.orEmpty().filterNot { it.deviceId in pendingRemovedAccountIds }
             val active = account.status?.takeIf { account.signedIn && it.active } ?: return members
-            return mergedDevices(members, active.devices)
+            return mergedDevices(members, active.devices.filterNot { it.deviceId in pendingRemovedAccountIds })
         }
 
     fun isGroupDevice(id: String): Boolean = group.state?.devices?.any { it.deviceId == id } == true
@@ -1383,17 +1402,25 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             if (isGroupDevice(id)) group.command("remove", id)
             return
         }
-        if (isGroupDevice(id)) {
+        val hadGroup = isGroupDevice(id)
+        val hadAcct = account.signedIn && (account.status == null || account.status?.devices?.any { it.deviceId == id } == true)
+        if (hadGroup) {
             group.command("remove", id)
         }
         val comp = (computers.first + computers.second).firstOrNull { it.id == id }
         if (comp != null) {
             forget(comp)
-        } else if (isSavedComputer(id)) {
+        } else {
             forget(Computer(id = id, name = "", reach = Computer.Reach.OFFLINE))
         }
-        account.status?.devices?.firstOrNull { it.deviceId == id }?.let { accDev ->
-            account.removeDevice(accDev)
+        if (hadAcct) {
+            pendingRemovedAccountIds = pendingRemovedAccountIds + id
+            account.removeDeviceById(id) { errMsg ->
+                pendingRemovedAccountIds = pendingRemovedAccountIds - id
+                if (errMsg != null && account.status?.devices?.any { it.deviceId == id } == true) {
+                    alert = errMsg
+                }
+            }
         }
     }
 
@@ -1461,12 +1488,21 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         saved = saved.filter { it.hostId != c.id }
         persistSaved()
         lookAtSaved()
+        nearby = nearby.filterNot { it.hostId == c.id && it.source == "group" }
+        onTop = onTop - c.id
+        seenNearby = seenNearby - c.id
+        prefs.edit()
+            .putString("computersOnTop", onTop.sorted().joinToString(","))
+            .putString("seenNearby", json.encodeToString(ListSerializer(NearbyHost.serializer()), seenNearby.values.toList()))
+            .apply()
         updateOnTop()
-        if (nearby.none { it.hostId == c.id }) {
-            onTop = onTop - c.id
-            seenNearby = seenNearby - c.id
-        }
         keepOrder(computerOrder - c.id)
+        if (connection.phase == ConnectionState.PHASE_FAILED && (connection.host.hostId == c.id || dialedHost == c.id)) {
+            connection = ConnectionState()
+            dialedHost = ""
+            stopReconnecting()
+            core?.disconnect()
+        }
     }
 
     private fun persistSaved() {

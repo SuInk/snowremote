@@ -39,4 +39,11 @@ class ConnectFailureTest {
         assertEquals(false, ConnectFailure.tailscaleAddress("ws://192.168.1.20:7890/ws"))
         assertEquals(false, ConnectFailure.tailscaleAddress(""))
     }
+
+    @Test fun authFailuresAlwaysOfferPairingAndAccountActions() {
+        val notOnAcct = ConnectionState(phase = ConnectionState.PHASE_FAILED, errorCode = Mobilecore.ErrCodeNotOnAccount, errorMessage = "请登录同一账号，或使用匹配码关联设备")
+        assertEquals(true, ConnectFailure.of(notOnAcct, signedOut = false).offerSignIn)
+        val denied = ConnectionState(phase = ConnectionState.PHASE_FAILED, errorCode = Mobilecore.ErrCodeDenied, errorMessage = "电脑还没允许这部手机")
+        assertEquals(true, ConnectFailure.of(denied, signedOut = false).offerSignIn)
+    }
 }

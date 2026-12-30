@@ -1648,5 +1648,7 @@
   "连接你的电脑与手机": "Connect your computers and phones",
   "在其他设备浏览器访问 snowremote.com 下载安装，同一 Wi-Fi 可自动发现，跨网络输入 6 位匹配码一步直连。": "Visit snowremote.com on your other devices to install. Devices on the same Wi-Fi appear automatically, or pair across networks with a 6-digit code.",
   "发现新版本 %s": "Update %s available",
-  "点击查看并更新": "Click to review and update"
+  "点击查看并更新": "Click to review and update",
+  "输入匹配码": "Enter Code",
+  "显示匹配码": "Show Code"
 }

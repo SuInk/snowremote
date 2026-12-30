@@ -119,6 +119,16 @@ func (a *App) setupGroup() {
 	}
 }
 func (a *App) openPairDialog() { a.addOpen = false; a.pairDialogOpen = true; a.matchInput = "" }
+func (a *App) showSelfPairCode() {
+	a.openPairDialog()
+	if a.group == nil {
+		return
+	}
+	s := a.group.State()
+	if s.Request == "" && len(s.Code) != 6 {
+		a.group.Command("create", "")
+	}
+}
 func (a *App) renderPairDialog(c *ui.Context) {
 	macDialog(c, &a.pairDialogOpen, tr("关联设备"), "", func() {
 		a.pairControls(c)

@@ -37,7 +37,14 @@ struct CardPopover<Items: View>: ViewModifier {
                     .environment(\.menuPick) { picked = $0; shown = false }
                     .environment(\.menuOpen) { p in withAnimation(.snappy(duration: 0.2)) { page = p } }
                     // Only once it is gone: a sheet or question can't come up while this one still is.
-                    .onDisappear { height = nil; page = nil; picked?(); picked = nil }
+                    .onDisappear {
+                        height = nil
+                        page = nil
+                        if let run = picked {
+                            picked = nil
+                            DispatchQueue.main.async { run() }
+                        }
+                    }
                     .interactiveDismissDisabled(locked)
                     .presentationCompactAdaptation(.popover)
             }

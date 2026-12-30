@@ -114,6 +114,12 @@ fun SettingsScreen(model: AppModel) {
             model.openDevicesPage = false
         }
     }
+    LaunchedEffect(model.openAccountPage) {
+        if (model.openAccountPage) {
+            page = if (model.account.signedIn) "account" else "signin"
+            model.openAccountPage = false
+        }
+    }
     Scaffold(topBar = { TopAppBar(title = { Text("设置", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold) }) }) { inner ->
         LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = inner.calculateTopPadding() + 8.dp, bottom = 24.dp)) {
             item {

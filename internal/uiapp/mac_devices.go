@@ -654,8 +654,26 @@ func (a *App) renderMacComputerDashboard(c *ui.Context, d sideDevice, screen *ui
 	f := a.homeFrameOf(c, a.remoteScreenAspect(d.pc.ep, connected, screen), a.showsStats(d))
 	a.renderHome(c, d, f, func() {
 		if a.failedMsg != "" && !connected && !connecting {
-			ui.Row(c).FillWidth().Padding(9, 14).Gap(12).Radius(10).AlignItems(ui.Center).Background(t.Danger.Alpha(0.10)).Children(func() {
+			needsPair := strings.Contains(a.failedMsg, "匹配码") || strings.Contains(a.failedMsg, "同一账号") ||
+				strings.Contains(a.failedMsg, "拒绝") || strings.Contains(a.failedMsg, "被允许") ||
+				strings.Contains(a.failedMsg, "matching code")
+			ui.Row(c).FillWidth().Padding(9, 14).Gap(8).Radius(10).AlignItems(ui.Center).Background(t.Danger.Alpha(0.10)).Children(func() {
 				ui.Text(c, a.failedMsg).FontSize(12.5).TextColor(t.Danger).Grow(1).MinWidth(0)
+				if needsPair {
+					if a.group != nil {
+						if macButton(c.Key("fail-pair-in"), tr("输入匹配码"), false).Clicked() {
+							a.openPairDialog()
+						}
+						if macButton(c.Key("fail-pair-show"), tr("显示匹配码"), false).Clicked() {
+							a.showSelfPairCode()
+						}
+					}
+					if !a.signedIn() {
+						if macButton(c.Key("fail-signin"), tr("登录账号"), false).Clicked() {
+							a.openSignIn()
+						}
+					}
+				}
 				if a.failedPuzzling {
 					a.connectionFeedbackLink(c, "fb-failed")
 				}

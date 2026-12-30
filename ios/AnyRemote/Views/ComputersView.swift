@@ -56,6 +56,7 @@ struct ComputerList: View {
     /// 编辑 is shown by the list, not by the row: rows are made anew as computers come and go, which
     /// threw away what was changed on the page.
     @State private var editing: EditedComputer?
+    @State private var deletingComputer: Computer?
     /// The group whose title's menu asked to delete it.
     @State private var deletingGroup: String?
 
@@ -174,7 +175,7 @@ struct ComputerList: View {
                                             if c.id == current {
                                                 CurrentConnectionRow(editing: $editing)
                                             } else {
-                                                ComputerRow(computer: c, showID: names.contains(c.name), editing: $editing)
+                                                ComputerRow(computer: c, showID: names.contains(c.name), editing: $editing, deletingComputer: $deletingComputer)
                                             }
                                         }
                                         .modifier(ArrangeCard(
@@ -224,7 +225,7 @@ struct ComputerList: View {
                                     if c.id == current {
                                         CurrentConnectionRow(editing: $editing)
                                     } else {
-                                        ComputerRow(computer: c, showID: names.contains(c.name), editing: $editing)
+                                        ComputerRow(computer: c, showID: names.contains(c.name), editing: $editing, deletingComputer: $deletingComputer)
                                     }
                                 }
                                 .cardRow()
@@ -270,7 +271,7 @@ struct ComputerList: View {
                                         if c.id == current {
                                             CurrentConnectionRow(editing: $editing)
                                         } else {
-                                            ComputerRow(computer: c, showID: names.contains(c.name), editing: $editing)
+                                            ComputerRow(computer: c, showID: names.contains(c.name), editing: $editing, deletingComputer: $deletingComputer)
                                         }
                                     }
                                     .cardRow()
@@ -356,6 +357,18 @@ struct ComputerList: View {
                 }
             }
             .environment(\.arrangingCards, arranging)
+            .alert("删除「\(deletingComputer?.name ?? "")」？", isPresented: Binding(
+                get: { deletingComputer != nil },
+                set: { if !$0 { deletingComputer = nil } }
+            ), presenting: deletingComputer) { c in
+                Button("删除", role: .destructive) {
+                    deletingComputer = nil
+                    model.removeLinkedDevice(c.id)
+                }
+                Button("取消", role: .cancel) { deletingComputer = nil }
+            } message: { c in
+                Text(DeletePlan.note(for: c, password: model.unlockSaved.contains(c.id)))
+            }
             .alert("删除分组「\(deletingGroup ?? "")」？", isPresented: Binding(
                 get: { deletingGroup != nil },
                 set: { if !$0 { deletingGroup = nil } }
@@ -382,7 +395,7 @@ struct ComputerList: View {
                         }
                         Group {
                             if c.id == current { CurrentConnectionRow(editing: $editing) }
-                            else { ComputerRow(computer: c, showID: names.contains(c.name), editing: $editing) }
+                            else { ComputerRow(computer: c, showID: names.contains(c.name), editing: $editing, deletingComputer: $deletingComputer) }
                         }
                         .modifier(ArrangeCard(on: true, name: c.name, picked: picked.contains(c.id)))
                         .frame(width: from.width, height: from.height)
@@ -883,19 +896,18 @@ private struct ComputerRow: View {
             (model.canWake(computer) ? [CardAction("唤醒", "power", .orange) { model.wake(computer) }] : [])
                 + CardAction.manage(
                     edit: { editing = EditedComputer(id: computer.id, name: computer.name) },
-                    delete: (computer.saved != nil || computer.onAccount) ? { deleting = true } : nil)
+                    delete: (computer.saved != nil || computer.onAccount) ? { deletingComputer = computer } : nil)
         )
-        .accessibilityHint(model.failure(computer) == nil ? "" : "查看连不上的原因")
-        .modifier(DeleteComputer(computer: computer, asking: $deleting))
+        .accessibilityHint(model.failure(computer) == nil ? "" : "查看连接失败的原因")
         .sheet(item: $failure) { f in FailureSheet(name: computer.name, failure: f) { model.switchTo(computer) } }
     }
     @State private var failure: ConnectFailure?
-    @State private var deleting = false
     @Binding var editing: EditedComputer?
+    @Binding var deletingComputer: Computer?
 
     private var menu: some View {
         ComputerMenu(id: computer.id, name: computer.name, computer: computer, live: false,
-                     editing: $editing, confirmingPower: .constant(nil)) { deleting = true }
+                     editing: $editing, confirmingPower: .constant(nil)) { deletingComputer = computer }
     }
 
     private var row: some View {

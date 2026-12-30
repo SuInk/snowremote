@@ -1037,7 +1037,7 @@ struct ConnectFailure: Identifiable, Equatable {
             label = say("需要授权", "Approval required")
             reason = say("请登录同一账号，或使用匹配码关联设备。", "Sign in to the same account, or pair with a matching code.")
             tip = ""
-            offerSignIn = signedOut
+            offerSignIn = true
             answered = true
             offerTailscale = false
         case MobilecoreErrCodeWrongHost:
@@ -1049,12 +1049,13 @@ struct ConnectFailure: Identifiable, Equatable {
             offerTailscale = false
             offerFeedback = true
         case MobilecoreErrCodeDenied:
-            label = say("连不上", "Can't connect")
+            label = say("连接失败", "Connection failed")
             // An older computer says it at length.
-            reason = s.errorMessage.contains("被允许") || s.errorMessage.contains("还没在") ? say("请登录同一账号，或使用匹配码关联设备。", "Sign in to the same account, or pair with a matching code.") : s.errorMessage
+            let needsAuth = s.errorMessage.contains("被允许") || s.errorMessage.contains("还没在") || s.errorMessage.contains("还没允许") || s.errorMessage.contains("匹配码") || s.errorMessage.contains("同一账号")
+            reason = needsAuth ? say("请登录同一账号，或使用匹配码关联设备。", "Sign in to the same account, or pair with a matching code.") : s.errorMessage
             let noCooldown = s.errorMessage.contains("太旧") || s.errorMessage.contains("校验") || s.errorMessage.contains("版本")
-            tip = noCooldown ? "" : say("过半分钟再点「重新连接」。", "Wait half a minute, then tap Reconnect.")
-            offerSignIn = false
+            tip = noCooldown ? "" : say("关联匹配码或登录同一账号后可直接连接；若仅在电脑弹窗确认，请过半分钟再点「重新连接」。", "Pair with a code or sign in to the same account to connect right away, or wait half a minute to ask again.")
+            offerSignIn = !noCooldown
             answered = true
             offerTailscale = false
         default:
@@ -1074,11 +1075,11 @@ struct ConnectFailure: Identifiable, Equatable {
                           "SnowRemote accounts have no relay: enable built-in Tailscale on both devices across networks, or enter its IP manually if using system Tailscale / another VPN.")
                 offerManualAddress = true
             } else if !self_ && signedOut && !reachedHost {
-                label = say("无法连接", "Cannot connect")
+                label = say("连接失败", "Connection failed")
                 reason = say("当前网络无法连接电脑。", "The computer is unreachable.")
                 tip = say("检查电脑是否在线，或用匹配码关联设备。", "Check the computer is online or pair it with a code.")
             } else {
-                label = say("连不上", "Can't connect")
+                label = say("连接失败", "Connection failed")
                 // The core says why in Chinese.
                 reason = say(t, self_ ? "That is this phone." : "The computer may be off, or not on this network.")
                 tip = self_ ? "" : say("看看电脑是不是开着、连着网。", "Check that it is on and online.")

@@ -30,14 +30,15 @@ type State struct {
 	Connected bool `json:"connected"`
 }
 type Client struct {
-	mu    sync.Mutex
-	state State
-	store *auth.Store
-	self  Device
-	path  string
-	send  chan packet
-	wake  chan struct{}
-	run   sync.Mutex
+	mu            sync.Mutex
+	state         State
+	store         *auth.Store
+	self          Device
+	path          string
+	send          chan packet
+	wake          chan struct{}
+	pendingRemove map[string]bool
+	run           sync.Mutex
 	// Callbacks are registered before Run. Changed also receives the IDs
 	// whose previously cached memberships were revoked.
 	Changed func(State, []string)
@@ -46,7 +47,7 @@ type Client struct {
 
 func New(store *auth.Store, platform string) *Client {
 	id := store.Identity()
-	c := &Client{store: store, self: Device{ID: id.DeviceID, Name: id.DeviceName, Platform: platform, Key: id.PublicKeyBase64()}, send: make(chan packet, 8), wake: make(chan struct{}, 1), path: filepath.Join(store.Dir(), "group.json")}
+	c := &Client{store: store, self: Device{ID: id.DeviceID, Name: id.DeviceName, Platform: platform, Key: id.PublicKeyBase64()}, send: make(chan packet, 8), wake: make(chan struct{}, 1), pendingRemove: make(map[string]bool), path: filepath.Join(store.Dir(), "group.json")}
 	if b, err := os.ReadFile(c.path); err == nil {
 		var list []Device
 		if json.Unmarshal(b, &list) == nil && c.validList(list) {
@@ -165,7 +166,41 @@ func (c *Client) Command(op, value string) {
 			c.changed(nil)
 			return
 		}
-	case "create", "approve", "deny", "cancel", "remove":
+	case "remove":
+		if value == "" {
+			return
+		}
+		c.mu.Lock()
+		var removed []string
+		hadMember := slices.ContainsFunc(c.state.Devices, func(d Device) bool { return d.ID == value })
+		if value == c.self.ID {
+			for _, d := range c.state.Devices {
+				if !d.Self {
+					removed = append(removed, d.ID)
+				}
+			}
+			c.state.Devices = nil
+		} else {
+			c.state.Devices = slices.DeleteFunc(c.state.Devices, func(d Device) bool {
+				if d.ID == value {
+					removed = append(removed, d.ID)
+					return true
+				}
+				return false
+			})
+			if !slices.ContainsFunc(c.state.Devices, func(d Device) bool { return !d.Self }) {
+				c.state.Devices = nil
+			}
+		}
+		c.cacheLocked(c.state.Devices)
+		if hadMember || c.state.Connected {
+			c.pendingRemove[value] = true
+			c.queue(packet{Op: "remove", Value: value})
+		}
+		c.mu.Unlock()
+		c.changed(removed)
+		return
+	case "create", "approve", "deny", "cancel":
 	default:
 		return
 	}
@@ -366,8 +401,30 @@ func (c *Client) receive(ctx context.Context, p packet) {
 			c.mu.Unlock()
 			return
 		}
+		incoming := slices.Clone(p.Devices)
+		if len(c.pendingRemove) > 0 {
+			if c.pendingRemove[c.self.ID] {
+				delete(c.pendingRemove, c.self.ID)
+				if slices.ContainsFunc(incoming, func(d Device) bool { return !d.Self }) {
+					c.queue(packet{Op: "remove", Value: c.self.ID})
+				}
+				incoming = nil
+			} else {
+				for id := range c.pendingRemove {
+					if slices.ContainsFunc(incoming, func(d Device) bool { return d.ID == id }) {
+						c.queue(packet{Op: "remove", Value: id})
+						incoming = slices.DeleteFunc(incoming, func(d Device) bool { return d.ID == id })
+					} else {
+						delete(c.pendingRemove, id)
+					}
+				}
+				if !slices.ContainsFunc(incoming, func(d Device) bool { return !d.Self }) {
+					incoming = nil
+				}
+			}
+		}
 		for _, old := range s.Devices {
-			if !old.Self && !slices.ContainsFunc(p.Devices, func(d Device) bool {
+			if !old.Self && !slices.ContainsFunc(incoming, func(d Device) bool {
 				return d.ID == old.ID && d.Key == old.Key && (old.Legacy == "" || old.Legacy == d.Legacy)
 			}) {
 				removed = append(removed, old.ID)
@@ -381,7 +438,7 @@ func (c *Client) receive(ctx context.Context, p packet) {
 		}
 		s.Restoring = false
 		s.Connected = true
-		s.Devices = p.Devices
+		s.Devices = incoming
 		c.cacheLocked(s.Devices)
 	case "code":
 		s.Phase = "code"

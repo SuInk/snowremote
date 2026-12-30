@@ -51,12 +51,35 @@ struct FailureSheet: View {
                 if !failure.tip.isEmpty {
                     Text(failure.tip).font(.subheadline).foregroundStyle(.secondary).padding(.top, 8)
                 }
-                if failure.offerSignIn, !model.grouped {
-                    Button { dismiss(); model.openDevices() } label: {
-                        Text(say("关联设备", "Pair device")).font(.headline).frame(maxWidth: .infinity, minHeight: 40)
+                if failure.offerSignIn {
+                    HStack(spacing: 10) {
+                        Button {
+                            dismiss()
+                            model.openPairCode(showOwnCode: false)
+                        } label: {
+                            Text(say("输入匹配码", "Enter code")).font(.headline).frame(maxWidth: .infinity, minHeight: 40)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        Button {
+                            dismiss()
+                            model.openPairCode(showOwnCode: true)
+                        } label: {
+                            Text(say("显示匹配码", "Show code")).font(.headline).frame(maxWidth: .infinity, minHeight: 40)
+                        }
+                        .buttonStyle(.bordered)
                     }
-                    .buttonStyle(.borderedProminent)
                     .padding(.top, 24)
+                    Button {
+                        dismiss()
+                        model.openAccountFromPrompt()
+                    } label: {
+                        let acctTitle = model.signedIn
+                            ? say("查看当前账号（\(model.accountName)）", "Account (\(model.accountName))")
+                            : say("登录 SnowRemote 账号", "Sign in to SnowRemote")
+                        Text(acctTitle).font(.headline).lineLimit(1).frame(maxWidth: .infinity, minHeight: 40)
+                    }
+                    .buttonStyle(.bordered)
+                    .padding(.top, 10)
                     Button { dismiss(); retry() } label: {
                         Text(say("重新连接", "Reconnect")).font(.headline).frame(maxWidth: .infinity, minHeight: 40)
                     }

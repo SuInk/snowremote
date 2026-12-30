@@ -1045,9 +1045,28 @@ internal fun FailureSheet(model: AppModel, name: String, f: ConnectFailure, clos
                 Text(f.tip, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Spacer(Modifier.height(24.dp))
-            LaunchedEffect(model.group.joined) { if (model.group.joined && f.offerSignIn) close() }
-            if (f.offerSignIn && !model.group.joined) {
-                Button(onClick = { close(); model.openDevices() }, modifier = Modifier.fillMaxWidth().height(48.dp)) { Text(say("关联设备", "Pair device")) }
+            if (f.offerSignIn) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Button(
+                        onClick = { close(); model.openPairCode(showOwnCode = false) },
+                        modifier = Modifier.weight(1f).height(48.dp),
+                    ) { Text(say("输入匹配码", "Enter code"), maxLines = 1) }
+                    FilledTonalButton(
+                        onClick = { close(); model.openPairCode(showOwnCode = true) },
+                        modifier = Modifier.weight(1f).height(48.dp),
+                    ) { Text(say("显示匹配码", "Show code"), maxLines = 1) }
+                }
+                Spacer(Modifier.height(10.dp))
+                val acctName = model.account.profile.name.ifEmpty { "SnowRemote" }
+                val acctLabel = if (model.account.signedIn) {
+                    say("查看当前账号（$acctName）", "Account ($acctName)")
+                } else {
+                    say("登录 SnowRemote 账号", "Sign in to SnowRemote")
+                }
+                FilledTonalButton(
+                    onClick = { close(); model.openAccountFromPrompt() },
+                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                ) { Text(acctLabel, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                 Spacer(Modifier.height(10.dp))
                 FilledTonalButton(onClick = { close(); retry() }, modifier = Modifier.fillMaxWidth().height(48.dp)) { Text(say("重新连接", "Reconnect")) }
             } else {

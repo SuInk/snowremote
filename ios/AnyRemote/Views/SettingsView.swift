@@ -115,6 +115,9 @@ struct MeView: View {
             .navigationDestination(isPresented: $model.openDevicesPage) {
                 MyDevicesView()
             }
+            .navigationDestination(isPresented: $model.openAccountPage) {
+                AccountView()
+            }
             .pairSheet($pairing)
         }
     }

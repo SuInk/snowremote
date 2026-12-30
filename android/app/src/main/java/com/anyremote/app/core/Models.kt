@@ -377,18 +377,25 @@ data class ConnectFailure(
             )
             Mobilecore.ErrCodeNotOnAccount -> ConnectFailure(
                 say("需要授权", "Approval required"), say("请登录同一账号，或使用匹配码关联设备。", "Sign in to the same account, or pair with a matching code."), "",
-                offerSignIn = signedOut, answered = true,
+                offerSignIn = true, answered = true,
             )
             Mobilecore.ErrCodeWrongHost -> ConnectFailure(
                 say("不是这台", "Not this one"), say("这个地址上不是你要连的电脑，已停止连接。", "Another computer answered at this address, so it stopped."),
                 say("电脑重装过的话，删掉它再重新添加。", "If you reinstalled the computer, delete it here and add it again."),
                 offerFeedback = true,
             )
-            Mobilecore.ErrCodeDenied -> ConnectFailure(
-                say("需要授权", "Approval required"), if ("被允许" in s.errorMessage || "还没在" in s.errorMessage) say("请登录同一账号，或使用匹配码关联设备。", "Sign in to the same account, or pair with a matching code.") else s.errorMessage, // an older computer says it at length
-                if ("太旧" in s.errorMessage || "校验" in s.errorMessage || "版本" in s.errorMessage) "" else say("过半分钟再点「重新连接」。", "Wait half a minute, then tap Reconnect."), answered = true,
-            )
-            Mobilecore.ErrCodeSelf -> ConnectFailure(say("连不上", "Can't connect"), say(s.errorMessage.removePrefix("连不上：").removePrefix("连接失败："), "That is this phone."), "")
+            Mobilecore.ErrCodeDenied -> {
+                val needsAuth = "被允许" in s.errorMessage || "还没在" in s.errorMessage || "还没允许" in s.errorMessage || "匹配码" in s.errorMessage || "同一账号" in s.errorMessage
+                val noCooldown = "太旧" in s.errorMessage || "校验" in s.errorMessage || "版本" in s.errorMessage
+                ConnectFailure(
+                    say("连接失败", "Connection failed"),
+                    if (needsAuth) say("请登录同一账号，或使用匹配码关联设备。", "Sign in to the same account, or pair with a matching code.") else s.errorMessage,
+                    if (noCooldown) "" else say("关联匹配码或登录同一账号后可直接连接；若仅在电脑弹窗确认，请过半分钟再点「重新连接」。", "Pair with a code or sign in to the same account to connect right away, or wait half a minute to ask again."),
+                    offerSignIn = !noCooldown,
+                    answered = true,
+                )
+            }
+            Mobilecore.ErrCodeSelf -> ConnectFailure(say("连接失败", "Connection failed"), say(s.errorMessage.removePrefix("连不上：").removePrefix("连接失败："), "That is this phone."), "")
             else -> {
                 val t = s.errorMessage.removePrefix("连不上：").removePrefix("连接失败：")
                 val reachedHost = "没在运行" in t
@@ -407,7 +414,7 @@ data class ConnectFailure(
                     )
                 } else if (signedOut && !reachedHost) {
                     ConnectFailure(
-                        label = say("无法连接", "Cannot connect"),
+                        label = say("连接失败", "Connection failed"),
                         reason = say("当前网络无法连接电脑。", "The computer is unreachable."),
                         tip = say("检查电脑是否在线，或用匹配码关联设备。", "Check the computer is online or pair it with a code."),
                         offerSignIn = true,
@@ -416,7 +423,7 @@ data class ConnectFailure(
                     )
                 } else {
                     ConnectFailure(
-                        say("连不上", "Can't connect"), say(t, "The computer may be off, or not on this network."),
+                        say("连接失败", "Connection failed"), say(t, "The computer may be off, or not on this network."),
                         say("看看电脑是不是开着、连着网。", "Check that it is on and online."),
                         offerSignIn = signedOut,
                         offerTailscale = !onTailscale,
