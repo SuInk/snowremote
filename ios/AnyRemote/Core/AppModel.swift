@@ -41,11 +41,11 @@ struct DeletePlan {
 
     /// passwords: the computers with an unlock password saved here, which goes with them.
     init(picked: [Computer], current: String, passwords: Set<String> = []) {
-        computers = picked.filter { $0.saved != nil && $0.id != current }
+        computers = picked.filter { ($0.saved != nil || $0.onAccount) && $0.id != current }
         let kept = picked.count - computers.count
         title = computers.isEmpty ? "没有可删除的电脑" : "删除 \(computers.count) 台电脑？"
         note = computers.isEmpty ? "正连着或没存在手机里的电脑不能删。" : (computers.contains { passwords.contains($0.id) } ? Self.passwordToo : "")
-            + (computers.contains(where: \.onAccount) ? "账号或设备组里的仍会显示。" : "下次要重新连接。")
+            + (computers.contains(where: \.onAccount) ? "会同时从当前账号或设备组中移除。" : "下次要重新连接。")
             + (kept > 0 ? "另有 \(kept) 台正连着或没存在手机里，不删。" : "")
     }
 
@@ -53,7 +53,7 @@ struct DeletePlan {
 
     /// What is said before one computer is deleted.
     static func note(for c: Computer, password: Bool) -> String {
-        (password ? passwordToo : "") + (c.onAccount ? "它在你的账号或设备组里，仍会显示。" : "下次要重新连接。")
+        (password ? passwordToo : "") + (c.onAccount ? "会同时从当前账号或设备组中移除。" : "下次要重新连接。")
     }
 }
 
@@ -143,6 +143,51 @@ final class AppModel: ObservableObject {
     }
 
     func isGroupDevice(_ id: String) -> Bool { group?.devices?.contains { $0.id == id } == true }
+
+    func isAccountDevice(_ id: String) -> Bool {
+        signedIn && account?.active == true && account?.devices.contains { $0.deviceID == id } == true
+    }
+
+    func isSavedComputer(_ id: String) -> Bool {
+        saved.contains { $0.hostID == id }
+    }
+
+    func canRemoveDevice(_ id: String, isSelf: Bool = false) -> Bool {
+        isSelf ? isGroupDevice(id) : (isGroupDevice(id) || isAccountDevice(id) || isSavedComputer(id))
+    }
+
+    func removeDeviceMessage(id: String, isSelf: Bool) -> String {
+        if isSelf { return "退出后需重新关联才能使用设备组连接。" }
+        let inGroup = isGroupDevice(id)
+        let inAcct = isAccountDevice(id)
+        let pwd = unlockSaved.contains(id) ? DeletePlan.passwordToo : ""
+        if inGroup && inAcct {
+            return pwd + "会将该设备移出设备组，并从当前 SnowRemote 账号中移除。"
+        } else if inAcct {
+            return pwd + "会将该设备从当前 SnowRemote 账号中移除（该设备会退出账号）。"
+        } else if inGroup {
+            return pwd + "会将该设备移出设备组。"
+        }
+        return pwd + "将从本机移除已保存的记录，下次需重新连接。"
+    }
+
+    func removeLinkedDevice(_ id: String, isSelf: Bool = false) {
+        if isSelf {
+            if isGroupDevice(id) { groupCommand("remove", id) }
+            return
+        }
+        if isGroupDevice(id) {
+            groupCommand("remove", id)
+        }
+        if let c = (computers.mine + computers.nearbyOnly).first(where: { $0.id == id }) {
+            forget(c)
+        } else if isSavedComputer(id) {
+            forget(Computer(id: id, name: "", reach: .offline, onAccount: false))
+        }
+        if let acc = account?.devices.first(where: { $0.deviceID == id }) {
+            Task { await removeFromAccount(acc) }
+        }
+    }
 
     var grouped: Bool { !(group?.devices ?? []).isEmpty }
     func groupCommand(_ action: String, _ value: String = "") { core?.groupCommand(action, value: value) }

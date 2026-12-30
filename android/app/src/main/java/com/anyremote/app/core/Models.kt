@@ -288,10 +288,10 @@ fun cardsPlaced(rows: List<Pair<String?, List<String>>>, id: String, group: Stri
 /// The one connected, and those only found nearby, stay. passwords: the computers with an unlock password
 /// saved here, which goes with them. The same as the iPhone app's.
 class DeletePlan(picked: List<Computer>, current: String, passwords: Set<String> = emptySet()) {
-    val computers = picked.filter { it.saved != null && it.id != current }
+    val computers = picked.filter { (it.saved != null || it.onAccount) && it.id != current }
     val title = if (computers.isEmpty()) "没有可删除的电脑" else "删除 ${computers.size} 台电脑？"
     val note = if (computers.isEmpty()) "正连着或没存在手机里的电脑不能删。" else (if (computers.any { it.id in passwords }) PASSWORD_TOO else "") +
-        (if (computers.any { it.onAccount }) "账号或设备组里的仍会显示。" else "下次要重新连接。") +
+        (if (computers.any { it.onAccount }) "会同时从当前账号或设备组中移除。" else "下次要重新连接。") +
         (picked.size - computers.size).let { if (it > 0) "另有 $it 台正连着或没存在手机里，不删。" else "" }
 
     companion object {
@@ -299,7 +299,7 @@ class DeletePlan(picked: List<Computer>, current: String, passwords: Set<String>
 
         /// What is said before one computer is deleted.
         fun note(c: Computer, password: Boolean) =
-            (if (password) PASSWORD_TOO else "") + if (c.onAccount) "它在你的账号或设备组里，仍会显示。" else "下次要重新连接。"
+            (if (password) PASSWORD_TOO else "") + if (c.onAccount) "会同时从当前账号或设备组中移除。" else "下次要重新连接。"
     }
 }
 

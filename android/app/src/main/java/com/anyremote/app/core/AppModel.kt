@@ -1355,6 +1355,48 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             return mergedDevices(members, active.devices)
         }
 
+    fun isGroupDevice(id: String): Boolean = group.state?.devices?.any { it.deviceId == id } == true
+
+    fun isAccountDevice(id: String): Boolean =
+        account.signedIn && account.status?.active == true && account.status?.devices?.any { it.deviceId == id } == true
+
+    fun isSavedComputer(id: String): Boolean = saved.any { it.hostId == id }
+
+    fun canRemoveDevice(id: String, isSelf: Boolean = false): Boolean =
+        if (isSelf) isGroupDevice(id) else (isGroupDevice(id) || isAccountDevice(id) || isSavedComputer(id))
+
+    fun removeDeviceMessage(id: String, isSelf: Boolean): String {
+        if (isSelf) return "退出后需重新关联才能使用设备组连接。"
+        val inGroup = isGroupDevice(id)
+        val inAcct = isAccountDevice(id)
+        val pwd = if (id in unlock.savedIds) "开机密码也会删掉。" else ""
+        return when {
+            inGroup && inAcct -> pwd + "会将该设备移出设备组，并从当前 SnowRemote 账号中移除。"
+            inAcct -> pwd + "会将该设备从当前 SnowRemote 账号中移除（该设备会退出账号）。"
+            inGroup -> pwd + "会将该设备移出设备组。"
+            else -> pwd + "将从本机移除已保存的记录，下次需重新连接。"
+        }
+    }
+
+    fun removeLinkedDevice(id: String, isSelf: Boolean = false) {
+        if (isSelf) {
+            if (isGroupDevice(id)) group.command("remove", id)
+            return
+        }
+        if (isGroupDevice(id)) {
+            group.command("remove", id)
+        }
+        val comp = (computers.first + computers.second).firstOrNull { it.id == id }
+        if (comp != null) {
+            forget(comp)
+        } else if (isSavedComputer(id)) {
+            forget(Computer(id = id, name = "", reach = Computer.Reach.OFFLINE))
+        }
+        account.status?.devices?.firstOrNull { it.deviceId == id }?.let { accDev ->
+            account.removeDevice(accDev)
+        }
+    }
+
     fun title(d: GroupDevice): String =
         if (d.isPhone || d.isSelf) d.name else computers.let { it.first + it.second }.firstOrNull { it.id == d.deviceId }?.name ?: d.name
 

@@ -286,7 +286,7 @@ private fun ArrangeBar(model: AppModel, picked: List<Computer>, clear: () -> Uni
         title = { Text(plan.title) },
         text = { Text(plan.note) },
         confirmButton = {
-            if (plan.computers.isNotEmpty()) TextButton(onClick = { deleting = false; plan.computers.forEach(model::forget); clear() }) { Text("删除", color = MaterialTheme.colorScheme.error) }
+            if (plan.computers.isNotEmpty()) TextButton(onClick = { deleting = false; plan.computers.forEach { model.removeLinkedDevice(it.id) }; clear() }) { Text("删除", color = MaterialTheme.colorScheme.error) }
         },
         dismissButton = { TextButton(onClick = { deleting = false }) { Text(if (plan.computers.isEmpty()) "好" else "取消") } },
     )
@@ -741,7 +741,7 @@ fun ComputerDots(model: AppModel, c: Computer, page: AppModel.Tab) {
 @Composable
 private fun ComputerMenu(model: AppModel, c: Computer, open: Boolean, close: () -> Unit, edit: () -> Unit, group: () -> Unit, page: AppModel.Tab? = null) {
     var deleting by remember { mutableStateOf(false) }
-    if (deleting) ConfirmDialog("删除「${c.name}」？", DeletePlan.note(c, c.id in model.unlock.savedIds), "删除", { deleting = false }) { model.forget(c) }
+    if (deleting) ConfirmDialog("删除「${c.name}」？", DeletePlan.note(c, c.id in model.unlock.savedIds), "删除", { deleting = false }) { model.removeLinkedDevice(c.id) }
     DropdownMenu(expanded = open, onDismissRequest = close) {
         val conn = model.connection
         val live = c.id == currentComputer(model)
@@ -764,7 +764,7 @@ private fun ComputerMenu(model: AppModel, c: Computer, open: Boolean, close: () 
         }
         val sections = ComputerMenuItem.sections(
             live = live || model.retainedHost(c.id), failed = model.failure(c) != null, gui = c.nearby?.hasGui != false,
-            power = live && conn.connected && PowerAction.of(conn.host).isNotEmpty(), wakes = model.tools.canWake(c), saved = c.saved != null,
+            power = live && conn.connected && PowerAction.of(conn.host).isNotEmpty(), wakes = model.tools.canWake(c), saved = c.saved != null || c.onAccount,
         )
         val pick = { item: ComputerMenuItem ->
             close()

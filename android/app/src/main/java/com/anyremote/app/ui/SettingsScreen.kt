@@ -222,9 +222,14 @@ private fun MyDevicesPage(model: AppModel, close: () -> Unit) {
     var pairing by remember { mutableStateOf(false) }
     val local = GroupDevice(model.deviceId, model.deviceName(), "android", isSelf = true, online = true)
     val computersById = model.computers.first.associateBy { it.id }
-    val devices = orderedDevices(model.linkedDevices.ifEmpty {
+    val baseLinked = model.linkedDevices
+    val allDevices = if (baseLinked.isEmpty()) {
         computersById.values.map { GroupDevice(it.id, it.name, "desktop", online = it.found) }
-    }, local)
+    } else {
+        val known = baseLinked.map { it.deviceId }.toSet()
+        baseLinked + computersById.values.filter { it.id !in known }.map { GroupDevice(it.id, it.name, "desktop", online = it.found) }
+    }
+    val devices = orderedDevices(allDevices, local)
     val hasUnlock = model.unlock.savedIds
 
     val lanIps = remember {
@@ -329,7 +334,7 @@ private fun MyDevicesPage(model: AppModel, close: () -> Unit) {
                                         menu = false
                                         if (current) model.disconnect() else model.core?.disconnectRetained(d.deviceId)
                                     })
-                                    if (acct.state?.devices?.any { it.deviceId == d.deviceId } == true) DropdownMenuItem(
+                                    if (model.canRemoveDevice(d.deviceId, isSelf = d.isSelf)) DropdownMenuItem(
                                         text = { Text(if (d.isSelf) "退出设备组" else "移除设备", color = MaterialTheme.colorScheme.error) },
                                         onClick = { menu = false; removing = d },
                                     )
@@ -423,8 +428,8 @@ private fun MyDevicesPage(model: AppModel, close: () -> Unit) {
         AlertDialog(
             onDismissRequest = { removing = null },
             title = { Text(if (d.isSelf) "退出设备组？" else "移除「${model.title(d)}」？") },
-            text = { Text(if (d.isSelf) "退出后需重新关联才能使用设备组跨网连接。" else "移出设备组后会断开设备组连接。同一账号下的设备仍可通过账号连接。") },
-            confirmButton = { TextButton(onClick = { removing = null; acct.removeDevice(d) }) { Text(if (d.isSelf) "退出" else "移除", color = MaterialTheme.colorScheme.error) } },
+            text = { Text(model.removeDeviceMessage(d.deviceId, d.isSelf)) },
+            confirmButton = { TextButton(onClick = { removing = null; model.removeLinkedDevice(d.deviceId, d.isSelf) }) { Text(if (d.isSelf) "退出" else "移除", color = MaterialTheme.colorScheme.error) } },
             dismissButton = { TextButton(onClick = { removing = null }) { Text("取消") } },
         )
     }

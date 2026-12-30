@@ -713,7 +713,7 @@ struct ComputerMenu: View {
         let sections = ComputerMenuItem.sections(
             live: live || model.retainedHost(id), failed: computer.map { model.failure($0) != nil } ?? false, gui: computer?.nearby?.hasGUI != false,
             power: connected && !model.connection.host.power.isEmpty, wakes: computer.map(model.canWake) ?? false,
-            saved: computer?.saved != nil)
+            saved: computer.map { $0.saved != nil || $0.onAccount } ?? false)
         ForEach(Array(sections.enumerated()), id: \.offset) { i, items in
             if i > 0 { Divider() }
             // Its pages, and what goes between it and the phone, each side by side in one row: as a list
@@ -830,7 +830,7 @@ private struct DeleteComputer: ViewModifier {
 
     func body(content: Content) -> some View {
         content.alert("删除「\(computer?.name ?? "")」？", isPresented: $asking, presenting: computer) { c in
-            Button("删除", role: .destructive) { model.forget(c) }
+            Button("删除", role: .destructive) { model.removeLinkedDevice(c.id) }
             Button("取消", role: .cancel) {}
         } message: { c in
             Text(DeletePlan.note(for: c, password: model.unlockSaved.contains(c.id)))
@@ -883,7 +883,7 @@ private struct ComputerRow: View {
             (model.canWake(computer) ? [CardAction("唤醒", "power", .orange) { model.wake(computer) }] : [])
                 + CardAction.manage(
                     edit: { editing = EditedComputer(id: computer.id, name: computer.name) },
-                    delete: computer.saved != nil ? { deleting = true } : nil)
+                    delete: (computer.saved != nil || computer.onAccount) ? { deleting = true } : nil)
         )
         .accessibilityHint(model.failure(computer) == nil ? "" : "查看连不上的原因")
         .modifier(DeleteComputer(computer: computer, asking: $deleting))
@@ -1746,7 +1746,7 @@ private struct ArrangeBar: View {
         .alert(deleteTitle, isPresented: $deleting) {
             if canDelete {
                 Button("删除", role: .destructive) {
-                    plan.computers.forEach(model.forget)
+                    plan.computers.forEach { model.removeLinkedDevice($0.id) }
                     pickedServers.forEach(model.removeSSHHost)
                     clear()
                 }

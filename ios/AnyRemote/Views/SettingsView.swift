@@ -211,6 +211,11 @@ private struct MyDevicesView: View {
                     GroupDevice(id: $0.id, name: $0.name, platform: $0.os?.lowercased() ?? "", online: true)
                 }
             }
+        } else {
+            let known = Set(devices.map(\.deviceID))
+            for c in model.computers.mine where !known.contains(c.id) {
+                devices.append(GroupDevice(id: c.id, name: c.name, platform: "desktop", online: c.found))
+            }
         }
         return GroupDevice.ordered(devices, local: thisDevice)
     }
@@ -241,7 +246,7 @@ private struct MyDevicesView: View {
                 if current { model.disconnect() } else { model.core?.disconnectRetained(d.id) }
             } label: { Label("断开连接", systemImage: "xmark.circle") }
         }
-        if model.isGroupDevice(d.id) {
+        if model.canRemoveDevice(d.deviceID, isSelf: d.isSelf) {
             Button(role: .destructive) { removing = d } label: {
                 Label(d.isSelf ? "退出设备组" : "移除设备", systemImage: d.isSelf ? "rectangle.portrait.and.arrow.right" : "trash")
             }
@@ -294,7 +299,7 @@ private struct MyDevicesView: View {
         .listRowInsets(EdgeInsets(top: 7, leading: 16, bottom: 7, trailing: 4))
         .listRowSeparator(.hidden)
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-            if !d.isSelf && model.isGroupDevice(d.id) {
+            if !d.isSelf && model.canRemoveDevice(d.deviceID) {
                 Button(role: .destructive) { removing = d } label: {
                     Label("删除", systemImage: "trash")
                 }
@@ -438,15 +443,15 @@ private struct MyDevicesView: View {
         }
         .sheet(item: $editingDevice) { d in
             let ips = d.isSelf ? Array(Set(localIPs + tsIPs)).sorted() : deviceIPList(for: d.deviceID)
-            DeviceEditSheet(device: d, ips: ips, onRemove: d.isSelf || !model.isGroupDevice(d.id) ? nil : { removing = d })
+            DeviceEditSheet(device: d, ips: ips, onRemove: d.isSelf || !model.canRemoveDevice(d.deviceID) ? nil : { removing = d })
         }
         .alert(removing?.isSelf == true ? "退出设备组？" : "移除「\(removing.map(model.title) ?? "")」？", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } })) {
             Button("取消", role: .cancel) {}
             Button(removing?.isSelf == true ? "退出" : "移除", role: .destructive) {
-                if let d = removing { model.groupCommand("remove", d.deviceID) }
+                if let d = removing { model.removeLinkedDevice(d.deviceID, isSelf: d.isSelf) }
             }
         } message: {
-            Text(removing?.isSelf == true ? "退出后需重新关联才能使用设备组跨网连接。" : "移出设备组后会断开设备组连接。同一账号下的设备仍可通过账号连接。")
+            Text(removing.map { model.removeDeviceMessage(id: $0.deviceID, isSelf: $0.isSelf) } ?? "")
         }
     }
 
