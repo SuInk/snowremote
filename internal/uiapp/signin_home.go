@@ -224,12 +224,11 @@ func signInCircle(t *ui.Theme, hovered bool) ui.Color {
 	return ui.RGB(255, 255, 255)
 }
 
-// renderWaitingFoot takes the legal links' place, at their height, while a browser page is out:
-// where to finish, and 重新打开 / 取消 for a page that didn't show or was closed.
+// Keep the manual fallback available even if the OS reports success but no page appears.
 func (a *App) renderWaitingFoot(c *ui.Context) {
 	t := c.Theme()
 	link := func(key, text string) bool {
-		b := ui.ButtonBase(c.Key(key)).Padding(2, 4).Label(text).FocusRing(false)
+		b := ui.ButtonBase(c.Key(key)).Padding(5, 6).Label(text).FocusRing(false)
 		col := macAccent(t)
 		if b.Hovered() {
 			col = col.Alpha(0.75)
@@ -237,12 +236,21 @@ func (a *App) renderWaitingFoot(c *ui.Context) {
 		b.Children(func() { ui.Text(c, text).FontSize(11).FontWeight(500).TextColor(col) })
 		return b.Clicked()
 	}
+	note, color := a.oauth.pageNote, t.TextMuted
+	if note == "" {
+		note = fmt.Sprintf(tr("在浏览器里完成 %s 登录"), providerName(a.oauth.busy))
+	} else if a.oauth.pageError {
+		color = t.Danger
+	}
+	ui.Text(c, note).FontSize(12).TextColor(color).AlignSelf(ui.Center)
 	ui.Row(c).AlignSelf(ui.Center).Gap(4).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, fmt.Sprintf(tr("在浏览器里完成 %s 登录"), providerName(a.oauth.busy))).FontSize(11).TextColor(t.TextMuted).Padding(2, 0)
-		ui.Text(c, "·").FontSize(11).TextColor(t.Text.Alpha(0.3))
 		if a.oauth.opened != "" {
 			if link("oauth-reopen", tr("重新打开")) {
-				c.OpenURL(a.oauth.opened)
+				a.openOAuthPage(c, a.oauth.opened)
+			}
+			ui.Text(c, "·").FontSize(11).TextColor(t.Text.Alpha(0.3))
+			if link("oauth-copy", tr("复制登录链接")) {
+				a.copyLoginLink(c)
 			}
 			ui.Text(c, "·").FontSize(11).TextColor(t.Text.Alpha(0.3))
 		}

@@ -31,12 +31,16 @@ type oauthState struct {
 	// page offers 重试 rather than asking again on every frame.
 	providersFailed bool
 
-	busy   string      // "github", "discord" or "google" while the browser is out
-	link   bool        // the page out is to add the provider to the signed-in account, not to sign in
-	flow   *oauth.Flow // the GitHub or Discord page opened, to check the deep link against
-	cancel context.CancelFunc
-	open   string // a page to open on the next frame (from a goroutine, which has no Context)
-	opened string // the page last opened, for 重新打开
+	busy       string      // "github", "discord" or "google" while the browser is out
+	link       bool        // the page out is to add the provider to the signed-in account, not to sign in
+	flow       *oauth.Flow // the GitHub or Discord page opened, to check the deep link against
+	cancel     context.CancelFunc
+	open       string // a page to open on the next frame (from a goroutine, which has no Context)
+	opened     string // the page last opened, for 重新打开
+	flowID     uint64 // invalidates pending work on cancel, even when restarting the same provider
+	pageAction uint64
+	pageNote   string
+	pageError  bool
 }
 
 const providersFresh = 5 * time.Minute
@@ -145,10 +149,14 @@ func (a *App) addPasskey() {
 	a.cancelOAuth()
 	sess := a.acct
 	a.oauth.busy, a.oauth.link = "passkey", true
+	id := a.oauth.flowID
 	a.acctErr, a.acctNote = "", ""
 	go func() {
 		u, err := sess.PasskeyAddURL()
 		a.runUI(func() {
+			if id != a.oauth.flowID || a.oauth.busy != "passkey" {
+				return
+			}
 			if err != nil {
 				a.oauth.busy, a.oauth.link = "", false
 				a.acctErr = err.Error()
@@ -202,8 +210,46 @@ func (a *App) openCodeFlow(c *ui.Context, f *oauth.Flow, link bool) {
 	a.cancelOAuth()
 	a.oauth.flow, a.oauth.busy, a.oauth.link = f, f.Provider, link
 	a.acctErr, a.acctNote = "", ""
-	a.oauth.opened = f.URL
-	c.OpenURL(f.URL)
+	a.openOAuthPage(c, f.URL)
+}
+
+// Never display the OS error: on Windows it includes the full authorization URL.
+func (a *App) openOAuthPage(c *ui.Context, u string) {
+	o := &a.oauth
+	o.opened, o.pageNote, o.pageError = u, "", false
+	o.pageAction++
+	action := o.pageAction
+	c.OpenURLThen(u, func(err error) {
+		if action != o.pageAction || o.busy == "" || err == nil {
+			return
+		}
+		if o.link {
+			a.cancelOAuth()
+			a.acctErr = tr("无法打开浏览器，请检查默认浏览器设置后重试。")
+			return
+		}
+		o.pageNote, o.pageError = tr("无法打开浏览器，请复制登录链接手动打开。"), true
+	})
+}
+
+func (a *App) copyLoginLink(c *ui.Context) {
+	o := &a.oauth
+	if o.busy == "" || o.link || o.opened == "" {
+		return
+	}
+	o.pageAction++
+	action := o.pageAction
+	c.WriteClipboardThen(o.opened, func(err error) {
+		if action != o.pageAction || o.busy == "" {
+			return
+		}
+		o.pageError = err != nil
+		if err != nil {
+			o.pageNote = tr("复制失败，请重试。")
+		} else {
+			o.pageNote = tr("链接已复制，请在本机浏览器中打开。")
+		}
+	})
 }
 
 // oauthCallback says which provider a deep link answers for ("github", "discord"), else "".
@@ -336,16 +382,21 @@ func (a *App) signInWithGoogle(link bool) {
 	svc := a.accountService()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	a.oauth.cancel, a.oauth.busy, a.oauth.link = cancel, "google", link
+	id := a.oauth.flowID
 	a.acctErr, a.acctNote = "", ""
 	open := func(u string) error {
-		a.runUI(func() { a.oauth.open = u })
+		a.runUI(func() {
+			if id == a.oauth.flowID && a.oauth.busy == "google" {
+				a.oauth.open = u
+			}
+		})
 		return nil
 	}
 	go func() {
 		defer cancel()
 		tok, nonce, err := oauth.GoogleLoopback(ctx, gc.DesktopClientID, gc.DesktopClientSecret, open)
 		a.runUI(func() {
-			if a.oauth.busy != "google" {
+			if id != a.oauth.flowID || a.oauth.busy != "google" {
 				return // given up in the meantime
 			}
 			a.oauth.busy, a.oauth.cancel = "", nil
@@ -381,6 +432,9 @@ func (a *App) cancelOAuth() {
 		a.oauth.cancel()
 	}
 	a.oauth.cancel, a.oauth.flow, a.oauth.busy, a.oauth.link, a.oauth.opened = nil, nil, "", false, ""
+	a.oauth.flowID++
+	a.oauth.pageAction++
+	a.oauth.open, a.oauth.pageNote, a.oauth.pageError = "", "", false
 }
 
 // afterLink shows the account with the GitHub or Google account just added.
@@ -430,14 +484,7 @@ func (a *App) renderOAuthButtons(c *ui.Context) {
 		ui.Box(c).Grow(1).Height(1).Background(t.Text.Alpha(0.1))
 	})
 	if b := a.oauth.busy; b != "" && !a.oauth.link {
-		name := providerName(b)
-		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Padding(4, 2).Children(func() {
-			ui.Spinner(c).Size(14, 14)
-			ui.Text(c, fmt.Sprintf(tr("在浏览器里登录 %s，完成后会回到这里。"), name)).FontSize(12).TextColor(t.TextMuted).Grow(1).MinWidth(0)
-			if macLink(c, "oauth-cancel", tr("取消")) {
-				a.cancelOAuth()
-			}
-		})
+		a.renderWaitingFoot(c)
 		return
 	}
 	button := func(key, label, text string, icon func()) ui.Element {
@@ -497,8 +544,7 @@ var (
 func (a *App) openPendingOAuthPage(c *ui.Context) {
 	if u := a.oauth.open; u != "" {
 		a.oauth.open = ""
-		a.oauth.opened = u
-		c.OpenURL(u)
+		a.openOAuthPage(c, u)
 	}
 }
 

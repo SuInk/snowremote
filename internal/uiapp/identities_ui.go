@@ -116,10 +116,7 @@ func (a *App) unboundWays() []string {
 // last one stays so the account can always be signed in to.
 func (a *App) renderSignInMethods(c *ui.Context, which signInWaysShown) {
 	a.loadProviders()
-	if u := a.oauth.open; u != "" {
-		a.oauth.open = ""
-		c.OpenURL(u)
-	}
+	a.openPendingOAuthPage(c)
 	t := c.Theme()
 	only := len(a.acctStatus.Identities) <= 1
 	bound, other := which != waysOther, which != waysBound
