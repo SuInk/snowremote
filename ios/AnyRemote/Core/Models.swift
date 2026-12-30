@@ -1035,7 +1035,7 @@ struct ConnectFailure: Identifiable, Equatable {
             offerTailscale = false
         case MobilecoreErrCodeNotOnAccount:
             label = say("需要授权", "Approval required")
-            reason = say("请登录同一账号，或使用匹配码关联设备。", "Sign in to the same account, or pair with a matching code.")
+            reason = say("请登录同一账号，或在同一 Wi-Fi 下重新连接并在电脑端点击「允许」。", "Sign in to the same account, or reconnect on the same Wi-Fi and click Allow on the computer.")
             tip = ""
             offerSignIn = true
             answered = true
@@ -1052,9 +1052,9 @@ struct ConnectFailure: Identifiable, Equatable {
             label = say("连接失败", "Connection failed")
             // An older computer says it at length.
             let needsAuth = s.errorMessage.contains("被允许") || s.errorMessage.contains("还没在") || s.errorMessage.contains("还没允许") || s.errorMessage.contains("匹配码") || s.errorMessage.contains("同一账号")
-            reason = needsAuth ? say("请登录同一账号，或使用匹配码关联设备。", "Sign in to the same account, or pair with a matching code.") : s.errorMessage
+            reason = needsAuth ? say("请登录同一账号，或在同一 Wi-Fi 下重新连接并在电脑端点击「允许」。", "Sign in to the same account, or reconnect on the same Wi-Fi and click Allow on the computer.") : s.errorMessage
             let noCooldown = s.errorMessage.contains("太旧") || s.errorMessage.contains("校验") || s.errorMessage.contains("版本")
-            tip = noCooldown ? "" : say("关联匹配码或登录同一账号后可直接连接；若仅在电脑弹窗确认，请过半分钟再点「重新连接」。", "Pair with a code or sign in to the same account to connect right away, or wait half a minute to ask again.")
+            tip = noCooldown ? "" : say("登录同一账号后可直接连接；若仅在电脑弹窗确认，请过半分钟再点「重新连接」。", "Sign in to the same account to connect right away, or wait half a minute to ask again.")
             offerSignIn = !noCooldown
             answered = true
             offerTailscale = false

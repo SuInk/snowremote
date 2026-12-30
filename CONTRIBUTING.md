@@ -1,48 +1,31 @@
-# 参与贡献
+# 参与 AnyRemote
 
-**简体中文** · [English](./CONTRIBUTING.en.md)
+欢迎提交使用反馈、问题复现步骤和改进建议。涉及未授权控制、隐私泄露或更新异常的报告，请先看[安全报告说明](SECURITY.md)。
 
-修复问题、改进文档、补充测试都很有帮助。涉及新平台、配对流程或协议兼容性的改动，建议先在 [Issues](https://github.com/SuInk/snowremote/issues) 说明使用场景和预期行为。
+## 提交问题
 
-## 反馈问题
+注明两端的系统、版本和连接方式，以及问题发生在发现设备、关联、授权还是远控过程中。请附上最短的复现步骤和预期结果，隐去终端内容、设备编号、配对码、域名、IP 和个人信息。
 
-- 写明控制端和被控端的系统、应用版本、连接方式，以及复现步骤、预期结果和实际结果。
-- 只附与问题有关的日志。遮住设备地址、账号、匹配码、连接码和令牌，检查截图里是否有私人窗口或终端输出。
-- 涉及未授权访问、凭据泄露等安全问题时，请先私下联系维护者，避免公开复现细节。
+## 本地开发
 
-## 找到代码
+Go 版本以 [go.mod](go.mod) 为准。桌面界面位于 `internal/uiapp`，被控服务位于 `internal/host`，手机端共享逻辑位于 `mobilecore`。iOS 和 Android 的界面分别在 `ios` 和 `android`。
 
-| 改动范围 | 入口 |
-| --- | --- |
-| 桌面界面与本机被控 | [界面](./internal/uiapp) · [被控端](./internal/host) · [系统适配](./internal/platform) |
-| 连接和移动端共享逻辑 | [客户端连接](./internal/clientconn) · [移动端核心](./mobilecore) |
-| 原生应用 | [iPhone 和 iPad](./ios) · [Android](./android) |
-| 构建与发布 | [脚本](./scripts) · [工作流](./.github/workflows) |
-
-本仓库包含客户端。账号、设备协调和中继等外部服务的服务端实现由其他仓库维护。
-
-## 构建与验证
-
-安装 [go.mod](./go.mod) 指定的 Go 版本和 Make，在仓库根目录运行以下命令。
+在 macOS 或 Linux 的项目根目录运行以下命令。
 
 ```sh
+go version
+go mod download
 make build
-./bin/snowremote
+CGO_ENABLED=0 go test -short ./...
 ```
 
-按改动范围选择验证方式，详细环境要求见[构建指南](./docs/build.md)。
+- 只改一个包时，先运行该包的测试。提交前用 `make check` 执行三平台编译、静态检查和本机测试。
+- iOS 模拟器使用 `make ios-sim`，需要 Xcode 和 iOS SDK。真机请使用自己的签名团队与标识。
+- Android 调试包使用 `./scripts/build-android.sh build`，需要 JDK 17、Android SDK 36 和 NDK。脚本会先生成 Go 核心。
+- 本地验证设备组时，按[部署说明](docs/device-groups.md)启动独立协调服务。请仅使用自己的测试设备和隔离配置目录。
 
-| 范围 | 验证方式 |
-| --- | --- |
-| Go | 用 `gofmt` 格式化改动的文件。可先运行 `CGO_ENABLED=0 go test ./internal/clientconn` 等相关包测试，再用 `make check` 交叉编译、静态检查并运行全量 Go 测试 |
-| iPhone 和 iPad | 在装有 Xcode 的 Mac 上运行 `make ios-sim` |
-| Android | 运行 `./scripts/build-android.sh build`，再运行 `(cd android && ./gradlew :app:testDebugUnitTest)` |
-| 移动端共享核心 | 环境齐全时运行 `make check-all`，覆盖 Go 检查及两个移动端的编译 |
-| 界面和文档 | 检查相关语言、窗口尺寸和链接。界面变化请附脱敏截图 |
+`make build-app` 会在本机安装应用，发布脚本可能签名、上传构建产物或部署网站。普通开发无需运行发布脚本、配置生产凭据或上传测试数据。
 
-## 提交改动
+## 代码变更
 
-1. 先阅读[许可证](./LICENSE)，特别是第 3 条对公开传播修改版的限制。需要公开自己的修改分支时，请先取得作者授权。也可以先在问题报告中描述方案。
-2. 以最新的 `main` 为基础，一个分支聚焦一个问题。行为变化时同步更新对应文档，中英文说明分别维护。
-3. 向 `main` 提交合并请求。标题写明具体变化，正文首段说明原因和影响，随后列出验证命令、结果和未覆盖的平台。修复问题时请说明根因并尽量补充回归测试。
-4. 发布说明会摘录提交正文的首段。普通改动无需修改版本号或推送版本标签。
+请先阅读 [LICENSE](LICENSE)。请特别注意第 5 条对 Anthropic 等主体的授权排除。当前许可限制公开发布修改版，提交公开代码补丁前请先向维护者确认授权。获得授权后，每次变更集中解决一个问题，说明可见行为、测试结果和兼容性影响。修改连接、授权或数据采集时，请同时说明对已有设备和隐私设置的影响。

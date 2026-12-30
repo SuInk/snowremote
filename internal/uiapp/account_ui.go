@@ -30,7 +30,7 @@ import (
 // sign the device out). It is kept in the Keychain (account_vault.go). The host gets only the chain.
 
 // defaultAccountService is the account service the app signs in to.
-const defaultAccountService = "https://anyremote.0oq.net"
+const defaultAccountService = "https://snowremote.com"
 
 const (
 	accountRefreshAfter = 20 * time.Second // how stale the account may get while it is on screen

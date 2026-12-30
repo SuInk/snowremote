@@ -325,15 +325,14 @@ class AccountModel(private val core: Core?, private val prefs: SharedPreferences
         prefs.edit().putString(KEY_WAY, provider).apply()
     }
 
-    /// 第一次用: makes the account for the way just signed in with.
+    /// 第一次用: legacy flow removed in mobilecore (first sign-in now creates an account directly).
     fun createNew() {
-        val c = core ?: return
-        call({ c.accountCreateNew() }) { signedInWith(it) }
+        newWay = null
+        usingExisting = false
     }
 
-    /// 以前用过: back to the ways to sign in; the next one also adds the new way.
+    /// 以前用过: legacy flow removed in mobilecore.
     fun useExisting() {
-        core?.accountUseExisting()
         error = null
         usingExisting = true
     }
@@ -349,8 +348,6 @@ class AccountModel(private val core: Core?, private val prefs: SharedPreferences
         if (newWay == null) return
         newWay = null
         usingExisting = false
-        val c = core ?: return
-        scope.launch { io { c.accountForgetNewWay() } } // it waits for a call under way
     }
 
     fun loadProviders(force: Boolean = false) {

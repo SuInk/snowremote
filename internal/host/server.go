@@ -131,6 +131,9 @@ type Server struct {
 	// allowed that way (SetLANAsking).
 	lanAsking     bool
 	pairAsking    bool                 // one request on screen at a time
+	pairAskID     string               // device ID currently being asked about
+	pairAskCancel func()               // cancels the active prompt as gone when the same device retries
+	pairAskDone   chan struct{}        // closed when the active askPairing clears pairAsking
 	pairDenied    map[string]time.Time // devices refused lately, which aren't asked about again for a while
 	approvalWait  time.Duration        // how long a question waits for its answer
 	lanCheck      func(string) bool    // onLAN
@@ -326,26 +329,55 @@ func (s *Server) deniedLately(deviceID string) bool {
 }
 
 // approvalPingEvery is how often a device waiting to be allowed is checked to still be there.
-const approvalPingEvery = 2 * time.Second
+const approvalPingEvery = 250 * time.Millisecond
 
 // askPairing shows one request at a time and waits for the answer. alive reports whether the device is
-// still waiting; the question goes away when it isn't.
+// still waiting; the question goes away when it isn't. If the same device cancels and immediately
+// reconnects before the old connection finishes closing, the stale prompt is dismissed and replaced.
 func (s *Server) askPairing(req PairingRequest, alive func() bool) (bool, string) {
-	s.pairMu.Lock()
-	fn := s.approver
-	if fn == nil {
+	var (
+		fn     PairingApprover
+		ctx    context.Context
+		cancel context.CancelFunc
+		gone   atomic.Bool
+		done   chan struct{}
+	)
+	for {
+		s.pairMu.Lock()
+		fn = s.approver
+		if fn == nil {
+			s.pairMu.Unlock()
+			return false, "这台电脑现在不能确认，请改用配对码"
+		}
+		if s.pairAsking {
+			if req.DeviceID != "" && s.pairAskID == req.DeviceID && s.pairAskCancel != nil {
+				cancelPrev := s.pairAskCancel
+				donePrev := s.pairAskDone
+				s.pairMu.Unlock()
+				cancelPrev()
+				select {
+				case <-donePrev:
+				case <-time.After(2 * time.Second):
+					return false, "电脑上正在确认另一台设备，请稍后再试"
+				}
+				continue
+			}
+			s.pairMu.Unlock()
+			return false, "电脑上正在确认另一台设备，请稍后再试"
+		}
+		ctx, cancel = context.WithTimeout(context.Background(), s.approvalWait)
+		done = make(chan struct{})
+		s.pairAsking = true
+		s.pairAskID = req.DeviceID
+		s.pairAskCancel = func() {
+			gone.Store(true)
+			cancel()
+		}
+		s.pairAskDone = done
 		s.pairMu.Unlock()
-		return false, "这台电脑现在不能确认，请改用配对码"
+		break
 	}
-	if s.pairAsking {
-		s.pairMu.Unlock()
-		return false, "电脑上正在确认另一台设备，请稍后再试"
-	}
-	s.pairAsking = true
-	s.pairMu.Unlock()
 
-	ctx, cancel := context.WithTimeout(context.Background(), s.approvalWait)
-	var gone atomic.Bool
 	go func() {
 		t := time.NewTicker(approvalPingEvery)
 		defer t.Stop()
@@ -371,6 +403,9 @@ func (s *Server) askPairing(req PairingRequest, alive func() bool) (bool, string
 
 	s.pairMu.Lock()
 	s.pairAsking = false
+	s.pairAskID = ""
+	s.pairAskCancel = nil
+	s.pairAskDone = nil
 	if !ok && !gone.Load() {
 		s.lanLastDenied = time.Now()
 		if s.pairDenied == nil {
@@ -383,6 +418,7 @@ func (s *Server) askPairing(req PairingRequest, alive func() bool) (bool, string
 		}
 		s.pairDenied[req.DeviceID] = time.Now()
 	}
+	close(done)
 	s.pairMu.Unlock()
 	if ok {
 		return true, ""
@@ -1654,6 +1690,21 @@ func (c *clientConn) performHandshake() bool {
 		if !ok {
 			c.sendSyncError(authEnv.RequestID, protocol.ErrCodePairingDenied, why)
 			return false
+		}
+		if authMsg.ConfirmApproval {
+			grantedEnv, _ := protocol.NewEnvelope(protocol.MsgApprovalGranted, authEnv.RequestID, struct{}{})
+			if err := c.writeRawSync(websocket.TextMessage, mustJSON(grantedEnv)); err != nil {
+				return false
+			}
+			_ = c.ws.SetReadDeadline(time.Now().Add(5 * time.Second))
+			ackRaw, err := sec.ReadHandshake()
+			if err != nil {
+				return false
+			}
+			var confirmEnv protocol.Envelope
+			if json.Unmarshal(ackRaw, &confirmEnv) != nil || confirmEnv.Type != protocol.MsgApprovalAck {
+				return false
+			}
 		}
 		if err := c.srv.allowDevice(hello, groupMember); err != nil {
 			c.sendSyncError(authEnv.RequestID, "auth_failed", err.Error())
