@@ -1617,7 +1617,8 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 				},
 				OnError: func(code, message string) {
 					if code == "audio_unavailable" || code == "audio_start_failed" {
-						return // asked for with every picture, not by the user; only Macs send their sound
+						log.Printf("audio: remote host %s: %s", code, message)
+						return // asked for with every picture, not by the user
 					}
 					post(func() {
 						if code == "stream_start_failed" && a.isControllingLocalMac() {
