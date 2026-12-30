@@ -2317,8 +2317,11 @@ final class AppModel: ObservableObject {
             }
         }
         let found = Set(nearby.map(\.hostID))
+        let foundNames = Set(nearbyOnly.map { $0.name.lowercased() })
         for n in seenNearby.values where onTop.contains(n.hostID) && byID[n.hostID] == nil && !found.contains(n.hostID) && n.hostID != deviceID {
-            nearbyOnly.append(Computer(id: n.hostID, name: computerName(now: n.name, last: nil, account: nil), reach: missing(n.hostID), onAccount: false, nearby: n))
+            let name = computerName(now: n.name, last: nil, account: nil)
+            if foundNames.contains(name.lowercased()) { continue }
+            nearbyOnly.append(Computer(id: n.hostID, name: name, reach: missing(n.hostID), onAccount: false, nearby: n))
         }
         for (id, var c) in byID {
             if let n = computerNames[id] { c.name = n; byID[id] = c }

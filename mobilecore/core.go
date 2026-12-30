@@ -535,10 +535,8 @@ const refusedWait = 8 * time.Second
 func (c *Core) dial(ctx context.Context, seq uint64, endpoint string, cands []string, expect, refusedAt string, preConn net.Conn, preVia bool) {
 	var cli *clientconn.Client
 	fallback := tailnetFallback(cands, endpoint)
-	// With a Tailscale address left to try, that comes first: the computer may know the device there.
-	// Over Tailscale it asks too: the first time, a device on the computer's own account needs a yes.
+	// Interactive click-Allow approval codes are retired: connect only via same account or manual matching code.
 	picked := c.askToConnect.Load()
-	ask := picked && fallback == ""
 	began := time.Now()
 	dialTimeout, tcpTimeout := clientconn.Patience(endpoint, len(clientconn.DedupeEndpoints(cands)) > 1, preConn != nil)
 	if refusedAt != "" {
@@ -554,7 +552,7 @@ func (c *Core) dial(ctx context.Context, seq uint64, endpoint string, cands []st
 		Context:        ctx,
 		DialTimeout:    dialTimeout,
 		TCPTimeout:     tcpTimeout,
-		AskApproval:    ask,
+		AskApproval:    false,
 		UserInitiated:  picked,
 		ExpectedHostID: expect,
 		OnApproval: func(code string, h protocol.HostInfo) {
@@ -718,9 +716,6 @@ func (c *Core) dial(ctx context.Context, seq uint64, endpoint string, cands []st
 		log.Printf("[mobilecore] connect %s: %v", endpoint, err)
 		c.trail.Tried(endpoint, time.Since(began), err)
 		code, msg := classify(err)
-		if ask && !overlay(endpoint) && code == ErrCodeNotOnAccount {
-			msg = "登录同一账号、用匹配码关联设备，或在电脑设置里打开「允许局域网设备请求连接」"
-		}
 		// Another computer has this address now (or pretends to): the one picked may be at the others.
 		if rest := without(cands, endpoint); code == ErrCodeWrongHost && len(rest) > 0 {
 			c.race(ctx, seq, rest, expect, "")

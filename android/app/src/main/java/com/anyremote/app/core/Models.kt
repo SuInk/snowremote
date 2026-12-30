@@ -384,7 +384,7 @@ data class ConnectFailure(
                 offerFeedback = true,
             )
             Mobilecore.ErrCodeDenied -> ConnectFailure(
-                say("连不上", "Can't connect"), if ("被允许" in s.errorMessage || "还没在" in s.errorMessage) say("电脑上还没点「允许」。", "Allow wasn't clicked on the computer.") else s.errorMessage, // an older computer says it at length
+                say("需要授权", "Approval required"), if ("被允许" in s.errorMessage || "还没在" in s.errorMessage) say("请登录同一账号，或使用匹配码关联设备。", "Sign in to the same account, or pair with a matching code.") else s.errorMessage, // an older computer says it at length
                 if ("太旧" in s.errorMessage || "校验" in s.errorMessage || "版本" in s.errorMessage) "" else say("过半分钟再点「重新连接」。", "Wait half a minute, then tap Reconnect."), answered = true,
             )
             Mobilecore.ErrCodeSelf -> ConnectFailure(say("连不上", "Can't connect"), say(s.errorMessage.removePrefix("连不上：").removePrefix("连接失败："), "That is this phone."), "")

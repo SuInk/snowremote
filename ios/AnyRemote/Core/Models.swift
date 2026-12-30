@@ -1050,7 +1050,7 @@ struct ConnectFailure: Identifiable, Equatable {
         case MobilecoreErrCodeDenied:
             label = say("连不上", "Can't connect")
             // An older computer says it at length.
-            reason = s.errorMessage.contains("被允许") || s.errorMessage.contains("还没在") ? say("电脑上还没点「允许」。", "Allow wasn't clicked on the computer.") : s.errorMessage
+            reason = s.errorMessage.contains("被允许") || s.errorMessage.contains("还没在") ? say("请登录同一账号，或使用匹配码关联设备。", "Sign in to the same account, or pair with a matching code.") : s.errorMessage
             let noCooldown = s.errorMessage.contains("太旧") || s.errorMessage.contains("校验") || s.errorMessage.contains("版本")
             tip = noCooldown ? "" : say("过半分钟再点「重新连接」。", "Wait half a minute, then tap Reconnect.")
             offerSignIn = false
