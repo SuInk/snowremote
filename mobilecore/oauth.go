@@ -24,9 +24,8 @@ import (
 //     the server client ID and AccountGoogleNonce() as the nonce; hand the ID token it gives to
 //     AccountGoogleSignIn.
 //
-// Each answers AccountStatus JSON like AccountSignIn. A way no account has yet answers new_way instead of
-// signing in: see AccountCreateNew. AccountOAuthCancel forgets a sign-in given up on. Errors are worded for
-// the person; oauth.ErrCanceled's ("已取消登录") needs no alert.
+// Each returns the signed-in account, including on the first sign-in. AccountOAuthCancel
+// cancels an unfinished sign-in. oauth.ErrCanceled needs no alert.
 
 type oauthPending struct {
 	mu      sync.Mutex

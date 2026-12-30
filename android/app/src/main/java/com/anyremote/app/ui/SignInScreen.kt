@@ -32,12 +32,10 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -81,7 +79,6 @@ fun SignInScreen(model: AppModel, close: (() -> Unit)? = null, anyRemoteOnly: Bo
     LaunchedEffect(Unit) { acct.loadProviders() }
     val onTailscale = remember { tn.status.running } // opened from there, for the AnyRemote account too
     LaunchedEffect(acct.signedIn, tn.status.running) { if (acct.signedIn || (tn.status.running && !onTailscale)) close?.invoke() }
-    DisposableEffect(Unit) { onDispose { acct.forgetNewWay() } }
 
     var own by remember { mutableStateOf(false) }
     if (own) return OwnNetworksPage(model) { own = false }
@@ -108,36 +105,13 @@ fun SignInScreen(model: AppModel, close: (() -> Unit)? = null, anyRemoteOnly: Bo
             modifier = Modifier.widthIn(max = 480.dp).verticalScroll(rememberScrollState()).padding(horizontal = 24.dp),
         ) {
             Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(if (acct.newWay != null && !acct.usingExisting) "以前用过 SnowRemote 吗？" else "", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = tint, modifier = Modifier.weight(1f))
-                if (acct.newWay != null) TextButton(onClick = { acct.leaveNewWay() }, enabled = !acct.working) { Text("返回") }
-                else if (close != null) TextButton(onClick = close) { Text("取消") }
-            }
-            acct.newWay?.takeIf { !acct.usingExisting }?.let { w ->
-                val name = wayName(w.provider)
-                Spacer(Modifier.height(12.dp))
-                Text(
-                    "这是你第一次用 $name${if (w.label.isEmpty()) " " else "（${w.label}）"}登录。以前用别的方式登录过，就选「以前用过」。",
-                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.fillMaxWidth(),
-                )
-                Spacer(Modifier.height(24.dp))
-                Choice("以前用过", "用原来的方式登录一次", !acct.working) { acct.useExisting() }
-                Spacer(Modifier.height(10.dp))
-                Choice("第一次用", "直接开始", !acct.working) { acct.createNew() }
-                if (acct.busy) {
-                    Spacer(Modifier.height(16.dp))
-                    CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 20.dp.coerceAtMost(2.dp))
-                }
-                acct.error?.let {
-                    Spacer(Modifier.height(12.dp))
-                    Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.fillMaxWidth())
-                }
-                return@Column
+                Spacer(Modifier.weight(1f))
+                if (close != null) TextButton(onClick = close) { Text("取消") }
             }
             val showAnyRemoteFocus = true
             Icon(painterResource(R.drawable.ic_launcher), null, tint = Color.Unspecified, modifier = Modifier.padding(top = 12.dp).size(60.dp).clip(RoundedCornerShape(14.dp)))
             Text(
                 when {
-                    acct.usingExisting -> "用原来的方式登录"
                     showAnyRemoteFocus -> say("登录 SnowRemote 账号", "Sign in to SnowRemote")
                     else -> say("连接你的电脑", "Connect your computer")
                 },
@@ -145,14 +119,13 @@ fun SignInScreen(model: AppModel, close: (() -> Unit)? = null, anyRemoteOnly: Bo
             )
             Text(
                 when {
-                    acct.usingExisting -> "登录后，${wayName(acct.newWay?.provider ?: "")} 也会绑上，以后两种方式都能用"
                     showAnyRemoteFocus -> say("同一账号设备自动互信；跨网搭配内置 Tailscale", "Devices on the same account trust each other automatically; use built-in Tailscale across networks.")
                     else -> say("两边登录同一个 Tailscale 账号", "Use the same Tailscale account on both")
                 },
                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
                 modifier = Modifier.padding(top = 6.dp),
             )
-            if (!acct.usingExisting && !showAnyRemoteFocus) {
+            if (!showAnyRemoteFocus) {
                 Button(
                     onClick = { tn.login(ctx) }, enabled = !tn.status.running, shape = RoundedCornerShape(16.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.onSurface, contentColor = MaterialTheme.colorScheme.surface),
@@ -177,7 +150,7 @@ fun SignInScreen(model: AppModel, close: (() -> Unit)? = null, anyRemoteOnly: Bo
                     }
                 }
             }
-            if (!acct.usingExisting && !showAnyRemoteFocus && ways.isNotEmpty()) {
+            if (!showAnyRemoteFocus && ways.isNotEmpty()) {
                 Text(
                     say("仅用于设备自动互信；跨网连接请搭配内置 Tailscale。", "Used for automatic device trust; use built-in Tailscale across networks."),
                     style = MaterialTheme.typography.bodySmall,
@@ -205,21 +178,6 @@ fun SignInScreen(model: AppModel, close: (() -> Unit)? = null, anyRemoteOnly: Bo
                 TextButton(onClick = { uri.openUri("$ACCOUNT_SERVICE/privacy") }, contentPadding = link) { Text("隐私政策", style = small) }
             }
             Spacer(Modifier.height(16.dp))
-        }
-    }
-}
-
-/// One answer to 以前用过 AnyRemote 吗？
-@Composable
-private fun Choice(title: String, sub: String, enabled: Boolean, onClick: () -> Unit) {
-    OutlinedButton(
-        onClick = onClick, enabled = enabled, shape = RoundedCornerShape(14.dp),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp), modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(Modifier.fillMaxWidth()) {
-            Text(title, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
-            Spacer(Modifier.height(2.dp))
-            Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }

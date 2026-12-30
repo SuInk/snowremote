@@ -501,11 +501,6 @@ struct AccountStatus: Codable, Equatable {
     var avatarURL: String
     /// The way this phone signed in ("github", …); "" when not known.
     var provider: String
-    /// Set, and nothing else, when a sign-in's way has no account yet: the phone is not signed in.
-    var newWay: NewWay?
-    /// The way AppModel.useExistingAccount's sign-in added, or why it couldn't be.
-    var linked: String
-    var linkError: String
     /// Set when binding a way to sign in found that it is another account's: nothing was added.
     var merge: MergeOffer?
 
@@ -516,12 +511,6 @@ struct AccountStatus: Codable, Equatable {
         var devices: [String]
     }
 
-    /// A way to sign in that no account has yet; label is whose it is (an address or a name).
-    struct NewWay: Codable, Equatable {
-        var provider: String
-        var label: String?
-    }
-
     var active: Bool { deviceStatus == "active" }
 
     /// The account's sign-in with provider ("password", "github", "google", "apple"), if any.
@@ -530,7 +519,7 @@ struct AccountStatus: Codable, Equatable {
     enum CodingKeys: String, CodingKey {
         case accountID = "account_id", deviceStatus = "device_status", approvalCode = "approval_code", usernames, identities, devices
         case name, nameSet = "name_set", avatarURL = "avatar_url"
-        case provider, newWay = "new_way", linked, linkError = "link_error", merge
+        case provider, merge
     }
 
     init(from decoder: Decoder) throws {
@@ -545,9 +534,6 @@ struct AccountStatus: Codable, Equatable {
         nameSet = try c.decodeIfPresent(Bool.self, forKey: .nameSet) ?? false
         avatarURL = try c.decodeIfPresent(String.self, forKey: .avatarURL) ?? ""
         provider = try c.decodeIfPresent(String.self, forKey: .provider) ?? ""
-        newWay = try c.decodeIfPresent(NewWay.self, forKey: .newWay)
-        linked = try c.decodeIfPresent(String.self, forKey: .linked) ?? ""
-        linkError = try c.decodeIfPresent(String.self, forKey: .linkError) ?? ""
         merge = try c.decodeIfPresent(MergeOffer.self, forKey: .merge)
     }
 }

@@ -1593,8 +1593,8 @@
   "谁在什么时候登录过这个账号": "Which devices signed in to this account, and when",
   "登录下面任意一个账号就能连": "Sign in to either account below to change that",
   "手机登录同一个账号就行": "Sign in to the same account on your phone",
-  "绑定另一账号的登录方式，验证后可选择是否合并。": "Link the sign-in method you use for your other account. You can review the merge before confirming.",
-  "绑定登录方式或合并账号": "Link a sign-in method or merge accounts",
+  "绑定另一账号的登录方式，验证后可选择是否合并。": "Choose how you sign in to your other account. After verification, you can decide whether to merge.",
+  "绑定登录方式或合并账号": "Link or merge accounts",
   "用哪一个登录，进的都是这个账号。": "Whichever you use, it is this account.",
   "账号 登录 退出登录 昵称 头像 登录方式 登录记录 控制服务器 在线设备": "account sign in sign out name picture ways to sign in history control server online devices",
   "登录同一个账号的电脑和手机会自动出现在这里，不用配对。": "Computers and phones signed in to the same account show up here on their own, without pairing.",
@@ -1685,5 +1685,14 @@
   "登录同一个 SnowRemote 账号后，你的电脑和手机会自动互信、免配对码（不含中继功能，跨网互联需使用内置 Tailscale 等服务）。": "Signing in to the same SnowRemote account lets your computers and phones trust each other automatically with no pairing code (no relay included — use built-in Tailscale or another network service across networks).",
   "移除后该设备会退出账号。SnowRemote 账号仅提供免配对码互信，不含中继功能；跨网互联请使用内置 Tailscale 等服务。": "Removed devices sign out of the account. A SnowRemote account provides pairing-free trust only (no relay); use built-in Tailscale or another network service across networks.",
   "发现新版本 %s": "Update %s available",
-  "点击查看并更新": "Click to review and update"
+  "点击查看并更新": "Click to review and update",
+  "SnowRemote 已登录，顺便连接内置 Tailscale 吗？": "Signed in to SnowRemote. Connect to Tailscale too?",
+  "SnowRemote 账号用于设备自动互信；跨网连接请搭配内置 Tailscale。": "Devices on your SnowRemote account trust each other automatically. Use Tailscale to connect across networks.",
+  "仅用于设备自动互信；跨网连接请搭配内置 Tailscale。": "Signing in lets your devices trust each other. Use Tailscale to connect across networks.",
+  "同一账号的设备会自动互信；出门在外需要跨网连接时，可再登录内置 Tailscale。": "Your devices now trust each other. To connect from another network, sign in to Tailscale.",
+  "同一账号设备自动互信；跨网搭配内置 Tailscale": "Your devices trust each other automatically. Use Tailscale to connect across networks.",
+  "同一账号设备自动互信；跨网搭配内置 Tailscale。": "Your devices trust each other automatically. Use Tailscale to connect across networks.",
+  "显示匹配码": "Show pairing code",
+  "移除后该设备会退出账号。SnowRemote 账号用于设备自动互信；跨网连接请搭配内置 Tailscale。": "Removing this device signs it out. Devices on your account trust each other automatically. Use Tailscale to connect across networks.",
+  "解除互联": "Unlink devices"
 }

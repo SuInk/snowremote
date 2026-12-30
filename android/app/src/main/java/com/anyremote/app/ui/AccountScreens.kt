@@ -67,6 +67,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.material.icons.outlined.Hub
 import com.anyremote.app.core.MergeOffer
+import com.anyremote.app.core.say
 import com.anyremote.app.core.PendingApproval
 
 // 账号: sign in once and the computers on the same account connect without a pairing code.
@@ -159,12 +160,12 @@ private fun SignInMethodsGroup(acct: AccountModel, adding: Boolean = false) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
             Column(Modifier.weight(1f)) {
                 Text(title)
-                Text(bound?.detail ?: "未绑定", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                Text(bound?.detail ?: say("未绑定", "Not linked"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
             }
             when {
                 bound == null && acct.oauthInFlight == provider -> CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                bound == null && available -> OutlinedButton(onClick = bind, enabled = !acct.working) { Text("绑定") }
-                bound != null && only -> Text("唯一方式", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                bound == null && available -> OutlinedButton(onClick = bind, enabled = !acct.working) { Text(say("绑定", "Link")) }
+                bound != null && only -> Text(say("唯一方式", "Only method"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 bound != null -> TextButton(onClick = { unlinking = bound }, enabled = !acct.working) { Text("解绑", color = MaterialTheme.colorScheme.error) }
             }
         }
@@ -177,14 +178,14 @@ private fun SignInMethodsGroup(acct: AccountModel, adding: Boolean = false) {
                 Text(title)
                 Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
             }
-            if (only) Text("唯一方式", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (only) Text(say("唯一方式", "Only method"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             else TextButton(onClick = { unlinking = i }, enabled = !acct.working) { Text("解绑", color = MaterialTheme.colorScheme.error) }
         }
     }
 
     // adding: the page of those not bound yet; else the bound ones, with a row to that page.
     val missing = mutableListOf<String>()
-    Group(if (adding) "" else "登录方式") {
+    Group(if (adding) "" else say("登录方式", "Sign-in methods")) {
         val p = acct.providers
         val rows = buildList<@Composable () -> Unit> {
             fun add(provider: String, on: Boolean, bind: () -> Unit) {
@@ -205,7 +206,7 @@ private fun SignInMethodsGroup(acct: AccountModel, adding: Boolean = false) {
             if (!adding) st?.identities.orEmpty().filter { it.provider != "passkey" && st?.identity(it.provider)?.id != it.id }
                 .forEach { i -> add { boundRow(i, wayName(i.provider), i.detail) } }
             if (p?.passkey == true) missing += "Passkey"
-            if (!adding && missing.isNotEmpty()) add { IconRow(Icons.Outlined.Add, "绑定其他登录方式", missing.joinToString("、")) { more = true } }
+            if (!adding && missing.isNotEmpty()) add { IconRow(Icons.Outlined.Add, say("绑定登录方式或合并账号", "Link or merge accounts"), missing.joinToString("、")) { more = true } }
             if (adding && p?.passkey == true) add {
                 Row2(if (keys.isEmpty()) "添加 Passkey" else "再添加一个 Passkey", "", color = MaterialTheme.colorScheme.primary) { acct.addPasskey(context) }
             }
@@ -216,12 +217,12 @@ private fun SignInMethodsGroup(acct: AccountModel, adding: Boolean = false) {
         }
     }
     Text(
-        if (adding) "绑定后，用哪个登录都是这个账号" else "至少留一种",
+        if (adding) say("绑定另一账号的登录方式，验证后可选择是否合并。", "Choose how you sign in to your other account. After verification, you can decide whether to merge.") else say("至少留一种", "Keep at least one sign-in method."),
         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
     )
 
-    if (more) SubPage("绑定其他登录方式", { more = false }) { item { SignInMethodsGroup(acct, adding = true) } }
+    if (more) SubPage(say("绑定登录方式或合并账号", "Link or merge accounts"), { more = false }) { item { SignInMethodsGroup(acct, adding = true) } }
     unlinking?.let { i ->
         AlertDialog(
             onDismissRequest = { unlinking = null },
@@ -407,15 +408,6 @@ fun ApprovalDialog(acct: AccountModel, a: PendingApproval) {
     )
 }
 
-/// How an account signed in, as a person reads it.
-/// After 以前用过: whether the new way was added to the account.
-@Composable
-fun LinkResultDialog(acct: AccountModel, r: AccountModel.LinkResult) {
-    NoticeSheet("已登录", if (r.error.isEmpty()) "已绑定 ${wayName(r.provider)}，以后也可以用它登录。" else "没能绑定 ${wayName(r.provider)}：${r.error}") {
-        acct.linkResult = null
-    }
-}
-
 /// The way just bound was used with AnyRemote on its own: shows what comes along, and merges the two.
 @Composable
 fun MergeDialog(acct: AccountModel, o: MergeOffer) {
@@ -430,22 +422,22 @@ fun MergeDialog(acct: AccountModel, o: MergeOffer) {
     }
     AlertDialog(
         onDismissRequest = close,
-        title = { Text("合并到一起？") },
+        title = { Text(say("合并账号？", "Merge accounts?")) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                Text("这个 ${wayName(o.provider)} 以前单独登录过 SnowRemote，有自己的设备。合并后，两边的登录方式和设备会在一起。", style = MaterialTheme.typography.bodyMedium)
-                list("一起过来的登录方式", o.identities.map { "${wayName(it.provider)}（${it.detail}）" })
-                list("一起过来的设备", o.devices)
+                Text(say("此 ${wayName(o.provider)} 已关联另一个 SnowRemote 账号。合并后，以下登录方式和设备将转入当前账号。", "This ${wayName(o.provider)} sign-in belongs to another SnowRemote account. The following sign-in methods and devices will move to your current account."), style = MaterialTheme.typography.bodyMedium)
+                list(say("将转入的登录方式", "Sign-in methods to transfer"), o.identities.map { "${wayName(it.provider)}（${it.detail}）" })
+                list(say("将转入的设备", "Devices to transfer"), o.devices)
                 Spacer(Modifier.height(14.dp))
                 Text(
-                    "合并后不能再分开。装着旧版 App 的设备要重新登录一次。",
+                    say("合并后无法撤销。使用旧版应用的设备需要重新登录。", "Merging is permanent. Devices running older versions will need to sign in again."),
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 acct.error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp)) }
             }
         },
-        confirmButton = { TextButton(enabled = !acct.busy, onClick = { acct.merge() }) { Text(if (acct.busy) "正在合并…" else "合并") } },
-        dismissButton = { TextButton(enabled = !acct.busy, onClick = close) { Text("取消") } },
+        confirmButton = { TextButton(enabled = !acct.busy, onClick = { acct.merge() }) { Text(if (acct.busy) say("正在合并…", "Merging…") else say("确认合并", "Merge accounts")) } },
+        dismissButton = { TextButton(enabled = !acct.busy, onClick = close) { Text(say("取消", "Cancel")) } },
     )
 }
 

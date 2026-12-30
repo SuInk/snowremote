@@ -59,14 +59,6 @@ type AccountStatus struct {
 	AdminPath string `json:"admin_path,omitempty"`
 	// Provider is the way this device signed in ("" when not known).
 	Provider string `json:"provider,omitempty"`
-	// NewWay ({"provider", "label"}) is set, and nothing else, when a sign-in's way has no account yet:
-	// this device is not signed in. Ask the person whether they already have an account, then call
-	// AccountCreateNew, or AccountUseExisting and sign in the way they used before (which also adds the
-	// new way to that account); AccountForgetNewWay when they give up.
-	NewWay *accountsession.NewWay `json:"new_way,omitempty"`
-	// Linked is the way such a sign-in added; LinkError why it couldn't be (the sign-in went through).
-	Linked    string `json:"linked,omitempty"`
-	LinkError string `json:"link_error,omitempty"`
 	// Merge ({"provider", "name", "identities", "devices": [names]}) is set when a Link call found that
 	// the way to sign in is another account's: nothing was added. Ask, then call AccountMerge.
 	Merge *account.MergeOffer `json:"merge,omitempty"`
@@ -112,18 +104,6 @@ func (c *Core) AccountRegister(serviceURL, username, password string) (string, e
 func (c *Core) AccountSignIn(serviceURL, username, password string) (string, error) {
 	return statusJSON(c.account().SignIn(serviceURL, username, password))
 }
-
-// AccountCreateNew makes a new account for the way the last sign-in's new_way named, and signs in to it.
-func (c *Core) AccountCreateNew() (string, error) {
-	return statusJSON(c.account().CreateNew())
-}
-
-// AccountUseExisting says the person already has an account: the next sign-in also adds the way
-// new_way named to it.
-func (c *Core) AccountUseExisting() { c.account().UseExisting() }
-
-// AccountForgetNewWay drops a new_way the person gave up on.
-func (c *Core) AccountForgetNewWay() { c.account().ForgetNewWay() }
 
 // AccountMerge merges the account the last status's merge named into the signed-in one: its ways to
 // sign in and its devices move here, and it is gone. Answers AccountStatus JSON.
