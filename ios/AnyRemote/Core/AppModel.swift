@@ -135,6 +135,11 @@ final class AppModel: ObservableObject {
     /// The AnyRemote account: this phone's standing on it, the devices on it, devices asking to join.
     @Published private(set) var account: AccountStatus? {
         didSet {
+            if let account, let data = try? JSONEncoder().encode(account) {
+                UserDefaults.standard.set(data, forKey: "accountStatusCache")
+            } else if account == nil {
+                UserDefaults.standard.removeObject(forKey: "accountStatusCache")
+            }
             syncAvatar()
             updateOnTop()
         }
@@ -552,6 +557,10 @@ final class AppModel: ObservableObject {
             let session = try? JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any]
             sessionAccountID = session?["account_id"] as? String
             signedIn = true
+            if let data = UserDefaults.standard.data(forKey: "accountStatusCache"),
+               let cached = try? JSONDecoder().decode(AccountStatus.self, from: data) {
+                account = cached
+            }
         }
         if let raw = core?.groupJSON() {
             group = try? JSONDecoder().decode(DeviceGroup.self, from: Data(raw.utf8))

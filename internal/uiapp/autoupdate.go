@@ -90,6 +90,17 @@ func updateDataDir() string {
 
 func updatePath(name string) string { return filepath.Join(updateDataDir(), name) }
 
+// legacyUpdateDataDir returns the old "AnyRemote" sibling of updateDataDir() so an auto-update
+// launched from AnyRemote <= 0.2.23 (whose watchdog waits for AnyRemote/update-healthy-<version>)
+// is confirmed by SnowRemote instead of being killed and rolled back after 150s.
+func legacyUpdateDataDir() string {
+	dir := updateDataDir()
+	if filepath.Base(dir) != "SnowRemote" {
+		return ""
+	}
+	return filepath.Join(filepath.Dir(dir), "AnyRemote")
+}
+
 func loadUpdatePrefs() {
 	var p updatePrefs
 	if b, err := os.ReadFile(updatePath("update-prefs.json")); err == nil {
@@ -166,29 +177,38 @@ func startAutoUpdates() {
 // app has run a while, so that the watchdog leaves it, and drops the copy
 // of the old version. It reports whether this version is here to stay: once it has run that while.
 func confirmHealthy() bool {
-	b, err := os.ReadFile(updatePath("update-pending.json"))
+	pendingDir := updateDataDir()
+	b, err := os.ReadFile(filepath.Join(pendingDir, "update-pending.json"))
+	if err != nil {
+		if legacy := legacyUpdateDataDir(); legacy != "" {
+			if lb, lerr := os.ReadFile(filepath.Join(legacy, "update-pending.json")); lerr == nil {
+				pendingDir, b, err = legacy, lb, nil
+			}
+		}
+	}
 	if err != nil {
 		time.Sleep(healthyAfter)
 		return true // no update under way
 	}
+	pendingFile := filepath.Join(pendingDir, "update-pending.json")
 	var p pendingUpdate
 	if json.Unmarshal(b, &p) != nil {
-		os.Remove(updatePath("update-pending.json"))
+		os.Remove(pendingFile)
 		return false
 	}
 	if p.To != shownVersion() {
 		// Rolled back, or started from elsewhere.
 		log.Printf("updates: running %s, not the update %s", shownVersion(), p.To)
-		os.Remove(updatePath("update-pending.json"))
+		os.Remove(pendingFile)
 		return false
 	}
 	time.Sleep(healthyAfter)
-	if err := os.WriteFile(healthyMarker(p.To), []byte(time.Now().Format(time.RFC3339)), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(pendingDir, "update-healthy-"+p.To), []byte(time.Now().Format(time.RFC3339)), 0o644); err != nil {
 		log.Printf("updates: %v", err)
 		return false
 	}
 	log.Printf("updates: %s runs well, keeping it", p.To)
-	os.Remove(updatePath("update-pending.json"))
+	os.Remove(pendingFile)
 	if p.Backup != "" {
 		os.RemoveAll(p.Backup)
 	}
