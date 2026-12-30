@@ -105,6 +105,7 @@ func TestSettingsHoldTailscale(t *testing.T) {
 		t.Fatalf("settings page; texts: %v", tt.Texts())
 	}
 	snap(t, tt, "prefs.png")
+	tt.Scroll(206, 600, 0, 240) // Bring the row above the bottom navigation bar.
 	if err := tt.Click("Tailscale"); err != nil {
 		t.Fatal(err)
 	}
