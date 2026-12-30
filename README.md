@@ -4,17 +4,14 @@
 
 **简体中文** · [English](./README.en.md)
 
-**代码在电脑上跑，出门用手机接着改。**<br />
-*Keep code running on your computer. Pick it up on your phone.*
-
 跨平台远程桌面与终端。用手机看整个桌面、只操作一个窗口，或回到刚才的终端。<br />
 Claude Code 或 Codex 等你确认时，打开手机就能继续。
 
 <sub>macOS · Windows · Linux · iPhone · iPad · Android</sub>
 
-[![Release](https://img.shields.io/github/v/release/SuInk/anyremote-releases?color=159f6c)](https://snowremote.com/#download)
+[![正式版](https://img.shields.io/github/v/release/SuInk/anyremote-releases?label=正式版&color=159f6c)](https://snowremote.com/#download)
 [![Go](https://img.shields.io/badge/Go-1.27.5%2B-00ADD8)](https://go.dev/)
-[![License](https://img.shields.io/badge/License-Limited%20Redistribution-informational)](./LICENSE)
+[![许可证](https://img.shields.io/badge/许可证-有限再分发-informational)](./LICENSE)
 
 **[官网下载正式版](https://snowremote.com/#download)** · [快速上手](#三分钟连上电脑) · [使用指南](./docs/usage.md) · [从源码构建](./docs/build.md)
 
@@ -23,8 +20,8 @@ Claude Code 或 Codex 等你确认时，打开手机就能继续。
 <br />
 
 <p align="center">
-  <img src="./docs/assets/mac-devices.webp" width="76%" alt="桌面端连接 Mac Studio，左侧是设备列表，右侧是运行中的终端和文件工具" />
-  <img src="./docs/assets/phone-terminal.webp" width="22%" alt="在手机上查看 Claude Code 的测试结果并用语音回复" />
+  <a href="./docs/assets/mac-devices.webp"><img src="./docs/assets/mac-devices.webp" width="76%" alt="桌面端连接 Mac Studio，查看屏幕预览、系统状态和运行中的终端" /></a>
+  <a href="./docs/assets/phone-terminal.webp"><img src="./docs/assets/phone-terminal.webp" width="22%" alt="在手机上查看 Claude Code 的测试结果并用语音回复" /></a>
 </p>
 
 ## 三分钟连上电脑
@@ -71,7 +68,7 @@ Claude Code 或 Codex 等你确认时，打开手机就能继续。
 
 ## 从源码构建
 
-[GitHub Actions](https://github.com/SuInk/snowremote/actions/workflows/package.yml) 会在客户端代码更新时自动打包五个平台的测试版。[Releases](https://github.com/SuInk/snowremote/releases) 提供各版本的测试包和校验值。日常使用请[从官网下载正式版](https://snowremote.com/#download)。[查看打包说明](./docs/build.md#自动打包)
+[GitHub Actions](https://github.com/SuInk/snowremote/actions/workflows/package.yml) 会在客户端代码更新时自动打包五个平台的测试版。[发布页](https://github.com/SuInk/snowremote/releases) 提供各版本的测试包和校验值。自动下载可按[清单说明](./docs/build.md#读取测试包清单)读取 `latest.json`。日常使用请[从官网下载正式版](https://snowremote.com/#download)。
 
 使用 [go.mod](./go.mod) 指定的 Go 版本，在仓库根目录运行以下命令。
 
@@ -93,6 +90,12 @@ make build
 [构建指南](./docs/build.md) 包含桌面打包、移动端开发环境和测试步骤。本仓库包含[账号、公告与反馈](./internal/account)、[设备互联](./internal/devicegroup)的客户端代码。设备协调和中继等功能依赖外部服务，服务端实现不在本仓库内。
 
 </details>
+
+## 参与贡献
+
+欢迎[报告问题或提出建议](https://github.com/SuInk/snowremote/issues)。遇到连接问题时，请注明两端的系统和应用版本、连接方式及复现步骤。分享截图或日志前请遮住账号、地址和配对信息。
+
+[贡献指南](./CONTRIBUTING.md) 介绍了开发环境、各平台测试和提交改动的流程。仓库维护与发布约定见 [AGENTS.md](./AGENTS.md)。
 
 ## 许可证
 

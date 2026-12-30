@@ -46,7 +46,10 @@ jobs:
         with:
           persist-credentials: false
       - name: Show official download
-        run: echo '### [下载 SnowRemote 正式版 · Download the official app](https://snowremote.com/#download)' >> "$GITHUB_STEP_SUMMARY"
+        run: echo '### [下载 SnowRemote 正式版](https://snowremote.com/#download)' >> "$GITHUB_STEP_SUMMARY"
+      - name: Test release manifest
+        if: matrix.platform == 'linux'
+        run: python3 scripts/test_release_manifest.py
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
@@ -94,13 +97,11 @@ jobs:
           pattern: snowremote-*-ci
           path: packages
           merge-multiple: true
-      - name: Check all five platforms
+      - name: Verify all five platforms and generate latest.json
         working-directory: packages
         run: |
           cat SHA256SUMS-{android,ios,linux,macos,windows} > SHA256SUMS
-          sha256sum --strict --check SHA256SUMS
-          sha256sum snowremote* | LC_ALL=C sort > "$RUNNER_TEMP/upload-list"
-          LC_ALL=C sort SHA256SUMS | diff -u - "$RUNNER_TEMP/upload-list"
+          python3 ../scripts/release-manifest.py > latest.json
       - name: Publish without replacing an existing release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -111,5 +112,5 @@ jobs:
           fi
           python3 scripts/release-notes.py > "$RUNNER_TEMP/NOTES.md"
           gh release create "$GITHUB_REF_NAME" --verify-tag \
-            --title "SnowRemote $GITHUB_REF_NAME · 测试包 / Test builds" \
-            --notes-file "$RUNNER_TEMP/NOTES.md" packages/SHA256SUMS packages/snowremote*
+            --title "SnowRemote $GITHUB_REF_NAME · 测试包" \
+            --notes-file "$RUNNER_TEMP/NOTES.md" packages/latest.json packages/SHA256SUMS packages/snowremote*
