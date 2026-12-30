@@ -14,7 +14,7 @@ unset MACOS_CERT_P12_BASE64
 pass="$(openssl rand -hex 24)"
 echo "::add-mask::$pass"
 security create-keychain -p "$pass" "$kc"
-security set-keychain-settings -lut 3600 "$kc"
+security set-keychain-settings -lut 7500 "$kc"
 security unlock-keychain -p "$pass" "$kc"
 security import "$p12" -k "$kc" -P "$MACOS_CERT_PASSWORD" -T /usr/bin/codesign >/dev/null
 unset MACOS_CERT_PASSWORD
@@ -25,4 +25,4 @@ fingerprint="$(printf '%s\n' "$cert" | openssl x509 -outform der | shasum -a 256
 [[ "$fingerprint" == "$MACOS_CERT_SHA256" ]] || { echo "Unexpected signing certificate" >&2; exit 1; }
 identity="$(printf '%s\n' "$cert" | openssl x509 -outform der | shasum -a 1 | awk '{print toupper($1)}')"
 security find-identity -v -p codesigning "$kc" | grep -F "$identity" | grep -q 'Developer ID Application:'
-printf 'MACOS_SIGN_IDENTITY=%s\nMIC_DRIVER_SIGN_IDENTITY=%s\n' "$identity" "$identity" >> "$GITHUB_ENV"
+printf 'MACOS_SIGN_IDENTITY=%s\n' "$identity" >> "$GITHUB_ENV"

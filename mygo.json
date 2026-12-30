@@ -10,6 +10,7 @@
   "resourcesExclude": [
     "macos.entitlements",
     "darwin/libanyremote_darwin.dylib",
+    "darwin/AnyRemoteMic.pkg",
     "darwin/WebRTC.framework"
   ],
   "out": "dist",
@@ -40,6 +41,9 @@
     }
   },
   "macos": {
-    "entitlements": "resources/macos.entitlements"
+    "entitlements": "resources/macos.entitlements",
+    "notarize": {
+      "keychainProfile": "SnowRemote-Notary"
+    }
   }
 }

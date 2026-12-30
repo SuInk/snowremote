@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
@@ -504,38 +503,7 @@ func (a *App) micRows() []func(*ui.Context) {
 	if !platform.OfferMicrophone {
 		return nil
 	}
-	switch runtime.GOOS {
-	case "darwin":
-		return []func(*ui.Context){a.macMicRow}
-	case "windows":
-		return a.windowsMicRows()
-	}
-	return nil // Linux needs nothing installed
-}
-
-// macMicRow: only a click here opens Apple's Installer. A phone that asks for the microphone hears
-// that it is missing, and can't have anything installed.
-func (a *App) macMicRow(c *ui.Context) {
-	label := tr("安装插件…")
-	hint := tr("把手机当这台 Mac 的麦克风。首次安装需要管理员授权并重启 Mac。")
-	if _, err := os.Stat("/Library/Audio/Plug-Ins/HAL/AnyRemoteMic.driver/Contents/MacOS/AnyRemoteMic"); err == nil {
-		label = tr("重新安装…")
-		hint = tr("已安装。重启 Mac 后，手机点「说话」时会自动用它当麦克风。")
-	}
-	macSettingRow(c, "AnyRemote Mic", hint, func() {
-		if !macButton(c.Key("host-install-mic"), label, false).Clicked() {
-			return
-		}
-		bundle := viewerBundle()
-		pkg := filepath.Join(bundle, "Contents", "Resources", "AnyRemoteMic.pkg")
-		if info, err := os.Stat(pkg); bundle == "" || err != nil || !info.Mode().IsRegular() {
-			c.Toast(tr("找不到内置麦克风插件，请使用完整的 SnowRemote.app。"))
-			return
-		}
-		if err := exec.Command("/usr/bin/open", "-b", "com.apple.installer", pkg).Run(); err != nil {
-			c.Toast(tr("无法打开 macOS 安装器。"))
-		}
-	})
+	return a.windowsMicRows()
 }
 
 // lanAskRow is for devices on none of this computer's accounts, on the same network or on one made
