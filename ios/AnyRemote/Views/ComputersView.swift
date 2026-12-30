@@ -154,6 +154,126 @@ struct ComputerList: View {
             .cardRow()
     }
 
+    // Keep each grouping mode in its own builder so Swift can type-check the list incrementally.
+    private struct ListItems {
+        let computers: [Computer]
+        let servers: [SSHHost]
+        let current: String
+        let unlisted: Bool
+        let queryEmpty: Bool
+        let duplicateNames: Set<String>
+    }
+
+    @ViewBuilder
+    private func customSection(_ group: String?, items: ListItems, sections: [String?],
+                               active: Bool, autoCount: Int) -> some View {
+        let rows: [Computer] = items.computers.filter { model.groupOf[$0.id] == group }
+        let servers: [SSHHost] = items.servers.filter { model.groupOf[$0.id] == group }
+        let extra = items.unlisted && model.groupOf[items.current] == group
+        let count = rows.count + servers.count + (extra ? 1 : 0)
+        // The ungrouped section is left out when every computer is in a group, or while empty
+        // and 自动发现 is already showing above it. In 编辑 it stays last to drag into.
+        let hideEmpty = group == nil && count == 0 && (!model.computerGroups.isEmpty || autoCount > 0)
+        if arranging || (items.queryEmpty ? !hideEmpty : count > 0) {
+            Section {
+                if model.groupOpen(group) || !items.queryEmpty {
+                    ForEach(rows) { c in
+                        arrangedComputerRow(c, current: items.current, showID: items.duplicateNames.contains(c.name),
+                                            computers: items.computers, sections: sections)
+                    }
+                    if extra {
+                        CurrentConnectionRow(editing: $editing).cardRow()
+                    }
+                    ForEach(servers) { h in
+                        // CardMenu fades its dots in place. Switching menu types would rebuild the row.
+                        ServerRow(host: h, dots: items.queryEmpty, reach: serverProber.reach(of: h))
+                            .modifier(ArrangeCard(
+                                on: arranging, name: h.displayTitle, picked: pickedServers.contains(h.id),
+                                draggable: false,
+                                toggle: { if pickedServers.remove(h.id) == nil { pickedServers.insert(h.id) } }))
+                    }
+                }
+            } header: {
+                // Still looking: a small spinner by the title, not a row of its own.
+                FoldHeader(title: "\(group ?? say("我的设备", "My computers")) \(count)",
+                           open: Binding(get: { model.groupOpen(group) }, set: { model.setGroupOpen(group, $0) }),
+                           busy: group == nil && !active && !items.computers.contains(where: \.found)
+                               && (items.computers.isEmpty || items.computers.contains { $0.reach == .looking })) {
+                    if let group {
+                        FoldMenuButton(title: "重命名", symbol: "pencil") { model.groupPrompt = GroupPrompt(renaming: group) }
+                        FoldMenuButton(title: "删除分组", symbol: "trash", destructive: true) { deletingGroup = group }
+                    } else {
+                        FoldMenuButton(title: "新建分组", symbol: "folder.badge.plus") { model.groupPrompt = GroupPrompt() }
+                    }
+                }
+                .modifier(PlaceInList(key: "g:" + (group ?? ""), frames: frames))
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func protocolSections(_ items: ListItems) -> some View {
+        let anyCount = items.computers.count + (items.unlisted ? 1 : 0)
+        if anyCount > 0 {
+            Section {
+                ForEach(items.computers) { c in
+                    computerRow(c, current: items.current, showID: items.duplicateNames.contains(c.name))
+                        .cardRow()
+                }
+                if items.unlisted { CurrentConnectionRow(editing: $editing).cardRow() }
+            } header: {
+                Text("SnowRemote \(anyCount)").font(.subheadline.weight(.semibold)).foregroundStyle(Color.secondary)
+            }
+        }
+        ForEach([("rdp", "RDP"), ("vnc", "VNC"), ("ssh", "SSH")], id: \.0) { kind, label in
+            let groupServers = items.servers.filter { $0.kind == kind }
+            if !groupServers.isEmpty {
+                Section {
+                    ForEach(groupServers) { h in
+                        ServerRow(host: h, dots: items.queryEmpty, reach: serverProber.reach(of: h))
+                    }
+                } header: {
+                    Text("\(label) \(groupServers.count)").font(.subheadline.weight(.semibold)).foregroundStyle(Color.secondary)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func networkSections(_ items: ListItems) -> some View {
+        let lanComputers = items.computers.filter { $0.reach == .lan }
+        let lanServers = items.servers.filter { ServerRoute.of($0.addr) == .lan && serverProber.reach(of: $0) != .offline }
+        let tsComputers = items.computers.filter { $0.reach == .tailscale }
+        let tsServers = items.servers.filter { ServerRoute.of($0.addr) == .tailscale && serverProber.reach(of: $0) != .offline }
+        let remoteServers = items.servers.filter { ServerRoute.of($0.addr) == .remote && serverProber.reach(of: $0) != .offline }
+        let offComputers = items.computers.filter { $0.reach == .offline || $0.reach == .looking }
+        let offServers = items.servers.filter { serverProber.reach(of: $0) == .offline }
+        let netGroups: [(String, [Computer], [SSHHost])] = [
+            ("局域网", lanComputers, lanServers),
+            ("Tailscale", tsComputers, tsServers),
+            ("远程", items.computers.filter { $0.reach == .relay }, remoteServers),
+            ("离线", offComputers, offServers),
+        ]
+        ForEach(netGroups, id: \.0) { label, comps, srvs in
+            let extraHere = items.unlisted && label == "局域网"
+            let cnt = comps.count + srvs.count + (extraHere ? 1 : 0)
+            if cnt > 0 {
+                Section {
+                    ForEach(comps) { c in
+                        computerRow(c, current: items.current, showID: items.duplicateNames.contains(c.name))
+                            .cardRow()
+                    }
+                    if extraHere { CurrentConnectionRow(editing: $editing).cardRow() }
+                    ForEach(srvs) { h in
+                        ServerRow(host: h, dots: items.queryEmpty, reach: serverProber.reach(of: h))
+                    }
+                } header: {
+                    Text("\(label) \(cnt)").font(.subheadline.weight(.semibold)).foregroundStyle(Color.secondary)
+                }
+            }
+        }
+    }
+
     /// Shown in a tab's page rather than the panel: no close button, the tab's title.
     var embedded: Bool
     /// The tab's title when embedded.
@@ -187,6 +307,8 @@ struct ComputerList: View {
             // Names shown more than once get a short ID, to tell the computers apart.
             let names = Dictionary(grouping: all, by: \.name).filter { $0.value.count > 1 }.keys
             let sections: [String?] = model.computerGroups.map { Optional($0) } + [nil]
+            let items = ListItems(computers: all, servers: allServers, current: current, unlisted: unlisted,
+                                  queryEmpty: q.isEmpty, duplicateNames: Set(names))
             // The same list in 编辑: a tick and a handle come onto the cards, and nothing moves.
             List {
                 if embedded, q.isEmpty, !searching, !arranging, !active {
@@ -233,105 +355,12 @@ struct ComputerList: View {
                 }
                 if groupBy == .custom || arranging {
                     ForEach(sections, id: \.self) { group in
-                        let rows = all.filter { model.groupOf[$0.id] == group }
-                        let servers = allServers.filter { model.groupOf[$0.id] == group }
-                        let extra = unlisted && model.groupOf[current] == group
-                        let count = rows.count + servers.count + (extra ? 1 : 0)
-                        // The ungrouped section is left out when every computer is in a group, or while empty
-                        // and 自动发现 is already showing above it. In 编辑 it stays last to drag into.
-                        if arranging || (q.isEmpty ? !(group == nil && count == 0 && (!model.computerGroups.isEmpty || autoCount > 0)) : count > 0) {
-                            Section {
-                                if model.groupOpen(group) || !q.isEmpty {
-                                    ForEach(rows) { c in
-                                        arrangedComputerRow(c, current: current, showID: names.contains(c.name),
-                                                            computers: all, sections: sections)
-                                    }
-                                    if extra {
-                                        CurrentConnectionRow(editing: $editing).cardRow()
-                                    }
-                                    ForEach(servers) { h in
-                                        // CardMenu fades its dots in place. Switching menu types would rebuild the row.
-                                        ServerRow(host: h, dots: q.isEmpty, reach: serverProber.reach(of: h))
-                                            .modifier(ArrangeCard(
-                                                on: arranging, name: h.displayTitle, picked: pickedServers.contains(h.id),
-                                                draggable: false,
-                                                toggle: { if pickedServers.remove(h.id) == nil { pickedServers.insert(h.id) } }))
-                                    }
-                                }
-                            } header: {
-                                // Still looking: a small spinner by the title, not a row of its own.
-                                FoldHeader(title: "\(group ?? say("我的设备", "My computers")) \(count)",
-                                           open: Binding(get: { model.groupOpen(group) }, set: { model.setGroupOpen(group, $0) }),
-                                           busy: group == nil && !active && !all.contains(where: \.found)
-                                               && (all.isEmpty || all.contains { $0.reach == .looking })) {
-                                    if let group {
-                                        FoldMenuButton(title: "重命名", symbol: "pencil") { model.groupPrompt = GroupPrompt(renaming: group) }
-                                        FoldMenuButton(title: "删除分组", symbol: "trash", destructive: true) { deletingGroup = group }
-                                    } else {
-                                        FoldMenuButton(title: "新建分组", symbol: "folder.badge.plus") { model.groupPrompt = GroupPrompt() }
-                                    }
-                                }
-                                .modifier(PlaceInList(key: "g:" + (group ?? ""), frames: frames))
-                            }
-                        }
+                        customSection(group, items: items, sections: sections, active: active, autoCount: autoCount)
                     }
                 } else if groupBy == .proto {
-                    let anyCount = all.count + (unlisted ? 1 : 0)
-                    if anyCount > 0 {
-                        Section {
-                            ForEach(all) { c in
-                                computerRow(c, current: current, showID: names.contains(c.name))
-                                .cardRow()
-                            }
-                            if unlisted { CurrentConnectionRow(editing: $editing).cardRow() }
-                        } header: {
-                            Text("SnowRemote \(anyCount)").font(.subheadline.weight(.semibold)).foregroundStyle(Color.secondary)
-                        }
-                    }
-                    ForEach([("rdp", "RDP"), ("vnc", "VNC"), ("ssh", "SSH")], id: \.0) { kind, label in
-                        let groupServers = allServers.filter { $0.kind == kind }
-                        if !groupServers.isEmpty {
-                            Section {
-                                ForEach(groupServers) { h in
-                                    ServerRow(host: h, dots: q.isEmpty, reach: serverProber.reach(of: h))
-                                }
-                            } header: {
-                                Text("\(label) \(groupServers.count)").font(.subheadline.weight(.semibold)).foregroundStyle(Color.secondary)
-                            }
-                        }
-                    }
+                    protocolSections(items)
                 } else {
-                    let lanComputers = all.filter { $0.reach == .lan }
-                    let lanServers = allServers.filter { ServerRoute.of($0.addr) == .lan && serverProber.reach(of: $0) != .offline }
-                    let tsComputers = all.filter { $0.reach == .tailscale }
-                    let tsServers = allServers.filter { ServerRoute.of($0.addr) == .tailscale && serverProber.reach(of: $0) != .offline }
-                    let remoteServers = allServers.filter { ServerRoute.of($0.addr) == .remote && serverProber.reach(of: $0) != .offline }
-                    let offComputers = all.filter { $0.reach == .offline || $0.reach == .looking }
-                    let offServers = allServers.filter { serverProber.reach(of: $0) == .offline }
-                    let netGroups: [(String, [Computer], [SSHHost])] = [
-                        ("局域网", lanComputers, lanServers),
-                        ("Tailscale", tsComputers, tsServers),
-                        ("远程", all.filter { $0.reach == .relay }, remoteServers),
-                        ("离线", offComputers, offServers),
-                    ]
-                    ForEach(netGroups, id: \.0) { label, comps, srvs in
-                        let extraHere = unlisted && label == "局域网"
-                        let cnt = comps.count + srvs.count + (extraHere ? 1 : 0)
-                        if cnt > 0 {
-                            Section {
-                                ForEach(comps) { c in
-                                    computerRow(c, current: current, showID: names.contains(c.name))
-                                    .cardRow()
-                                }
-                                if extraHere { CurrentConnectionRow(editing: $editing).cardRow() }
-                                ForEach(srvs) { h in
-                                    ServerRow(host: h, dots: q.isEmpty, reach: serverProber.reach(of: h))
-                                }
-                            } header: {
-                                Text("\(label) \(cnt)").font(.subheadline.weight(.semibold)).foregroundStyle(Color.secondary)
-                            }
-                        }
-                    }
+                    networkSections(items)
                 }
 
                 if !model.signedIn, !model.onSomeAccount, q.isEmpty {
@@ -413,10 +442,10 @@ struct ComputerList: View {
                                 .offset(x: from.minX - origin.x, y: to.line - 2 - origin.y)
                         }
                         computerRow(c, current: current, showID: names.contains(c.name))
-                        .modifier(ArrangeCard(on: true, name: c.name, picked: picked.contains(c.id)))
-                        .frame(width: from.width, height: from.height)
-                        .shadow(color: .black.opacity(0.25), radius: 12, y: 4)
-                        .offset(x: from.minX - origin.x, y: from.minY + drag.by - origin.y)
+                            .modifier(ArrangeCard(on: true, name: c.name, picked: picked.contains(c.id)))
+                            .frame(width: from.width, height: from.height)
+                            .shadow(color: .black.opacity(0.25), radius: 12, y: 4)
+                            .offset(x: from.minX - origin.x, y: from.minY + drag.by - origin.y)
                     }
                     .environment(\.arrangingCards, true)
                     .allowsHitTesting(false)
