@@ -19,7 +19,7 @@ import (
 )
 
 const Path = "/v1/group/"
-const DefaultService = "https://snowremote.com"
+const DefaultService = "https://anyremote.0oq.net"
 const lifetime = 5 * time.Minute
 
 // Group addresses are routing labels. Keep recognizing labels saved before the port change.
