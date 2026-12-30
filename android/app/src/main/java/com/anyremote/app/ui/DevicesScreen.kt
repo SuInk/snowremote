@@ -691,6 +691,7 @@ private fun ComputerRow(model: AppModel, c: Computer, currentId: String, ask: (G
                     isCurrent && conn.connecting -> model.connectingText
                     c.id in model.tools.waking && !isCurrent -> "正在唤醒…"
                     isCurrent -> model.route()
+                    model.retainedHost(c.id) && (c.reach == Computer.Reach.OFFLINE || c.reach == Computer.Reach.LOOKING) -> say("已连接", "Connected")
                     else -> c.reachText
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
