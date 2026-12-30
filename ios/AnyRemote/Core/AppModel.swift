@@ -362,6 +362,7 @@ final class AppModel: ObservableObject {
     @Published private(set) var sshHosts: [SSHHost] = []
     /// Signed in on this phone (it may still be waiting for another device to let it in).
     @Published private(set) var signedIn = false
+    @Published private(set) var sessionAccountID: String?
 
     let core: MobilecoreCore?
     private let listener = CoreListener()
@@ -456,6 +457,8 @@ final class AppModel: ObservableObject {
             }
         _ = NetworkWatch.shared // start watching, so 画质「自动」knows the network by the first stream
         if let raw = Keychain.get("accountSession"), let core, (try? core.accountRestore(raw)) != nil {
+            let session = try? JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any]
+            sessionAccountID = session?["account_id"] as? String
             signedIn = true
         }
         if let raw = core?.groupJSON() {
@@ -2345,12 +2348,14 @@ final class AppModel: ObservableObject {
     fileprivate func accountSessionChanged(_ data: Data) {
         guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             Keychain.set("accountSession", nil)
+            sessionAccountID = nil
             signedIn = false
             account = nil
             approvals = []
             return
         }
         Keychain.set("accountSession", String(decoding: data, as: UTF8.self))
+        sessionAccountID = obj["account_id"] as? String
         if let u = obj["username"] as? String, !u.isEmpty { accountUser = u }
         signedIn = true
     }

@@ -323,6 +323,16 @@ func (c *Client) Announcements(ctx context.Context, platform string) ([]Announce
 	return out.Announcements, err
 }
 
+// Messages combines matching public announcements with this installation's replies.
+func (c *Client) Messages(ctx context.Context, platform, version string, features []string, token string) ([]AnnouncementView, error) {
+	var out struct {
+		Announcements []AnnouncementView `json:"announcements"`
+	}
+	q := url.Values{"platform": {platform}, "version": {version}, "features": {strings.Join(features, ",")}, "inbox": {"1"}}
+	err := c.call(ctx, http.MethodGet, "/v1/announcements?"+q.Encode(), token, nil, &out)
+	return out.Announcements, err
+}
+
 // SendFeedback submits user feedback. Works without authentication.
 func (c *Client) SendFeedback(ctx context.Context, f FeedbackView) error {
 	return c.call(ctx, http.MethodPost, "/v1/feedback", "", f, nil)

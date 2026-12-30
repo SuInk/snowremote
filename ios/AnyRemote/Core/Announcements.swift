@@ -1,4 +1,6 @@
 import Foundation
+import MarketplaceKit
+import Security
 
 /// What whoever runs the account service tells everyone (internal/account/announcements.go).
 struct Announcement: Codable, Equatable, Identifiable {
@@ -10,9 +12,13 @@ struct Announcement: Codable, Equatable, Identifiable {
     var link: String?
     /// Unix seconds; nil or 0: until deleted.
     var expiresAt: Int64?
+    var createdAt: Int64?
+    var isReply: Bool?
 
     enum CodingKeys: String, CodingKey {
         case id, title, body, blocks, link
+        case createdAt = "created_at"
+        case isReply = "is_reply"
         case expiresAt = "expires_at"
     }
 
@@ -50,9 +56,11 @@ struct Announcement: Codable, Equatable, Identifiable {
 @MainActor
 final class AnnouncementsModel: ObservableObject {
     @Published private(set) var shown: Announcement?
-    private var list: [Announcement] = []
-    private var fetchedAt: Date?
-    private var fetching = false
+    @Published private(set) var list: [Announcement] = []
+    @Published private(set) var unread = 0
+    @Published private(set) var failed = false
+    private var scope: String?
+    private var generation = 0
     private static let closedKey = "closedAnnouncements"
 
     private var service: String {
@@ -63,29 +71,83 @@ final class AnnouncementsModel: ObservableObject {
         return AppModel.accountService
     }
 
-    /// Asked each time the app comes to the front; it looks at most every 10 minutes.
-    func refresh() async {
-        update()
-        if fetching { return }
-        if let at = fetchedAt, Date().timeIntervalSince(at) < 600 { return }
-        guard let url = URL(string: service + "/v1/announcements?platform=ios") else { return }
-        fetching = true
-        defer { fetching = false }
-        struct Answer: Decodable { var announcements: [Announcement] }
-        guard let (data, resp) = try? await URLSession.shared.data(for: URLRequest(url: url, timeoutInterval: 20)),
-              (resp as? HTTPURLResponse)?.statusCode == 200,
-              let answer = try? JSONDecoder().decode(Answer.self, from: data) else { return } // offline: tried again next time
-        fetchedAt = Date()
-        list = answer.announcements
-        update()
+    static func identity(_ model: AppModel) -> String {
+        model.signedIn ? "user." + (model.sessionAccountID ?? model.account?.accountID ?? "") : "guest"
     }
 
-    func close(_ a: Announcement) {
-        UserDefaults.standard.set(Array((closed + [a.id]).suffix(200)), forKey: Self.closedKey)
+    static func token(_ model: AppModel, create: Bool = false) -> String? {
+        let scope = identity(model)
+        guard scope != "user." else { return nil }
+        let key = "feedback-inbox." + scope
+        if let stored = Keychain.get(key) { return stored }
+        guard create else { return nil }
+        var bytes = [UInt8](repeating: 0, count: 32)
+        guard SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) == errSecSuccess else { return nil }
+        let value = bytes.map { String(format: "%02x", $0) }.joined()
+        return Keychain.set(key, value, deviceOnly: true) ? value : nil
+    }
+
+    func refresh(_ model: AppModel) async {
+        let identity = Self.identity(model)
+        generation += 1
+        let requestID = generation
+        if scope != identity {
+            scope = identity
+            list = []
+        }
+        update()
+        var features = [model.signedIn ? "signed-in" : "guest"]
+        if MeView.version.contains("-canary.") { features.append("canary") }
+        if model.grouped { features.append("paired") }
+        if model.tailnet.running { features.append("tailscale") }
+        if Bundle.main.bundleIdentifier == AppStoreRelease.legacyBundle { features.append("legacy-ios") }
+        if Bundle.main.bundleIdentifier == AppStoreRelease.snowBundle { features.append("snow-ios") }
+        #if arch(arm64)
+        features.append("arm64")
+        #elseif arch(x86_64)
+        features.append("amd64")
+        #endif
+        if case .testFlight? = try? await AppDistributor.current { features.append("testflight") }
+        guard requestID == generation, identity == Self.identity(model), !Task.isCancelled else { return }
+        var parts = URLComponents(string: service + "/v1/announcements")
+        parts?.queryItems = [URLQueryItem(name: "platform", value: "ios"), URLQueryItem(name: "inbox", value: "1"),
+                             URLQueryItem(name: "version", value: MeView.version),
+                             URLQueryItem(name: "features", value: features.joined(separator: ","))]
+        guard let url = parts?.url else { failed = true; return }
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
+        if service == AppModel.accountService, let token = Self.token(model) {
+            request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+        }
+        struct Answer: Decodable { var announcements: [Announcement] }
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
+            let answer = try JSONDecoder().decode(Answer.self, from: data)
+            guard requestID == generation, identity == Self.identity(model), !Task.isCancelled else { return }
+            list = answer.announcements
+            failed = false
+            update()
+        } catch {
+            if requestID == generation && !Task.isCancelled { failed = true }
+        }
+    }
+
+    func close(_ a: Announcement) { markRead([a.id]) }
+    func markAllRead() { markRead(list.map(\.id)) }
+    func isUnread(_ a: Announcement) -> Bool { !closed.contains(a.id) }
+
+    private func markRead(_ ids: [String]) {
+        let saved = closed.filter { !ids.contains($0) } + ids
+        UserDefaults.standard.set(Array(saved.suffix(500)), forKey: Self.closedKey)
         update()
     }
 
     private var closed: [String] { UserDefaults.standard.stringArray(forKey: Self.closedKey) ?? [] }
 
-    private func update() { shown = Announcement.shown(list, closed: closed, now: Date()) }
+    private func update() {
+        let now = Date(), read = Set(closed)
+        list.removeAll { ($0.expiresAt ?? 0) > 0 && Double($0.expiresAt ?? 0) <= now.timeIntervalSince1970 }
+        shown = list.first { !read.contains($0.id) }
+        unread = list.filter { !read.contains($0.id) }.count
+    }
 }

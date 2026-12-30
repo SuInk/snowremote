@@ -15,8 +15,9 @@ type Error struct {
 }
 
 type AnnouncementView struct {
-	ID    string `json:"id"`
-	Title string `json:"title"`
+	IsReply bool   `json:"is_reply,omitempty"`
+	ID      string `json:"id"`
+	Title   string `json:"title"`
 	// Body is Markdown for the console, and for the apps its words alone.
 	Body string `json:"body"`
 	// MD is the body as Markdown, for the apps, and Blocks the body read.
@@ -50,16 +51,17 @@ type AnnouncementRun struct {
 }
 
 type FeedbackView struct {
-	ID        string `json:"id"`
-	AccountID string `json:"account_id,omitempty"`
-	DeviceID  string `json:"device_id,omitempty"`
-	Platform  string `json:"platform,omitempty"`
-	Version   string `json:"version,omitempty"`
-	Category  string `json:"category"`
-	Message   string `json:"message"`
-	Contact   string `json:"contact,omitempty"`
-	IP        string `json:"ip,omitempty"`
-	CreatedAt int64  `json:"created_at"`
+	InboxToken string `json:"inbox_token,omitempty"`
+	ID         string `json:"id"`
+	AccountID  string `json:"account_id,omitempty"`
+	DeviceID   string `json:"device_id,omitempty"`
+	Platform   string `json:"platform,omitempty"`
+	Version    string `json:"version,omitempty"`
+	Category   string `json:"category"`
+	Message    string `json:"message"`
+	Contact    string `json:"contact,omitempty"`
+	IP         string `json:"ip,omitempty"`
+	CreatedAt  int64  `json:"created_at"`
 }
 
 type activityReport struct {

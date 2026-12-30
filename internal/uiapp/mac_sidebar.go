@@ -308,20 +308,27 @@ func (a *App) renderSidebarSettings(c *ui.Context) {
 			words string // what searching finds it by, besides its name
 		}
 		places := map[string]place{
-			"account": {"laptopcomputer.and.iphone", svgDevices, tr("账号 登录 设备互联 设备组 匹配码 关联设备 控制服务器 在线设备 局域网 连接记录 有设备连上、收到消息或文件时通知 本机地址 剪贴板 隐私屏保 手机麦克风 虚拟显示器") + " Tailscale Headscale WireGuard SnowRemote AnyRemote " + tr("自己的网络")},
-			"general": {"gearshape", svgGear, tr("被控制 远程控制 权限 保持唤醒 合盖 开机时打开 菜单栏 关闭窗口 语言") + " " + thisComputerName()},
-			"mcp":     {"apple.terminal", svgTerminal, "Codex Claude Code SSH AI " + tr("终端")},
-			"about":   {"info.circle", svgInfo, tr("版本 检查更新 自动安装更新 测试版 反馈 意见 建议 问题")},
+			"account":  {"laptopcomputer.and.iphone", svgDevices, tr("账号 登录 设备互联 设备组 匹配码 关联设备 控制服务器 在线设备 局域网 连接记录 有设备连上、收到消息或文件时通知 本机地址 剪贴板 隐私屏保 手机麦克风 虚拟显示器") + " Tailscale Headscale WireGuard SnowRemote AnyRemote " + tr("自己的网络")},
+			"general":  {"gearshape", svgGear, tr("被控制 远程控制 权限 保持唤醒 合盖 开机时打开 菜单栏 关闭窗口 语言") + " " + thisComputerName()},
+			"mcp":      {"apple.terminal", svgTerminal, "Codex Claude Code SSH AI " + tr("终端")},
+			"messages": {"bell", svgMegaphone, tr("反馈")},
+			"about":    {"info.circle", svgInfo, tr("版本 检查更新 自动安装更新 测试版 反馈 意见 建议 问题")},
 		}
 		shown := 0
 		for _, key := range desktopPrefsPages {
 			it, label := places[key], desktopPrefsTitle(key)
+			if key == "messages" {
+				label = a.messageLabel()
+			}
 			if q != "" && !strings.Contains(strings.ToLower(label+" "+it.words), q) {
 				continue
 			}
 			shown++
 			if a.sidePlace(c, "side-pref-"+key, it.sym, it.ic, label, cur == key, nil) {
 				a.prefsSub = key
+				if key == "messages" {
+					a.refreshMessages()
+				}
 			}
 		}
 		if shown == 0 {
@@ -568,6 +575,9 @@ func (a *App) buildAccountMenu(c *ui.Context, m *ui.Menu) {
 		a.fbReport = ""
 		a.OpenPreferences()
 		a.prefsSub = "feedback"
+	}
+	if item(m.Item(tr("消息中心")), a.messageLabel(), "bell", svgMegaphone).Chosen() {
+		a.openMessages()
 	}
 	if item(m.Item(tr("关联设备")), tr("关联设备"), "network", svgNetwork).Chosen() {
 		a.openPairDialog()

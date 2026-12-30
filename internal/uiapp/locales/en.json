@@ -1,4 +1,11 @@
 {
+  "消息中心": "Messages",
+  "全部已读": "Mark all read",
+  "%d 条未读": "%d unread",
+  "暂无消息": "No messages",
+  "刷新失败，请重试": "Refresh failed. Try again.",
+  "在本机消息中心查看回复": "Check Messages on this device for replies",
+  "无法保存回复凭证，请稍后重试": "Could not save your inbox credentials. Try again later.",
   "取消匹配": "Cancel pairing",
   "同一 Wi-Fi 下，可直接查找电脑。": "Find computers directly on the same Wi-Fi.",
   "换网络也想连？用匹配码关联一次即可。": "Pair once to connect across networks.",

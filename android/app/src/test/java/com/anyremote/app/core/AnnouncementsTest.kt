@@ -19,6 +19,17 @@ class AnnouncementsTest {
         assertNull(list[1].blocks)
     }
 
+    @Test fun privateReplyIsReadableWithoutMarkdown() {
+        val reply = json.decodeFromString(
+            Announcement.serializer(),
+            """{"id":"reply-1","is_reply":true,"title":"反馈回复","body":"已修复","created_at":77}""",
+        )
+        assertEquals(true, reply.isReply)
+        assertEquals(77L, reply.createdAt)
+        assertNull(reply.blocks)
+        assertNull(shownAnnouncement(listOf(reply), listOf(reply.id), 80))
+    }
+
     @Test fun blocks() {
         val a = json.decodeFromString(
             Announcement.serializer(),

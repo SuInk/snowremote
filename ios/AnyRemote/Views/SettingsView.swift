@@ -4,6 +4,7 @@ import SwiftUI
 /// 设置: the account, then what goes for this phone whatever computer it is on. What is a computer's own
 /// (how it shows, 画质, 声音…) is in its 编辑 page.
 struct MeView: View {
+    @EnvironmentObject private var messages: AnnouncementsModel
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var updates: AppStoreUpdates
     @AppStorage(StreamPip.autoKey) private var autoPip = true
@@ -83,6 +84,11 @@ struct MeView: View {
                 }
 
                 Section {
+                    NavigationLink {
+                        MessageCenterView()
+                    } label: {
+                        Label(say("消息中心", "Messages"), systemImage: "bell")
+                    }.badge(messages.unread)
                     NavigationLink {
                         FeedbackView()
                     } label: {

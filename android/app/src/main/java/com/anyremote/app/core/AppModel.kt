@@ -136,6 +136,24 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         reportActivity()
     }
 
+    private var messageJob: Job? = null
+    val messageIdentity: String get() = if (account.signedIn) "user." + (account.sessionAccountId ?: account.status?.accountId.orEmpty()) else "guest"
+
+    fun refreshMessages() {
+        val features = buildList {
+            add(if (account.signedIn) "signed-in" else "guest")
+            if (group.joined) add("paired")
+            if (tailnet.status.running) add("tailscale")
+            if (activityVersion.contains("-canary.")) add("canary")
+            when (Build.SUPPORTED_ABIS.firstOrNull()) {
+                "arm64-v8a" -> add("arm64")
+                "x86_64" -> add("amd64")
+                else -> Unit
+            }
+        }
+        announcements.refresh(messageIdentity, activityVersion, features)
+    }
+
     private fun reportActivity() {
         if (active && anonymousActivity) core?.reportActivity(ACCOUNT_SERVICE, activityVersion)
     }
@@ -180,6 +198,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             snapshotFlow { account.signedIn }.collect { if (it) reportActivity() }
         }
         group = DeviceGroup(core)
+        viewModelScope.launch { snapshotFlow { messageIdentity }.drop(1).collect { if (active) refreshMessages() } }
         ssh = SshModel(core, viewModelScope)
         unlock = UnlockModel(core, this)
         forwards = PortForwardModel(core)
@@ -221,7 +240,13 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         updateOnTop()
         tailnet.startIfOn()
         account.becameActive()
-        announcements.refresh()
+        messageJob?.cancel()
+        messageJob = viewModelScope.launch {
+            while (active) {
+                refreshMessages()
+                delay(120_000)
+            }
+        }
         reportActivity()
         startDiscovery()
         when (connection.phase) {
@@ -248,6 +273,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun wentToBackground() {
+        messageJob?.cancel()
         active = false
         watchForStuck() // the wait starts over on coming back
         saveLastOpen()
