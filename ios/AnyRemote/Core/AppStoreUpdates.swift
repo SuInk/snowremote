@@ -224,7 +224,7 @@ final class AppStoreUpdates: ObservableObject {
         defer { checking = false }
         do {
             status = try await lookup()
-            retryAt = now.addingTimeInterval(6 * 3600)
+            retryAt = now.addingTimeInterval(30 * 60)
         } catch {
             status = .failed
             retryAt = now.addingTimeInterval(15 * 60)
