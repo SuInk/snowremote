@@ -243,7 +243,7 @@ func TestPairingWelcome(t *testing.T) {
 	}
 	a.openPairDialog()
 	tt.Frame()
-	if !tt.HasText("生成匹配码") {
+	if !tt.HasText("查看本机匹配码") {
 		t.Fatal(tt.Texts())
 	}
 	a.pairDialogOpen = false

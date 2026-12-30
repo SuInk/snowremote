@@ -48,7 +48,7 @@ func (a *App) emailForm() bool {
 }
 
 func isEmailLink(raw string) bool {
-	return authLinkPath(raw) == "/email"
+	return strings.HasPrefix(strings.ToLower(raw), "anyremote://auth/email")
 }
 
 // openEmailSignIn is where anyremote://auth/email lands: the email sign-in, ready for the password.
@@ -204,7 +204,7 @@ func (a *App) emailTitle() (title, note string) {
 	case a.emailMode == "forgot":
 		return tr("重设密码"), tr("填写注册时的邮箱，我们会发一个设置新密码的链接。")
 	}
-	return tr("登录 SnowRemote"), tr("登录同一账号的设备可以直接连接")
+	return tr("登录 SnowRemote"), tr("同一账号设备自动互信、免配对码；不含中继功能，跨网互联需使用内置 Tailscale 等服务")
 }
 
 // renderEmailForm is the email way's fields, button and links (the title is the caller's).

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/url"
 	"reflect"
 	"strings"
 	"time"
@@ -226,21 +225,13 @@ func (a *App) openOAuthPage(c *ui.Context, u string) {
 	})
 }
 
-// The HTTPS callback comes from /v1/auth/providers. The link that brings the
-// browser back to the app can use either of our registered schemes.
-func authLinkPath(raw string) string {
-	u, err := url.Parse(raw)
-	if err != nil || (u.Scheme != "anyremote" && u.Scheme != "snowremote") ||
-		u.User != nil || !strings.EqualFold(u.Host, "auth") {
-		return ""
-	}
-	return strings.ToLower(u.EscapedPath())
-}
-
+// oauthCallback says which provider a deep link answers for ("github", "discord"), else "".
 func oauthCallback(raw string) string {
-	switch path := authLinkPath(raw); path {
-	case "/github", "/discord", "/x", "/vercel", "/passkey", "/apple":
-		return path[1:]
+	low := strings.ToLower(raw)
+	for _, p := range []string{"github", "discord", "x", "vercel", "passkey", "apple"} {
+		if strings.HasPrefix(low, "anyremote://auth/"+p) {
+			return p
+		}
 	}
 	return ""
 }
@@ -447,14 +438,8 @@ func (a *App) renderOAuthButtons(c *ui.Context) {
 	if a.googleOn() {
 		ways = append(ways, way{"oauth-google", "Google", svgGoogleG, func() { a.signInWithGoogle(false) }})
 	}
-	if a.discordOn() && a.offersRareWay("discord") {
-		ways = append(ways, way{"oauth-discord", "Discord", svgDiscord, func() { a.signInWithDiscord(c, false) }})
-	}
 	if a.xOn() {
 		ways = append(ways, way{"oauth-x", "X", svgXMark, func() { a.signInWithCode(c, "x", false) }})
-	}
-	if a.vercelOn() && a.offersRareWay("vercel") {
-		ways = append(ways, way{"oauth-vercel", "Vercel", svgVercel, func() { a.signInWithCode(c, "vercel", false) }})
 	}
 	if len(ways) == 0 && !a.passkeyOn() {
 		return

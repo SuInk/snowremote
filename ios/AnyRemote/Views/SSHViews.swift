@@ -353,6 +353,8 @@ struct SSHHostEditor: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.dismiss) private var dismiss
     @State private var original: SSHHost
+    var allowSnowRemote: Bool = false
+    var title: String? = nil
     var saved: (SSHHost) -> Void = { _ in }
     @State private var name: String
     @State private var addr: String
@@ -363,16 +365,20 @@ struct SSHHostEditor: View {
     @State private var password = ""
     @State private var hasPassword = false
     @State private var error: String?
+    @State private var triedSnowRemote = false
     /// The name of the key an ssh command pasted signs in with.
     @State private var keyFile = ""
 
-    init(host: SSHHost, saved: @escaping (SSHHost) -> Void = { _ in }) {
+    init(host: SSHHost, allowSnowRemote: Bool = false, title: String? = nil, saved: @escaping (SSHHost) -> Void = { _ in }) {
         _original = State(initialValue: host)
+        self.allowSnowRemote = allowSnowRemote
+        self.title = title
         self.saved = saved
+        let initialKind = (allowSnowRemote && host.id.isEmpty) ? "snowremote" : host.kind
         _name = State(initialValue: host.name)
         _addr = State(initialValue: host.addr)
-        _kind = State(initialValue: host.kind)
-        _port = State(initialValue: host.port > 0 && host.port != Self.defaultPort(host.kind) ? String(host.port) : "")
+        _kind = State(initialValue: initialKind)
+        _port = State(initialValue: host.port > 0 && host.port != Self.defaultPort(initialKind) ? String(host.port) : "")
         _user = State(initialValue: host.user)
         _auth = State(initialValue: host.auth == "password" ? "password" : "key")
     }
@@ -400,11 +406,18 @@ struct SSHHostEditor: View {
         }
     }
 
+    private var snowRemoteBusy: Bool {
+        kind == "snowremote" && triedSnowRemote && model.connection.isConnecting
+    }
+
     var body: some View {
         NavigationStack {
             Form {
                 Section {
                     Picker("类型", selection: $kind) {
+                        if allowSnowRemote && isNew {
+                            Text("SnowRemote").tag("snowremote")
+                        }
                         Text("SSH").tag("ssh")
                         Text("VNC").tag("vnc")
                         Text("RDP").tag("rdp")
@@ -414,32 +427,47 @@ struct SSHHostEditor: View {
                     .listRowInsets(EdgeInsets())
                 } footer: {
                     switch kind {
+                    case "snowremote": Text("输入已打开 SnowRemote 的电脑 IP 或域名（支持局域网、系统 Tailscale 100.x、MagicDNS 等）。")
                     case "vnc": Text("看整个桌面：Mac 的「屏幕共享」、Linux 的 VNC、树莓派。")
                     case "rdp": Text("看整个桌面：Windows 远程桌面。")
                     default: Text("不用在服务器上装 SnowRemote，开着 SSH 就行。")
                     }
                 }
                 Section {
-                    field("地址", "192.168.1.20 或 example.com", $addr)
+                    field("地址", kind == "snowremote" ? "100.101.102.103 或 192.168.1.20" : "192.168.1.20 或 example.com", $addr)
                         .keyboardType(.URL)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .onChange(of: addr) { old, new in
-                            if new.count > old.count + 3 { takeCommand() } // pasted, not typed
+                            error = nil
+                            triedSnowRemote = false
+                            if kind == "ssh", new.count > old.count + 3 { takeCommand() } // pasted, not typed
                         }
-                    field("端口", String(Self.defaultPort(kind)), $port)
-                        .keyboardType(.numberPad)
-                    field("用户名", kind == "vnc" ? "连 Mac 时填" : "必填", $user)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .textContentType(.username)
-                    if kind == "rdp" || kind == "vnc" {
-                        DesktopPasswordField(prompt: hasPassword && sameLogin ? "留空保留已存密码" : "可在连接时输入",
-                                             password: $password)
+                    if kind != "snowremote" {
+                        field("端口", String(Self.defaultPort(kind)), $port)
+                            .keyboardType(.numberPad)
+                        field("用户名", kind == "vnc" ? "连 Mac 时填" : "必填", $user)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .textContentType(.username)
+                        if kind == "rdp" || kind == "vnc" {
+                            DesktopPasswordField(prompt: hasPassword && sameLogin ? "留空保留已存密码" : "可在连接时输入",
+                                                 password: $password)
+                        }
                     }
                     field("名称", "可不填", $name)
                 } footer: {
-                    if kind == "ssh" {
+                    if kind == "snowremote" {
+                        if snowRemoteBusy, !model.connection.approvalCode.isEmpty {
+                            Text("核对两端连接码 \(model.connection.approvalCode)，在电脑上点「允许」。")
+                        } else if snowRemoteBusy {
+                            Text("正在连接电脑…")
+                        } else if triedSnowRemote, model.connection.phase == .failed {
+                            Text(model.connection.errorMessage).foregroundStyle(.red)
+                        } else {
+                            Text("连接成功后会自动记住该电脑。")
+                        }
+                    } else if kind == "ssh" {
                         if !keyFile.isEmpty {
                             Text("这条命令用密钥 \(keyFile) 登录，先在「凭证」里添加它。").foregroundStyle(.orange)
                         } else if isNew {
@@ -485,21 +513,35 @@ struct SSHHostEditor: View {
                     }
                 }
             }
-            .navigationTitle(isNew ? "添加电脑" : "编辑")
+            .navigationTitle(title ?? (isNew ? (allowSnowRemote ? "手动添加" : "添加电脑") : "编辑"))
             .onAppear {
                 guard !isNew else { return }
                 hasPassword = (original.isDesktop && Keychain.contains(original.desktopPasswordKey))
                     || SSHSavedPassword.remembered(in: model.core).contains { $0.id == original.id }
             }
-            .onChange(of: kind) { _, _ in password = "" }
+            .onChange(of: kind) { _, _ in
+                password = ""
+                error = nil
+                triedSnowRemote = false
+            }
+            .onChange(of: model.connection.phase) { _, p in
+                if kind == "snowremote", triedSnowRemote, p == .connected {
+                    dismiss()
+                }
+            }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("取消") { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(isNew ? "添加" : "保存") { save() }
-                        .disabled(addr.trimmingCharacters(in: .whitespaces).isEmpty || (kind != "vnc" && user.trimmingCharacters(in: .whitespaces).isEmpty))
+                    if snowRemoteBusy {
+                        ProgressView()
+                    } else {
+                        Button(kind == "snowremote" ? "连接" : (isNew ? "添加" : "保存")) { save() }
+                            .disabled(addr.trimmingCharacters(in: .whitespaces).isEmpty
+                                || (kind != "snowremote" && kind != "vnc" && user.trimmingCharacters(in: .whitespaces).isEmpty))
+                    }
                 }
             }
         }
@@ -528,6 +570,11 @@ struct SSHHostEditor: View {
 
     private func save() {
         error = nil
+        if kind == "snowremote" {
+            error = model.connect(address: addr, named: name)
+            triedSnowRemote = (error == nil)
+            return
+        }
         takeCommand() // typed rather than pasted
         if error != nil { return }
         let p = port.trimmingCharacters(in: .whitespaces)

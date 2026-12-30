@@ -1,11 +1,12 @@
 package uiapp
 
 import (
-	"encoding/json"
-	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
+
+	"crypto/ed25519"
+	"crypto/rand"
 
 	"github.com/egoist/mygo/ui"
 
@@ -13,23 +14,9 @@ import (
 )
 
 func TestFeedbackPage(t *testing.T) {
-	received := make(chan account.FeedbackView, 1)
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost || r.URL.Path != "/v1/feedback" {
-			http.NotFound(w, r)
-			return
-		}
-		var feedback account.FeedbackView
-		if err := json.NewDecoder(r.Body).Decode(&feedback); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-		select {
-		case received <- feedback:
-		default:
-			t.Error("unexpected duplicate feedback")
-		}
-	}))
+	_, priv, _ := ed25519.GenerateKey(rand.Reader)
+	store := account.NewMemoryStore()
+	srv := httptest.NewServer(account.NewAPI(account.NewService(store, account.Config{Issuer: "https://a.example", SigningKey: priv})))
 	defer srv.Close()
 	app, err := New(Options{ConfigDir: t.TempDir()})
 	if err != nil {
@@ -71,13 +58,9 @@ func TestFeedbackPage(t *testing.T) {
 		t.Fatalf("not sent: %v", tt.Texts())
 	}
 	snap(t, tt, "feedback_2_sent.png")
-	select {
-	case f := <-received:
-		if f.Message != "想要深色图标" || f.Category != "feature" || f.Contact != "a@example.com" || f.DeviceID == "" || f.AccountID != "" {
-			t.Fatalf("arrived as %+v", f)
-		}
-	default:
-		t.Fatal("feedback request missing")
+	list, _ := store.ListFeedback(t.Context(), "", 10)
+	if len(list) != 1 || list[0].Message != "想要深色图标" || list[0].Category != "feature" || list[0].Contact != "a@example.com" || list[0].DeviceID == "" {
+		t.Fatalf("arrived as %+v", list)
 	}
 	if app.fbMessage != "" {
 		t.Fatalf("the form keeps %q", app.fbMessage)

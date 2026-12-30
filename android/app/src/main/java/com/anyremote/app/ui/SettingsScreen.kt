@@ -128,12 +128,10 @@ fun SettingsScreen(model: AppModel) {
                     AccountRow(
                         { AccountAvatar(acct, 40.dp) },
                         if (acct.signedIn) acct.profile.name.ifEmpty { "SnowRemote 账号" } else "登录 SnowRemote",
-                        if (acct.signedIn) accountSub(model) else "可选，也可以直接用匹配码关联设备",
+                        if (acct.signedIn) "${accountSub(model)} · 不含中继" else "设备自动互信、免配对码（不含中继，跨网需内置 Tailscale 等）",
                     ) { page = if (acct.signedIn) "account" else "signin" }
                     Divider(56.dp)
-                    IconRow(Icons.Outlined.Devices, "设备互联", "设备组、Tailscale、WireGuard", value = if (deviceCount > 0) "$deviceCount" else "") { page = "devices" }
-                    Divider(56.dp)
-                    IconRow(Icons.Outlined.Hub, "关联新设备", "生成或输入 6 位匹配码") { page = "pair" }
+                    IconRow(Icons.Outlined.Devices, "设备互联", value = if (deviceCount > 0) "$deviceCount" else "") { page = "devices" }
                     Divider(56.dp)
                     IconRow(Icons.Outlined.Tune, "画面与操作") { page = "display" }
                     Divider(56.dp)
@@ -267,13 +265,21 @@ private fun MyDevicesPage(model: AppModel, close: () -> Unit) {
             .distinct()
     }
 
+    val uri = LocalUriHandler.current
+    var copiedSite by remember { mutableStateOf(false) }
     var netSubPage by remember { mutableStateOf<String?>(null) }
     val tn = model.tailnet
     val st = tn.status
+    LaunchedEffect(copiedSite) {
+        if (copiedSite) {
+            kotlinx.coroutines.delay(1500)
+            copiedSite = false
+        }
+    }
 
     SubPage("设备互联", close) {
         item {
-            Group("设备组") {
+            Group("") {
                 devices.forEachIndexed { idx, d ->
                     if (idx > 0) Divider(56.dp)
                     androidx.compose.runtime.key(d.deviceId) {
@@ -314,28 +320,19 @@ private fun MyDevicesPage(model: AppModel, close: () -> Unit) {
                                     }
                                 }
                             }
-                            if (d.isSelf) {
-                                Button(
-                                    onClick = {
-                                        if (acct.state?.request.isNullOrEmpty() && acct.state?.code.isNullOrEmpty()) acct.command("create")
-                                        pairing = true
-                                    },
-                                    colors = ButtonDefaults.buttonColors(containerColor = PairGreen, contentColor = Color.White),
-                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                ) { Text("查看匹配码", style = MaterialTheme.typography.labelLarge) }
-                            }
                             Box {
                                 IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "$title 的更多操作", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
                                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                                     if (pc != null) DropdownMenuItem(text = { Text("编辑") }, onClick = { menu = false; editingComputer = pc })
                                     ips.forEach { ip ->
-                                        DropdownMenuItem(text = { Text("复制 $ip") }, onClick = { menu = false; copyIp(ip) })
+                                        val suffix = when {
+                                            !d.isSelf -> ""
+                                            ip in tailnetIps -> "（内置 Tailscale）"
+                                            com.anyremote.app.core.ConnectFailure.tailscaleAddress(ip) -> "（系统 Tailscale）"
+                                            else -> ""
+                                        }
+                                        DropdownMenuItem(text = { Text("复制 $ip$suffix") }, onClick = { menu = false; copyIp(ip) })
                                     }
-                                    if (d.deviceId.isNotEmpty()) DropdownMenuItem(text = { Text("复制设备编号") }, onClick = {
-                                        menu = false
-                                        val clip = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                        clip?.setPrimaryClip(ClipData.newPlainText("设备编号", d.deviceId))
-                                    })
                                     if (connected) DropdownMenuItem(text = { Text("断开连接") }, onClick = {
                                         menu = false
                                         if (current) model.disconnect() else model.core?.disconnectRetained(d.deviceId)
@@ -349,37 +346,60 @@ private fun MyDevicesPage(model: AppModel, close: () -> Unit) {
                         }
                     }
                 }
-                Divider(56.dp)
-                IconRow(Icons.Outlined.Hub, "关联新设备…", "输入对方的 6 位匹配码一步直连") { pairing = true }
             }
-            Note("在一台设备上查看匹配码，在另一台设备上输入 6 位数字即可一步直连。")
         }
 
         item {
-            Group("电脑端下载") {
-                IconRow(Icons.Outlined.DesktopWindows, "发送电脑端下载链接", "发到微信文件传输助手或电脑打开") {
-                    val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
-                        type = "text/plain"
-                        putExtra(android.content.Intent.EXTRA_TEXT, "在电脑打开下载 SnowRemote：https://snowremote.com")
+            Column(Modifier.padding(bottom = 20.dp)) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
+                        Text(
+                            "Windows 版  |  Mac 版  |  Linux 版",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            "前往「SnowRemote」官网下载电脑版",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                            Text(
+                                "snowremote.com",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.clickable { uri.openUri("https://snowremote.com") },
+                            )
+                            Spacer(Modifier.weight(1f))
+                            Text(
+                                if (copiedSite) "已复制" else "复制网址",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.clickable {
+                                    copyIp("https://snowremote.com")
+                                    copiedSite = true
+                                },
+                            )
+                        }
                     }
-                    runCatching { ctx.startActivity(android.content.Intent.createChooser(send, "发送下载链接到电脑")) }
-                }
-                Divider(56.dp)
-                IconRow(Icons.Outlined.ContentCopy, "复制官网网址", "snowremote.com") {
-                    copyIp("https://snowremote.com")
                 }
             }
-            Note("在电脑浏览器访问 snowremote.com 下载 macOS、Windows 或 Linux 客户端。")
         }
 
         item {
-            Group("Tailscale") {
+            Group("内置 Tailscale") {
                 val a = st.shown
                 when {
                     a != null -> AccountRow({ TailnetAvatar(a, 40.dp) }, a.title, if (tn.leaving) "正在退出…" else a.detail) { netSubPage = "tailnet" }
                     tn.leaving -> TwoLines("正在退出…", "", MaterialTheme.colorScheme.onSurfaceVariant) {}
                     else -> {
-                        TwoLines("登录 Tailscale", if (tn.wantLogin) "正在等待登录…" else "用 Google、GitHub、Apple 等", MaterialTheme.colorScheme.primary) { tn.login(ctx) }
+                        TwoLines("登录 Tailscale", if (tn.wantLogin) "正在等待登录…" else "应用内置节点，不占用系统 VPN", MaterialTheme.colorScheme.primary) { tn.login(ctx) }
                         Divider()
                         IconRow(Icons.Outlined.Hub, "用自建服务器", "自己用 Headscale 搭的") { netSubPage = "headscale" }
                     }
@@ -393,32 +413,6 @@ private fun MyDevicesPage(model: AppModel, close: () -> Unit) {
                 Divider(56.dp)
                 OtherNetworksRow { netSubPage = "address" }
             }
-        }
-
-        // Local device IP addresses integrated directly into 设备互联 (tap to copy).
-        item {
-            Group("本机 IP") {
-                var rowIdx = 0
-                if (lanIps.isEmpty() && tailnetIps.isEmpty() && wgIps.isEmpty()) {
-                    Row2("本机地址", "未连接网络")
-                } else {
-                    lanIps.forEach { (iface, ip) ->
-                        if (rowIdx++ > 0) Divider()
-                        Row2("局域网 ($iface)", ip, onClick = { copyIp(ip) })
-                    }
-                    tailnetIps.forEachIndexed { i, ip ->
-                        if (rowIdx++ > 0) Divider()
-                        val label = (model.tailnet.status.shown?.service ?: "Tailscale") + if (tailnetIps.size > 1) " ${i + 1}" else ""
-                        Row2(label, ip, onClick = { copyIp(ip) })
-                    }
-                    wgIps.forEachIndexed { i, ip ->
-                        if (rowIdx++ > 0) Divider()
-                        val label = "WireGuard" + if (wgIps.size > 1) " ${i + 1}" else ""
-                        Row2(label, ip, onClick = { copyIp(ip) })
-                    }
-                }
-            }
-            Note("轻点任意 IP 地址即可复制。")
         }
     }
 

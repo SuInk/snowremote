@@ -535,7 +535,6 @@ const refusedWait = 8 * time.Second
 func (c *Core) dial(ctx context.Context, seq uint64, endpoint string, cands []string, expect, refusedAt string, preConn net.Conn, preVia bool) {
 	var cli *clientconn.Client
 	fallback := tailnetFallback(cands, endpoint)
-	// Interactive click-Allow approval codes are retired: connect only via same account or manual matching code.
 	picked := c.askToConnect.Load()
 	began := time.Now()
 	dialTimeout, tcpTimeout := clientconn.Patience(endpoint, len(clientconn.DedupeEndpoints(cands)) > 1, preConn != nil)
@@ -552,7 +551,7 @@ func (c *Core) dial(ctx context.Context, seq uint64, endpoint string, cands []st
 		Context:        ctx,
 		DialTimeout:    dialTimeout,
 		TCPTimeout:     tcpTimeout,
-		AskApproval:    false,
+		AskApproval:    picked,
 		UserInitiated:  picked,
 		ExpectedHostID: expect,
 		OnApproval: func(code string, h protocol.HostInfo) {

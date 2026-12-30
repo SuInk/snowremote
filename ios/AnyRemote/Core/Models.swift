@@ -583,7 +583,7 @@ struct AccountProviders: Decodable, Equatable {
     }
 
     /// Any web sign-in besides a passkey.
-    var anyWeb: Bool { github || google || discord || x || vercel }
+    var anyWeb: Bool { github || google || apple || x }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)

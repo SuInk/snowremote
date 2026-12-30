@@ -71,7 +71,7 @@ import com.anyremote.app.core.PendingApproval
 
 // 账号: sign in once and the computers on the same account connect without a pairing code.
 
-/// 账号和网络 › SnowRemote 账号: signed in, or waiting to be let into the account.
+/// 账号和网络 › AnyRemote 账号: signed in, or waiting to be let into the account.
 @Composable
 fun AccountGroup(model: AppModel) {
     val acct = model.account
@@ -196,8 +196,8 @@ private fun SignInMethodsGroup(acct: AccountModel, adding: Boolean = false) {
             add("github", p?.gitHubOn == true) { acct.signInWithGitHub(context, link = true) }
             add("google", p?.googleWebClientId != null) { acct.signInWithGoogle(context, link = true) }
             add("apple", p?.appleOn == true) { acct.signInWithApple(context, link = true) }
-            add("discord", p?.discordOn == true) { acct.signInWithDiscord(context, link = true) }
-            add("vercel", p?.vercelOn == true) { acct.signInWithVercel(context, link = true) }
+            add("discord", false) {}
+            add("vercel", false) {}
             if (!adding && st?.identity("email") != null) add { method("email", "邮箱", false) {} }
             val keys = st?.identities.orEmpty().filter { it.provider == "passkey" }
             if (!adding) keys.forEachIndexed { n, i -> add { boundRow(i, "Passkey ${n + 1}", "已添加") } }
@@ -233,7 +233,7 @@ private fun SignInMethodsGroup(acct: AccountModel, adding: Boolean = false) {
     }
 }
 
-/// 账号和网络 › SnowRemote 账号: signed-in devices with online status and kick-out button.
+/// 账号和网络 › AnyRemote 账号: signed-in devices with online status and kick-out button.
 @Composable
 private fun AccountDevicesGroup(model: AppModel) {
     val acct = model.account
@@ -288,7 +288,7 @@ private fun AccountDevicesGroup(model: AppModel) {
         }
     }
     Text(
-        "踢出后，该设备会退出账号。重新登录同一账号后，可直接连接，无需在电脑上点「允许」。",
+        "SnowRemote 账号仅提供设备互信与免配对码，不具备中继功能；如需跨网互联，请在「设备互联」使用内置 Tailscale 等服务。",
         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
     )
@@ -304,7 +304,7 @@ private fun AccountDevicesGroup(model: AppModel) {
     }
 }
 
-/// 设置 › 设备: what is on the SnowRemote account; without one, what is online on Tailscale.
+/// 设置 › 设备: what is on the AnyRemote account; without one, what is online on Tailscale.
 @Composable
 internal fun DevicesGroup(model: AppModel) {
     val acct = model.account
@@ -416,7 +416,7 @@ fun LinkResultDialog(acct: AccountModel, r: AccountModel.LinkResult) {
     }
 }
 
-/// The way just bound was used with SnowRemote on its own: shows what comes along, and merges the two.
+/// The way just bound was used with AnyRemote on its own: shows what comes along, and merges the two.
 @Composable
 fun MergeDialog(acct: AccountModel, o: MergeOffer) {
     val close = { if (!acct.busy) { acct.error = null; acct.mergeOffer = null } }

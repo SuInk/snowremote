@@ -219,20 +219,26 @@ internal fun ServerRow(h: SshHost, onOpen: () -> Unit, onEdit: () -> Unit, onDel
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun SshHostSheet(model: AppModel, editing: SshHost?, saved: (SshHost) -> Unit = {}, close: () -> Unit) {
+internal fun SshHostSheet(model: AppModel, editing: SshHost?, allowSnowRemote: Boolean = false, showNearby: Boolean = true, title: String? = null, saved: (SshHost) -> Unit = {}, close: () -> Unit) {
     val isNew = editing?.id.isNullOrEmpty()
     val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
     var name by remember { mutableStateOf(editing?.name.orEmpty()) }
     var addr by remember { mutableStateOf(editing?.addr.orEmpty()) }
-    var kind by remember { mutableStateOf(editing?.kind ?: "ssh") }
+    var kind by remember { mutableStateOf(if (allowSnowRemote && isNew) "snowremote" else (editing?.kind ?: "ssh")) }
     fun defaultPort(k: String) = when (k) { "vnc" -> 5900; "rdp" -> 3389; else -> 22 }
     var port by remember { mutableStateOf((editing?.port?.takeIf { it > 0 } ?: defaultPort(kind)).toString()) }
     var user by remember { mutableStateOf(editing?.user.orEmpty()) }
     var useKey by remember { mutableStateOf(editing?.usesKey ?: true) }
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
+    var triedSnowRemote by remember { mutableStateOf(false) }
     var keyFile by remember { mutableStateOf("") }
+    val c = model.connection
+    val snowRemoteConnecting = kind == "snowremote" && triedSnowRemote && c.connecting
+    LaunchedEffect(triedSnowRemote, c.phase, kind) {
+        if (kind == "snowremote" && triedSnowRemote && c.connected) close()
+    }
 
     /// Fills the form from an ssh command, or user@host:port, in the address.
     fun takeCommand() {
@@ -248,8 +254,13 @@ internal fun SshHostSheet(model: AppModel, editing: SshHost?, saved: (SshHost) -
     }
 
     fun submit() {
-        if (busy) return
+        if (busy || snowRemoteConnecting) return
         error = null
+        if (kind == "snowremote") {
+            error = model.connectTo(addr, name)
+            triedSnowRemote = (error == null)
+            return
+        }
         takeCommand() // typed rather than pasted
         if (error != null) return
         val p = port.trim().ifEmpty { defaultPort(kind).toString() }.toIntOrNull()
@@ -277,13 +288,13 @@ internal fun SshHostSheet(model: AppModel, editing: SshHost?, saved: (SshHost) -
                 .padding(bottom = 16.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                Text(if (isNew) "添加电脑" else "编辑", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                else TextButton(onClick = { submit() }, enabled = addr.isNotBlank() && (user.isNotBlank() || kind == "vnc")) {
-                    Text(if (isNew) "添加" else "保存", fontWeight = FontWeight.SemiBold)
+                Text(title ?: if (isNew) (if (allowSnowRemote) "手动添加" else "添加电脑") else "编辑", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                if (busy || snowRemoteConnecting) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                else TextButton(onClick = { submit() }, enabled = addr.isNotBlank() && (kind == "snowremote" || kind == "vnc" || user.isNotBlank())) {
+                    Text(if (kind == "snowremote") "连接" else if (isNew) "添加" else "保存", fontWeight = FontWeight.SemiBold)
                 }
             }
-            if (isNew) {
+            if (isNew && !allowSnowRemote && showNearby) {
                 val nearbyComputers = model.computers.second
                 val foundServers = model.foundServers
                 if (nearbyComputers.isNotEmpty() || foundServers.isNotEmpty()) {
@@ -327,6 +338,7 @@ internal fun SshHostSheet(model: AppModel, editing: SshHost?, saved: (SshHost) -
             }
             Text(
                 when (kind) {
+                    "snowremote" -> "输入已打开 SnowRemote 的电脑 IP 或域名（支持局域网、系统 Tailscale 100.x、MagicDNS 等）。"
                     "vnc" -> "看整个桌面：Mac 的「屏幕共享」、Linux 的 VNC、树莓派。"
                     "rdp" -> "看整个桌面：Windows 远程桌面（3389）。"
                     else -> "不用在服务器上装 SnowRemote，开着 SSH 就行。"
@@ -334,15 +346,22 @@ internal fun SshHostSheet(model: AppModel, editing: SshHost?, saved: (SshHost) -
                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Spacer(Modifier.height(12.dp))
+            val kinds = if (allowSnowRemote && isNew) {
+                listOf("snowremote" to "SnowRemote", "ssh" to "SSH", "vnc" to "VNC", "rdp" to "RDP")
+            } else {
+                listOf("ssh" to "SSH", "vnc" to "VNC", "rdp" to "RDP")
+            }
             SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                listOf("ssh" to "SSH", "vnc" to "VNC", "rdp" to "RDP").forEachIndexed { i, (k, label) ->
+                kinds.forEachIndexed { i, (k, label) ->
                     SegmentedButton(
                         selected = kind == k,
                         onClick = {
-                            if (port.trim() == defaultPort(kind).toString() || port.isBlank()) port = defaultPort(k).toString()
+                            if (k != "snowremote" && (port.trim() == defaultPort(kind).toString() || port.isBlank())) port = defaultPort(k).toString()
                             kind = k
+                            error = null
+                            triedSnowRemote = false
                         },
-                        shape = SegmentedButtonDefaults.itemShape(i, 3),
+                        shape = SegmentedButtonDefaults.itemShape(i, kinds.size),
                     ) { Text(label) }
                 }
             }
@@ -352,38 +371,53 @@ internal fun SshHostSheet(model: AppModel, editing: SshHost?, saved: (SshHost) -
                     addr, {
                         val pasted = it.length > addr.length + 3
                         addr = it
+                        error = null
+                        triedSnowRemote = false
                         if (pasted) takeCommand()
                     }, label = { Text("地址") }, singleLine = true, modifier = Modifier.weight(1f),
-                    placeholder = { Text("192.168.1.20 或 example.com") },
+                    placeholder = { Text(if (kind == "snowremote") "100.101.102.103 或 192.168.1.20" else "192.168.1.20 或 example.com") },
                     keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false, keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next),
                 )
-                Spacer(Modifier.width(8.dp))
+                if (kind != "snowremote") {
+                    Spacer(Modifier.width(8.dp))
+                    OutlinedTextField(
+                        port, { port = it.filter(Char::isDigit).take(5) }, label = { Text("端口") }, singleLine = true, modifier = Modifier.width(96.dp),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Next),
+                    )
+                }
+            }
+            if (kind != "snowremote") {
+                Spacer(Modifier.height(8.dp))
                 OutlinedTextField(
-                    port, { port = it.filter(Char::isDigit).take(5) }, label = { Text("端口") }, singleLine = true, modifier = Modifier.width(96.dp),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Next),
+                    user, { user = it }, label = { Text(if (kind == "vnc") "用户名（连 Mac 时填，其他可不填）" else "用户名") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false, keyboardType = KeyboardType.Ascii, imeAction = ImeAction.Next),
                 )
             }
-            Spacer(Modifier.height(8.dp))
-            OutlinedTextField(
-                user, { user = it }, label = { Text(if (kind == "vnc") "用户名（连 Mac 时填，其他可不填）" else "用户名") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
-                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false, keyboardType = KeyboardType.Ascii, imeAction = ImeAction.Next),
-            )
             Spacer(Modifier.height(8.dp))
             OutlinedTextField(
                 name, { name = it }, label = { Text("名称（可不填）") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
             )
-            if (kind == "ssh" && (editing == null || keyFile.isNotEmpty())) {
+            if (kind == "snowremote") {
+                Spacer(Modifier.height(8.dp))
+                val snowErr = if (triedSnowRemote && c.phase == com.anyremote.app.core.ConnectionState.PHASE_FAILED) c.errorMessage else null
+                when {
+                    snowErr != null -> Text(snowErr, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                    snowRemoteConnecting && c.approvalCode.isNotEmpty() -> Text("核对两端连接码 ${c.approvalCode}，在电脑上点「允许」。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    snowRemoteConnecting -> Text("正在连接电脑…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    else -> Text("连接成功后会自动记住该电脑。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            } else if (kind == "ssh" && (editing == null || keyFile.isNotEmpty())) {
                 Spacer(Modifier.height(8.dp))
                 Text(
                     if (keyFile.isNotEmpty()) "这条命令用密钥 $keyFile 登录，先在「凭证」里添加它。" else "可以直接粘贴整条 ssh 命令",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            if (kind != "ssh") {
+            if (kind == "vnc" || kind == "rdp") {
                 Spacer(Modifier.height(12.dp))
                 Text("密码在连接时输入", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            } else {
+            } else if (kind == "ssh") {
             Spacer(Modifier.height(16.dp))
             Text("登录方式", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.height(6.dp))

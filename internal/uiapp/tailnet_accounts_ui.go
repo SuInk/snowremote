@@ -220,7 +220,7 @@ func (a *App) renderTailnetSummary(c *ui.Context) {
 	a.followTailnetLogin(c, a.tn.status)
 	x, ok := a.tailnetAccount()
 	ui.Column(c).FillWidth().Gap(8).Children(func() {
-		sectionHeader(c, "Tailscale", "")
+		sectionHeader(c, tr("内置 Tailscale"), "")
 		switch {
 		case ok:
 			prefsRows(c, func(c *ui.Context) { a.tailnetAccountRow(c, x) })
@@ -235,7 +235,7 @@ func (a *App) renderTailnetSummary(c *ui.Context) {
 			})
 		default:
 			prefsRows(c, func(c *ui.Context) {
-				macSettingRow(c, tr("登录 Tailscale"), tr("用 Google、GitHub、Apple 等登录"), func() {
+				macSettingRow(c, tr("登录 Tailscale"), tr("应用内置节点，无需安装 Tailscale 客户端"), func() {
 					if macButton(c.Key("tailnet-add"), tr("登录…"), true).Clicked() {
 						a.changeTailnet("add", "")
 					}
@@ -354,7 +354,7 @@ func (a *App) renderTailnetAccount(c *ui.Context) {
 				macSettingRow(c, tr("服务器"), firstNonEmpty(x.ControlURL, tr("Tailscale 官方")), nil)
 			},
 			func(c *ui.Context) {
-				a.tailnetSwitchRow(c, tr("使用 Tailscale"), tr("关掉后仍然保持登录"))
+				a.tailnetSwitchRow(c, tr("启用内置 Tailscale"), tr("关掉后仍然保持登录"))
 			},
 		}
 		if a.settings.TailnetOn && len(a.tn.status.IPs) > 0 {

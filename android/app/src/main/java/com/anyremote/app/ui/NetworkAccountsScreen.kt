@@ -141,13 +141,13 @@ internal fun NetworkAccountsPage(model: AppModel, close: () -> Unit) {
             }
         }
         item {
-            Group("Tailscale") {
+            Group("内置 Tailscale") {
                 val a = st.shown
                 when {
                     a != null -> AccountRow({ TailnetAvatar(a, 40.dp) }, a.title, if (tn.leaving) "正在退出…" else a.detail) { page = "tailnet" }
                     tn.leaving -> TwoLines("正在退出…", "", MaterialTheme.colorScheme.onSurfaceVariant) {}
                     else -> {
-                        TwoLines("登录 Tailscale", if (tn.wantLogin) "正在等待登录…" else "用 Google、GitHub、Apple 等", MaterialTheme.colorScheme.primary) { tn.login(ctx) }
+                        TwoLines("登录 Tailscale", if (tn.wantLogin) "正在等待登录…" else "应用内置节点，不占用系统 VPN", MaterialTheme.colorScheme.primary) { tn.login(ctx) }
                         Divider()
                         IconRow(Icons.Outlined.Dns, "用自建服务器", "自己用 Headscale 搭的") { page = "headscale" }
                     }
@@ -184,7 +184,7 @@ private fun why(model: AppModel, service: String): String {
     }
 }
 
-/// Under the SnowRemote account's name: how it was signed in to.
+/// Under the AnyRemote account's name: how it was signed in to.
 internal fun accountSub(model: AppModel): String {
     if (model.account.pending) return "等另一台设备批准"
     val st = model.account.status
@@ -389,7 +389,7 @@ internal fun OwnNetworksPage(model: AppModel, close: () -> Unit) {
 internal fun WireGuardPage(model: AppModel, close: () -> Unit) = SubPage("WireGuard", close) { item { WireGuardGroup(model.wireguard) } }
 
 @Composable
-internal fun OtherNetworksRow(open: () -> Unit) = IconRow(Icons.Outlined.Hub, say("用 IP 或域名连接", "Connect by IP or hostname"), "系统 Tailscale、ZeroTier、EasyTier 等", onClick = open)
+internal fun OtherNetworksRow(open: () -> Unit) = IconRow(Icons.Outlined.Hub, say("系统 Tailscale / 其他组网", "System Tailscale / other VPNs"), "已开启系统 Tailscale、ZeroTier、EasyTier 等时按地址直连", onClick = open)
 
 /// 其他组网方式: a computer with SnowRemote on a network another app makes, by its address there.
 @Composable

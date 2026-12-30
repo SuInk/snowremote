@@ -39,9 +39,8 @@ struct AnyRemoteApp: App {
                         model.incomingFiles = [url]
                         return
                     }
-                    if url.scheme == "snowremote" || url.scheme == "anyremote",
-                       url.host == "auth", url.user == nil, url.password == nil, url.port == nil {
-                        if url.path == "/email" { model.openedEmailLink() }
+                    if url.scheme == "anyremote", url.host == "auth" { // the email pages' 打开 AnyRemote
+                        if url.path.hasPrefix("/email") { model.openedEmailLink() }
                         return
                     }
                     if let app = RemoteAppLink(url: url) { // one app of a computer, on its own
@@ -163,9 +162,9 @@ struct RootView: View {
                 model.tailnetRemindDismissed = true
             }
         } message: {
-            Text("登录同一个 SnowRemote 账号后，你的电脑和手机会自动互信，连接时免认证、无需配对。")
+            Text("登录同一个 SnowRemote 账号后，你的电脑和手机会自动互信、免配对码（不含中继功能，跨网需配合 Tailscale 等服务）。")
         }
-        .alert("SnowRemote 已登录，顺便连接 Tailscale 吗？", isPresented: Binding(
+        .alert("SnowRemote 已登录，顺便连接内置 Tailscale 吗？", isPresented: Binding(
             get: { model.accountRemindTailscale && !model.tailnet.running && !model.wireguardOn && !showAnyRemoteSignIn },
             set: { if !$0 { model.accountRemindTailscale = false; model.accountRemindTailscaleDismissed = true } }
         )) {
@@ -179,7 +178,7 @@ struct RootView: View {
                 model.accountRemindTailscaleDismissed = true
             }
         } message: {
-            Text("连接同一个 Tailscale 账号后，出门在外也能随时连上家里的电脑。")
+            Text("SnowRemote 账号不具备中继功能；如需跨网互联，请连接内置 Tailscale 等服务。")
         }
         .signInSheet(Binding(
             get: { showAnyRemoteSignIn || model.showSignInSheet },

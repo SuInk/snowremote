@@ -19,8 +19,10 @@ type tailnetUI struct {
 	wantLogin       bool   // 登录 was pressed: open the sign-in page once it comes
 	opened          string // the sign-in page already opened
 	page            *loginPage
-	remindAnyRemote bool // Tailscale just finished signing in: offer SnowRemote account for auth-free connections
-	remindDismissed bool
+	remindAnyRemote         bool // Tailscale just finished signing in: offer SnowRemote account for auth-free connections
+	remindDismissed         bool
+	remindTailscale         bool // SnowRemote just finished signing in: offer built-in Tailscale for remote access
+	tailscaleRemindDismissed bool
 	ctrlDraft       string // the Headscale address being typed
 	err             string
 
@@ -107,11 +109,11 @@ func (a *App) renderTailnetSection(c *ui.Context) {
 			})
 		}
 	})
-	// The SnowRemote account is another one, and not needed beside Tailscale: by its own name here, so
+	// The AnyRemote account is another one, and not needed beside Tailscale: by its own name here, so
 	// that nothing asks someone signed in to sign in.
 	if a.tailnetSignedIn() && !a.signedIn() {
 		groupedCard(c, func() {
-			macSettingRow(c, tr("SnowRemote 账号（可选）"), tr("登录后，同一账号的设备会自动出现"), func() {
+			macSettingRow(c, tr("登录 SnowRemote"), tr("同一账号设备自动互信、免配对码；不含中继功能，跨网互联需使用内置 Tailscale 等服务"), func() {
 				if macButton(c.Key("tailnet-anyremote"), tr("登录…"), false).Clicked() {
 					a.openSignIn()
 				}
@@ -196,7 +198,7 @@ func renderTailnetPeers(c *ui.Context, peers []tailnet.Peer) {
 }
 
 // noteTailnetStatus records the latest Tailscale status and, once a Tailscale sign-in completes,
-// offers to sign in to SnowRemote so devices on the same account connect without auth prompts.
+// offers to sign in to AnyRemote so devices on the same account connect without auth prompts.
 func (a *App) noteTailnetStatus(st tailnet.Status, added bool) {
 	a.tn.status = st
 	completed := false
@@ -230,12 +232,12 @@ func (a *App) followTailnetLogin(c *ui.Context, st tailnet.Status) {
 	}
 }
 
-// renderTailnetAnyRemoteRemindDialog reminds the user to also sign in to SnowRemote right after
+// renderTailnetAnyRemoteRemindDialog reminds the user to also sign in to AnyRemote right after
 // signing in to Tailscale, so devices on the same account connect automatically without auth prompts.
 func (a *App) renderTailnetAnyRemoteRemindDialog(c *ui.Context) {
 	open := a.tn.remindAnyRemote
 	macDialog(c, &open, tr("Tailscale 已登录，顺便登录 SnowRemote 吗？"),
-		tr("登录同一个 SnowRemote 账号后，你的电脑和手机会自动互信，连接时免认证、无需配对。"), func() {
+		tr("登录同一个 SnowRemote 账号后，你的电脑和手机会自动互信、免配对码（不含中继功能，跨网互联需使用内置 Tailscale 等服务）。"), func() {
 			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 				ui.Spacer(c)
 				if macButton(c.Key("tailnet-remind-later"), tr("暂不"), false).Clicked() {
@@ -252,6 +254,31 @@ func (a *App) renderTailnetAnyRemoteRemindDialog(c *ui.Context) {
 	if !open && a.tn.remindAnyRemote {
 		a.tn.remindAnyRemote = false
 		a.tn.remindDismissed = true
+	}
+}
+
+// renderAccountTailnetRemindDialog reminds the user to also connect built-in Tailscale right after
+// signing in to SnowRemote, so devices can reach each other across networks.
+func (a *App) renderAccountTailnetRemindDialog(c *ui.Context) {
+	open := a.tn.remindTailscale
+	macDialog(c, &open, tr("SnowRemote 已登录，顺便连接内置 Tailscale 吗？"),
+		tr("同一账号的设备会自动互信；出门在外需要跨网连接时，可再登录内置 Tailscale。"), func() {
+			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Spacer(c)
+				if macButton(c.Key("acct-tailscale-remind-later"), tr("暂不"), false).Clicked() {
+					a.tn.remindTailscale = false
+					a.tn.tailscaleRemindDismissed = true
+				}
+				if macButton(c.Key("acct-tailscale-remind-login"), tr("登录 Tailscale"), true).Clicked() {
+					a.tn.remindTailscale = false
+					a.tn.tailscaleRemindDismissed = true
+					a.tailnetLogin(c)
+				}
+			})
+		})
+	if !open && a.tn.remindTailscale {
+		a.tn.remindTailscale = false
+		a.tn.tailscaleRemindDismissed = true
 	}
 }
 
@@ -291,7 +318,7 @@ func (a *App) renderTailnetLoginDialog(c *ui.Context) {
 
 // renderTailnetLoginCard heads the computers list while this device is on neither account: its 登录…
 // opens the sign-in page, where Tailscale is one of the ways. Computers and phones on the same
-// SnowRemote or Tailscale account then show up in the list by themselves.
+// AnyRemote or Tailscale account then show up in the list by themselves.
 func (a *App) renderTailnetLoginCard(c *ui.Context) {
 	a.followTailnetLogin(c, tailnet.Current())
 	if !a.grouped() {
@@ -308,7 +335,7 @@ func firstNonEmpty(ss ...string) string {
 }
 
 // tailnetRouteLabel names the way the open connection goes when it is through the app's own
-// Tailscale node: "Tailscale 直连" or "经 Tailscale 中继"; "" when it isn't.
+// Tailscale node: "Tailscale 直连" or "Tailscale 中继"; "" when it isn't.
 func (a *App) tailnetRouteLabel() string {
 	if a.conn == nil || a.conn.Route() != "tailnet" {
 		return ""
@@ -324,7 +351,10 @@ func (a *App) tailnetRouteLabel() string {
 		if a.rtcConnected && !a.settings.ForceTCP {
 			return tr("直连")
 		}
-		return tr("经 Tailscale 中继") + " · " + addr
+		if addr == "" {
+			return tr("Tailscale 中继")
+		}
+		return tr("Tailscale 中继") + " · " + addr
 	}
 	if a.rtcConnected && !a.settings.ForceTCP {
 		return tr("直连")

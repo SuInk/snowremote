@@ -1014,10 +1014,11 @@ final class AppModel: ObservableObject {
         if c.route == "tailnet" {
             switch c.tailnetPath {
             case "direct": return short ? "Tailscale" : "Tailscale 直连"
-            case "derp": return short ? "Tailscale 中继" : "经 Tailscale 中继（\(c.tailnetAddr)）"
+            case "derp": return short || c.tailnetAddr.isEmpty ? "Tailscale 中继" : "Tailscale 中继（\(c.tailnetAddr)）"
             default: return "Tailscale"
             }
         }
+        if Self.tailscaleAddress(c.endpoint) { return short ? "Tailscale" : "Tailscale 直连" }
         if c.p2p { return short ? "P2P" : "P2P 直连" }
         return short ? "局域网" : "局域网直连"
     }

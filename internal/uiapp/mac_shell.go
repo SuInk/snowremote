@@ -153,6 +153,9 @@ func (a *App) renderMacDialogs(c *ui.Context) {
 	if a.tn.remindAnyRemote && !a.signedIn() && !a.signInOpen {
 		a.renderTailnetAnyRemoteRemindDialog(c)
 	}
+	if a.tn.remindTailscale && a.signedIn() && !a.tailnetSignedIn() && !a.signInOpen && !a.tn.wantLogin {
+		a.renderAccountTailnetRemindDialog(c)
+	}
 	if a.signOutAsk {
 		a.renderSignOutSheet(c)
 	}

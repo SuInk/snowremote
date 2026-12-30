@@ -114,6 +114,7 @@ func (a *App) renderSidebarCard(c *ui.Context, barH float32) {
 		}
 		a.renderSidebarPhoneFiles(c)
 		a.renderSidebarUpdateNotice(c)
+		a.renderSidebarAllDevicesRow(c)
 		// Padding, not a margin, which would push the full-width line out over the card's right edge.
 		ui.Box(c).FillWidth().Shrink(0).Padding(0, sideInset+4).Children(func() {
 			ui.Box(c).FillWidth().Height(0.5).Background(t.Text.Alpha(0.07))
@@ -440,14 +441,14 @@ func countAppWindows(items []appWinItem, appID string) int {
 	return n
 }
 
-// renderSidebarAllDevicesRow renders the bottom 全部设备 row right above the account footer divider.
+// renderSidebarAllDevicesRow renders the bottom 设备互联 row right above the account footer divider.
 func (a *App) renderSidebarAllDevicesRow(c *ui.Context) {
 	t := c.Theme()
 	allSelected := a.page == navDevices && a.showingAllDevices()
 	total := len(a.desktopDevices())
 	ui.Box(c).FillWidth().Padding(4, sideInset, 6, sideInset).Shrink(0).Children(func() {
 		b := ui.ButtonBase(c.Key("side-all-devices")).FillWidth().Height(sideRowHeight).Padding(0, 10).Radius(8).Gap(9).
-			AlignItems(ui.Center).Label(tr("全部设备")).Selected(allSelected).FocusRing(false)
+			AlignItems(ui.Center).Label(tr("设备互联")).Selected(allSelected).FocusRing(false)
 		sideFill(c, b, allSelected)
 		b.Children(func() {
 			ui.Box(c).Size(18, 18).Shrink(0).Center().Children(func() {
@@ -457,7 +458,7 @@ func (a *App) renderSidebarAllDevicesRow(c *ui.Context) {
 			if allSelected {
 				weight = 600
 			}
-			ui.Text(c, tr("全部设备")).FontSize(13).FontWeight(weight).TextColor(t.Text.Alpha(0.92)).Grow(1).SingleLine()
+			ui.Text(c, tr("设备互联")).FontSize(13).FontWeight(weight).TextColor(t.Text.Alpha(0.92)).Grow(1).SingleLine()
 			if total > 0 {
 				ui.Text(c, fmt.Sprintf("%d", total)).FontSize(11.5).FontFeatures("tnum").TextColor(t.TextMuted).Shrink(0).SingleLine()
 			}

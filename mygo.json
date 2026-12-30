@@ -2,7 +2,7 @@
   "name": "SnowRemote",
   "slug": "snowremote",
   "identifier": "com.snowremote.app",
-  "version": "0.2.25",
+  "version": "0.2.26",
   "copyright": "Copyright © 2026 SnowRemote",
   "license": "LicenseRef-SuInk-Limited-Redistribution",
   "main": "./cmd/snowremote",

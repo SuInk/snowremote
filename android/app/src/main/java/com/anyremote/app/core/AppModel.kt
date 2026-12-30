@@ -544,12 +544,16 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         val c = connection
         if (c.route == "tailnet") {
             return when (c.tailnetPath) {
-                "direct" -> if (short) "Tailscale 直连" else "Tailscale 直连"
-                "derp" -> if (short) "Tailscale 中继" else "经 Tailscale 中继（${c.tailnetAddr}）"
+                "direct" -> if (short) "Tailscale" else "Tailscale 直连"
+                "derp" -> if (short || c.tailnetAddr.isEmpty()) "Tailscale 中继" else "Tailscale 中继（${c.tailnetAddr}）"
                 else -> "Tailscale"
             }
         }
         if (c.route == "wireguard") return if (short) "WireGuard" else "WireGuard 直连"
+        val host = c.endpoint.substringBeforeLast(":")
+        if (host.startsWith("100.") || host.endsWith(".ts.net")) {
+            return if (short) "Tailscale" else "Tailscale 直连"
+        }
         return when {
             c.p2p -> if (short) "P2P" else "P2P 直连"
             c.isRelay -> "经网关"

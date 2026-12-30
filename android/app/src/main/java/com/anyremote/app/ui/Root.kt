@@ -137,7 +137,7 @@ fun Root(model: AppModel) {
         AlertDialog(
             onDismissRequest = { model.tailnet.dismissAnyRemoteRemind() },
             title = { Text("$service 已登录，顺便登录 SnowRemote 吗？") },
-            text = { Text("登录同一个 SnowRemote 账号后，你的电脑和手机会自动互信，连接时免认证、无需配对。") },
+            text = { Text("登录同一个 SnowRemote 账号后，你的电脑和手机会自动互信、免配对码（不含中继功能，跨网需配合 Tailscale 等服务）。") },
             confirmButton = {
                 TextButton(onClick = {
                     model.tailnet.dismissAnyRemoteRemind()
@@ -152,8 +152,8 @@ fun Root(model: AppModel) {
     if (model.account.remindTailscale && !model.tailnet.status.running && !model.wireguard.on && !signInFromTailnet) {
         AlertDialog(
             onDismissRequest = { model.account.dismissTailscaleRemind() },
-            title = { Text("SnowRemote 已登录，顺便连接 Tailscale 吗？") },
-            text = { Text("连接同一个 Tailscale 账号后，出门在外也能随时连上家里的电脑。") },
+            title = { Text("SnowRemote 已登录，顺便连接内置 Tailscale 吗？") },
+            text = { Text("SnowRemote 账号不具备中继功能；如需跨网互联，请连接内置 Tailscale 等服务。") },
             confirmButton = {
                 TextButton(onClick = {
                     model.account.dismissTailscaleRemind()
