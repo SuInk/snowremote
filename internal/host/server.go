@@ -93,7 +93,8 @@ type Server struct {
 	upgrader websocket.Upgrader
 
 	groupRestoring bool                   // initial migration has no verified result yet, under pairMu
-	groupKeys      map[string]string      // discovery and requests only, under pairMu
+	groupKeys      map[string]string      // group member Ed25519 keys by device ID, under pairMu
+	groupLegacy    map[string]bool        // members imported from legacy accounts (need inheritedAccess), under pairMu
 	inherited      map[string]legacyGrant // prior local grants bound to the original enrollments, under pairMu
 
 	clientsMu    sync.Mutex
@@ -242,7 +243,7 @@ func (s *Server) isAccountOnly() bool {
 // paired themselves; account-only, only the account's devices.
 func (s *Server) trustedNow(deviceID, pub string) bool {
 	account, _ := s.access()
-	if s.inheritedAccess(deviceID, pub) || s.isLANAsking() && s.auth.IsAllowedPeer(deviceID, pub) {
+	if s.pairedInGroup(deviceID, pub) || s.inheritedAccess(deviceID, pub) || s.isLANAsking() && s.auth.IsAllowedPeer(deviceID, pub) {
 		return true
 	}
 	if s.isAccountOnly() {

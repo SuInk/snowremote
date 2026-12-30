@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/plugins/permissionflow"
+	"anyremote/internal/permissionflow"
 
 	"anyremote/internal/platform"
 )

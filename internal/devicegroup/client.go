@@ -390,6 +390,13 @@ func (c *Client) receive(ctx context.Context, p packet) {
 		s.Request = ""
 		s.Message = ""
 	case "request":
+		// When talking to a pre-upgrade coordinator that still sends an approval round-trip,
+		// automatically approve the device that just presented our active 6-digit code.
+		if s.Code != "" && p.Value != "" {
+			c.queue(packet{Op: "approve", Value: p.Value})
+			c.mu.Unlock()
+			return
+		}
 		s.Phase = "request"
 		s.Request = p.Value
 		s.Name = p.Name

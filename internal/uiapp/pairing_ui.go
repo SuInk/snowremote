@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/egoist/mygo/plugins/permissionflow"
+	"anyremote/internal/permissionflow"
 	"github.com/egoist/mygo/ui"
 )
 

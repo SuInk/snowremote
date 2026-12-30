@@ -11,7 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"anyremote/internal/protocol"
-	"github.com/egoist/mygo/plugins/permissionflow"
+	"anyremote/internal/permissionflow"
 )
 
 // MARK: - One window, on the desktop

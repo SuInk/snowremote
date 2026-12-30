@@ -5,7 +5,7 @@ import (
 	"runtime"
 
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/plugins/permissionflow"
+	"anyremote/internal/permissionflow"
 	"github.com/egoist/mygo/ui"
 
 	"anyremote/internal/protocol"

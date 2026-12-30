@@ -105,7 +105,7 @@ func (a *App) renderMCPPreferences(c *ui.Context) {
 	}
 	devices, servers := a.mcpChoices(p.access)
 	a.mcpChoiceGroup(c, tr("允许访问的设备"), tr("先用 SnowRemote 连接一次要授权的电脑。"), devices, false)
-	a.mcpChoiceGroup(c, tr("允许访问的 SSH 服务器"), tr("在「全部设备」添加 SSH 服务器并验证指纹。"), servers, true)
+	a.mcpChoiceGroup(c, tr("允许访问的 SSH 服务器"), tr("在「设备互联」添加 SSH 服务器并验证指纹。"), servers, true)
 	active := func(choice mcpChoice) bool { return choice.checked }
 	ready := p.access.Enabled && (slices.ContainsFunc(devices, active) || slices.ContainsFunc(servers, active))
 	clientRow := func(client terminalmcp.Client) func(*ui.Context) {

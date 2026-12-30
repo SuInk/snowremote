@@ -20,11 +20,11 @@ struct MeView: View {
         return 1 + model.computers.mine.count
     }
 
+    @State private var pairing = false
+
     var body: some View {
         NavigationStack {
             List {
-                AccountsSection()
-
                 Section {
                     NavigationLink {
                         MyDevicesView()
@@ -34,21 +34,20 @@ struct MeView: View {
                                 Text("\(deviceCount)")
                             }
                         } label: {
-                            Label("我的设备", systemImage: "laptopcomputer.and.iphone")
-                        }
-                    }
-                    if !model.onSomeAccount {
-                        NavigationLink {
-                            OwnNetworksView()
-                        } label: {
                             Label {
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text("自己的网络")
-                                    Text("Headscale、WireGuard 等").font(.footnote).foregroundStyle(Color.secondary)
+                                    Text("设备互联")
+                                    Text("设备组、Tailscale、WireGuard").font(.footnote).foregroundStyle(Color.secondary)
                                 }
-                            } icon: { Image(systemName: "network") }
+                            } icon: { Image(systemName: "laptopcomputer.and.iphone") }
                         }
                     }
+                    Button { pairing = true } label: {
+                        Label("关联新设备…", systemImage: "link.badge.plus")
+                    }
+                }
+
+                Section {
                     NavigationLink {
                         SSHCredentialsView(core: model.core)
                     } label: {
@@ -93,6 +92,7 @@ struct MeView: View {
             }
             .navigationTitle("设置")
             .toolbarTitleDisplayMode(.inlineLarge)
+            .pairSheet($pairing)
         }
     }
 }
@@ -259,7 +259,6 @@ private struct MyDevicesView: View {
         }
         .frame(minHeight: 56)
         .listRowInsets(EdgeInsets(top: 7, leading: 16, bottom: 7, trailing: 4))
-        .listRowSeparator(.hidden)
         .swipeActions {
             if !d.isSelf && model.grouped { Button("移除", role: .destructive) { removing = d } }
         }
@@ -268,6 +267,7 @@ private struct MyDevicesView: View {
     var body: some View {
         let online = Set(model.computers.mine.filter(\.found).map(\.id))
         let tsIPs = model.tailnet.running ? (model.tailnet.ips ?? []) : []
+        let st = model.tailnet
 
         List {
             Section {
@@ -275,16 +275,98 @@ private struct MyDevicesView: View {
                     deviceRow(d, online: d.online || online.contains(d.id),
                               ips: d.isSelf ? Array(Set(localIPs + tsIPs)).sorted() : deviceIPList(for: d.id))
                 }
-            }
-            Section {
                 Button { pairing = true } label: {
-                    Label("关联设备", systemImage: "laptopcomputer.and.iphone")
-                        .font(.headline).frame(maxWidth: .infinity, minHeight: 54)
-                        .foregroundStyle(.white).background(pairGreen, in: RoundedRectangle(cornerRadius: 16))
+                    Label("关联新设备…", systemImage: "link.badge.plus")
                 }
-                .buttonStyle(.plain).listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
+            } header: {
+                Text("设备组")
             } footer: {
-                Text("在一台设备上查看匹配码，在另一台设备上点「关联设备」并输入。")
+                Text("在一台设备上查看匹配码，在另一台设备上输入 6 位数字即可一步直连。")
+            }
+
+            Section {
+                ShareLink(item: URL(string: "https://snowremote.com")!,
+                          message: Text("在电脑打开下载 SnowRemote：https://snowremote.com")) {
+                    Label("发送电脑端下载链接", systemImage: "square.and.arrow.up")
+                }
+                Button {
+                    copyIP("https://snowremote.com")
+                } label: {
+                    LabeledContent {
+                        HStack(spacing: 6) {
+                            Text("snowremote.com").font(.callout).foregroundStyle(.secondary)
+                            if copiedIP == "https://snowremote.com" {
+                                Image(systemName: "checkmark").font(.caption.weight(.semibold)).foregroundStyle(.green)
+                            }
+                        }
+                    } label: {
+                        Label("复制官网网址", systemImage: "doc.on.doc")
+                    }
+                }
+                .buttonStyle(.plain)
+            } header: {
+                Text("电脑端下载")
+            } footer: {
+                Text("在电脑浏览器访问 snowremote.com 下载 macOS、Windows 或 Linux 客户端。")
+            }
+
+            Section {
+                if let a = model.tailnetShown {
+                    NavigationLink {
+                        TailnetAccountView()
+                    } label: {
+                        HStack(spacing: 12) {
+                            TailnetAvatar(account: a, size: 40)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(a.title)
+                                Text(a.detail).font(.footnote).foregroundStyle(Color.secondary)
+                            }
+                            .lineLimit(1)
+                            if model.tailnetLeaving || model.tailnetOn && st.state == "starting" {
+                                Spacer(minLength: 0)
+                                ProgressView()
+                            }
+                        }
+                    }
+                } else {
+                    Button { model.tailnetLogin() } label: {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("登录 Tailscale")
+                                Text("用 Google、GitHub、Apple 等").font(.footnote).foregroundStyle(Color.secondary)
+                            }
+                            if model.tailnetWantLogin || model.tailnetLeaving {
+                                Spacer(minLength: 0)
+                                ProgressView()
+                            }
+                        }
+                    }
+                    .disabled(model.tailnetLeaving)
+                    NavigationLink {
+                        HeadscaleSignInView()
+                    } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("用自建服务器")
+                            Text("自己用 Headscale 搭的").font(.footnote).foregroundStyle(Color.secondary)
+                        }
+                    }
+                    .disabled(model.tailnetLeaving)
+                }
+            } header: {
+                Text("Tailscale")
+            }
+
+            Section("其他网络") {
+                NavigationLink {
+                    WireGuardSettingsView()
+                } label: {
+                    LabeledContent {
+                        Text(model.wireguardOn ? "已开启" : "未开启")
+                    } label: {
+                        Label("WireGuard", systemImage: "lock.shield")
+                    }
+                }
+                OtherNetworksLink()
             }
 
             if !localIPs.isEmpty || !tsIPs.isEmpty {
@@ -302,7 +384,7 @@ private struct MyDevicesView: View {
                 }
             }
         }
-        .navigationTitle("我的设备")
+        .navigationTitle("设备互联")
         .navigationBarTitleDisplayMode(.inline)
         .pairSheet($pairing)
         .onAppear { localIPs = Self.systemIPs() }
@@ -511,6 +593,9 @@ struct AboutView: View {
                 Text("用随机安装标识统计活跃量，发送平台和版本，不含远程操作内容。")
             }
             Section {
+                if let site = URL(string: "https://snowremote.com") {
+                    Link("官方网站 (snowremote.com)", destination: site)
+                }
                 if let terms = URL(string: AppModel.accountService + "/terms") {
                     Link("服务条款", destination: terms)
                 }
@@ -542,7 +627,7 @@ private struct PairDevicesView: View {
                 if model.group?.phase == "paired" {
                     Section {
                         Label("已关联", systemImage: "checkmark.circle.fill").foregroundStyle(.green).font(.headline)
-                        Text("回到「电脑」列表，点选要控制的电脑。首次连接会显示新的连接码，两边一致时，在电脑上点「允许」。")
+                        Text("回到「电脑」列表，点选要控制的电脑即可直接连接。")
                         Text("以后换网络也能从列表连接，不用重新匹配。").foregroundStyle(.secondary)
                     }
                 } else if let request = model.group?.request {
@@ -585,7 +670,7 @@ private struct PairDevicesView: View {
                     } header: {
                         Text("本机匹配码")
                     } footer: {
-                        Text("在另一台设备上点「关联设备」，输入上面的数字。请保持此页打开，收到申请后再确认。")
+                        Text("在另一台设备上点「关联设备」，输入上面的 6 位数字即可完成关联。")
                     }
                 } else {
                     Section {
@@ -602,7 +687,7 @@ private struct PairDevicesView: View {
                     } header: {
                         Text("输入另一台设备的匹配码")
                     } footer: {
-                        Text("在另一台手机的「设置」→「我的设备」点「查看匹配码」，或在电脑上点「关联设备」→「生成匹配码」。输入后，在出码设备上确认。")
+                        Text("在另一台手机的「设置」→「设备互联」点「查看匹配码」，或在电脑上点「关联设备」→「生成匹配码」，输入即可完成关联。")
                     }
                     if let message = model.group?.message, !message.isEmpty {
                         Text(message).foregroundStyle(.secondary)
@@ -613,6 +698,21 @@ private struct PairDevicesView: View {
                         }
                     } footer: {
                         Text("也可以让对方输入本机的匹配码，5 分钟内有效，仅可使用一次。")
+                    }
+                    Section {
+                        ShareLink(item: URL(string: "https://snowremote.com")!,
+                                  message: Text("在电脑打开下载 SnowRemote：https://snowremote.com")) {
+                            Label("发送电脑端下载链接 (snowremote.com)", systemImage: "laptopcomputer.and.arrow.down")
+                        }
+                        Button {
+                            UIPasteboard.general.string = "https://snowremote.com"
+                        } label: {
+                            Label("复制官网网址 snowremote.com", systemImage: "doc.on.doc")
+                        }
+                    } header: {
+                        Text("电脑端下载")
+                    } footer: {
+                        Text("电脑还未安装？在电脑浏览器访问 snowremote.com 下载 macOS、Windows 或 Linux 客户端。")
                     }
                 }
             }

@@ -15,17 +15,30 @@ func (s *Server) inGroup(id, key string) bool {
 	return !s.accountOff && key != "" && s.groupKeys[id] == key
 }
 
-// SetGroup permits members to request approval. Never grant control on
-// directory membership alone. Removal also closes existing LAN sessions.
+// pairedInGroup reports whether the peer joined this device group directly via a 6-digit pairing code
+// (as opposed to an unverified legacy account import), granting seamless WeType-style direct control.
+func (s *Server) pairedInGroup(id, key string) bool {
+	s.pairMu.Lock()
+	defer s.pairMu.Unlock()
+	return !s.accountOff && key != "" && s.groupKeys[id] == key && !s.groupLegacy[id]
+}
+
+// SetGroup updates active group members. Direct 6-digit paired members can connect immediately;
+// legacy-imported members rely on inheritedAccess. Removal closes existing sessions and revokes trust.
 func (s *Server) SetGroup(state devicegroup.State, removed []string) {
 	keys := map[string]string{}
+	legacy := map[string]bool{}
 	for _, d := range state.Devices {
 		if !d.Self {
 			keys[d.ID] = d.Key
+			if d.Legacy != "" {
+				legacy[d.ID] = true
+			}
 		}
 	}
 	s.pairMu.Lock()
 	s.groupKeys = keys
+	s.groupLegacy = legacy
 	s.groupRestoring = state.Restoring
 	s.syncInheritedLocked(state)
 	s.pairMu.Unlock()

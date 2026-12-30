@@ -10,12 +10,12 @@ import (
 
 // MARK: - 设置 beside the sidebar
 //
-// Five pages: 设备组与网络, 通用, 设备连接, MCP and 关于. Nothing on them is folded away: every setting shows, in the group it
+// Four pages: 设备互联, 通用, MCP and 关于. Nothing on them is folded away: every setting shows, in the group it
 // belongs to. The pages in desktopPrefsUp open from another, with a link back to it. The servers and
-// their keys are under 全部设备.
+// their keys are under 设备互联.
 
 // desktopPrefsPages are the pages the sidebar lists.
-var desktopPrefsPages = []string{"account", "general", "connections", "mcp", "about"}
+var desktopPrefsPages = []string{"account", "general", "mcp", "about"}
 
 // desktopPrefsUp is the page each of the others opens from.
 var desktopPrefsUp = map[string]string{
@@ -30,10 +30,8 @@ func desktopPrefsPage(sub string) string {
 		return sub
 	}
 	switch sub {
-	case "tailscale":
+	case "tailscale", "connections", "connlog":
 		return "account"
-	case "connlog":
-		return "connections"
 	case "host", "control":
 		return "general"
 	}
@@ -55,13 +53,11 @@ func desktopPrefsTitle(page string) string {
 	case "about":
 		return tr("关于")
 	case "account":
-		return tr("设备组与网络")
+		return tr("设备互联")
 	case "tailnet-account":
 		return tr("Tailscale 账号")
 	case "tailnet-add":
 		return tr("自建服务器")
-	case "connections":
-		return tr("设备连接")
 	case "wireguard":
 		return "WireGuard"
 	case "feedback":
@@ -101,8 +97,6 @@ func (a *App) renderDesktopPrefs(c *ui.Context) {
 				a.prefsSub = "feedback"
 			}
 		})
-	case "connections":
-		a.renderConnectPrefs(c)
 	case "mcp":
 		a.renderMCPPreferences(c)
 	case "wireguard":
@@ -158,7 +152,7 @@ func (a *App) renderConnectPrefs(c *ui.Context) {
 	if a.localHost != nil {
 		rows = append(rows, a.addressRow)
 	}
-	prefsRows(c, rows...)
+	prefsSection(c, tr("本机连接与权限"), func() { prefsRows(c, rows...) })
 	a.renderPrivacyPrefs(c)
 	if mic := a.micRows(); len(mic) > 0 {
 		prefsSection(c, tr("手机麦克风"), func() { prefsRows(c, mic...) })

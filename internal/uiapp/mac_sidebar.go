@@ -113,7 +113,6 @@ func (a *App) renderSidebarCard(c *ui.Context, barH float32) {
 			return // 我的设备 at the top goes back, and 关于 has the version
 		}
 		a.renderSidebarPhoneFiles(c)
-		a.renderSidebarAllDevicesRow(c)
 		// Padding, not a margin, which would push the full-width line out over the card's right edge.
 		ui.Box(c).FillWidth().Shrink(0).Padding(0, sideInset+4).Children(func() {
 			ui.Box(c).FillWidth().Height(0.5).Background(t.Text.Alpha(0.07))
@@ -225,7 +224,7 @@ func (a *App) buildComputerSwitchMenu(m *ui.Menu) {
 		m.Item(tr("还没有电脑")).Disabled(true)
 	}
 	m.Separator()
-	if m.Item(tr("全部设备")).Chosen() {
+	if m.Item(tr("设备互联")).Chosen() {
 		a.page, a.deviceSel = navDevices, "all"
 		a.leaveStreamIfOpen()
 	}
@@ -297,7 +296,7 @@ func (a *App) renderSidebarSettings(c *ui.Context) {
 	q := strings.ToLower(strings.TrimSpace(a.deviceSearch))
 	cur := desktopPrefsParent(desktopPrefsPage(a.prefsSub))
 	ui.Column(c).FillWidth().Gap(1).Children(func() {
-		if a.sidePlace(c, "side-back", "chevron.left", svgChevronLeft, tr("我的设备"), false, nil) {
+		if a.sidePlace(c, "side-back", "chevron.left", svgChevronLeft, tr("返回"), false, nil) {
 			a.page = navDevices
 			a.prefsSub = ""
 			a.deviceSearch = ""
@@ -309,11 +308,10 @@ func (a *App) renderSidebarSettings(c *ui.Context) {
 			words string // what searching finds it by, besides its name
 		}
 		places := map[string]place{
-			"account":     {"person.crop.circle", svgUser, tr("设备组 匹配码 关联设备 控制服务器 在线设备") + " Tailscale Headscale WireGuard SnowRemote " + tr("自己的网络")},
-			"general":     {"gearshape", svgGear, tr("被控制 远程控制 权限 保持唤醒 合盖 开机时打开 菜单栏 关闭窗口 语言") + " " + thisComputerName()},
-			"connections": {"laptopcomputer.and.iphone", svgLaptop, tr("局域网 陌生设备 请求连接 连接记录 有设备连上、收到消息或文件时通知 本机地址")},
-			"mcp":         {"apple.terminal", svgTerminal, "Codex Claude Code SSH AI " + tr("终端")},
-			"about":       {"info.circle", svgInfo, tr("版本 检查更新 自动安装更新 测试版 反馈 意见 建议 问题")},
+			"account": {"laptopcomputer.and.iphone", svgDevices, tr("设备互联 设备组 匹配码 关联设备 控制服务器 在线设备 局域网 陌生设备 请求连接 连接记录 有设备连上、收到消息或文件时通知 本机地址 剪贴板 隐私屏保 手机麦克风 虚拟显示器") + " Tailscale Headscale WireGuard SnowRemote " + tr("自己的网络")},
+			"general": {"gearshape", svgGear, tr("被控制 远程控制 权限 保持唤醒 合盖 开机时打开 菜单栏 关闭窗口 语言") + " " + thisComputerName()},
+			"mcp":     {"apple.terminal", svgTerminal, "Codex Claude Code SSH AI " + tr("终端")},
+			"about":   {"info.circle", svgInfo, tr("版本 检查更新 自动安装更新 测试版 反馈 意见 建议 问题")},
 		}
 		shown := 0
 		for _, key := range desktopPrefsPages {
@@ -494,7 +492,7 @@ func (a *App) renderSidebarFoot(c *ui.Context) {
 	signed := a.grouped() || running
 	name := tr("关联设备")
 	if a.grouped() {
-		name = tr("我的设备组")
+		name = tr("设备组")
 	} else if running {
 		name = firstNonEmpty(a.tailnetName(), "Tailscale")
 	}

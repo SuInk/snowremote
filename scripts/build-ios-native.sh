@@ -99,10 +99,10 @@ a,b,c=map(int,m.groups()); print(a*1000000+b*1000+c)' "$VERSION")"
     if [[ "$MODE" == release ]]; then
       echo "== 归档 iOS $VERSION ($BUILD_NUM)…"
       ARCHIVE="$STAGE/AnyRemote.xcarchive"
-      xcodebuild "${COMMON[@]}" -archivePath "$ARCHIVE" archive | tail -n 6
+      xcodebuild "${COMMON[@]}" -allowProvisioningUpdates -archivePath "$ARCHIVE" archive | tail -n 6
       APP="$ARCHIVE/Products/Applications/AnyRemote.app"
       echo "== 导出 App Store IPA（不上传）…"
-      xcodebuild -exportArchive -archivePath "$ARCHIVE" \
+      xcodebuild -exportArchive -allowProvisioningUpdates -archivePath "$ARCHIVE" \
         -exportOptionsPlist "$OPTIONS" -exportPath "$STAGE/export" | tail -n 6
       STORE_IPAS=("$STAGE/export/"*.ipa)
       [[ ${#STORE_IPAS[@]} == 1 && -f "${STORE_IPAS[0]}" ]] || { echo "Expected one App Store IPA" >&2; exit 1; }

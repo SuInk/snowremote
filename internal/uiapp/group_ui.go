@@ -284,7 +284,7 @@ func (a *App) pairControls(c *ui.Context) {
 	switch s.Phase {
 	case "paired":
 		ui.Text(c, tr("已关联")).FontSize(18).FontWeight(600).TextColor(c.Theme().Success)
-		hint("设备已加入「我的设备」。在控制端点选电脑，两边显示的连接码一致时，在被控电脑上点「允许」。")
+		hint("设备已加入「设备互联」，现在可以直接连接组内的电脑。")
 		return
 	case "waiting":
 		ui.Text(c, tr("等待对方确认")).FontSize(16).FontWeight(600)
@@ -307,7 +307,7 @@ func (a *App) pairControls(c *ui.Context) {
 		})
 	} else {
 		if len(s.Code) == 6 {
-			hint("在另一台设备打开「关联设备」，输入下方匹配码，然后回到这里确认。")
+			hint("在另一台设备打开「关联设备」，输入下方匹配码即可完成关联。")
 			ui.Text(c, s.Code[:3]+" "+s.Code[3:]).FontSize(32).FontWeight(600)
 			hint("匹配码 5 分钟内有效，仅可使用一次")
 			ui.Text(c, tr("有效至")+" "+time.Unix(s.Expires, 0).Format("15:04:05")).FontSize(12).TextColor(c.Theme().TextMuted)
@@ -316,11 +316,16 @@ func (a *App) pairControls(c *ui.Context) {
 			}
 			return
 		}
-		hint("两台设备都打开 SnowRemote。生成匹配码后，在另一台设备的「关联设备」里输入。")
+		hint("两台设备都打开 SnowRemote（未安装可访问 snowremote.com 下载）。生成匹配码后，在另一台设备的「关联设备」里输入。")
 
-		if macButton(c.Key("group-code"), tr("生成匹配码"), false).Clicked() {
-			a.group.Command("create", "")
-		}
+		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+			if macButton(c.Key("group-code"), tr("生成匹配码"), false).Clicked() {
+				a.group.Command("create", "")
+			}
+			if macLink(c, "pair-open-site", tr("打开官网 snowremote.com")) {
+				c.OpenURL("https://snowremote.com")
+			}
+		})
 		hint("另一台设备已经显示匹配码？在这里输入。")
 		ui.Row(c).FillWidth().Gap(10).Children(func() {
 			input := styledField(c, ui.TextInput(c.Key("group-input"), &a.matchInput).Autocorrect(false).Placeholder(tr("输入对方的 6 位匹配码"))).Grow(1)
@@ -334,40 +339,120 @@ func (a *App) pairControls(c *ui.Context) {
 		ui.Text(c, tr(s.Message)).FontSize(13).TextColor(c.Theme().TextMuted)
 	}
 }
+func groupMemberPlatformComputer(platform, name string) bool {
+	switch platform {
+	case "ios", "android":
+		return false
+	case "":
+		return !isPhoneName(name)
+	}
+	return true
+}
+
 func (a *App) renderDeviceGroup(c *ui.Context) {
-	card(c, func() {
-		ui.Text(c, tr("我的设备组")).FontSize(15).FontWeight(600)
-		if macButton(c.Key("group-add"), tr("关联设备"), true).Clicked() {
-			a.openPairDialog()
-		}
-		s := a.group.State()
-		if s.Message != "" {
-			ui.Text(c, tr(s.Message)).FontSize(12).TextColor(c.Theme().TextMuted)
-		}
-		for _, d := range s.Devices {
-			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-				title, action := askerName(d.Name), tr("移除")
+	t := c.Theme()
+	s := a.group.State()
+	devices := make([]devicegroup.Device, len(s.Devices))
+	copy(devices, s.Devices)
+	// Order cleanly: this device first, then online devices, then offline devices.
+	for i := 0; i < len(devices); i++ {
+		for j := i + 1; j < len(devices); j++ {
+			rank := func(d devicegroup.Device) int {
 				if d.Self {
-					title += " · " + tr("本机")
-					action = tr("退出设备组")
-				} else if d.Online {
-					title += " · " + tr("在线")
-				} else {
-					title += " · " + tr("离线")
+					return 0
 				}
-				ui.Text(c, title).FontSize(13).SingleLine().Grow(1)
-				if a.groupRemoveID == d.ID {
-					if macButton(c.Key("keep-"+d.ID), tr("取消"), false).Clicked() {
-						a.groupRemoveID = ""
-					}
-					if dangerButton(c, "yes-"+d.ID, tr("确认")+action) {
-						a.group.Command("remove", d.ID)
-						a.groupRemoveID = ""
-					}
-				} else if macButton(c.Key("remove-"+d.ID), action, false).Clicked() {
-					a.groupRemoveID = d.ID
+				if d.Online {
+					return 1
 				}
+				return 2
+			}
+			ri, rj := rank(devices[i]), rank(devices[j])
+			if rj < ri || (rj == ri && strings.ToLower(devices[j].Name) < strings.ToLower(devices[i].Name)) {
+				devices[i], devices[j] = devices[j], devices[i]
+			}
+		}
+	}
+
+	ui.Column(c).FillWidth().Gap(8).Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Padding(0, 2).Children(func() {
+			ui.Text(c, tr("设备组")).FontSize(13).FontWeight(600).TextColor(t.Text.Alpha(0.88)).Grow(1).SingleLine()
+			if len(devices) > 0 {
+				if macButton(c.Key("group-add"), tr("关联设备"), true).Clicked() {
+					a.openPairDialog()
+				}
+			}
+		})
+
+		var rows []func(*ui.Context)
+		if len(devices) == 0 {
+			rows = append(rows, func(c *ui.Context) {
+				macSettingRow(c, tr("用匹配码关联设备"), tr("输入 6 位一次性匹配码，跨网络也能一步直连"), func() {
+					if macButton(c.Key("group-add"), tr("关联设备"), true).Clicked() {
+						a.openPairDialog()
+					}
+				})
 			})
+		} else {
+			for _, d := range devices {
+				d := d
+				rows = append(rows, func(c *ui.Context) {
+					name := askerName(d.Name)
+					status, dot := tr("离线"), t.TextMuted
+					action := tr("移除")
+					if d.Self {
+						status, dot = tr("本机"), macAccent(t)
+						action = tr("退出设备组")
+					} else if d.Online {
+						status, dot = tr("在线"), t.Success
+					}
+					sym, ic := "iphone", svgPhone
+					if groupMemberPlatformComputer(d.Platform, d.Name) {
+						sym, ic = "laptopcomputer", svgLaptop
+					}
+					ui.Row(c.Key("grp-row-"+d.ID)).FillWidth().MinHeight(52).Padding(8, 14).Gap(12).AlignItems(ui.Center).Children(func() {
+						ui.Box(c).Size(32, 32).Radius(9).Shrink(0).Center().Background(t.Text.Alpha(0.08)).Children(func() {
+							sf(c, sym, ic, 16).Color(t.Text.Alpha(0.80))
+						})
+						ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+							ui.Text(c, name).FontSize(13.5).FontWeight(500).SingleLine()
+							ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
+								statusDotSmall(c, dot)
+								ui.Text(c, status).FontSize(12).TextColor(t.TextMuted).SingleLine()
+							})
+						})
+						if a.groupRemoveID == d.ID {
+							if macButton(c.Key("keep-"+d.ID), tr("取消"), false).Clicked() {
+								a.groupRemoveID = ""
+							}
+							if dangerButton(c, "yes-"+d.ID, tr("确认")+action) {
+								a.group.Command("remove", d.ID)
+								a.groupRemoveID = ""
+							}
+						} else if macButton(c.Key("remove-"+d.ID), action, false).Clicked() {
+							a.groupRemoveID = d.ID
+						}
+					})
+				})
+			}
+		}
+
+		rows = append(rows, func(c *ui.Context) {
+			macSettingRow(c, tr("下载手机与其他电脑端"), tr("在另一台设备浏览器访问 snowremote.com 安装客户端"), func() {
+				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+					if macButton(c.Key("site-copy"), tr("复制网址"), false).Clicked() {
+						c.WriteClipboard("https://snowremote.com")
+						c.Toast(tr("已复制 https://snowremote.com"))
+					}
+					if macButton(c.Key("site-open"), tr("打开官网"), false).Clicked() {
+						c.OpenURL("https://snowremote.com")
+					}
+				})
+			})
+		})
+
+		prefsRows(c, rows...)
+		if s.Message != "" {
+			ui.Text(c, tr(s.Message)).FontSize(12).TextColor(t.TextMuted).Padding(0, 2)
 		}
 	})
 }
@@ -381,6 +466,7 @@ func (a *App) renderGroupPrefs(c *ui.Context) {
 			}
 		})
 	})
+	a.renderConnectPrefs(c)
 }
 func (a *App) groupMark(c *ui.Context, size float32) {
 	sf(c, "network", svgNetwork, size).Color(c.Theme().Accent)

@@ -285,11 +285,40 @@ struct ComputerList: View {
                 }
 
                 if q.isEmpty {
-                    Section {
-                        if all.isEmpty && !model.grouped {
-                            Text("在电脑上打开 SnowRemote。两端连接同一 Wi-Fi，或登录同一 Tailscale 账号。通过 Tailscale 首次发现可能需要约一分钟。")
-                                .font(.subheadline).foregroundStyle(.secondary)
+                    if all.isEmpty && !model.grouped {
+                        Section {
+                            VStack(alignment: .leading, spacing: 10) {
+                                Label(say("在电脑上安装 SnowRemote", "Install SnowRemote on your computer"), systemImage: "laptopcomputer.and.arrow.down")
+                                    .font(.subheadline.weight(.semibold))
+                                Text(say("在电脑浏览器打开 snowremote.com 下载安装（支持 macOS、Windows、Linux）。安装后同一 Wi-Fi 会自动出现，跨网络点下方匹配码一步直连。",
+                                         "Visit snowremote.com on your computer to download for macOS, Windows, or Linux. Computers on the same Wi-Fi appear automatically, or pair across networks with a 6-digit code."))
+                                    .font(.footnote)
+                                    .foregroundStyle(.secondary)
+                                HStack(spacing: 10) {
+                                    ShareLink(item: URL(string: "https://snowremote.com")!,
+                                              message: Text(say("在电脑打开下载 SnowRemote：https://snowremote.com", "Download SnowRemote on your computer: https://snowremote.com"))) {
+                                        Label(say("发给电脑", "Send to PC"), systemImage: "square.and.arrow.up")
+                                            .font(.footnote.weight(.medium))
+                                            .padding(.horizontal, 12).padding(.vertical, 7)
+                                            .background(Color.accentColor.opacity(0.14), in: Capsule())
+                                    }
+                                    .buttonStyle(.borderless)
+                                    Button {
+                                        UIPasteboard.general.string = "https://snowremote.com"
+                                    } label: {
+                                        Label(say("复制 snowremote.com", "Copy snowremote.com"), systemImage: "doc.on.doc")
+                                            .font(.footnote.weight(.medium))
+                                            .padding(.horizontal, 12).padding(.vertical, 7)
+                                            .background(Color.secondary.opacity(0.12), in: Capsule())
+                                    }
+                                    .buttonStyle(.borderless)
+                                }
+                            }
+                            .padding(.vertical, 4)
                         }
+                        .modifier(NotArranged(on: arranging))
+                    }
+                    Section {
                         Button { signingIn = true } label: {
                             Text(say("用匹配码关联设备", "Pair a device with a code")).font(.footnote).foregroundStyle(Color.accentColor)
                                 .frame(maxWidth: .infinity)
@@ -1954,7 +1983,7 @@ private struct NearbyDiscoverySheet: View {
                                 .foregroundStyle(.secondary)
                             Text("暂时没有发现新设备")
                                 .font(.subheadline.weight(.medium))
-                            Text("请确认电脑已打开 SnowRemote，两端连接了同一 Wi-Fi 或登录了同一 Tailscale 账号。")
+                            Text("请先在电脑浏览器访问 snowremote.com 下载并打开 SnowRemote，保持同一 Wi-Fi 或用匹配码关联。")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                                 .multilineTextAlignment(.center)

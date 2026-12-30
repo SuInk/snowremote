@@ -314,9 +314,34 @@ func (a *App) renderSidebarDevices(c *ui.Context) {
 		}
 	}
 	ui.Column(c).FillWidth().Gap(2).Children(func() {
+		allSelected := a.page == navDevices && a.showingAllDevices()
+		total := len(a.desktopDevices())
+		hdr := ui.ButtonBase(c.Key("side-all-devices")).FillWidth().Height(32).Padding(0, 8).Radius(8).Gap(8).
+			AlignItems(ui.Center).Label(tr("设备互联")).Selected(allSelected).FocusRing(false)
+		sideFill(c, hdr, allSelected)
+		hdr.Children(func() {
+			ui.Box(c).Size(16, 16).Shrink(0).Center().Children(func() {
+				sf(c, "macbook.and.iphone", svgDevices, 14).Color(sideTint(t, allSelected))
+			})
+			weight := 600
+			col := t.TextMuted
+			if allSelected {
+				col = t.Text.Alpha(0.95)
+			}
+			ui.Text(c, tr("设备互联")).FontSize(12.5).FontWeight(weight).TextColor(col).Grow(1).SingleLine()
+			if total > 0 {
+				ui.Text(c, fmt.Sprintf("%d", total)).FontSize(11.5).FontFeatures("tnum").TextColor(t.TextMuted).Shrink(0).SingleLine()
+			}
+		})
+		if hdr.Clicked() {
+			a.deviceSel = "all"
+			a.page = navDevices
+			a.leaveStreamIfOpen()
+		}
+		ui.Box(c).Height(2)
 		for _, sec := range sections {
 			if sec.name != "" {
-				ui.Column(c).FillWidth().Gap(2).Padding(0, 0, 10, 0).Children(func() {
+				ui.Column(c).FillWidth().Gap(2).Padding(4, 0, 8, 0).Children(func() {
 					a.renderGroupHeader(c, sec.name, len(sec.rows))
 					if !a.groupFolded(sec.name) {
 						for _, d := range sec.rows {
@@ -326,7 +351,6 @@ func (a *App) renderSidebarDevices(c *ui.Context) {
 				})
 				continue
 			}
-			ui.Text(c, tr("我的设备")).FontSize(12).FontWeight(600).TextColor(t.TextMuted).Padding(0, 8, 4, 8).SingleLine()
 			for _, d := range sec.rows {
 				a.renderDeviceRow(c, d, shortcutOf[orderID(d)])
 			}

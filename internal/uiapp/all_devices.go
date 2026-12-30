@@ -16,7 +16,7 @@ import (
 // renderAllDevicesBar is the page's bar: its name, then search, 排序 and ＋.
 func (a *App) renderAllDevicesBar(c *ui.Context, rightInset float32) {
 	a.renderPageBar(c, rightInset, func() {
-		ui.Text(c, tr("全部设备")).FontSize(17).FontWeight(600).SingleLine()
+		ui.Text(c, tr("设备互联")).FontSize(17).FontWeight(600).SingleLine()
 	}, nil, func() {
 		a.barSearch(c, "all-search", &a.devicesQuery, tr("搜索设备"))
 		barMenu(barIcon(c, "all-sort", "arrow.up.arrow.down", svgSort, tr("排序"), false), 200, a.buildDeviceSortMenu)
@@ -204,15 +204,17 @@ func (a *App) renderPairingIntro(c *ui.Context) {
 		return
 	}
 	ui.Column(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, tr("连接你的电脑")).FontSize(17).FontWeight(600)
-		ui.Text(c, tr("同一 Wi-Fi 下，可直接查找电脑。")).FontSize(13).TextColor(c.Theme().TextMuted)
-		ui.Text(c, tr("换网络也想连？用匹配码关联一次即可。")).FontSize(13).TextColor(c.Theme().TextMuted)
+		ui.Text(c, tr("连接你的电脑与手机")).FontSize(17).FontWeight(600)
+		ui.Text(c, tr("在其他设备浏览器访问 snowremote.com 下载安装，同一 Wi-Fi 可自动发现，跨网络输入 6 位匹配码一步直连。")).FontSize(13).LineHeight(1.45).TextColor(c.Theme().TextMuted).TextAlign(ui.Center)
 		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
 			if macButton(c.Key("pair-device"), tr("关联设备"), true).Clicked() {
 				a.openPairDialog()
 			}
 			if macButton(c.Key("card-nearby"), tr("查找附近的电脑"), false).Clicked() {
 				a.addOpen = true
+			}
+			if macButton(c.Key("intro-site"), tr("打开官网"), false).Clicked() {
+				c.OpenURL("https://snowremote.com")
 			}
 		})
 	})

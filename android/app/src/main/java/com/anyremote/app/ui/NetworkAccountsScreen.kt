@@ -228,7 +228,7 @@ internal fun TailnetAvatar(a: TailnetAccount?, size: Dp) {
 
 /// The Tailscale or Headscale account: who, its switch, the devices on it, signing out.
 @Composable
-private fun TailnetAccountPage(model: AppModel, close: () -> Unit) {
+internal fun TailnetAccountPage(model: AppModel, close: () -> Unit) {
     val tn = model.tailnet
     val st = tn.status
     val a = st.shown
@@ -293,7 +293,7 @@ private fun pathText(p: TailnetStatus.Peer): String = when (p.path) {
 
 /// 用自建服务器: signing in on the person's own Headscale server.
 @Composable
-private fun HeadscaleSignInPage(model: AppModel, close: () -> Unit) {
+internal fun HeadscaleSignInPage(model: AppModel, close: () -> Unit) {
     val tn = model.tailnet
     val st = tn.status
     val ctx = LocalContext.current
@@ -363,10 +363,10 @@ internal fun OwnNetworksPage(model: AppModel, close: () -> Unit) {
 }
 
 @Composable
-private fun WireGuardPage(model: AppModel, close: () -> Unit) = SubPage("WireGuard", close) { item { WireGuardGroup(model.wireguard) } }
+internal fun WireGuardPage(model: AppModel, close: () -> Unit) = SubPage("WireGuard", close) { item { WireGuardGroup(model.wireguard) } }
 
 @Composable
-private fun OtherNetworksRow(open: () -> Unit) = IconRow(Icons.Outlined.Hub, say("用 IP 或域名连接", "Connect by IP or hostname"), "系统 Tailscale、ZeroTier、EasyTier 等", onClick = open)
+internal fun OtherNetworksRow(open: () -> Unit) = IconRow(Icons.Outlined.Hub, say("用 IP 或域名连接", "Connect by IP or hostname"), "系统 Tailscale、ZeroTier、EasyTier 等", onClick = open)
 
 /// 其他组网方式: a computer with SnowRemote on a network another app makes, by its address there.
 @Composable

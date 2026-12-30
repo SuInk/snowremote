@@ -386,7 +386,7 @@ struct OwnNetworksView: View {
     }
 }
 
-private struct OtherNetworksLink: View {
+struct OtherNetworksLink: View {
     var body: some View {
         NavigationLink {
             OtherNetworkView()

@@ -1478,5 +1478,22 @@
   "本机屏幕可能保持解锁，现场的人可以查看和操作你的桌面。请确认这台电脑所在的环境安全。": "The PC may stay unlocked. Anyone nearby could see and use your desktop. Proceed only if the PC is in a secure location.",
   "断开并交回本机": "Disconnect and return to console",
   "Windows 会话已断开": "Windows session disconnected",
-  "请稍候。若未显示登录界面，请用同一账号登录本机或重新连接 RDP，在 Windows 端 SnowRemote「设置 › 通用」中开启或更新「控制管理员窗口和锁屏」。": "If the sign-in screen doesn’t appear shortly, sign in locally or reconnect via RDP with the same account. In SnowRemote for Windows, open Settings › General and enable or update “Control administrator windows and the lock screen”."
+  "请稍候。若未显示登录界面，请用同一账号登录本机或重新连接 RDP，在 Windows 端 SnowRemote「设置 › 通用」中开启或更新「控制管理员窗口和锁屏」。": "If the sign-in screen doesn’t appear shortly, sign in locally or reconnect via RDP with the same account. In SnowRemote for Windows, open Settings › General and enable or update “Control administrator windows and the lock screen”.",
+  "设备互联": "Devices & Network",
+  "本机连接与权限": "Host Connections & Access",
+  "设备已加入「设备互联」。在控制端点选电脑，两边显示的连接码一致时，在被控电脑上点「允许」。": "The device is now linked in Devices & Network. Select the computer, compare the connection codes, then click Allow on the computer.",
+  "在「设备互联」添加 SSH 服务器并验证指纹。": "Add an SSH server in Devices & Network and verify its fingerprint.",
+  "设备互联 设备组 匹配码 关联设备 控制服务器 在线设备 局域网 陌生设备 请求连接 连接记录 有设备连上、收到消息或文件时通知 本机地址 剪贴板 隐私屏保 手机麦克风 虚拟显示器": "Devices & Network Device group Pairing code Pair device Control server Online devices LAN Strangers Request connection Connection log Notifications Local IP address Clipboard Privacy screen Phone microphone Virtual display",
+  "设备已加入「设备互联」，现在可以直接连接组内的电脑。": "The device is now linked in Devices & Network. You can connect to computers in your group directly.",
+  "在另一台设备打开「关联设备」，输入下方匹配码即可完成关联。": "Open Pair Device on the other device and enter the code below to pair.",
+  "两台设备都打开 SnowRemote（未安装可访问 snowremote.com 下载）。生成匹配码后，在另一台设备的「关联设备」里输入。": "Open SnowRemote on both devices (download at snowremote.com). Generate a code here, then enter it under Pair Device on the other device.",
+  "打开官网 snowremote.com": "Open snowremote.com",
+  "输入 6 位一次性匹配码，跨网络也能一步直连": "Enter a one-time 6-digit code to pair and connect directly across networks",
+  "下载手机与其他电脑端": "Download for phones & computers",
+  "在另一台设备浏览器访问 snowremote.com 安装客户端": "Visit snowremote.com on your phone or another computer to install",
+  "复制网址": "Copy URL",
+  "打开官网": "Open website",
+  "已复制 https://snowremote.com": "Copied https://snowremote.com",
+  "连接你的电脑与手机": "Connect your computers and phones",
+  "在其他设备浏览器访问 snowremote.com 下载安装，同一 Wi-Fi 可自动发现，跨网络输入 6 位匹配码一步直连。": "Visit snowremote.com on your other devices to install. Devices on the same Wi-Fi appear automatically, or pair across networks with a 6-digit code."
 }

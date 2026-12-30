@@ -345,11 +345,11 @@ func TestHiddenSidebarSwitchesFromTheName(t *testing.T) {
 	if !tt.HasText("不在线") || !tt.HasText("添加电脑…") {
 		t.Fatalf("no menu: %v", tt.Texts())
 	}
-	if err := tt.Click("全部设备"); err != nil {
+	if err := tt.Click("设备互联"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
 	if a.deviceSel != "all" {
-		t.Errorf("全部设备 led to %q", a.deviceSel)
+		t.Errorf("设备互联 led to %q", a.deviceSel)
 	}
 }

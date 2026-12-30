@@ -171,7 +171,7 @@ func TestDesktopLayout(t *testing.T) {
 	tt := ui.NewTesterWith(a.View, 1120, 760, ui.TesterOptions{})
 	tt.SetScale(2)
 	if !pump(t, tt, 3*time.Second, func() bool {
-		return tt.HasText("我的设备") && tt.HasText(thisComputerName()) && !tt.HasText("帮别人远程协助")
+		return tt.HasText("设备互联") && tt.HasText(thisComputerName()) && !tt.HasText("帮别人远程协助")
 	}) {
 		t.Fatalf("desktop home; texts: %v", tt.Texts())
 	}
@@ -258,7 +258,7 @@ func TestPreferencesAreFew(t *testing.T) {
 	}
 	stay, _ := closeStaysText()
 	if !pump(t, tt, 2*time.Second, func() bool {
-		for _, w := range []string{"设备组与网络", "通用", "保持唤醒", "开机时打开", "语言", "设备连接", "关于", stay} {
+		for _, w := range []string{"设备互联", "通用", "保持唤醒", "开机时打开", "语言", "关于", stay} {
 			if !tt.HasText(w) {
 				return false
 			}
@@ -297,9 +297,9 @@ func TestPreferencesAreFew(t *testing.T) {
 			t.Fatalf("%s did not open; texts: %v", label, tt.Texts())
 		}
 	}
-	// What opens from a page has a link back to it.
-	click("设备连接", "局域网里的陌生设备可以请求连接", "有设备连上、收到消息或文件时通知", "本机地址", "连接记录", "还没有设备连过这台 Mac")
-	gone("设备连接", "共享剪贴板", "让路由器帮忙直连")
+	// 设备互联 merges device group, Tailscale, WireGuard, LAN incoming permissions, and connection history.
+	click("设备互联", "局域网里的陌生设备可以请求连接", "有设备连上、收到消息或文件时通知", "本机地址", "连接记录", "还没有设备连过这台 Mac")
+	gone("设备互联", "共享剪贴板", "让路由器帮忙直连")
 	flip := func(label string) {
 		t.Helper()
 		sw, ok := tt.AccessByRole(ui.RoleSwitch, label)
@@ -318,13 +318,13 @@ func TestPreferencesAreFew(t *testing.T) {
 		t.Error("notifications were not restored")
 	}
 	a.settings.ClipboardShareOff, a.settings.PortMappingOff = true, true // by an earlier version: it can be undone
-	click("设备连接", "共享剪贴板", "让路由器帮忙直连")
+	click("设备互联", "共享剪贴板", "让路由器帮忙直连")
 	flip("共享剪贴板")
 	flip("让路由器帮忙直连")
 	if a.settings.ClipboardShareOff || a.settings.PortMappingOff {
 		t.Error("what an earlier version turned off can't be turned on again")
 	}
-	click("设备连接", "连接记录")
+	click("设备互联", "连接记录")
 	snap(t, tt, "desktop_prefs_connections.png")
 	click("关于", "反馈问题或建议")
 	snap(t, tt, "desktop_prefs_about.png")
@@ -334,10 +334,10 @@ func TestPreferencesAreFew(t *testing.T) {
 	if tt.HasText("SnowRemote " + shownVersion()) {
 		t.Error("the version is at the foot of 设置's sidebar; it is in 关于")
 	}
-	click("设备组与网络", "登录 Tailscale", "用自建服务器", "其他网络", "WireGuard")
-	click("WireGuard", "返回 设备组与网络", "用你自己的网络连接，一般不用开")
+	click("设备互联", "登录 Tailscale", "用自建服务器", "其他网络", "WireGuard")
+	click("WireGuard", "返回 设备互联", "用你自己的网络连接，一般不用开")
 	snap(t, tt, "desktop_prefs_wireguard.png")
-	click("返回 设备组与网络", "其他网络")
+	click("返回 设备互联", "其他网络")
 
 	// The narrow layout's page names open the page each is part of here.
 	for sub, want := range map[string]string{"host": "保持唤醒", "control": "保持唤醒", "tailscale": "登录 Tailscale", "wireguard": "WireGuard", "connlog": "连接记录"} {
@@ -350,18 +350,21 @@ func TestPreferencesAreFew(t *testing.T) {
 	// Searching finds a page by what is on it.
 	a.prefsSub, a.deviceSearch = "general", "测试版"
 	tt.Frame()
-	gone("a search for 测试版", "设备组与网络")
+	gone("a search for 测试版", "设备互联")
 	if !tt.HasText("关于") {
 		t.Error("测试版 should find 关于")
 	}
 	a.deviceSearch = "剪贴板"
 	tt.Frame()
-	gone("a search for 剪贴板", "设备组与网络", "关于")
+	gone("a search for 剪贴板", "MCP", "关于")
+	if !tt.HasText("设备互联") {
+		t.Error("剪贴板 should find 设备互联")
+	}
 	a.deviceSearch = "headscale"
 	tt.Frame()
 	gone("a search for headscale", "关于", "没有符合的设置")
-	if !tt.HasText("设备组与网络") {
-		t.Error("headscale should find 账号")
+	if !tt.HasText("设备互联") {
+		t.Error("headscale should find 设备互联")
 	}
 }
 

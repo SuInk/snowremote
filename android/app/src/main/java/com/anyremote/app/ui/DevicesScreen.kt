@@ -480,9 +480,38 @@ fun ComputerList(
                 Box(Modifier.clip(RoundedCornerShape(8.dp)).clickable { failure = f }.padding(horizontal = 8.dp, vertical = 12.dp)) { FailureLabel(f.label) }
             }
             if (query.isEmpty() && all.isEmpty() && !model.group.joined) {
-                Text("在电脑上打开 SnowRemote。两端连接同一 Wi-Fi，或登录同一 Tailscale 账号。通过 Tailscale 首次发现可能需要约一分钟。",
-                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp))
+                val ctx = androidx.compose.ui.platform.LocalContext.current
+                val clip = androidx.compose.ui.platform.LocalClipboardManager.current
+                DeviceCard {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        androidx.compose.material3.Text(say("在电脑上安装 SnowRemote", "Install SnowRemote on your computer"), style = androidx.compose.material3.MaterialTheme.typography.titleSmall, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+                        androidx.compose.material3.Text(
+                            say("在电脑浏览器打开 snowremote.com 下载安装（支持 macOS、Windows、Linux）。安装后同一 Wi-Fi 会自动出现，跨网络点下方匹配码一步直连。",
+                                "Visit snowremote.com on your computer to download for macOS, Windows, or Linux. Same Wi-Fi computers appear automatically, or pair across networks with a 6-digit code."),
+                            style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
+                            color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            androidx.compose.material3.FilledTonalButton(
+                                onClick = {
+                                    val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                                        type = "text/plain"
+                                        putExtra(android.content.Intent.EXTRA_TEXT, "在电脑打开下载 SnowRemote：https://snowremote.com")
+                                    }
+                                    runCatching { ctx.startActivity(android.content.Intent.createChooser(send, "发送下载链接到电脑")) }
+                                },
+                                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                            ) { androidx.compose.material3.Text(say("发给电脑", "Send to PC"), style = androidx.compose.material3.MaterialTheme.typography.labelMedium) }
+                            androidx.compose.material3.OutlinedButton(
+                                onClick = {
+                                    clip.setText(androidx.compose.ui.text.AnnotatedString("https://snowremote.com"))
+                                    model.alert = "已复制 https://snowremote.com"
+                                },
+                                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                            ) { androidx.compose.material3.Text(say("复制 snowremote.com", "Copy snowremote.com"), style = androidx.compose.material3.MaterialTheme.typography.labelMedium) }
+                        }
+                    }
+                }
             }
             if (query.isEmpty()) TextButton(enabled = !arranging, onClick = { signingIn = true }, modifier = Modifier.align(Alignment.CenterHorizontally)) { Text(say("用匹配码关联设备", "Pair a device with a code")) }
             Spacer(Modifier.height(16.dp))
@@ -1284,7 +1313,7 @@ private fun NearbyDiscoverySheet(model: AppModel, onDismiss: () -> Unit, onManua
                     Text("暂时没有发现新设备", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        "请确认电脑已打开 SnowRemote，两端连接了同一 Wi-Fi 或登录了同一 Tailscale 账号。",
+                        "请先在电脑浏览器访问 snowremote.com 下载并打开 SnowRemote，保持同一 Wi-Fi 或用匹配码关联。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,

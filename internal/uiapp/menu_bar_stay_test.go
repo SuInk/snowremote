@@ -24,7 +24,7 @@ func TestCloseStaysInMenuBar(t *testing.T) {
 	}
 
 	tt.Frame()
-	if !tt.HasText("全部设备") {
+	if !tt.HasText("设备互联") {
 		t.Fatalf("texts: %v", tt.Texts())
 	}
 	t.Cleanup(func() { windowHidden.Store(false) })
@@ -36,7 +36,7 @@ func TestCloseStaysInMenuBar(t *testing.T) {
 	}
 	windowHidden.Store(false)
 	redraw()
-	if !tt.HasText("全部设备") {
+	if !tt.HasText("设备互联") {
 		t.Fatalf("not back; texts: %v", tt.Texts())
 	}
 }

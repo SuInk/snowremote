@@ -36,7 +36,7 @@ fun PairScreen(model: AppModel, close: () -> Unit) {
             Text("关联设备", style = MaterialTheme.typography.headlineMedium)
             if (state?.phase == "paired") {
                 Text("已关联", style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.primary)
-                Text("回到「电脑」列表，点选要控制的电脑。首次连接会显示新的连接码，两边一致时，在电脑上点「允许」。")
+                Text("回到「电脑」列表，点选要控制的电脑即可直接连接。")
                 Text("以后换网络也能从列表连接，不用重新匹配。", color = MaterialTheme.colorScheme.onSurfaceVariant)
             } else if (state?.phase == "starting") {
                 CircularProgressIndicator()
@@ -54,7 +54,7 @@ fun PairScreen(model: AppModel, close: () -> Unit) {
                     Button(onClick = { group.command("approve", state.request) }) { Text("允许关联") }
                 }
             } else if (state != null && state.code.isNotEmpty()) {
-                Text("在另一台设备打开「关联设备」，输入下方数字。保持本页打开，回来确认申请。")
+                Text("在另一台设备打开「关联设备」，输入下方 6 位数字即可完成关联。")
 
                 var now by remember { mutableLongStateOf(System.currentTimeMillis() / 1000) }
                 LaunchedEffect(state.expires) {
@@ -65,7 +65,7 @@ fun PairScreen(model: AppModel, close: () -> Unit) {
                 Text(if (left == 0L) "已过期，请重新生成" else "一次有效，剩余 %d:%02d".format(left / 60, left % 60))
                 OutlinedButton(onClick = { group.command("create") }) { Text("重新生成") }
             } else {
-                Text("在另一台手机的「设置」→「我的设备」点「查看匹配码」，或在电脑上点「关联设备」→「生成匹配码」。输入后，在出码设备上确认。")
+                Text("在另一台手机的「设置」→「设备互联」点「查看匹配码」，或在电脑上点「关联设备」→「生成匹配码」，输入即可完成关联。")
                 OutlinedTextField(
                     value = input, onValueChange = { input = matchingDigits(it) },
                     label = { Text("输入对方的 6 位匹配码") }, singleLine = true,
@@ -81,6 +81,23 @@ fun PairScreen(model: AppModel, close: () -> Unit) {
                 HorizontalDivider()
                 Text("也可以让另一台设备输入本机的匹配码。匹配码 5 分钟内有效，仅可使用一次。", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 OutlinedButton(onClick = { group.command("create") }) { Text("查看本机匹配码") }
+                HorizontalDivider()
+                val ctx = androidx.compose.ui.platform.LocalContext.current
+                val clip = androidx.compose.ui.platform.LocalClipboardManager.current
+                Text("电脑还没安装？在电脑浏览器访问 snowremote.com 下载（支持 macOS / Windows / Linux）。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    FilledTonalButton(onClick = {
+                        val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(android.content.Intent.EXTRA_TEXT, "在电脑打开下载 SnowRemote：https://snowremote.com")
+                        }
+                        runCatching { ctx.startActivity(android.content.Intent.createChooser(send, "发送下载链接到电脑")) }
+                    }) { Text("发给电脑") }
+                    OutlinedButton(onClick = {
+                        clip.setText(androidx.compose.ui.text.AnnotatedString("https://snowremote.com"))
+                        model.alert = "已复制 https://snowremote.com"
+                    }) { Text("复制 snowremote.com") }
+                }
             }
         }
     }

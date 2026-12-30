@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.widget.Toast
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Lan
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Visibility
@@ -107,16 +108,10 @@ fun SettingsScreen(model: AppModel) {
         LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = inner.calculateTopPadding() + 8.dp, bottom = 24.dp)) {
             item {
                 Group("") {
-                    IconRow(Icons.Outlined.Devices, "关联设备", "生成或输入匹配码") { page = "pair" }
+                    IconRow(Icons.Outlined.Devices, "设备互联", "设备组、Tailscale、WireGuard", value = if (deviceCount > 0) "$deviceCount" else "") { page = "devices" }
                     Divider(56.dp)
-                    IconRow(Icons.Outlined.Hub, "跨网连接", if (model.group.online) "设备组已连接" else "设备组、Tailscale、WireGuard") { page = "network" }
+                    IconRow(Icons.Outlined.Hub, "关联新设备", "生成或输入 6 位匹配码") { page = "pair" }
                     Divider(56.dp)
-                    IconRow(Icons.Outlined.Devices, "我的设备", value = if (deviceCount > 0) "$deviceCount" else "") { page = "devices" }
-                    Divider(56.dp)
-                    if (!model.onSomeAccount) {
-                        IconRow(Icons.Outlined.Hub, "自己的网络", "Headscale、WireGuard 等") { page = "own" }
-                        Divider(56.dp)
-                    }
                     IconRow(Icons.Outlined.Tune, "画面与操作") { page = "display" }
                     Divider(56.dp)
                     IconRow(Icons.Outlined.Key, "凭证") { page = "keys" }
@@ -174,6 +169,8 @@ fun SettingsScreen(model: AppModel) {
                         model.changeAnonymousActivity(it)
                     }
                     Divider()
+                    Row2("官方网站", "snowremote.com", onClick = { uri.openUri("https://snowremote.com") })
+                    Divider()
                     Row2("隐私政策", "查看", onClick = { uri.openUri("$ACCOUNT_SERVICE/privacy") })
                 }
             }
@@ -225,10 +222,15 @@ private fun MyDevicesPage(model: AppModel, close: () -> Unit) {
             .distinct()
     }
 
-    SubPage("我的设备", close) {
+    var netSubPage by remember { mutableStateOf<String?>(null) }
+    val tn = model.tailnet
+    val st = tn.status
+
+    SubPage("设备互联", close) {
         item {
-            Group("") {
-                devices.forEach { d ->
+            Group("设备组") {
+                devices.forEachIndexed { idx, d ->
+                    if (idx > 0) Divider(56.dp)
                     androidx.compose.runtime.key(d.deviceId) {
                         val title = model.title(d).ifEmpty { "设备" }
                         val pc = if (d.isPhone || d.isSelf) null else computersById[d.deviceId]
@@ -302,22 +304,53 @@ private fun MyDevicesPage(model: AppModel, close: () -> Unit) {
                         }
                     }
                 }
+                Divider(56.dp)
+                IconRow(Icons.Outlined.Hub, "关联新设备…", "输入对方的 6 位匹配码一步直连") { pairing = true }
             }
-        }
-        item {
-            Button(
-                onClick = { pairing = true }, modifier = Modifier.fillMaxWidth().height(56.dp),
-                shape = RoundedCornerShape(16.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = PairGreen, contentColor = Color.White),
-            ) {
-                Icon(Icons.Outlined.Devices, null)
-                Spacer(Modifier.width(8.dp))
-                Text("关联设备", style = MaterialTheme.typography.titleMedium)
-            }
-            Note("在一台设备上查看匹配码，在另一台设备上点「关联设备」并输入。")
+            Note("在一台设备上查看匹配码，在另一台设备上输入 6 位数字即可一步直连。")
         }
 
-        // Local device IP addresses integrated directly into 我的设备 (tap to copy).
+        item {
+            Group("电脑端下载") {
+                IconRow(Icons.Outlined.DesktopWindows, "发送电脑端下载链接", "发到微信文件传输助手或电脑打开") {
+                    val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(android.content.Intent.EXTRA_TEXT, "在电脑打开下载 SnowRemote：https://snowremote.com")
+                    }
+                    runCatching { ctx.startActivity(android.content.Intent.createChooser(send, "发送下载链接到电脑")) }
+                }
+                Divider(56.dp)
+                IconRow(Icons.Outlined.ContentCopy, "复制官网网址", "snowremote.com") {
+                    copyIp("https://snowremote.com")
+                }
+            }
+            Note("在电脑浏览器访问 snowremote.com 下载 macOS、Windows 或 Linux 客户端。")
+        }
+
+        item {
+            Group("Tailscale") {
+                val a = st.shown
+                when {
+                    a != null -> AccountRow({ TailnetAvatar(a, 40.dp) }, a.title, if (tn.leaving) "正在退出…" else a.detail) { netSubPage = "tailnet" }
+                    tn.leaving -> TwoLines("正在退出…", "", MaterialTheme.colorScheme.onSurfaceVariant) {}
+                    else -> {
+                        TwoLines("登录 Tailscale", if (tn.wantLogin) "正在等待登录…" else "用 Google、GitHub、Apple 等", MaterialTheme.colorScheme.primary) { tn.login(ctx) }
+                        Divider()
+                        IconRow(Icons.Outlined.Hub, "用自建服务器", "自己用 Headscale 搭的") { netSubPage = "headscale" }
+                    }
+                }
+            }
+        }
+
+        item {
+            Group("其他网络") {
+                IconRow(Icons.Outlined.Key, "WireGuard", if (model.wireguard.on) "已开启" else "未开启") { netSubPage = "wireguard" }
+                Divider(56.dp)
+                OtherNetworksRow { netSubPage = "address" }
+            }
+        }
+
+        // Local device IP addresses integrated directly into 设备互联 (tap to copy).
         item {
             Group("本机 IP") {
                 var rowIdx = 0
@@ -345,6 +378,12 @@ private fun MyDevicesPage(model: AppModel, close: () -> Unit) {
     }
 
     if (pairing) PairPage(model) { pairing = false }
+    when (netSubPage) {
+        "tailnet" -> TailnetAccountPage(model) { netSubPage = null }
+        "headscale" -> HeadscaleSignInPage(model) { netSubPage = null }
+        "wireguard" -> WireGuardPage(model) { netSubPage = null }
+        "address" -> OtherNetworkPage(model) { netSubPage = null }
+    }
     editingComputer?.let { c -> ComputerEditPage(model, c) { editingComputer = null } }
     removing?.let { d ->
         AlertDialog(
