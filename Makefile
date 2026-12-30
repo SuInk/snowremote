@@ -3,7 +3,7 @@ GO ?= $(shell if [ -x "$(CURDIR)/.toolchains/go/bin/go" ]; then echo "$(CURDIR)/
 # Keep the embedded tsnet client, without unused Tailscale services and
 # diagnostic tools. MyGo merges GOFLAGS tags with its own production tags.
 APP_TAGS := $(shell cat scripts/go-build-tags.txt)
-MYGO_BUILD = GOFLAGS="$(GOFLAGS) -tags=$(APP_TAGS)" CGO_ENABLED=0 $(GO) run github.com/egoist/mygo/cmd/mygo@v0.10.0 build
+MYGO_BUILD = GOFLAGS="$(GOFLAGS) -tags=$(APP_TAGS)" CGO_ENABLED=0 $(GO) run github.com/egoist/mygo/cmd/mygo@v0.10.0 build -skip-notarize
 
 # The version in the numbers a computer sends with its picture. Not called VERSION: `make release` takes
 # that one being set as a request to change the version.
@@ -24,7 +24,6 @@ SWIFT_DARWIN_FLAGS = -module-cache-path /tmp/anyremote-swift-modcache -emit-libr
 	-framework CoreVideo -framework Carbon -framework AVFoundation -framework Accelerate
 
 build-app-libs:
-	./scripts/build-mac-mic.sh
 	mkdir -p resources/darwin-arm64 resources/darwin-amd64
 	swiftc -target arm64-apple-macos13.0 $(SWIFT_DARWIN_FLAGS) -o resources/darwin-arm64/libanyremote_darwin.dylib & \
 	P1=$$!; \
