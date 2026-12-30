@@ -1,59 +1,17 @@
-# 从源码构建 SnowRemote 客户端
+# 从源码构建 SnowRemote
 
-在仓库根目录运行下面的命令。Go 版本见 [go.mod](../go.mod)。桌面版内置本机被控功能。
+在仓库根目录运行下面的命令。Go 版本见 [go.mod](../go.mod)。桌面版已内置被控服务，同一台电脑上通常只运行桌面版或独立服务中的一个。
 
 桌面端基于 Go + [MyGo](https://github.com/egoist/mygo)（原生 GPU 直绘，零 WebView）+ `pion/webrtc` + 无 CGO (`purego`) 原生桥接；iPhone 端为原生 SwiftUI（`ios/`），Android 端为原生 Compose（`android/`），移动端核心复用 Go 代码（`mobilecore/`）。
 
 ```sh
-make build        # 编译客户端 snowremote
+make build        # 编译客户端 anyremote + 被控守护进程 snowremoted
 make test         # 运行 internal 下的 Go 测试
 make check        # 三平台交叉编译与 vet，在本机运行全量 Go 测试
 make check-all    # make check + 编译 iOS 模拟器版 & Android 调试版（需 Xcode 与 Android SDK）
 ./bin/snowremote   # 启动本机桌面客户端（默认内嵌本机被控服务）
+./bin/snowremoted  # 单独运行无界面被控守护进程
 ```
-
-## 自动打包
-
-日常使用请[从官网下载正式版](https://snowremote.com/#download)。[Package clients](https://github.com/SuInk/snowremote/actions/workflows/package.yml) 为开发者生成测试安装包。
-
-- 推送客户端代码或构建配置到 `main` 时自动运行。只改文档不会触发打包。
-- 推送 `v` 开头的版本标签时，标签必须与 `mygo.json` 对应，例如版本 `0.2.24` 对应 `v0.2.24`。五个平台全部成功并通过校验后，工作流在 [Releases](https://github.com/SuInk/snowremote/releases) 创建对应版本，置顶官网下载入口，并附上 10 个测试包、`latest.json` 和 `SHA256SUMS`。重跑不会覆盖已有发布。
-- 从第二个版本起，发布说明在下载指南下列出自上一版以来的提交，包括直接推送的改动，跳过合并提交。每条显示作者、PR 或提交链接，有正文时摘录首段，末尾提供完整版本对比。
-- 在 Actions 页面选择 **Package clients → Run workflow** 可以手动打包。`main` 和手动运行只生成测试包，不发布 Release。成功任务的产物在该次运行的 **Artifacts** 中保留 7 天。
-
-安装包文件名使用数字版本号，Git 标签保留 `v` 前缀。例如，标签 `v0.2.24` 对应的 Mac 安装包为 `snowremote-macos-arm64-0.2.24.dmg`。清单文件名固定为 `latest.json`。桌面端的 `<架构>` 可选 `amd64`（Intel 或 AMD 的 x64 处理器）或 `arm64`（包括 Apple 芯片）。
-
-| 平台 | 文件名 | 说明 |
-| --- | --- | --- |
-| macOS | `snowremote-macos-<架构>-<版本>.dmg` | Intel Mac 选 `amd64`，Apple 芯片选 `arm64`。临时签名，未经公证 |
-| Windows | `snowremote-windows-<架构>-<版本>.exe` | 安装程序未使用正式证书签名 |
-| Linux | `snowremote-linux-<架构>-<版本>.deb`、`snowremote-linux-<架构>-<版本>.rpm` | 根据发行版选择格式 |
-| Android | `snowremote-android-debug-<版本>.apk` | 包含 ARM64 和 x86-64，无法直接覆盖签名不同的正式版 |
-| iPhone / iPad | `snowremote-ios-arm64-<版本>.ipa` | 侧载包，安装前需自行签名 |
-
-### 读取测试包清单
-
-从采用新命名的版本起，可用 `https://github.com/SuInk/snowremote/releases/latest/download/latest.json` 获取最新发布的清单。指定版本时，将 `latest/download` 换成 `download/<版本标签>`。清单只描述本仓库的测试包，正式版更新源保持独立。
-
-1. 确认 `schema` 为 `1`，读取 `releases[0]` 的 `tag`、`date` 和发布页 `url`。
-2. 在 `packages` 中按 `os`、`arch`、`format` 选择安装包。桌面安装包文件名中的架构与清单的 `arch` 一致。macOS 的系统名为 `darwin`。Linux 需区分 `deb` 和 `rpm`。Android 的 `arm64` 与 `amd64` 指向同一个 APK。
-3. 用选中记录的 `asset` 匹配 `assets` 中的 `name`，从对应的 `url` 下载，核对字节数 `size` 和安装包记录中的 `sha256`。
-
-手动校验时，可用 `shasum -a 256 文件名` 与 `SHA256SUMS` 中对应的值比对。解压 Actions 的产物后，在产物目录运行 `shasum -a 256 -c SHA256SUMS-*` 核对完整性。CI 不读取正式版签名密钥，也不向自动更新服务上传文件。
-
-### 本地打包
-
-在本地复现单个平台的打包时，将目标设为 `linux`、`windows`、`macos`、`android` 或 `ios`，并指定一个空的输出目录。Apple 平台需要安装 Xcode 的 Mac。
-
-```sh
-./scripts/package-ci.sh linux ./dist/ci-linux
-```
-
-## 桌面安装包
-
-在装有 Xcode 的 Mac 上执行 `make build-app`，生成本机架构的临时签名应用，输出到 `dist/`。使用 `make run-app` 启动这个副本。切换签名后，macOS 可能要求重新授予屏幕录制和辅助功能权限。
-
-Linux 使用 `make build-linux-app`，Windows 使用 `make build-windows-app`。Windows 安装包需要 NSIS，构建脚本会下载并核验可选驱动，详见[第三方组件](../THIRD_PARTY_NOTICES.md)。
 
 ## Android 调试版
 
@@ -76,8 +34,24 @@ make build-ios-ipa                      # 新应用 com.snowremote.app
 ./scripts/build-ios-native.sh sideload  # 仅生成侧载包，无需 Apple 签名证书
 ```
 
-- 新应用导出 `dist/snowremote-appstore.ipa`，原测试组导出 `dist/snowremote-legacy-appstore.ipa`。两者均显示 SnowRemote，需分别使用对应的签名配置。这些文件只供本地提交到 App Store Connect。无 `-appstore` 后缀的 IPA 供重签侧载。
-- TestFlight 版从官网读取新测试组邀请码。新邀请生效后，旧版会提示单独安装新版。关闭提示后仍可从设置进入。正式版继续通过 App Store 查询更新。
-- 同一版本重新提审可用 `IOS_BUILD_NUMBER=2025 make build-ios-ipa` 指定更高构建号。旧应用的打包命令也支持该变量。
+- TestFlight 使用 `dist/snowremote-appstore.ipa`（新 ID）或 `dist/snowremote-legacy-appstore.ipa`（旧 ID）。两个包都显示 SnowRemote，各自上传到对应的 App Store Connect 记录。无 `-appstore` 后缀的 IPA 只供重签侧载。
+- 同一版本重新提审可用 `IOS_BUILD_NUMBER=2025 make build-ios-ipa` 指定更高构建号。旧 ID 的打包命令也接受该变量。
+- TestFlight 应用内提醒由服务后台管理。部署包含该功能的服务端和 iOS 版后，等新构建对官网链接对应的公开测试组开放，再到「后台 → TestFlight」填写版本号、构建号、最低系统版本和实际到期时间，点「发布提醒」。上传或打包不会自动发布提醒。替换、撤回和到期在客户端下次检查时生效。
+- 测试版从 `GET /v1/updates/testflight` 读取最新一条有效提醒，先按版本号、再按构建号比较，跳过只影响这一个构建。正式版继续查询 App Store。
+- 迁移期间先让原测试组更新到带迁移卡片的构建。新 ID 等待外测审核时，保持 `website/src/site.ts` 的 `SNOWREMOTE_INVITE_CODE` 为 `null`，保留原邀请入口。核对账号服务允许两个 Apple 登录客户端 ID，并在新应用上实测登录、配对和连接。
+- 新测试组通过审核且公开链接能安装后，将 `SNOWREMOTE_INVITE_CODE` 设为新链接 `/join/` 后的八位邀请码并部署官网。确认 `https://snowremote.com/download/testflight.json` 返回新码。官网与旧版迁移卡片共用此开关，不需要重新打包。旧版在前台自动检查（成功后间隔六小时），也可以在设置中手动检查。关闭卡片后，设置仍保留入口。回退时清空新码为 `null` 并重新部署，客户端下次检查会撤下卡片。
+- 后台的版本提醒只有一个发布位。切换时先撤下旧提醒，再按新测试组的实际可用版本发布。未升级到带迁移卡片构建的用户仍使用原链接，可通过 iOS 公告另行告知。
+- 每次提交 TestFlight 时，核对 [加密实现](crypto-review.md)、第三方依赖和分发地区。当前按 0.2.18 使用标准加密且暂不在法国分发的问卷结果，在 `ios/Info.plist` 中设置 `ITSAppUsesNonExemptEncryption` 为 `false`。加密实现、豁免条件或法国分发计划变化时，重新核对 [Apple 出口合规要求](https://developer.apple.com/help/app-store-connect/manage-app-information/overview-of-export-compliance/)。上传后检查构建状态，补齐待处理的声明。
 
-[返回首页](../README.md)
+## 官网
+
+在 `website/` 目录使用 Node.js 22 和 npm 安装锁定的依赖，然后运行类型检查与构建。构建过程中会尝试刷新正式版下载信息。
+
+```sh
+cd website
+npm ci
+npm run typecheck
+npm run build
+```
+
+[返回首页](../README.md) · [贡献指南](../CONTRIBUTING.md)

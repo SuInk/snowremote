@@ -344,10 +344,6 @@ func (c *Client) CreateFromTicket(ctx context.Context, ticket string, proof Devi
 	return out, err
 }
 
-func (c *Client) LinkTicket(ctx context.Context, access, ticket string) error {
-	return c.call(ctx, http.MethodPost, "/v1/identities/ticket", access, map[string]string{"ticket": ticket}, nil)
-}
-
 func (c *Client) MergeAccount(ctx context.Context, access, ticket string) error {
 	return c.call(ctx, http.MethodPost, "/v1/account/merge", access, map[string]string{"ticket": ticket}, nil)
 }

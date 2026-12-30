@@ -1,8 +1,10 @@
-// Package devicegroup connects clients to a device directory and relay.
+// Package devicegroup coordinates device discovery and relays opaque WebSocket
+// frames. Group membership never grants remote-control privileges.
 package devicegroup
 
 import (
 	"crypto/ed25519"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
@@ -16,9 +18,8 @@ import (
 	"anyremote/internal/protocol"
 )
 
-const maxGroupSize = 64
 const Path = "/v1/group/"
-const DefaultService = "https://anyremote.0oq.net"
+const DefaultService = "https://snowremote.com"
 const lifetime = 5 * time.Minute
 
 // Group addresses are routing labels. Keep recognizing labels saved before the port change.
@@ -72,10 +73,19 @@ func (p proof) message(nonce, op string) []byte {
 	b, _ := json.Marshal([]any{"anyremote/devicegroup/v1", op, nonce, p.Device, p.Target})
 	return b
 }
+func (p proof) verify(nonce, op string) bool {
+	pub, _ := base64.StdEncoding.DecodeString(p.Device.Key)
+	return p.Device.valid() && ed25519.Verify(pub, p.message(nonce, op), p.Signature)
+}
 func sign(id auth.Identity, d Device, target, nonce, op string) proof {
 	p := proof{Device: d, Target: target}
 	p.Signature = ed25519.Sign(id.PrivateKey, p.message(nonce, op))
 	return p
+}
+func token() string {
+	var b [24]byte
+	rand.Read(b[:])
+	return base64.RawURLEncoding.EncodeToString(b[:])
 }
 
 type packet struct {

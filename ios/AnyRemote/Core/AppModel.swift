@@ -2440,7 +2440,7 @@ final class AppModel: ObservableObject {
     // Username and password on the AnyRemote account service. The Go core signs with this phone's key and
     // keeps the account's device list, so computers on the same account connect without a code or a separate approval.
 
-    static let accountService = "https://anyremote.0oq.net"
+    static let accountService = "https://snowremote.com"
 
     /// The core hands over the sign-in whenever it changes (a refresh token works once): keep the newest.
     fileprivate func accountSessionChanged(_ data: Data) {
