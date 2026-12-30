@@ -35,7 +35,45 @@ struct ComputerList: View {
     @EnvironmentObject private var updates: AppStoreUpdates
     @StateObject private var serverProber = ServerProber()
     @AppStorage("computersGroupBy") private var groupByRaw = DeviceGroupBy.custom.rawValue
+    @AppStorage("autoDiscoveredOpen") private var autoDiscoveredOpen = true
+    @AppStorage("ignoredAutoDiscovered") private var ignoredAutoRaw = "{}"
     private var groupBy: DeviceGroupBy { DeviceGroupBy(rawValue: groupByRaw) ?? .custom }
+
+    private var ignoredAutoMap: [String: String] {
+        (try? JSONDecoder().decode([String: String].self, from: Data(ignoredAutoRaw.utf8))) ?? [:]
+    }
+
+    private func setIgnoredAuto(_ map: [String: String]) {
+        if let data = try? JSONEncoder().encode(map), let str = String(data: data, encoding: .utf8) {
+            ignoredAutoRaw = str
+        }
+    }
+
+    private func ignoreAuto(key: String, name: String) {
+        withAnimation(.snappy) {
+            var map = ignoredAutoMap
+            map[key] = name.isEmpty ? "电脑" : name
+            setIgnoredAuto(map)
+        }
+    }
+
+    private func unignoreAuto(key: String) {
+        withAnimation(.snappy) {
+            var map = ignoredAutoMap
+            map.removeValue(forKey: key)
+            setIgnoredAuto(map)
+        }
+    }
+
+    private func unignoreAllAuto() {
+        withAnimation(.snappy) {
+            setIgnoredAuto([:])
+        }
+    }
+
+    private static func serverIgnoreKey(_ s: FoundService) -> String {
+        "srv:\(s.way.rawValue):\(s.name)"
+    }
     /// 编辑: computers are dragged by their handles to another place or group, and ticked to be moved
     /// or deleted together.
     @State private var arranging = false
@@ -52,6 +90,7 @@ struct ComputerList: View {
     @State private var showingDiscovery = false
     @State private var selectedNearby: Computer?
     @State private var selectedService: FoundService?
+    @State private var pairing = false
     @State private var failure: ConnectFailure?
     /// 编辑 is shown by the list, not by the row: rows are made anew as computers come and go, which
     /// threw away what was changed on the page.
@@ -100,15 +139,26 @@ struct ComputerList: View {
             let lists = model.computers
             let active = model.connection.phase == .connected || model.connection.isConnecting
             let current = active ? (model.connection.host.hostID.isEmpty ? model.dialing.id : model.connection.host.hostID) : ""
-            // Each group in its own section, then the ones in none. In each, the ones online first, then
-            // the offline ones, each in the place the user dragged it to.
-            let placed = model.inOrder(lists.mine + lists.nearbyOnly)
+            // Each group in its own section, then the ones in none (我的设备). Unadded network discoveries
+            // stay in 自动发现 at the top until connected or paired.
+            let placed = model.inOrder(lists.mine)
             let up = { (c: Computer) in model.onTop.contains(c.id) || c.id == current }
             let q = query.trimmingCharacters(in: .whitespaces)
             let all = (placed.filter(up) + placed.filter { !up($0) }).filter { q.isEmpty || $0.name.localizedCaseInsensitiveContains(q) }
             let allServers = model.sshHosts.filter { q.isEmpty || $0.matches(q) }
+            let ignored = ignoredAutoMap
+            let autoComputers = lists.nearbyOnly.filter {
+                ($0.found || $0.id == current || model.failure($0) != nil)
+                    && (q.isEmpty || $0.name.localizedCaseInsensitiveContains(q))
+                    && ($0.id == current || ignored[$0.id] == nil)
+            }
+            let autoServers = model.foundServers.filter {
+                (q.isEmpty || $0.name.localizedCaseInsensitiveContains(q) || $0.host.localizedCaseInsensitiveContains(q))
+                    && ignored[Self.serverIgnoreKey($0)] == nil
+            }
+            let autoCount = autoComputers.count + autoServers.count
             // Dialed by address, or gone from the list: the current one still gets a row, at its group's end.
-            let unlisted = active && q.isEmpty && !all.contains { $0.id == current }
+            let unlisted = active && q.isEmpty && !all.contains { $0.id == current } && !autoComputers.contains { $0.id == current }
             // Names shown more than once get a short ID, to tell the computers apart.
             let names = Dictionary(grouping: all, by: \.name).filter { $0.value.count > 1 }.keys
             let sections: [String?] = model.computerGroups.map { Optional($0) } + [nil]
@@ -145,14 +195,11 @@ struct ComputerList: View {
                         .cardRow()
                     }
                 }
-                let discoveredComputers = lists.nearbyOnly.filter(\.found)
-                let discoveredServers = model.foundServers
-                let discoveredCount = discoveredComputers.count + discoveredServers.count
-                if q.isEmpty, !arranging, discoveredCount > 0 {
+                if q.isEmpty, !arranging, autoCount > 0 {
                     Section {
                         NearbyDiscoveryBanner(
-                            count: discoveredCount,
-                            previewNames: (discoveredComputers.map(\.name) + discoveredServers.map(\.name)),
+                            count: autoCount,
+                            previewNames: autoComputers.map(\.name) + autoServers.map(\.name)
                         ) {
                             showingDiscovery = true
                         }
@@ -165,9 +212,9 @@ struct ComputerList: View {
                         let servers = allServers.filter { model.groupOf[$0.id] == group }
                         let extra = unlisted && model.groupOf[current] == group
                         let count = rows.count + servers.count + (extra ? 1 : 0)
-                        // The ungrouped section is left out when every computer is in a group.
-                        // In 编辑 it is there to drag to, last, so no card moves for it.
-                        if arranging || (q.isEmpty ? !(group == nil && count == 0 && !model.computerGroups.isEmpty) : count > 0) {
+                        // The ungrouped section is left out when every computer is in a group, or while empty
+                        // and 自动发现 is already showing above it. In 编辑 it stays last to drag into.
+                        if arranging || (q.isEmpty ? !(group == nil && count == 0 && (!model.computerGroups.isEmpty || autoCount > 0)) : count > 0) {
                             Section {
                                 if model.groupOpen(group) || !q.isEmpty {
                                     ForEach(rows) { c in
@@ -287,43 +334,17 @@ struct ComputerList: View {
                     }
                 }
 
-                if q.isEmpty {
-                    if all.isEmpty && !model.grouped {
-                        Section {
-                            VStack(alignment: .leading, spacing: 10) {
-                                Label(say("在电脑上安装 SnowRemote", "Install SnowRemote on your computer"), systemImage: "laptopcomputer.and.arrow.down")
-                                    .font(.subheadline.weight(.semibold))
-                                Text(say("在电脑浏览器打开 snowremote.com 下载安装（支持 macOS、Windows、Linux）。安装后同一 Wi-Fi 会自动出现，跨网络点下方匹配码一步直连。",
-                                         "Visit snowremote.com on your computer to download for macOS, Windows, or Linux. Computers on the same Wi-Fi appear automatically, or pair across networks with a 6-digit code."))
-                                    .font(.footnote)
-                                    .foregroundStyle(.secondary)
-                                HStack(spacing: 10) {
-                                    ShareLink(item: URL(string: "https://snowremote.com")!,
-                                              message: Text(say("在电脑打开下载 SnowRemote：https://snowremote.com", "Download SnowRemote on your computer: https://snowremote.com"))) {
-                                        Label(say("发给电脑", "Send to PC"), systemImage: "square.and.arrow.up")
-                                            .font(.footnote.weight(.medium))
-                                            .padding(.horizontal, 12).padding(.vertical, 7)
-                                            .background(Color.accentColor.opacity(0.14), in: Capsule())
-                                    }
-                                    .buttonStyle(.borderless)
-                                    Button {
-                                        UIPasteboard.general.string = "https://snowremote.com"
-                                    } label: {
-                                        Label(say("复制 snowremote.com", "Copy snowremote.com"), systemImage: "doc.on.doc")
-                                            .font(.footnote.weight(.medium))
-                                            .padding(.horizontal, 12).padding(.vertical, 7)
-                                            .background(Color.secondary.opacity(0.12), in: Capsule())
-                                    }
-                                    .buttonStyle(.borderless)
-                                }
-                            }
-                            .padding(.vertical, 4)
-                        }
-                        .modifier(NotArranged(on: arranging))
-                    }
+                if !model.signedIn, !model.onSomeAccount, q.isEmpty {
                     Section {
-                        Button { model.openDevices() } label: {
-                            Text(say("用匹配码关联设备", "Pair a device with a code")).font(.footnote).foregroundStyle(Color.accentColor)
+                        if all.isEmpty && autoCount == 0 {
+                            Text("在电脑访问 snowremote.com 打开 SnowRemote，同一 Wi-Fi 下会自动出现。")
+                                .font(.subheadline).foregroundStyle(.secondary)
+                        }
+                        Button {
+                            model.showComputers = false
+                            model.tab = .me
+                        } label: {
+                            Text(say("登录账号，跨网直连同账号设备", "Sign in to connect your devices anywhere")).font(.footnote).foregroundStyle(Color.accentColor)
                                 .frame(maxWidth: .infinity)
                         }
                         .padding(.horizontal, 4)
@@ -332,8 +353,6 @@ struct ComputerList: View {
                     }
                     .modifier(NotArranged(on: arranging))
                 }
-
-                if q.isEmpty { FoundServersSection().modifier(NotArranged(on: arranging)) }
 
                 // A failure no row owns: its label, and the panel, as a card has them.
                 if let f = model.unlistedFailure {
@@ -379,7 +398,7 @@ struct ComputerList: View {
                 Text("里面的电脑不会删。")
             }
             .overlay {
-                if !q.isEmpty, all.isEmpty, !model.sshHosts.contains(where: { $0.matches(q) }) {
+                if !q.isEmpty, all.isEmpty, autoCount == 0, !model.sshHosts.contains(where: { $0.matches(q) }) {
                     ContentUnavailableView.search(text: q)
                 }
             }
@@ -470,16 +489,19 @@ struct ComputerList: View {
                 } else {
                     ToolbarItemGroup(placement: .topBarTrailing) {
                         SearchButton(label: "搜索电脑或服务器", searching: $searching)
-                        // Grouping mode & multi-select/reorder in one clean menu.
-                        if !all.isEmpty || !allServers.isEmpty || !model.computerGroups.isEmpty {
+                        // Grouping mode, new group, & multi-select/reorder in one clean menu.
+                        if !all.isEmpty || !allServers.isEmpty || !model.computerGroups.isEmpty || autoCount > 0 {
                             Menu {
                                 Picker("分组方式", selection: $groupByRaw) {
                                     ForEach(DeviceGroupBy.allCases, id: \.rawValue) { mode in
                                         Text(mode.title).tag(mode.rawValue)
                                     }
                                 }
+                                Divider()
+                                Button { model.groupPrompt = GroupPrompt() } label: {
+                                    Label("新建分组", systemImage: "folder.badge.plus")
+                                }
                                 if !all.isEmpty || !allServers.isEmpty || !model.computerGroups.isEmpty {
-                                    Divider()
                                     Button {
                                         withAnimation {
                                             CardSwipes.shared.open = nil
@@ -497,17 +519,17 @@ struct ComputerList: View {
                         }
                         Menu {
                             Button { showingDiscovery = true } label: {
-                                Label(say("发现新设备", "Discover new devices"), systemImage: "dot.radiowaves.left.and.right")
+                                Label(say("发现新设备", "Discover new devices"), systemImage: "desktopcomputer")
                             }
                             Button { adding = true } label: {
-                                Label(say("添加 SSH、VNC 或 RDP", "Add SSH, VNC or RDP"), systemImage: "laptopcomputer")
+                                Label(say("手动添加", "Add manually"), systemImage: "plus.rectangle.on.rectangle")
                             }
-                            Button { model.groupPrompt = GroupPrompt() } label: { Label("新建分组", systemImage: "folder.badge.plus") }
                         } label: { Image(systemName: "plus") }
-                            .accessibilityLabel("添加电脑或分组")
+                            .accessibilityLabel("添加设备")
                     }
                 }
             }
+            .pairSheet($pairing)
             .sheet(item: $failure) { f in FailureSheet(name: model.dialing.name, failure: f) { model.retryUnlisted() } }
             .sheet(isPresented: $showingDiscovery, onDismiss: {
                 if let computer = selectedNearby {
@@ -518,23 +540,36 @@ struct ComputerList: View {
                     model.add(service)
                 }
             }) {
-                NearbyDiscoverySheet(
+                AutoDiscoverySheet(
+                    ignoredMap: ignored,
+                    onRestore: { unignoreAuto(key: $0) },
+                    onRestoreAll: { unignoreAllAuto() },
                     onSelectComputer: { computer in
+                        unignoreAuto(key: computer.id)
                         selectedNearby = computer
                         showingDiscovery = false
                     },
                     onSelectService: { service in
+                        unignoreAuto(key: Self.serverIgnoreKey(service))
                         selectedService = service
                         showingDiscovery = false
                     },
-                    onManualAdd: {
-                        showingDiscovery = false
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { adding = true }
+                    onIgnore: { key, name in
+                        ignoreAuto(key: key, name: name)
                     }
                 )
             }
-            .sheet(isPresented: $adding) { SSHHostEditor(host: SSHHost()) }
+            .sheet(isPresented: $adding) { SSHHostEditor(host: SSHHost(), title: "手动添加") }
             .presentsServers()
+            .onChange(of: lists.mine.map(\.id)) { _, mineIDs in
+                let map = ignoredAutoMap
+                let stale = mineIDs.filter { map[$0] != nil }
+                if !stale.isEmpty {
+                    var next = map
+                    for id in stale { next.removeValue(forKey: id) }
+                    setIgnoredAuto(next)
+                }
+            }
         }
     }
 }
@@ -1912,7 +1947,315 @@ struct ArrangeCard: ViewModifier {
     }
 }
 
-/// Lightweight top banner shown on the home list whenever unadded LAN devices are discovered.
+/// Compact card in 自动发现 for a newly discovered SnowRemote computer before its first successful connection.
+/// Once connected (or paired), AppModel saves it to `mine` and it graduates into 我的设备 with a screen thumbnail.
+private struct AutoDiscoveredComputerCard: View {
+    @EnvironmentObject private var model: AppModel
+    let computer: Computer
+    let isConnecting: Bool
+    let onIgnore: () -> Void
+    @State private var failure: ConnectFailure?
+
+    var body: some View {
+        let fail = model.failure(computer)
+        let isServer = computer.nearby?.hasGUI == false
+        Button {
+            if CardSwipe.justSwiped || HoldGate.justHeld || isConnecting { return }
+            if let fail { failure = fail } else { model.switchTo(computer) }
+        } label: {
+            HStack(spacing: 14) {
+                Image(systemName: isServer ? "terminal" : "laptopcomputer")
+                    .font(.title3)
+                    .foregroundStyle(Color.accentColor)
+                    .frame(width: 36, height: 28)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(computer.name.isEmpty ? "电脑" : computer.name)
+                        .font(.body.weight(.medium))
+                        .foregroundStyle(Color.primary)
+                        .lineLimit(1)
+                    HStack(spacing: 5) {
+                        if isConnecting {
+                            Text("正在连接…")
+                        } else if let fail {
+                            Circle().fill(Color.orange).frame(width: 6, height: 6)
+                            Text(fail.label)
+                        } else {
+                            Circle().fill(Color.green).frame(width: 6, height: 6)
+                            Text(isServer ? "仅终端 · \(computer.reach.text)" : computer.reach.text)
+                        }
+                    }
+                    .font(.subheadline)
+                    .foregroundStyle(Color.secondary)
+                }
+                Spacer(minLength: 0)
+                if isConnecting {
+                    ProgressView()
+                } else {
+                    Text("连接")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(Color.accentColor)
+                        .padding(.horizontal, 13)
+                        .padding(.vertical, 7)
+                        .background(Color(uiColor: .tertiarySystemFill), in: Capsule())
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+            .contentShape(Rectangle())
+            .deviceCard()
+        }
+        .buttonStyle(.bouncyCard)
+        .holdMenu {
+            FoldMenuButton(title: "连接", symbol: "play.fill") {
+                if let fail { failure = fail } else { model.switchTo(computer) }
+            }
+            FoldMenuButton(title: "忽略", symbol: "eye.slash") {
+                onIgnore()
+            }
+        }
+        .cardSwipe([CardAction("忽略", "eye.slash", .gray) { onIgnore() }])
+        .sheet(item: $failure) { f in
+            FailureSheet(name: computer.name, failure: f) { model.switchTo(computer) }
+        }
+    }
+}
+
+/// Compact card in 自动发现 for a discovered VNC screen-sharing or SSH host on the local network.
+private struct AutoDiscoveredServerCard: View {
+    @EnvironmentObject private var model: AppModel
+    let service: FoundService
+    let onIgnore: () -> Void
+
+    var body: some View {
+        let isVNC = service.way == .vnc
+        Button {
+            if CardSwipe.justSwiped || HoldGate.justHeld { return }
+            model.add(service)
+        } label: {
+            HStack(spacing: 14) {
+                Image(systemName: isVNC ? "display" : "terminal")
+                    .font(.title3)
+                    .foregroundStyle(Color.accentColor)
+                    .frame(width: 36, height: 28)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(service.name)
+                        .font(.body.weight(.medium))
+                        .foregroundStyle(Color.primary)
+                        .lineLimit(1)
+                    Text(isVNC ? "屏幕共享" : "SSH")
+                        .font(.subheadline)
+                        .foregroundStyle(Color.secondary)
+                }
+                Spacer(minLength: 0)
+                Text("添加")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(Color.accentColor)
+                    .padding(.horizontal, 13)
+                    .padding(.vertical, 7)
+                    .background(Color(uiColor: .tertiarySystemFill), in: Capsule())
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+            .contentShape(Rectangle())
+            .deviceCard()
+        }
+        .buttonStyle(.bouncyCard)
+        .holdMenu {
+            FoldMenuButton(title: "添加", symbol: "plus") {
+                model.add(service)
+            }
+            FoldMenuButton(title: "忽略", symbol: "eye.slash") {
+                onIgnore()
+            }
+        }
+        .cardSwipe([CardAction("忽略", "eye.slash", .gray) { onIgnore() }])
+    }
+}
+
+/// Active LAN / Bonjour / Tailscale auto-discovery sheet opened from `+` → `自动发现`:
+/// triggers an immediate scan, shows nearby unadded computers & servers, and lets ignored devices be restored.
+private struct AutoDiscoverySheet: View {
+    @EnvironmentObject private var model: AppModel
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
+    let ignoredMap: [String: String]
+    let onRestore: (String) -> Void
+    let onRestoreAll: () -> Void
+    let onSelectComputer: (Computer) -> Void
+    let onSelectService: (FoundService) -> Void
+    let onIgnore: (String, String) -> Void
+
+    var body: some View {
+        let nearbyAll = model.computers.nearbyOnly.filter(\.found)
+        let computers = nearbyAll.filter { ignoredMap[$0.id] == nil }
+        let services = model.foundServers.filter { ignoredMap["srv:\($0.way.rawValue):\($0.name)"] == nil }
+        let ignoredItems = ignoredMap.sorted { $0.value.localizedCaseInsensitiveCompare($1.value) == .orderedAscending }
+
+        NavigationStack {
+            List {
+                if model.localNetworkOff {
+                    Section {
+                        Button {
+                            if let settings = URL(string: UIApplication.openSettingsURLString) { openURL(settings) }
+                        } label: {
+                            HStack(spacing: 12) {
+                                Image(systemName: "wifi.exclamationmark")
+                                    .foregroundStyle(.orange)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("未开启本地网络权限")
+                                        .font(.body.weight(.medium))
+                                        .foregroundStyle(.primary)
+                                    Text("点此前往系统设置开启，以自动发现同一 Wi-Fi 的电脑")
+                                        .font(.footnote)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Section {
+                    ForEach(computers) { c in
+                        Button { onSelectComputer(c) } label: {
+                            HStack(spacing: 12) {
+                                Image(systemName: c.nearby?.hasGUI == false ? "apple.terminal" : "laptopcomputer")
+                                    .font(.system(size: 18, weight: .medium))
+                                    .foregroundStyle(Color.accentColor)
+                                    .frame(width: 28)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(c.name)
+                                        .font(.body.weight(.medium))
+                                        .foregroundStyle(.primary)
+                                    Text(c.nearby?.hasGUI == false ? "SnowRemote · 仅终端" : (c.reach == .tailscale ? "SnowRemote · Tailscale" : "SnowRemote · 局域网"))
+                                        .font(.footnote)
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer(minLength: 0)
+                                Text("连接")
+                                    .font(.subheadline.weight(.medium))
+                                    .foregroundStyle(Color.accentColor)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 6)
+                                    .background(Color(uiColor: .tertiarySystemFill), in: Capsule())
+                            }
+                        }
+                        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                            Button {
+                                onIgnore(c.id, c.name)
+                            } label: {
+                                Label("忽略", systemImage: "eye.slash")
+                            }
+                            .tint(.gray)
+                        }
+                    }
+                    ForEach(services) { s in
+                        let isVNC = s.way == .vnc
+                        Button { onSelectService(s) } label: {
+                            HStack(spacing: 12) {
+                                Image(systemName: isVNC ? "display" : "apple.terminal")
+                                    .font(.system(size: 18, weight: .medium))
+                                    .foregroundStyle(Color.accentColor)
+                                    .frame(width: 28)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(s.name)
+                                        .font(.body.weight(.medium))
+                                        .foregroundStyle(.primary)
+                                    Text((isVNC ? "屏幕共享 · VNC" : "SSH") + (s.host.isEmpty ? "" : " · \(s.host)"))
+                                        .font(.footnote)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                }
+                                Spacer(minLength: 0)
+                                Text("添加")
+                                    .font(.subheadline.weight(.medium))
+                                    .foregroundStyle(Color.accentColor)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 6)
+                                    .background(Color(uiColor: .tertiarySystemFill), in: Capsule())
+                            }
+                        }
+                        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                            Button {
+                                onIgnore("srv:\(s.way.rawValue):\(s.name)", s.name)
+                            } label: {
+                                Label("忽略", systemImage: "eye.slash")
+                            }
+                            .tint(.gray)
+                        }
+                    }
+                    HStack(spacing: 10) {
+                        ProgressView()
+                            .controlSize(.small)
+                        Text(computers.isEmpty && services.isEmpty ? "正在发现同一网络下的新设备…" : "正在继续扫描附近新设备…")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.vertical, 2)
+                } header: {
+                    if !computers.isEmpty || !services.isEmpty {
+                        Text("附近设备")
+                    }
+                } footer: {
+                    if computers.isEmpty && services.isEmpty {
+                        Text("确保电脑已在 snowremote.com 下载并打开 SnowRemote，且处于同一 Wi-Fi。")
+                    }
+                }
+
+                if !ignoredItems.isEmpty {
+                    Section {
+                        ForEach(ignoredItems, id: \.key) { key, name in
+                            let liveComp = nearbyAll.first { $0.id == key }
+                            HStack(spacing: 12) {
+                                Image(systemName: "eye.slash")
+                                    .font(.system(size: 16))
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: 28)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(liveComp?.name ?? name)
+                                        .font(.body)
+                                    Text(liveComp != nil ? "已忽略 · 当前在线" : "已忽略")
+                                        .font(.footnote)
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer(minLength: 0)
+                                Button("恢复") {
+                                    onRestore(key)
+                                }
+                                .font(.subheadline.weight(.medium))
+                                .buttonStyle(.borderless)
+                            }
+                        }
+                    } header: {
+                        HStack {
+                            Text("已忽略")
+                            Spacer()
+                            if ignoredItems.count > 1 {
+                                Button("全部恢复") {
+                                    onRestoreAll()
+                                }
+                                .font(.footnote.weight(.medium))
+                                .textCase(nil)
+                            }
+                        }
+                    }
+                }
+            }
+            .navigationTitle(say("发现新设备", "Discover new devices"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") { dismiss() }
+                }
+            }
+            .task {
+                await model.refreshPulled()
+            }
+        }
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+    }
+}
+
 private struct NearbyDiscoveryBanner: View {
     let count: Int
     let previewNames: [String]
@@ -1926,15 +2269,7 @@ private struct NearbyDiscoveryBanner: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 12) {
-                ZStack {
-                    Circle()
-                        .fill(Color.accentColor.opacity(0.14))
-                        .frame(width: 34, height: 34)
-                    Image(systemName: "dot.radiowaves.left.and.right")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(Color.accentColor)
-                }
+            HStack(spacing: 10) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("发现 \(count) 台新设备")
                         .font(.subheadline.weight(.semibold))
@@ -1949,132 +2284,15 @@ private struct NearbyDiscoveryBanner: View {
                     Text("查看")
                         .font(.subheadline.weight(.medium))
                     Image(systemName: "chevron.right")
-                        .font(.caption2.weight(.semibold))
+                        .font(.caption.weight(.semibold))
                 }
                 .foregroundStyle(Color.accentColor)
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 11)
-            .background(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(Color.accentColor.opacity(0.08))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .strokeBorder(Color.accentColor.opacity(0.22), lineWidth: 0.5)
-            )
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-    }
-}
-
-/// Dedicated sheet listing newly discovered LAN devices for one-tap connect or add.
-private struct NearbyDiscoverySheet: View {
-    @EnvironmentObject private var model: AppModel
-    @Environment(\.dismiss) private var dismiss
-    let onSelectComputer: (Computer) -> Void
-    let onSelectService: (FoundService) -> Void
-    let onManualAdd: () -> Void
-
-    var body: some View {
-        let computers = model.computers.nearbyOnly.filter(\.found)
-        let servers = model.foundServers
-        NavigationStack {
-            List {
-                if computers.isEmpty && servers.isEmpty {
-                    Section {
-                        VStack(spacing: 8) {
-                            Image(systemName: "dot.radiowaves.left.and.right")
-                                .font(.title2)
-                                .foregroundStyle(.secondary)
-                            Text("暂时没有发现新设备")
-                                .font(.subheadline.weight(.medium))
-                            Text("请先在电脑浏览器访问 snowremote.com 下载并打开 SnowRemote，保持同一 Wi-Fi 或用匹配码关联。")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .multilineTextAlignment(.center)
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 20)
-                    }
-                } else {
-                    if !computers.isEmpty {
-                        Section("SnowRemote 电脑") {
-                            ForEach(computers) { computer in
-                                HStack(spacing: 12) {
-                                    Image(systemName: computer.nearby?.hasGUI == false ? "terminal" : "laptopcomputer")
-                                        .font(.title3)
-                                        .foregroundStyle(Color.accentColor)
-                                        .frame(width: 28)
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(computer.name)
-                                            .font(.body.weight(.medium))
-                                            .lineLimit(1)
-                                        Text(computer.nearby?.hasGUI == false ? "SnowRemote · 仅终端" :
-                                             computer.reach == .tailscale ? "SnowRemote · Tailscale" : "SnowRemote · \(computer.reach.text)")
-                                            .font(.caption)
-                                            .foregroundStyle(.secondary)
-                                    }
-                                    Spacer()
-                                    Button("连接") { onSelectComputer(computer) }
-                                        .buttonStyle(.borderedProminent)
-                                        .controlSize(.small)
-                                }
-                                .padding(.vertical, 2)
-                            }
-                        }
-                    }
-                    if !servers.isEmpty {
-                        Section("屏幕共享与 SSH") {
-                            ForEach(servers) { service in
-                                let isVNC = service.way == .vnc
-                                HStack(spacing: 12) {
-                                    Image(systemName: isVNC ? "display" : "terminal")
-                                        .font(.title3)
-                                        .foregroundStyle(Color.accentColor)
-                                        .frame(width: 28)
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(service.name)
-                                            .font(.body.weight(.medium))
-                                            .lineLimit(1)
-                                        let hostText = service.host.isEmpty ? (service.addrs.first ?? "") : service.host
-                                        Text((isVNC ? "屏幕共享 · VNC" : "SSH") + (hostText.isEmpty ? "" : " · \(hostText)"))
-                                            .font(.caption)
-                                            .foregroundStyle(.secondary)
-                                            .lineLimit(1)
-                                    }
-                                    Spacer()
-                                    Button("添加") { onSelectService(service) }
-                                        .buttonStyle(.bordered)
-                                        .controlSize(.small)
-                                }
-                                .padding(.vertical, 2)
-                            }
-                        }
-                    }
-                }
-                Section {
-                    NavigationLink {
-                        OtherNetworkView(onConnected: { dismiss() })
-                    } label: {
-                        Label(say("手动输入 IP 或域名连接", "Connect by IP or hostname"), systemImage: "network")
-                    }
-                    Button {
-                        onManualAdd()
-                    } label: {
-                        Label(say("手动添加 SSH / VNC / RDP", "Add SSH / VNC / RDP"), systemImage: "plus.circle")
-                    }
-                }
-            }
-            .navigationTitle(say("发现新设备", "Discover new devices"))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("完成") { dismiss() }
-                }
-            }
-        }
-        .presentationDetents([.medium, .large])
+        .deviceCard()
     }
 }

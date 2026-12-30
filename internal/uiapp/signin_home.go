@@ -13,7 +13,7 @@ import (
 // MARK: - 登录首页
 //
 // The Mac's sign-in sheet opens on a page with no fields, laid out as the iPhone's: Tailscale, the
-// other account a computer takes, as the one large button, the ways into the SnowRemote account
+// other account a computer takes, as the one large button, the ways into the AnyRemote account
 // (GitHub, Google, Apple, Passkey) as a row of round icons, and 服务条款 and 隐私政策 at the very bottom. No email or password: those ways are off
 // in the apps (the service keeps them; anyremote://auth/email still opens their form).
 //
@@ -36,12 +36,6 @@ func appIcon() *ui.Bitmap {
 // brandIcon is a provider's mark in its own colours; what has none of its own takes the text's.
 func brandIcon(c *ui.Context, svg *ui.SVG, size float32) {
 	ui.Image(c, svg).Size(size, size).TextColor(c.Theme().Text)
-}
-
-// offersRareWay: Discord and Vercel, which the service also takes, are shown only to someone whose
-// account was made with one: it is the way used last here, or they are signing in the old way.
-func (a *App) offersRareWay(provider string) bool {
-	return a.acctUseExisting || a.settings.LastSignInWay == provider
 }
 
 type signInWay struct {
@@ -71,12 +65,6 @@ func (a *App) signInWays(c *ui.Context) []signInWay {
 			sf(c, "person.badge.key.fill", svgKey, size).Color(t.Text)
 		}, func() { a.signInWithPasskey(c) }})
 	}
-	if a.discordOn() && a.offersRareWay("discord") {
-		ways = append(ways, signInWay{"oauth-discord", "Discord", svg(svgDiscord), func() { a.signInWithDiscord(c, false) }})
-	}
-	if a.vercelOn() && a.offersRareWay("vercel") {
-		ways = append(ways, signInWay{"oauth-vercel", "Vercel", svg(svgVercel), func() { a.signInWithCode(c, "vercel", false) }})
-	}
 	// The way used last comes first.
 	for i, w := range ways {
 		if w.key == "oauth-"+a.settings.LastSignInWay {
@@ -94,9 +82,9 @@ func (a *App) signInHome(c *ui.Context) bool {
 	return !a.signInMore && a.emailSent == "" && (a.oauth.providers == nil || len(a.signInWays(c)) > 0)
 }
 
-// tailscaleOffered: Tailscale is not a way into the SnowRemote account but the other one a computer
-// takes, and what reaches it from anywhere. It comes first, as on the phones.
-func (a *App) tailscaleOffered() bool { return !a.tailnetSignedIn() && !a.acctUseExisting }
+// tailscaleOffered is false so the SnowRemote account sheet stays separate from Tailscale login;
+// after signing in, a follow-up dialog reminds the user to connect built-in Tailscale.
+func (a *App) tailscaleOffered() bool { return false }
 
 // tailscaleSub is what signing in to Tailscale is for, or how it is going.
 func (a *App) tailscaleSub() string {
@@ -126,7 +114,7 @@ func (a *App) renderSignInHome(c *ui.Context) {
 	if a.tailscaleOffered() {
 		ui.Text(c, a.tailscaleSub()).FontSize(12.5).LineHeight(1.45).TextColor(t.TextMuted).FillWidth()
 	} else if !a.acctUseExisting {
-		ui.Text(c, tr("登录同一个 SnowRemote 账号后，你的电脑和手机会自动互信，连接时免认证、无需配对。")).FontSize(12.5).LineHeight(1.45).TextColor(t.TextMuted).FillWidth()
+		ui.Text(c, tr("登录同一个 SnowRemote 账号后，你的电脑和手机会自动互信、免配对码（不含中继功能，跨网互联需使用内置 Tailscale 等服务）。")).FontSize(12.5).LineHeight(1.45).TextColor(t.TextMuted).FillWidth()
 	}
 	ui.Box(c).Height(8)
 	a.renderSignInChoices(c)
@@ -139,7 +127,7 @@ func (a *App) renderSignInHome(c *ui.Context) {
 }
 
 // renderSignInChoices is laid out as the phones' sign-in: Tailscale on its own, then the ways into the
-// SnowRemote account in a row of icons.
+// AnyRemote account in a row of icons.
 func (a *App) renderSignInChoices(c *ui.Context) {
 	t := c.Theme()
 	a.openPendingOAuthPage(c)
@@ -148,7 +136,7 @@ func (a *App) renderSignInChoices(c *ui.Context) {
 		a.tailscaleButton(c).Height(38).Radius(10).FillWidth()
 		ui.Row(c).FillWidth().Gap(10).Padding(10, 0, 4, 0).AlignItems(ui.Center).Children(func() {
 			ui.Box(c).Grow(1).Height(0.5).Background(t.Text.Alpha(0.14))
-			ui.Text(c, tr("或者用 SnowRemote 账号同步电脑列表")).FontSize(12).TextColor(t.TextMuted).SingleLine()
+			ui.Text(c, tr("或者用 SnowRemote 账号免配对码直连")).FontSize(12).TextColor(t.TextMuted).SingleLine()
 			ui.Box(c).Grow(1).Height(0.5).Background(t.Text.Alpha(0.14))
 		})
 	}
@@ -208,6 +196,9 @@ func (a *App) renderSignInChoices(c *ui.Context) {
 				}
 			}
 		})
+	}
+	if a.tailscaleOffered() && len(ways) > 0 {
+		ui.Text(c, tr("SnowRemote 账号不具备中继功能，如需跨网互联请搭配内置 Tailscale 等服务。")).FontSize(11.5).LineHeight(1.4).TextColor(t.TextMuted).TextAlign(ui.Center).FillWidth().Padding(4, 4, 0, 4)
 	}
 	if a.acctErr != "" {
 		ui.Text(c, a.acctErr).FontSize(12).LineHeight(1.4).TextColor(t.Danger).Padding(0, 2)

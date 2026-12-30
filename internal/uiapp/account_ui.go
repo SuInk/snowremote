@@ -21,7 +21,7 @@ import (
 
 // MARK: - 账号
 //
-// The SnowRemote account (internal/accountsession, the service at defaultAccountService). Its devices are
+// The AnyRemote account (internal/accountsession, the service at defaultAccountService). Its devices are
 // a signed device chain; this device keeps a copy (authStore) and hands it to its own embedded host, so
 // the account's phones connect to this Mac with no pairing code, and this Mac to the account's other
 // computers. The client and the embedded host load the same identity.json, so they are one device on
@@ -544,6 +544,9 @@ func (a *App) renderMacSignInDialog(c *ui.Context) {
 		a.signInOpen = false
 		a.acctPassDraft = ""
 		c.Toast(firstNonEmpty(a.acctDoneText, tr("已登录")))
+		if !a.tailnetSignedIn() && !a.tn.tailscaleRemindDismissed {
+			a.tn.remindTailscale = true
+		}
 		return
 	}
 	macSheet(c, &a.signInOpen, 340, func() {
@@ -557,7 +560,7 @@ func (a *App) renderMacSignInDialog(c *ui.Context) {
 	})
 }
 
-// openAccountPage shows the SnowRemote account: beside the sidebar on its page of 设置.
+// openAccountPage shows the AnyRemote account: beside the sidebar on its page of 设置.
 func (a *App) openAccountPage() {
 	if a.mode == modeWindowStream {
 		a.leaveStreamToBrowser()
@@ -797,7 +800,7 @@ func (a *App) renderMacSignIn(c *ui.Context, close func()) {
 		a.acctUserDraft = a.settings.AccountUser
 	}
 	home := a.signInHome(c)
-	title, action, note := tr("登录 SnowRemote"), tr("登录"), tr("登录同一账号的设备可以直接连接")
+	title, action, note := tr("登录 SnowRemote"), tr("登录"), tr("同一账号设备自动互信、免配对码；不含中继功能，跨网互联需使用内置 Tailscale 等服务")
 	email := a.emailForm()
 	asking := a.askingNewWay()
 	switch {

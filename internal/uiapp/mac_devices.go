@@ -291,7 +291,7 @@ func (a *App) showingAllDevices() bool {
 }
 
 // renderSidebarDevices is 我的设备, by group when there are any, the servers with them, then 进行中.
-// The ones away look the same as the others: only their dot is gray. 全部设备 sits at the bottom.
+// The ones away look the same as the others: only their dot is gray. 设备互联 sits at the bottom.
 func (a *App) renderSidebarDevices(c *ui.Context) {
 	t := c.Theme()
 	if a.page == navPreferences && a.mode != modeWindowStream {
@@ -314,31 +314,6 @@ func (a *App) renderSidebarDevices(c *ui.Context) {
 		}
 	}
 	ui.Column(c).FillWidth().Gap(2).Children(func() {
-		allSelected := a.page == navDevices && a.showingAllDevices()
-		total := len(a.desktopDevices())
-		hdr := ui.ButtonBase(c.Key("side-all-devices")).FillWidth().Height(32).Padding(0, 8).Radius(8).Gap(8).
-			AlignItems(ui.Center).Label(tr("设备互联")).Selected(allSelected).FocusRing(false)
-		sideFill(c, hdr, allSelected)
-		hdr.Children(func() {
-			ui.Box(c).Size(16, 16).Shrink(0).Center().Children(func() {
-				sf(c, "macbook.and.iphone", svgDevices, 14).Color(sideTint(t, allSelected))
-			})
-			weight := 600
-			col := t.TextMuted
-			if allSelected {
-				col = t.Text.Alpha(0.95)
-			}
-			ui.Text(c, tr("设备互联")).FontSize(12.5).FontWeight(weight).TextColor(col).Grow(1).SingleLine()
-			if total > 0 {
-				ui.Text(c, fmt.Sprintf("%d", total)).FontSize(11.5).FontFeatures("tnum").TextColor(t.TextMuted).Shrink(0).SingleLine()
-			}
-		})
-		if hdr.Clicked() {
-			a.deviceSel = "all"
-			a.page = navDevices
-			a.leaveStreamIfOpen()
-		}
-		ui.Box(c).Height(2)
 		for _, sec := range sections {
 			if sec.name != "" {
 				ui.Column(c).FillWidth().Gap(2).Padding(4, 0, 8, 0).Children(func() {
@@ -601,10 +576,13 @@ func (a *App) computerRouteSummary(d sideDevice, connected bool) string {
 			return ts
 		}
 		if a.rtcConnected && !a.settings.ForceTCP {
-			if d.pc.via == "Tailscale" {
+			if d.pc.via == "Tailscale" || isTailscaleEndpoint(a.conn.Endpoint()) {
 				return tr("Tailscale 直连")
 			}
 			return tr("局域网直连")
+		}
+		if isTailscaleEndpoint(a.conn.Endpoint()) {
+			return "Tailscale"
 		}
 		if d.pc.via != "" {
 			return d.pc.via

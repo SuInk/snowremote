@@ -97,8 +97,7 @@ func (a *App) unboundWays() []string {
 		id, name string
 		on       bool
 	}{{account.ProviderApple, "Apple", a.appleOn()}, {account.ProviderGitHub, "GitHub", a.githubOn()},
-		{account.ProviderGoogle, "Google", a.googleOn()}, {account.ProviderDiscord, "Discord", a.discordOn()},
-		{account.ProviderVercel, "Vercel", a.vercelOn()}, {account.ProviderX, "X", a.xOn()}} {
+		{account.ProviderGoogle, "Google", a.googleOn()}, {account.ProviderX, "X", a.xOn()}} {
 		if _, ok := a.identityFor(w.id); !ok && w.on {
 			names = append(names, w.name)
 		}
@@ -232,22 +231,19 @@ func (a *App) renderSignInMethods(c *ui.Context, which signInWaysShown) {
 				}
 				row("id-google", brand(svgGoogleG), "Google", sub, action("google", g, ok, func() { a.signInWithGoogle(true) }))
 			}
-			if d, ok := a.identityFor(account.ProviderDiscord); shows(ok, a.discordOn()) {
+			if d, ok := a.identityFor(account.ProviderDiscord); shows(ok, false) {
 				divider()
-				sub := tr("未绑定")
-				if ok {
-					sub = d.Email
-					if sub == "" {
-						sub = tr("已绑定")
-					}
+				sub := d.Email
+				if sub == "" {
+					sub = tr("已绑定")
 				}
-				row("id-discord", brand(svgDiscord), "Discord", sub, action("discord", d, ok, func() { a.signInWithDiscord(c, true) }))
+				row("id-discord", brand(svgDiscord), "Discord", sub, action("discord", d, ok, func() {}))
 			}
 			for _, pv := range []struct {
 				id, name string
 				svg      *ui.SVG
 				on       bool
-			}{{account.ProviderX, "X", svgXMark, a.xOn()}, {account.ProviderVercel, "Vercel", svgVercel, a.vercelOn()}} {
+			}{{account.ProviderX, "X", svgXMark, a.xOn()}, {account.ProviderVercel, "Vercel", svgVercel, false}} {
 				pv := pv
 				if ident, ok := a.identityFor(pv.id); shows(ok, pv.on) {
 					divider()

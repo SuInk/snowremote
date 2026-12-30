@@ -48,7 +48,7 @@ struct NetworkAccountsView: View {
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("登录 Tailscale")
-                                Text("用 Google、GitHub、Apple 等").font(.footnote).foregroundStyle(Color.secondary)
+                                Text("应用内置节点，不占用系统 VPN").font(.footnote).foregroundStyle(Color.secondary)
                             }
                             if model.tailnetWantLogin || model.tailnetLeaving {
                                 Spacer(minLength: 0)
@@ -68,7 +68,7 @@ struct NetworkAccountsView: View {
                     .disabled(model.tailnetLeaving)
                 }
             } header: {
-                Text("Tailscale")
+                Text("内置 Tailscale")
             }
 
             Section("其他网络") {
@@ -268,7 +268,7 @@ struct TailnetAccountView: View {
 
             Group {
                 Section {
-                    Toggle("使用 \(service)", isOn: Binding(get: { model.tailnetOn }, set: { model.setTailnet(on: $0) }))
+                    Toggle("启用内置 \(service)", isOn: Binding(get: { model.tailnetOn }, set: { model.setTailnet(on: $0) }))
                     if st.running, let ip = st.ips?.first {
                         Button {
                             copyIP(ip)
@@ -447,8 +447,8 @@ struct OtherNetworksLink: View {
         } label: {
             Label {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(say("用 IP 或域名连接", "Connect by IP or hostname"))
-                    Text("系统 Tailscale、ZeroTier、EasyTier 等").font(.footnote).foregroundStyle(Color.secondary)
+                    Text(say("系统 Tailscale / 其他组网", "System Tailscale / other VPNs"))
+                    Text("已开启系统 Tailscale、ZeroTier、EasyTier 等时按地址直连").font(.footnote).foregroundStyle(Color.secondary)
                 }
             } icon: { Image(systemName: "network") }
         }

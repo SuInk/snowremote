@@ -69,7 +69,7 @@ import com.anyremote.app.core.say
 private class SignInWay(val key: String, val name: String, val icon: @Composable () -> Unit, val start: () -> Unit)
 
 /// The one sign-in page, the same as the iPhone's and the Mac's: Tailscale, what reaches the computer
-/// from anywhere, as the one large button, the ways into the SnowRemote account as a row of round icons
+/// from anywhere, as the one large button, the ways into the AnyRemote account as a row of round icons
 /// (GitHub, Google, Apple, Passkey), a person's own network, and 服务条款 and 隐私政策 at the foot. No
 /// fields. Opened from the line under the computers and from 设置 › 账号.
 @Composable
@@ -79,7 +79,7 @@ fun SignInScreen(model: AppModel, close: (() -> Unit)? = null, anyRemoteOnly: Bo
     val ctx = LocalContext.current
     val uri = LocalUriHandler.current
     LaunchedEffect(Unit) { acct.loadProviders() }
-    val onTailscale = remember { tn.status.running } // opened from there, for the SnowRemote account too
+    val onTailscale = remember { tn.status.running } // opened from there, for the AnyRemote account too
     LaunchedEffect(acct.signedIn, tn.status.running) { if (acct.signedIn || (tn.status.running && !onTailscale)) close?.invoke() }
     DisposableEffect(Unit) { onDispose { acct.forgetNewWay() } }
 
@@ -96,9 +96,6 @@ fun SignInScreen(model: AppModel, close: (() -> Unit)? = null, anyRemoteOnly: Bo
         if (p.googleWebClientId != null) add(SignInWay("google", "Google", brand(R.drawable.brand_google, false)) { acct.signInWithGoogle(ctx) })
         if (p.appleOn) add(SignInWay("apple", "Apple", brand(R.drawable.brand_apple, true, 24)) { acct.signInWithApple(ctx) })
         if (p.passkey) add(SignInWay("passkey", "Passkey", { Icon(Icons.Outlined.Key, null, tint = tint, modifier = Modifier.size(24.dp)) }) { acct.signInWithPasskey(ctx) })
-        // Someone whose account was made with one of these needs it to get in; nobody else is offered it.
-        if (p.discordOn && (acct.usingExisting || acct.lastWay == "discord")) add(SignInWay("discord", "Discord", brand(R.drawable.brand_discord, false, 24)) { acct.signInWithDiscord(ctx) })
-        if (p.vercelOn && (acct.usingExisting || acct.lastWay == "vercel")) add(SignInWay("vercel", "Vercel", brand(R.drawable.brand_vercel, true, 20)) { acct.signInWithVercel(ctx) })
     }
     val busy = acct.oauthInFlight
 
@@ -128,7 +125,7 @@ fun SignInScreen(model: AppModel, close: (() -> Unit)? = null, anyRemoteOnly: Bo
                 Choice("第一次用", "直接开始", !acct.working) { acct.createNew() }
                 if (acct.busy) {
                     Spacer(Modifier.height(16.dp))
-                    CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                    CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 20.dp.coerceAtMost(2.dp))
                 }
                 acct.error?.let {
                     Spacer(Modifier.height(12.dp))
@@ -136,7 +133,7 @@ fun SignInScreen(model: AppModel, close: (() -> Unit)? = null, anyRemoteOnly: Bo
                 }
                 return@Column
             }
-            val showAnyRemoteFocus = anyRemoteOnly || tn.status.running
+            val showAnyRemoteFocus = true
             Icon(painterResource(R.drawable.ic_launcher), null, tint = Color.Unspecified, modifier = Modifier.padding(top = 12.dp).size(60.dp).clip(RoundedCornerShape(14.dp)))
             Text(
                 when {
@@ -149,7 +146,7 @@ fun SignInScreen(model: AppModel, close: (() -> Unit)? = null, anyRemoteOnly: Bo
             Text(
                 when {
                     acct.usingExisting -> "登录后，${wayName(acct.newWay?.provider ?: "")} 也会绑上，以后两种方式都能用"
-                    showAnyRemoteFocus -> say("同一账号的电脑和手机会自动互信，连接时免认证、无需配对", "Devices on the same account trust each other automatically")
+                    showAnyRemoteFocus -> say("同一账号的电脑和手机会自动互信、免配对码（不含中继功能，跨网互联需使用内置 Tailscale 等服务）", "Devices on the same account trust each other automatically with no pairing code (no relay; use built-in Tailscale across networks)")
                     else -> say("两边登录同一个 Tailscale 账号", "Use the same Tailscale account on both")
                 },
                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
@@ -180,6 +177,15 @@ fun SignInScreen(model: AppModel, close: (() -> Unit)? = null, anyRemoteOnly: Bo
                     }
                 }
             }
+            if (!acct.usingExisting && !showAnyRemoteFocus && ways.isNotEmpty()) {
+                Text(
+                    say("SnowRemote 账号不具备中继功能，如需跨网互联请使用内置 Tailscale 等服务。", "SnowRemote accounts do not provide traffic relaying; use built-in Tailscale or another network service across networks."),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(top = 10.dp).fillMaxWidth(),
+                )
+            }
             acct.error?.let {
                 Spacer(Modifier.height(12.dp))
                 Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.fillMaxWidth())
@@ -203,7 +209,7 @@ fun SignInScreen(model: AppModel, close: (() -> Unit)? = null, anyRemoteOnly: Bo
     }
 }
 
-/// One answer to 以前用过 SnowRemote 吗？
+/// One answer to 以前用过 AnyRemote 吗？
 @Composable
 private fun Choice(title: String, sub: String, enabled: Boolean, onClick: () -> Unit) {
     OutlinedButton(
@@ -218,7 +224,7 @@ private fun Choice(title: String, sub: String, enabled: Boolean, onClick: () -> 
     }
 }
 
-/// One way into the SnowRemote account: its mark in a circle, over its name.
+/// One way into the AnyRemote account: its mark in a circle, over its name.
 @Composable
 private fun RoundWay(w: SignInWay, spinning: Boolean, enabled: Boolean, last: Boolean, modifier: Modifier) {
     val label = "使用 ${w.name} 登录" + if (last) "，上次使用" else ""

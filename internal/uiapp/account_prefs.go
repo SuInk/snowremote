@@ -11,7 +11,7 @@ import (
 	"anyremote/internal/account"
 )
 
-// MARK: - 设置 › 账号 › SnowRemote 账号, beside the sidebar
+// MARK: - 设置 › 账号 › AnyRemote 账号, beside the sidebar
 //
 // Laid out as the phones' page: the picture in the middle, the nickname, the ways to sign in, the
 // account's devices, and on pages of their own the other ways and the sign-in history. The narrow
@@ -136,7 +136,7 @@ func (a *App) renderAccountDevices(c *ui.Context) {
 				a.accountDeviceRow(c, d, true)
 			}
 		})
-		ui.Text(c, tr("移除后该设备会退出账号。请另行检查设备组和各台电脑上的授权。")).FontSize(macOr(12, 12.5)).TextColor(c.Theme().TextMuted).Padding(0, macOr(2, 4))
+		ui.Text(c, tr("移除后该设备会退出账号。SnowRemote 账号仅提供免配对码互信，不含中继功能；跨网互联请使用内置 Tailscale 等服务。")).FontSize(macOr(12, 12.5)).TextColor(c.Theme().TextMuted).Padding(0, macOr(2, 4))
 	})
 }
 
@@ -182,7 +182,7 @@ func (a *App) adminConsoleURL() string {
 }
 
 // renderAccountsPrefs is 账号, as on the phones: whether this computer can be reached from outside, the
-// Tailscale account, and the SnowRemote one, which nobody needs beside it.
+// Tailscale account, and the AnyRemote one, which nobody needs beside it.
 func (a *App) renderAccountsPrefs(c *ui.Context) {
 	t := c.Theme()
 	if !a.settings.HostOff {
@@ -213,31 +213,36 @@ func (a *App) renderAccountsPrefs(c *ui.Context) {
 	}
 	a.freshenAccount()
 	prefsSection(c, tr("SnowRemote 账号"), func() {
-		groupedCard(c, func() {
-			if !a.signedIn() {
-				macSettingRow(c, tr("SnowRemote 账号（可选）"), tr("登录后，同一账号的设备会自动出现"), func() {
-					if macButton(c.Key("tailnet-anyremote"), tr("登录…"), false).Clicked() {
-						a.openSignIn()
-					}
+		ui.Column(c).FillWidth().Gap(6).Children(func() {
+			groupedCard(c, func() {
+				if !a.signedIn() {
+					macSettingRow(c, tr("登录 SnowRemote"), tr("同一账号设备自动互信、免配对码；不含中继功能，跨网互联需使用内置 Tailscale 等服务"), func() {
+						if macButton(c.Key("tailnet-anyremote"), tr("登录…"), false).Clicked() {
+							a.openSignIn()
+						}
+					})
+					return
+				}
+				name := firstNonEmpty(a.accountName(), a.settings.AccountUser, tr("SnowRemote 账号"))
+				b := ui.ButtonBase(c.Key("prefs-anyremote")).FillWidth().MinHeight(52).Padding(8, 16).Gap(12).
+					AlignItems(ui.Center).Label(name).FocusRing(false)
+				if b.Hovered() {
+					b.Background(t.Text.Alpha(0.04))
+				}
+				b.Children(func() {
+					a.accountAvatar(c, 32)
+					ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+						ui.Text(c, name).FontSize(13).FontWeight(500).SingleLine()
+						ui.Text(c, a.accountWays()).FontSize(11.5).TextColor(t.TextMuted).SingleLine()
+					})
+					sf(c, "chevron.right", svgChevronRight, 11).Color(t.TextMuted)
 				})
-				return
-			}
-			name := firstNonEmpty(a.accountName(), a.settings.AccountUser, tr("SnowRemote 账号"))
-			b := ui.ButtonBase(c.Key("prefs-anyremote")).FillWidth().MinHeight(52).Padding(8, 16).Gap(12).
-				AlignItems(ui.Center).Label(name).FocusRing(false)
-			if b.Hovered() {
-				b.Background(t.Text.Alpha(0.04))
-			}
-			b.Children(func() {
-				a.accountAvatar(c, 32)
-				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-					ui.Text(c, name).FontSize(13).FontWeight(500).SingleLine()
-					ui.Text(c, a.accountWays()).FontSize(11.5).TextColor(t.TextMuted).SingleLine()
-				})
-				sf(c, "chevron.right", svgChevronRight, 11).Color(t.TextMuted)
+				if b.Clicked() {
+					a.openAccountPage()
+				}
 			})
-			if b.Clicked() {
-				a.openAccountPage()
+			if a.signedIn() {
+				ui.Text(c, tr("SnowRemote 账号不具备中继功能，如需跨网互联请搭配内置 Tailscale 等服务。")).FontSize(12).TextColor(t.TextMuted).Padding(0, 2)
 			}
 		})
 	})
@@ -254,7 +259,7 @@ func (a *App) renderAccountsPrefs(c *ui.Context) {
 			if prefsLinkRow(c, "prefs-wireguard", "WireGuard", a.wireguardSummary()) {
 				a.prefsSub = "wireguard"
 			}
-		})
+		}, a.systemNetworkRow)
 	})
 	a.renderConnectPrefs(c)
 }

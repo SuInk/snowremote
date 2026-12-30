@@ -845,9 +845,11 @@ func (a *App) startEmbeddedHost() {
 		a.localHostErr = err.Error()
 		return
 	}
-	// Allow only same-account devices and devices paired via matching code (no click-Allow prompts).
+	// Allow same-account devices, paired devices, and LAN click-Allow prompts.
 	srv.SetAccess(!a.settings.AccountControlOff, false)
 	srv.SetAccountOnly(true)
+	srv.SetPairingApprover(a.askLANDevice)
+	srv.SetLANAsking(!a.settings.LANAskOff)
 	srv.SetChainRefresh(func() { a.runUI(a.refreshAccount) })
 	srv.SetClipboardSharing(!a.settings.ClipboardShareOff)
 	srv.SetPortMapping(!a.settings.PortMappingOff)
@@ -1676,10 +1678,9 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 			PreDialedViaTailnet: preVia,
 			ExpectedHostID:      expect,
 			Callbacks:           makeCallbacks(),
-			Context:             dialCtx,
-			// Interactive click-Allow approval codes are retired: connect only via same account or manual matching code.
+			Context:       dialCtx,
 			UserInitiated: mayAsk,
-			AskApproval:   false,
+			AskApproval:   mayAsk,
 		})
 		if err != nil && dialCtx.Err() == nil {
 			a.trail.Tried(ep, time.Since(began), err)
@@ -1703,7 +1704,7 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 					ICEServers:  protocol.DefaultSTUN(),
 					ForceTCP:    forceTCP,
 					Callbacks:   makeCallbacks(),
-					Context:     dialCtx, ExpectedHostID: expect, UserInitiated: mayAsk, AskApproval: false,
+					Context: dialCtx, ExpectedHostID: expect, UserInitiated: mayAsk, AskApproval: mayAsk,
 				})
 				if err != nil && dialCtx.Err() == nil {
 					a.trail.Tried(fb, time.Since(began), err)

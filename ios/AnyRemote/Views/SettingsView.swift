@@ -36,7 +36,7 @@ struct MeView: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(model.signedIn ? model.accountName : "登录 SnowRemote")
                                     .font(.body.weight(.semibold))
-                                Text(model.signedIn ? (model.accountPending ? "等待设备批准" : "管理账号与设备") : "可选，也可以直接用匹配码关联设备")
+                                Text(model.signedIn ? (model.accountPending ? "等待设备批准" : "管理账号与设备（不含中继，跨网需内置 Tailscale 等）") : "设备自动互信、免配对码（不含中继，跨网需内置 Tailscale 等）")
                                     .font(.footnote).foregroundStyle(.secondary)
                             }
                         }.padding(.vertical, 2)
@@ -49,16 +49,8 @@ struct MeView: View {
                                 Text("\(deviceCount)")
                             }
                         } label: {
-                            Label {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text("设备互联")
-                                    Text("设备组、Tailscale、WireGuard").font(.footnote).foregroundStyle(Color.secondary)
-                                }
-                            } icon: { Image(systemName: "laptopcomputer.and.iphone") }
+                            Label("设备互联", systemImage: "laptopcomputer.and.iphone")
                         }
-                    }
-                    Button { pairing = true } label: {
-                        Label("关联新设备…", systemImage: "link.badge.plus")
                     }
                 }
 
@@ -152,16 +144,15 @@ struct AccountsSection: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(model.signedIn ? model.accountName : "登录 SnowRemote")
                             .font(.body.weight(.semibold))
-                        Text(model.signedIn ? (model.accountPending ? "等待设备批准" : "管理账号与设备") : "可选，也可以直接用匹配码关联设备")
+                        Text(model.signedIn ? (model.accountPending ? "等待设备批准" : "管理账号与设备（不含中继，跨网需内置 Tailscale 等）") : "设备自动互信、免配对码（不含中继，跨网需内置 Tailscale 等）")
                             .font(.footnote).foregroundStyle(.secondary)
                     }
                 }.padding(.vertical, 2)
             }
-            Button { pairing = true } label: { Label("关联设备", systemImage: "link") }
             NavigationLink { NetworkAccountsView() } label: {
                 Label("跨网连接", systemImage: "network")
             }
-        }.pairSheet($pairing)
+        }
     }
 }
 
@@ -238,11 +229,18 @@ private struct MyDevicesView: View {
         pairing = true
     }
 
+    private func localIPTag(_ ip: String, isSelf: Bool) -> String? {
+        guard isSelf, ServerRoute.of(ip) == .tailscale else { return nil }
+        let builtin = model.tailnet.running ? Set(model.tailnet.ips ?? []) : []
+        return builtin.contains(ip) ? "内置 Tailscale" : "系统 Tailscale"
+    }
+
     @ViewBuilder
     private func actions(for d: GroupDevice, ips: [String], current: Bool) -> some View {
         Button { edit(d) } label: { Label("编辑", systemImage: "pencil") }
         ForEach(ips, id: \.self) { ip in
-            Button { copyIP(ip) } label: { Label("复制 \(ip)", systemImage: "doc.on.doc") }
+            let suffix = localIPTag(ip, isSelf: d.isSelf).map { "（\($0)）" } ?? ""
+            Button { copyIP(ip) } label: { Label("复制 \(ip)\(suffix)", systemImage: "doc.on.doc") }
         }
         if current || model.retainedHost(d.id) {
             Button {
@@ -282,15 +280,6 @@ private struct MyDevicesView: View {
             }
             .buttonStyle(.plain)
             .contextMenu { actions(for: d, ips: ips, current: current) }
-            if d.isSelf {
-                Button(action: showCode) {
-                    Text("查看匹配码").font(.subheadline.weight(.medium)).lineLimit(1)
-                }
-                .panelButtonStyle()
-                .buttonBorderShape(.capsule)
-                .tint(Color.accentColor)
-                .fixedSize()
-            }
             Menu { actions(for: d, ips: ips, current: current) } label: {
                 Image(systemName: "ellipsis").rotationEffect(.degrees(90))
                     .foregroundStyle(.secondary).frame(width: 34, height: 44).contentShape(Rectangle())
@@ -325,39 +314,12 @@ private struct MyDevicesView: View {
                     deviceRow(d, online: d.online || online.contains(d.id),
                               ips: d.isSelf ? Array(Set(localIPs + tsIPs)).sorted() : deviceIPList(for: d.id))
                 }
-                Button { pairing = true } label: {
-                    Label("关联新设备…", systemImage: "link.badge.plus")
-                }
-            } header: {
-                Text("设备组")
-            } footer: {
-                Text("在一台设备上查看匹配码，在另一台设备上输入 6 位数字即可一步直连。")
             }
-
             Section {
-                ShareLink(item: URL(string: "https://snowremote.com")!,
-                          message: Text("在电脑打开下载 SnowRemote：https://snowremote.com")) {
-                    Label("发送电脑端下载链接", systemImage: "square.and.arrow.up")
+                VStack(spacing: 12) {
+                    DesktopDownloadCard()
                 }
-                Button {
-                    copyIP("https://snowremote.com")
-                } label: {
-                    LabeledContent {
-                        HStack(spacing: 6) {
-                            Text("snowremote.com").font(.callout).foregroundStyle(.secondary)
-                            if copiedIP == "https://snowremote.com" {
-                                Image(systemName: "checkmark").font(.caption.weight(.semibold)).foregroundStyle(.green)
-                            }
-                        }
-                    } label: {
-                        Label("复制官网网址", systemImage: "doc.on.doc")
-                    }
-                }
-                .buttonStyle(.plain)
-            } header: {
-                Text("电脑端下载")
-            } footer: {
-                Text("在电脑浏览器访问 snowremote.com 下载 macOS、Windows 或 Linux 客户端。")
+                .listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
             }
 
             Section {
@@ -383,7 +345,7 @@ private struct MyDevicesView: View {
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("登录 Tailscale")
-                                Text("用 Google、GitHub、Apple 等").font(.footnote).foregroundStyle(Color.secondary)
+                                Text("应用内置节点，不占用系统 VPN").font(.footnote).foregroundStyle(Color.secondary)
                             }
                             if model.tailnetWantLogin || model.tailnetLeaving {
                                 Spacer(minLength: 0)
@@ -403,7 +365,7 @@ private struct MyDevicesView: View {
                     .disabled(model.tailnetLeaving)
                 }
             } header: {
-                Text("Tailscale")
+                Text("内置 Tailscale")
             }
 
             Section("其他网络") {
@@ -417,21 +379,6 @@ private struct MyDevicesView: View {
                     }
                 }
                 OtherNetworksLink()
-            }
-
-            if !localIPs.isEmpty || !tsIPs.isEmpty {
-                Section {
-                    ForEach(localIPs, id: \.self) { ip in
-                        ipRow(ServerRoute.of(ip) == .tailscale ? "Tailscale" : "局域网", ip)
-                    }
-                    ForEach(tsIPs, id: \.self) { ip in
-                        ipRow("内置 Tailscale", ip)
-                    }
-                } header: {
-                    Text("本机 IP")
-                } footer: {
-                    Text("轻点或长按任意 IP 地址即可复制。")
-                }
             }
         }
         .navigationTitle("设备互联")
@@ -543,10 +490,16 @@ private struct DeviceEditSheet: View {
                     Text("留空就用设备原本的名字")
                 }
                 if !ips.isEmpty {
+                    let builtinTS = device.isSelf && model.tailnet.running ? Set(model.tailnet.ips ?? []) : []
                     Section {
                         ForEach(ips, id: \.self) { ip in
+                            let label: String = {
+                                guard ServerRoute.of(ip) == .tailscale else { return "局域网" }
+                                guard device.isSelf else { return "Tailscale" }
+                                return builtinTS.contains(ip) ? "内置 Tailscale" : "系统 Tailscale"
+                            }()
                             Button { copyIP(ip) } label: {
-                                LabeledContent(ServerRoute.of(ip) == .tailscale ? "Tailscale" : "局域网") {
+                                LabeledContent(label) {
                                     HStack(spacing: 6) {
                                         Text(ip).font(.callout.monospaced()).foregroundStyle(.secondary)
                                         if copiedIP == ip {
@@ -688,7 +641,7 @@ private struct PairDevicesView: View {
     var body: some View {
         ZStack(alignment: .bottom) {
             Color.black.opacity(shown ? 0.35 : 0)
-                .ignoresSafeArea()
+                .ignoresSafeArea(.container)
                 .onTapGesture { close() }
 
             if shown {
@@ -723,15 +676,35 @@ private struct PairDevicesView: View {
         .onDisappear { model.groupCommand("dismiss") }
     }
 
+    private var showingOwnCode: Bool {
+        if let code = model.group?.code, !code.isEmpty { return true }
+        return model.group?.phase == "starting" && input.isEmpty
+    }
+
+    private var modeBinding: Binding<Int> {
+        Binding(
+            get: { showingOwnCode ? 1 : 0 },
+            set: { next in
+                if next == 1 && !showingOwnCode {
+                    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                    input = ""
+                    model.groupCommand("create")
+                } else if next == 0 && showingOwnCode {
+                    model.groupCommand("dismiss")
+                }
+            }
+        )
+    }
+
     private var drawer: some View {
         VStack(spacing: 0) {
             Capsule()
                 .fill(Color(uiColor: .tertiaryLabel))
                 .frame(width: 36, height: 5)
                 .padding(.top, 10)
-                .padding(.bottom, 16)
+                .padding(.bottom, 14)
 
-            VStack(spacing: 20) {
+            VStack(spacing: 18) {
                 if model.group?.phase == "paired" {
                     Image(systemName: "checkmark.circle.fill")
                         .font(.system(size: 40))
@@ -776,16 +749,24 @@ private struct PairDevicesView: View {
                     }
                     .panelButtonStyle()
                     .buttonBorderShape(.capsule)
-                } else if model.group?.phase == "starting" && input.isEmpty {
-                    ProgressView("正在连接…")
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 48)
-                } else if let code = model.group?.code {
-                    PairCodeDisplay(code: code, expires: model.group?.expires ?? 0) {
-                        model.groupCommand("create")
-                    }
                 } else {
-                    PairCodeEntry(input: $input)
+                    Picker("关联方式", selection: modeBinding) {
+                        Text("输入匹配码").tag(0)
+                        Text("查看本机匹配码").tag(1)
+                    }
+                    .pickerStyle(.segmented)
+
+                    if model.group?.phase == "starting" && input.isEmpty {
+                        ProgressView("正在生成匹配码…")
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 42)
+                    } else if let code = model.group?.code {
+                        PairCodeDisplay(code: code, expires: model.group?.expires ?? 0) {
+                            model.groupCommand("create")
+                        }
+                    } else {
+                        PairCodeEntry(input: $input)
+                    }
                 }
             }
             .frame(maxWidth: 420)
@@ -802,7 +783,7 @@ private struct PairDevicesView: View {
                 style: .continuous
             )
             .fill(Color(uiColor: .systemGroupedBackground))
-            .ignoresSafeArea(edges: .bottom)
+            .ignoresSafeArea(.container, edges: .bottom)
             .shadow(color: .black.opacity(0.12), radius: 16, y: -4)
         }
     }
@@ -875,10 +856,17 @@ private struct PairCodeDisplay: View {
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel("本机匹配码 \(code.map(String.init).joined(separator: " "))")
 
-                    Text("在另一台设备的「关联设备」中输入上方匹配码，\n并回到此页确认")
+                    Text("在另一台设备的「关联设备」中输入上方匹配码即可完成关联")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
+
+                    Button(action: onRegenerate) {
+                        Text("重新生成")
+                    }
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .buttonStyle(.plain)
                 } else {
                     VStack(spacing: 14) {
                         Text("匹配码已过期，请重新生成")
@@ -921,6 +909,7 @@ private struct PairCodeEntry: View {
     @State private var showHelp = false
     @State private var edited = false
     @State private var copiedSite = false
+    @State private var lastAutoSubmitted = ""
 
     private static let websiteURL = URL(string: "https://snowremote.com")!
     private var sending: Bool { model.group?.phase == "starting" }
@@ -936,28 +925,27 @@ private struct PairCodeEntry: View {
         VStack(spacing: 0) {
             PairHeading(
                 title: "请输入另一台设备的匹配码",
-                detail: "在另一台设备的「关联设备」或「我的设备」中查看"
+                detail: "在另一台设备的「关联设备」或「设备互联」中查看"
             )
 
             digitBoxes
                 .padding(.top, 24)
 
-            if let message {
+            if sending {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("正在关联…")
+                }
+                .font(.footnote.weight(.medium))
+                .foregroundStyle(Color.accentColor)
+                .padding(.top, 12)
+            } else if let message {
                 Label(message, systemImage: "exclamationmark.circle")
                     .font(.subheadline)
                     .foregroundStyle(.red)
                     .multilineTextAlignment(.center)
                     .padding(.top, 12)
             }
-
-            PairAction(title: sending ? "正在发送申请…" : "关联设备") {
-                guard input.count == 6, !sending else { return }
-                focused = false
-                edited = false
-                model.groupCommand("join", input)
-            }
-            .disabled(input.count != 6 || sending)
-            .padding(.top, 16)
 
             HStack(spacing: 14) {
                 Button {
@@ -969,26 +957,27 @@ private struct PairCodeEntry: View {
                     Text("如何找到匹配码")
                         .underline()
                 }
-                Text("·").foregroundStyle(.tertiary)
-                Button {
-                    focused = false
-                    input = ""
-                    model.groupCommand("create")
-                } label: {
-                    Text("查看本机匹配码")
+                if !input.isEmpty && !sending {
+                    Text("·").foregroundStyle(.tertiary)
+                    Button {
+                        input = ""
+                        lastAutoSubmitted = ""
+                        edited = true
+                        focused = true
+                    } label: {
+                        Text("清空重输")
+                    }
                 }
-                .disabled(sending)
-                .accessibilityHint("让另一台设备输入本机的匹配码")
             }
             .font(.subheadline)
             .foregroundStyle(.secondary)
             .buttonStyle(.plain)
-            .padding(.top, 20)
+            .padding(.top, 18)
 
             if showHelp {
                 VStack(alignment: .leading, spacing: 10) {
-                    Label("电脑端：打开「关联设备」→「生成匹配码」", systemImage: "desktopcomputer")
-                    Label("手机端：「设置 → 我的设备」→ 本机旁「查看匹配码」", systemImage: "iphone")
+                    Label("电脑端：打开「设备互联」→ 本机旁「查看匹配码」", systemImage: "desktopcomputer")
+                    Label("手机端：「设置 → 设备互联」→ 本机旁「查看匹配码」", systemImage: "iphone")
                     Divider()
                     HStack(spacing: 6) {
                         Text("还没安装？访问")
@@ -1026,9 +1015,16 @@ private struct PairCodeEntry: View {
     private var digitBoxes: some View {
         let digits = Binding(get: { input }, set: { value in
             guard !sending else { return }
-            // Typing or pasting only edits the code. Send on explicit confirmation.
-            input = DeviceGroup.matchingDigits(value)
-            edited = true
+            let clean = DeviceGroup.matchingDigits(value)
+            input = clean
+            if clean.count < 6 {
+                lastAutoSubmitted = ""
+                edited = true
+            } else if clean.count == 6 && clean != lastAutoSubmitted {
+                lastAutoSubmitted = clean
+                edited = false
+                model.groupCommand("join", clean)
+            }
         })
         let chars = Array(input)
         return ZStack {
@@ -1255,7 +1251,7 @@ private struct SignedInView: View {
     }
 }
 
-/// Devices signed in to the SnowRemote account: online status, last seen, and kicking other devices out.
+/// Devices signed in to the AnyRemote account: online status, last seen, and kicking other devices out.
 private struct AccountDevicesSection: View {
     @EnvironmentObject private var model: AppModel
     @State private var kicking: AccountDevice?
@@ -1324,7 +1320,7 @@ private struct AccountDevicesSection: View {
             } header: {
                 Text("登录的设备")
             } footer: {
-                Text("这里仅管理账号登录。匹配码关联的设备可在「我的设备」中管理。")
+                Text("SnowRemote 账号仅提供设备互信与免配对码，不具备中继功能；如需跨网互联，请在「设备互联」使用内置 Tailscale 等服务。")
             }
             .alert("踢出「\(kicking.map { let t = model.title($0); return t.isEmpty ? "设备" : t } ?? "")」？",
                    isPresented: Binding(get: { kicking != nil }, set: { if !$0 { kicking = nil } })) {
@@ -1361,8 +1357,8 @@ private struct SignInMethodsSection: View {
     var body: some View {
         let ids = model.account?.identities ?? []
         let p = model.accountProviders
-        let missing = [("Apple", "apple", p.apple), ("GitHub", "github", p.github), ("Google", "google", p.google), ("Discord", "discord", p.discord),
-                       ("X", "x", p.x), ("Vercel", "vercel", p.vercel)].filter { $0.2 && model.account?.identity($0.1) == nil }.map(\.0) + (p.passkey ? ["Passkey"] : [])
+        let missing = [("Apple", "apple", p.apple), ("GitHub", "github", p.github), ("Google", "google", p.google),
+                       ("X", "x", p.x)].filter { $0.2 && model.account?.identity($0.1) == nil }.map(\.0) + (p.passkey ? ["Passkey"] : [])
         Section {
             // Signing in with a password is no longer offered: the row stays only for an account that has one.
             if model.account?.identity("password") != nil {
@@ -1383,18 +1379,16 @@ private struct SignInMethodsSection: View {
                     Task { await model.signIn(with: .apple, link: true) }
                 }
             }
-            if model.accountProviders.discord || model.account?.identity("discord") != nil {
-                row(provider: "discord", title: "Discord", symbol: "bubble.left.and.bubble.right.fill", available: model.accountProviders.discord) {
-                    Task { await model.signIn(with: .discord, link: true) }
+            if !adding, model.account?.identity("discord") != nil {
+                row(provider: "discord", title: "Discord", symbol: "bubble.left.and.bubble.right.fill", available: false) {}
+            }
+            if model.accountProviders.x || model.account?.identity("x") != nil {
+                row(provider: "x", title: "X", symbol: "xmark", available: model.accountProviders.x) {
+                    Task { await model.signIn(with: .x, link: true) }
                 }
             }
-            ForEach([("x", "X", "xmark", model.accountProviders.x, OAuthProvider.x),
-                     ("vercel", "Vercel", "triangle.fill", model.accountProviders.vercel, OAuthProvider.vercel)], id: \.0) { item in
-                if item.3 || model.account?.identity(item.0) != nil {
-                    row(provider: item.0, title: item.1, symbol: item.2, available: item.3) {
-                        Task { await model.signIn(with: item.4, link: true) }
-                    }
-                }
+            if !adding, model.account?.identity("vercel") != nil {
+                row(provider: "vercel", title: "Vercel", symbol: "triangle.fill", available: false) {}
             }
             if !adding { ForEach(Array(ids.filter { $0.provider == "passkey" }.enumerated()), id: \.element.id) { n, ident in
                 passkeyRow(ident, number: n + 1, removable: ids.count > 1)
@@ -1535,7 +1529,7 @@ private struct SignInMethodsSection: View {
     }
 }
 
-/// The way just bound was used with SnowRemote on its own: shows what comes along, and merges the two.
+/// The way just bound was used with AnyRemote on its own: shows what comes along, and merges the two.
 private struct MergeSheet: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.dismiss) private var dismiss
@@ -1709,9 +1703,6 @@ struct SignInForm: View {
         if p.google { w.append((.google, "Google")) }
         if p.apple { w.append((.apple, "Apple")) }
         if p.passkey { w.append((.passkey, "Passkey")) }
-        // Someone whose account was made with one of those on a computer needs it to get in.
-        if model.usingExisting || model.lastSignInWay == "discord", p.discord { w.append((.discord, "Discord")) }
-        if model.usingExisting || model.lastSignInWay == "vercel", p.vercel { w.append((.vercel, "Vercel")) }
         return w
     }
 
@@ -1909,14 +1900,8 @@ struct SignInForm: View {
                 if p.google {
                     oauthButton(.google, title: "使用 Google 登录")
                 }
-                if p.discord {
-                    oauthButton(.discord, title: "使用 Discord 登录")
-                }
                 if p.x {
                     oauthButton(.x, title: "使用 X 登录")
-                }
-                if p.vercel {
-                    oauthButton(.vercel, title: "使用 Vercel 登录")
                 }
             }
             .listSectionSpacing(.compact)
@@ -2215,52 +2200,16 @@ private struct SignInHome: View {
                         .multilineTextAlignment(.center)
                         .padding(.top, 6)
                         .padding(.bottom, 20)
-                } else if model.tailnet.running {
+                } else {
                     Text(say("登录 SnowRemote 账号", "Sign in to SnowRemote"))
                         .font(.title2.weight(.bold))
                         .padding(.top, 16)
-                    Text(say("同一账号的电脑和手机会自动互信，连接时免认证、无需配对", "Devices on the same account trust each other automatically"))
+                    Text(say("同一账号的电脑和手机会自动互信、免配对码（不含中继功能，跨网互联需使用内置 Tailscale 等服务）", "Devices on the same account trust each other automatically with no pairing code (no relay; use built-in Tailscale across networks)"))
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
                         .padding(.top, 6)
                         .padding(.bottom, 12)
-                } else {
-                Text(say("连接你的电脑", "Connect your computer"))
-                    .font(.title2.weight(.bold))
-                    .padding(.top, 16)
-                Text(say("两边登录同一个 Tailscale 账号", "Use the same Tailscale account on both"))
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .padding(.top, 6)
-
-                // Tailscale: what reaches the computer from anywhere, so the one big button.
-                Button {
-                    Task { _ = await model.signIn(with: .tailscale) }
-                } label: {
-                    HStack(spacing: 10) {
-                        Image(systemName: "circle.grid.3x3.fill")
-                        Text(say("用 Tailscale 登录", "Sign in with Tailscale"))
-                    }
-                    .font(.headline)
-                    .frame(maxWidth: .infinity, minHeight: 54)
-                }
-                .buttonStyle(.borderedProminent)
-                .buttonBorderShape(.roundedRectangle(radius: 16))
-                .tint(.primary)
-                .foregroundStyle(Color(.systemBackground))
-                .padding(.top, 24)
-
-                HStack(spacing: 10) {
-                    Rectangle().fill(Color(.separator)).frame(height: 0.5)
-                    Text(say("或者登录 SnowRemote 账号", "Or sign in to SnowRemote"))
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .fixedSize()
-                    Rectangle().fill(Color(.separator)).frame(height: 0.5)
-                }
-                .padding(.top, 26)
                 }
 
                 Group {
@@ -2309,6 +2258,14 @@ private struct SignInHome: View {
                     }
                 }
                 .padding(.top, 14)
+
+                if !model.usingExisting, !model.tailnet.running, !ways.isEmpty {
+                    Text(say("SnowRemote 账号不具备中继功能，如需跨网互联请使用内置 Tailscale 等服务。", "SnowRemote accounts do not provide traffic relaying; use built-in Tailscale or another network service across networks."))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .padding(.top, 12)
+                }
 
                 if let err = model.accountError {
                     Text(err)

@@ -29,10 +29,7 @@ func TestRefusedThenNoTailscale(t *testing.T) {
 			srv.SetAccess(true, false)
 			srv.SetAccountOnly(true)
 			srv.SetLANAsking(true)
-			srv.SetPairingApprover(func(context.Context, host.PairingRequest) bool {
-				t.Error("current phone requested legacy approval")
-				return false
-			})
+			srv.SetPairingApprover(func(context.Context, host.PairingRequest) bool { return true })
 			dead, err := net.Listen("tcp", "127.0.0.1:0") // answers nobody, like a tailnet that is down
 			if err != nil {
 				t.Fatal(err)
@@ -56,9 +53,8 @@ func TestRefusedThenNoTailscale(t *testing.T) {
 				}
 			}
 			s := r.last()
-			if tapped && (s.Phase != PhaseFailed || s.Endpoint != lan || s.ErrorCode != ErrCodeNotOnAccount ||
-				!strings.Contains(s.ErrorMessage, "匹配码") || s.ApprovalCode != "") {
-				t.Fatalf("expected pairing guidance at the original LAN address: %+v", s)
+			if tapped && (s.Phase != PhaseConnected || s.Endpoint != lan) {
+				t.Fatalf("not asked at the computer: %+v", s)
 			}
 			if !tapped && (s.Phase != PhaseFailed || s.ErrorCode != ErrCodeDenied || s.Endpoint != lan || !strings.Contains(s.ErrorMessage, "Tailscale")) {
 				t.Fatalf("want a refusal that says why: %+v", s)

@@ -74,13 +74,11 @@ class MainActivity : ComponentActivity() {
     /// files from the share sheet go to the computer. Other anyremote:// links just bring the app forward.
     private fun handleLink(intent: Intent?) {
         intent ?: return
-        // Accept the SnowRemote scheme and callbacks from older account services.
+        // A sign-in's answer: anyremote://auth/<github|apple|discord|vercel|passkey>?…
         val uri = intent.data
-        if (intent.action == Intent.ACTION_VIEW && uri != null &&
-            (uri.scheme == "snowremote" || uri.scheme == "anyremote") && uri.encodedAuthority == "auth"
-        ) {
+        if (intent.action == Intent.ACTION_VIEW && uri?.scheme == "anyremote" && uri.host == "auth") {
             val link = intent.dataString.orEmpty()
-            when (val provider = uri.encodedPath.orEmpty().removePrefix("/")) {
+            when (val provider = uri.pathSegments.firstOrNull().orEmpty()) {
                 "github" -> model.account.finishGitHub(link)
                 "apple" -> model.account.finishApple(link)
                 "discord", "vercel", "passkey" -> model.account.finishLink(provider, link)
