@@ -2,6 +2,7 @@ package uiapp
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -16,6 +17,49 @@ import (
 
 	"github.com/egoist/mygo"
 )
+
+func TestAutoInstallLimitsRepeatedDownloads(t *testing.T) {
+	mygo.App.SetPath(mygo.PathUserData, t.TempDir())
+	original, busy, prefs, attempts := runInstallUpdate, updateBusy, updPrefs, autoAttempts
+	t.Cleanup(func() {
+		runInstallUpdate, updateBusy, updPrefs, autoAttempts = original, busy, prefs, attempts
+		mygo.App.SetPath(mygo.PathUserData, "")
+	})
+	updateBusy, updPrefs, autoAttempts = nil, updatePrefs{}, nil
+	var calls []string
+	runInstallUpdate = func(_ context.Context, up *mygo.Update, progress func(int64, int64)) error {
+		calls = append(calls, up.Version)
+		progress(25000000, 25000000)
+		return errors.New("simulated install failure after download")
+	}
+	start := time.Unix(1700000000, 0)
+	up := &mygo.Update{Version: "9.0.0"}
+	for i := range 48 {
+		autoAttempts = nil // simulate relaunches, including into the old executable
+		autoInstall(up, start.Add(time.Duration(i)*30*time.Minute))
+		if i == 1 && len(calls) != 1 {
+			t.Fatalf("retried before an hour: %v", calls)
+		}
+	}
+	if len(calls) != 3 {
+		t.Fatalf("expected three automatic attempts in 24h, got %v", calls)
+	}
+	later := start.Add(23*time.Hour + 45*time.Minute)
+	next := &mygo.Update{Version: "9.0.1"}
+	updPrefs.ManualInstall = true
+	autoInstall(next, later)
+	if len(calls) != 3 {
+		t.Fatal("downloaded while automatic installation was disabled")
+	}
+	updPrefs.ManualInstall = false
+	autoInstall(next, later)
+	autoAttempts = nil
+	autoInstall(up, later)
+	autoInstall(up, start.Add(24*time.Hour))
+	if !slices.Equal(calls, []string{"9.0.0", "9.0.0", "9.0.0", "9.0.1", "9.0.0"}) {
+		t.Fatalf("wrong per-version rolling limit: %v", calls)
+	}
+}
 
 func TestRelaunchArgs(t *testing.T) {
 	got := relaunchArgs([]string{"-no-local-host", "-install-update", "--install-update=true", "-updated-from=1.0.0", "-hidden", "-connect", "mac:7890"}, "1.0.1")
