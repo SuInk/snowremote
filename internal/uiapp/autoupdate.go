@@ -10,17 +10,19 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/plugins/updater"
+	"tailscale.com/atomicfile"
 
 	"anyremote/internal/auth"
 )
 
-// Automatic updates, in the manner of diana's: the app checks 30 seconds
+// Automatic updates: the app checks 5 seconds
 // after launch and then every 30 minutes, on the channel the user chose
 // (正式版, the latest GitHub release, or 测试版, the canary release that
 // make release-canary publishes after every merge). A newer version is
@@ -270,9 +272,68 @@ func autoUpdateOnce() {
 			return
 		}
 	}
+	autoInstall(up, time.Now())
+}
+
+// autoRunning serializes automatic installs. Count starts, not just watchdog
+// rollbacks: an interrupted download, a failed swap, or a relaunch into the
+// old binary can otherwise fetch the same archive on every check.
+func autoInstall(up *mygo.Update, now time.Time) {
+	if currentUpdatePrefs().ManualInstall || !autoAttempts.reserve(up.Version, now) {
+		return
+	}
 	if err := installAndRelaunch(context.Background(), up, true); err != nil {
 		log.Printf("updates: installing %s: %v", up.Version, err)
 	}
+}
+
+type updateAttempt struct {
+	Version string    `json:"version"`
+	At      time.Time `json:"at"`
+}
+
+type updateAttempts []updateAttempt
+
+var autoAttempts updateAttempts
+
+// Keep checking the manifest and allow manual updates. Limit each target
+// version to three automatic attempts in a rolling day, at least an hour apart.
+func (a *updateAttempts) reserve(version string, now time.Time) bool {
+	path := updatePath("update-attempts.json")
+	if *a == nil {
+		if b, err := os.ReadFile(path); err == nil {
+			if json.Unmarshal(b, a) != nil {
+				*a = nil
+			}
+		}
+	}
+	*a = slices.DeleteFunc(*a, func(attempt updateAttempt) bool {
+		age := now.Sub(attempt.At)
+		return age < 0 || age >= 24*time.Hour
+	})
+	count := 0
+	for _, attempt := range *a {
+		if attempt.Version == version {
+			count++
+			if now.Sub(attempt.At) < time.Hour || count >= maxInstallTries {
+				return false
+			}
+		}
+	}
+	*a = append(*a, updateAttempt{Version: version, At: now})
+	// Persist before Install can restart the process. If storage is unavailable,
+	// the in-memory limit still applies to all subsequent checks in this run.
+	b, err := json.Marshal(*a)
+	if err == nil {
+		err = os.MkdirAll(filepath.Dir(path), 0o755)
+	}
+	if err == nil {
+		err = atomicfile.WriteFile(path, b, 0o600)
+	}
+	if err != nil {
+		log.Printf("updates: saving automatic install attempts: %v", err)
+	}
+	return true
 }
 
 // clearRunningOldFile moves aside an existing .<exe>.old-<pid> left by an earlier install of this
