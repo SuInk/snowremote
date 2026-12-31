@@ -524,12 +524,8 @@ func (a *App) openPendingOAuthPage(c *ui.Context) {
 	}
 }
 
-// HandleOpenURL handles snowremote:// and anyremote:// deep links: pairing and sign-in callbacks.
+// HandleOpenURL handles snowremote:// and anyremote:// deep links: sign-in callbacks.
 func (a *App) HandleOpenURL(rawURL string) {
-	if rawURL == "snowremote://pair" || rawURL == "anyremote://pair" {
-		a.runUI(a.openPairDialog)
-		return
-	}
 	if p := oauthCallback(rawURL); p != "" {
 		a.runUI(func() { a.finishCodeFlow(p, rawURL) })
 		return

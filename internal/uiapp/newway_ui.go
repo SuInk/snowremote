@@ -8,7 +8,7 @@ func (a *App) askSignOut() { a.signOutAsk = true }
 
 func (a *App) renderSignOutSheet(c *ui.Context) {
 	macDialog(c, &a.signOutAsk, tr("退出登录？"),
-		tr("这台电脑会退出账号。已有设备组会保留，仍可用匹配码关联设备。"), func() {
+		tr("这台电脑会退出账号。已有设备组和单独授予的权限会保留。"), func() {
 			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 				ui.Spacer(c)
 				if macButton(c.Key("signout-cancel"), tr("取消"), false).Clicked() {

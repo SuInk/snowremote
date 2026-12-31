@@ -118,7 +118,7 @@ func (a *App) answerLANFirewall() {
 // one too when it is answered with yes.
 func (a *App) lanFirewallAskShows() bool {
 	return a.lan.ask && a.lan.state != platform.LANOpen && !a.admin.ask && !a.admin.busy && !a.admin.reading &&
-		!a.announceOpen && !a.signInOpen && !a.pairDialogOpen && !a.addOpen && a.askingCode == "" && a.lanAsk == nil && !a.tn.askOpen
+		!a.announceOpen && !a.signInOpen && !a.addOpen && a.askingCode == "" && a.lanAsk == nil && !a.tn.askOpen
 }
 
 func (a *App) renderLANFirewallAsk(c *ui.Context) {

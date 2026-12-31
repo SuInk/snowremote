@@ -121,16 +121,16 @@ func TestSettingsHoldTailscale(t *testing.T) {
 	snap(t, tt, "prefs_tailscale.png")
 }
 
-func TestDevicesPageOffersPairing(t *testing.T) {
+func TestDevicesPageOffersSignInWithoutCodes(t *testing.T) {
 	a := newTestApp(t)
 	a.page = navDevices
 	tt := ui.NewTesterWith(a.View, 412, 868, ui.TesterOptions{})
 	tt.SetScale(2)
 	tt.SetInsets(50, 0, 28, 0)
 	if !pump(t, tt, 2*time.Second, func() bool {
-		return tt.HasText("关联设备") && tt.HasText("登录 SnowRemote") && !a.signInOpen
+		return !tt.HasText("关联设备") && !tt.HasText("匹配码") && tt.HasText("登录 SnowRemote") && !a.signInOpen
 	}) {
-		t.Fatalf("devices page has no pairing card; texts: %v", tt.Texts())
+		t.Fatalf("unexpected device prompts; texts: %v", tt.Texts())
 	}
 }
 

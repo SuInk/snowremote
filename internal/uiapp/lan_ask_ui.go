@@ -2,11 +2,13 @@ package uiapp
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
 
+	"anyremote/internal/clientconn"
 	"anyremote/internal/host"
 )
 
@@ -99,7 +101,7 @@ func (a *App) renderLANAskSheet(c *ui.Context) {
 func (a *App) renderAskingSheet(c *ui.Context) {
 	open := true
 	macDialog(c, &open, tr("等那台电脑点「允许」"),
-		tr("两边数字要一样"), func() {
+		tr("请求已发送。请核对两端数字，无需输入。"), func() {
 			ui.Column(c).FillWidth().Gap(6).Padding(6, 0).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, a.askingCode).FontSize(34).FontWeight(600)
 			})
@@ -115,4 +117,28 @@ func (a *App) renderAskingSheet(c *ui.Context) {
 		a.disconnectRemote()
 		a.page = navDevices
 	}
+}
+
+const approvalGuidance = "请登录同一账号，或在同一局域网内请求电脑允许连接"
+
+// Older hosts returned instructions for manual pairing as plain text or a denial.
+func approvalFailure(err error) string {
+	if errors.Is(err, clientconn.ErrHandshakeSealed) {
+		return tr("连接安全校验未通过，请确认两端已更新到最新版本后重试")
+	}
+	msg := err.Error()
+	lower := strings.ToLower(msg)
+	if errors.Is(err, clientconn.ErrPINRequired) || msg == approvalGuidance ||
+		strings.Contains(msg, "匹配码") || strings.Contains(msg, "配对码") ||
+		strings.Contains(lower, "matching code") || strings.Contains(lower, "pairing code") {
+		return tr(approvalGuidance)
+	}
+	var denied *clientconn.ErrPairingDenied
+	if errors.As(err, &denied) {
+		if denied.Reason == "" {
+			return tr(approvalGuidance)
+		}
+		return tr(denied.Reason)
+	}
+	return ""
 }

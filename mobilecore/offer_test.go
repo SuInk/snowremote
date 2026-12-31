@@ -25,7 +25,7 @@ func (l *offerListener) OnEvent(kind, payload string) {
 
 // A computer that isn't on the phone's account can't put files on it, and is told why.
 func TestNoFilesFromAnotherAccount(t *testing.T) {
-	srv, err := host.NewServer(host.Config{ListenAddr: "127.0.0.1:0", ConfigDir: t.TempDir(), FixedPIN: "246810"})
+	srv, err := host.NewServer(host.Config{ListenAddr: "127.0.0.1:0", ConfigDir: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -41,7 +41,9 @@ func TestNoFilesFromAnotherAccount(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer c.Disconnect()
-	c.SetPIN("246810")
+	srv.SetLANAsking(true)
+	srv.SetPairingApprover(func(context.Context, host.PairingRequest) bool { return true })
+	c.SetAskToConnect(true)
 	c.Connect(fmt.Sprintf("127.0.0.1:%d", srv.Port()))
 	for end := time.Now().Add(20 * time.Second); srv.CanSendTo(c.DeviceID()) != nil; time.Sleep(20 * time.Millisecond) {
 		if time.Now().After(end) {

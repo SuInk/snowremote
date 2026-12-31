@@ -268,7 +268,7 @@ func (a *App) renderPhonePrefs(c *ui.Context) {
 	}
 	a.renderAccountGroup(c)
 	prefsRows(c, func(c *ui.Context) {
-		if row("prefs-device-group", tr("关联设备"), tr("我的设备组")) {
+		if row("prefs-device-group", tr("设备互联"), tr("我的设备组")) {
 			a.page = navDeviceGroup
 		}
 	})
@@ -558,7 +558,7 @@ func (a *App) hostControlRow(c *ui.Context) {
 				a.triggerMissingPermissionsGuide()
 			}
 		case !a.tailnetSignedIn() && a.localHost != nil && !a.settings.HostOff:
-			if macButton(c.Key("mac-status-signin"), tr("关联设备"), true).Clicked() {
+			if macButton(c.Key("mac-status-signin"), tr("登录 Tailscale"), true).Clicked() {
 				a.tailnetLogin(c)
 			}
 		}

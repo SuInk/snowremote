@@ -101,7 +101,7 @@ func (a *App) selfStatus(c *ui.Context) (string, ui.Color) {
 	case len(a.hostPermsMissing()) > 0:
 		return tr("需要授权，其他设备才能看到和操作这台电脑"), t.Danger
 	case !a.tailnetSignedIn() && !a.grouped() && !a.signedIn():
-		return tr("使用匹配码关联其他设备"), t.TextMuted
+		return tr("可在同一局域网内请求连接"), t.TextMuted
 	}
 	if n := len(a.localHost.ActiveClients()); n > 0 {
 		return fmt.Sprintf(tr("%d 台设备正在连接"), n), t.Success

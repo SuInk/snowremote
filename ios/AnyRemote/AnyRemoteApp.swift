@@ -99,7 +99,7 @@ struct RootView: View {
                 .tag(AppModel.Tab.workspace)
             MeView()
                 .tabItem { Label(say("设置", "Settings"), systemImage: "gearshape") }
-                .badge(announcements.unread + model.approvals.count + (model.group?.request == nil ? 0 : 1))
+                .badge(announcements.unread + model.approvals.count)
                 .tag(AppModel.Tab.me)
         }
         // The computers: a panel over whichever tab, from the capsule atop 窗口 and 终端.
@@ -199,7 +199,6 @@ struct RootView: View {
                 model.showSignInSheet = $0
             }
         ))
-        .pairSheet($model.showPairSheet)
         .modifier(ApprovalAlert())
     }
 }

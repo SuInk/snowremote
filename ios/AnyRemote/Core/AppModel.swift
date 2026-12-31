@@ -64,32 +64,16 @@ final class AppModel: ObservableObject {
     @Published var tab: Tab = .computers
     /// The 电脑 panel, opened from the computer capsule atop 窗口 and 终端.
     @Published var showComputers = false
-    /// Opens 设置 → 设备互联 directly from pairing prompts on 电脑.
+    /// Opens 设置 → 设备互联 directly from prompts on 电脑.
     @Published var openDevicesPage = false
     /// Opens 设置 → SnowRemote 账号 directly from authorization prompts.
     @Published var openAccountPage = false
-    /// Presents the matching-code drawer or SnowRemote sign-in sheet from connection failure prompts.
-    @Published var showPairSheet = false
     @Published var showSignInSheet = false
 
     func openDevices() {
         showComputers = false
         tab = .me
         openDevicesPage = true
-    }
-
-    func openPairCode(showOwnCode: Bool = false) {
-        showComputers = false
-        connectPrompt = nil
-        if showOwnCode {
-            groupCommand("create")
-        } else {
-            groupCommand("dismiss")
-        }
-        Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(220))
-            showPairSheet = true
-        }
     }
 
     func openAccountFromPrompt() {
@@ -217,7 +201,7 @@ final class AppModel: ObservableObject {
         if isSelf {
             if isGroupDevice(id) {
                 group?.devices = nil
-                groupCommand("remove", id)
+                core?.removeGroupDevice(id)
             }
             return
         }
@@ -225,7 +209,7 @@ final class AppModel: ObservableObject {
         let hadAcct = signedIn && (account == nil || account?.devices.contains { $0.deviceID == id } == true)
         if hadGroup {
             group?.devices?.removeAll { $0.deviceID == id }
-            groupCommand("remove", id)
+            core?.removeGroupDevice(id)
         }
         if let c = (computers.mine + computers.nearbyOnly).first(where: { $0.id == id }) {
             forget(c)
@@ -248,7 +232,6 @@ final class AppModel: ObservableObject {
     }
 
     var grouped: Bool { !(group?.devices ?? []).isEmpty }
-    func groupCommand(_ action: String, _ value: String = "") { core?.groupCommand(action, value: value) }
     @Published var alert: String?
     /// A computer that couldn't be connected to for something wanted there.
     @Published var connectPrompt: ConnectPrompt?
@@ -616,13 +599,12 @@ final class AppModel: ObservableObject {
             if terminals { tab = .workspace }
             openDesktopNext = ProcessInfo.processInfo.environment["ANYREMOTE_TEST_FILES"] == nil && !terminals
             enteringDesktop = openDesktopNext // no didSet in init
-            if let pin = ProcessInfo.processInfo.environment["ANYREMOTE_TEST_PIN"] { core?.setPIN(pin) }
             filesSheet = ProcessInfo.processInfo.environment["ANYREMOTE_TEST_FILES"] != nil
             if ProcessInfo.processInfo.environment["ANYREMOTE_TEST_CHAT"] != nil {
                 openDesktopNext = false
                 chatSheet = true
             }
-            connect(endpoints: ep)
+            connect(endpoints: ep, ask: true)
         }
         #endif
         if core == nil {

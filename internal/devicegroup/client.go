@@ -20,10 +20,6 @@ import (
 type State struct {
 	Phase   string   `json:"phase,omitempty"`
 	Devices []Device `json:"devices"`
-	Code    string   `json:"code,omitempty"`
-	Expires int64    `json:"expires,omitempty"`
-	Request string   `json:"request,omitempty"`
-	Name    string   `json:"name,omitempty"`
 	Message string   `json:"message,omitempty"`
 	// Restoring lasts until the first verified migration response, even across outages.
 	Restoring bool `json:"-"`
@@ -139,80 +135,44 @@ func (c *Client) queue(p packet) {
 	default:
 	}
 }
-func (c *Client) Command(op, value string) {
+
+// Remove revokes a previously linked device. New connections use host approval or account trust.
+func (c *Client) Remove(value string) {
 	value = strings.TrimSpace(value)
-	switch op {
-	case "dismiss":
-		c.mu.Lock()
-		pending := c.state.Phase == "waiting" || c.state.Code != "" || c.state.Phase == "starting"
-		if pending {
-			c.state.Code, c.state.Request, c.state.Name, c.state.Expires = "", "", "", 0
-		}
-		if c.state.Phase != "offline" {
-			c.state.Phase, c.state.Message = "", ""
-		}
-		if pending {
-			c.queue(packet{Op: "cancel"})
-		}
-		c.mu.Unlock()
-		c.changed(nil)
-		return
-	case "join":
-		value = strings.ReplaceAll(value, " ", "")
-		if len(value) != 6 || strings.Trim(value, "0123456789") != "" {
-			c.mu.Lock()
-			c.state.Message = "请输入 6 位数字"
-			c.mu.Unlock()
-			c.changed(nil)
-			return
-		}
-	case "remove":
-		if value == "" {
-			return
-		}
-		c.mu.Lock()
-		var removed []string
-		hadMember := slices.ContainsFunc(c.state.Devices, func(d Device) bool { return d.ID == value })
-		if value == c.self.ID {
-			for _, d := range c.state.Devices {
-				if !d.Self {
-					removed = append(removed, d.ID)
-				}
-			}
-			c.state.Devices = nil
-		} else {
-			c.state.Devices = slices.DeleteFunc(c.state.Devices, func(d Device) bool {
-				if d.ID == value {
-					removed = append(removed, d.ID)
-					return true
-				}
-				return false
-			})
-			if !slices.ContainsFunc(c.state.Devices, func(d Device) bool { return !d.Self }) {
-				c.state.Devices = nil
-			}
-		}
-		c.cacheLocked(c.state.Devices)
-		if hadMember || c.state.Connected {
-			c.pendingRemove[value] = true
-			c.queue(packet{Op: "remove", Value: value})
-		}
-		c.mu.Unlock()
-		c.changed(removed)
-		return
-	case "create", "approve", "deny", "cancel":
-	default:
+	if value == "" {
 		return
 	}
 	c.mu.Lock()
-	if op == "create" || op == "join" {
-		c.state.Phase = "starting"
+	var removed []string
+	hadMember := slices.ContainsFunc(c.state.Devices, func(d Device) bool { return d.ID == value })
+	if value == c.self.ID {
+		for _, d := range c.state.Devices {
+			if !d.Self {
+				removed = append(removed, d.ID)
+			}
+		}
+		c.state.Devices = nil
+	} else {
+		c.state.Devices = slices.DeleteFunc(c.state.Devices, func(d Device) bool {
+			if d.ID == value {
+				removed = append(removed, d.ID)
+				return true
+			}
+			return false
+		})
+		if !slices.ContainsFunc(c.state.Devices, func(d Device) bool { return !d.Self }) {
+			c.state.Devices = nil
+		}
 	}
-	c.state.Message = "正在连接…"
-	c.queue(packet{Op: op, Value: value})
+	c.cacheLocked(c.state.Devices)
+	if hadMember || c.state.Connected {
+		c.pendingRemove[value] = true
+		c.queue(packet{Op: "remove", Value: value})
+	}
 	c.mu.Unlock()
-	c.changed(nil)
+	c.changed(removed)
 }
+
 func connect(ctx context.Context, store *auth.Store, d Device, op, target string) (*websocket.Conn, error) {
 	u, err := url.Parse(Service())
 	if err != nil || u.Host == "" {
@@ -295,7 +255,7 @@ func (c *Client) Run(ctx context.Context) {
 			if err != nil || len(c.State().Devices) == 0 {
 				ws.Close()
 				if err == nil {
-					continue // No migration. Wait locally for a pairing command.
+					continue // No legacy devices to watch.
 				}
 			}
 		}
@@ -308,7 +268,7 @@ func (c *Client) Run(ctx context.Context) {
 		for i := range c.state.Devices {
 			c.state.Devices[i].Online = false
 		}
-		// Approval and removal commands belong to this connection only.
+		// Queued commands belong to this connection only.
 		for len(c.send) > 0 {
 			<-c.send
 		}
@@ -457,34 +417,6 @@ func (c *Client) receive(ctx context.Context, p packet) {
 		s.Connected = true
 		s.Devices = incoming
 		c.cacheLocked(s.Devices)
-	case "code":
-		s.Phase = "code"
-		s.Code = p.Value
-		s.Expires = time.Now().Add(lifetime).Unix()
-		s.Request = ""
-		s.Message = ""
-	case "request":
-		// When talking to a pre-upgrade coordinator that still sends an approval round-trip,
-		// automatically approve the device that just presented our active 6-digit code.
-		if s.Code != "" && p.Value != "" {
-			c.queue(packet{Op: "approve", Value: p.Value})
-			c.mu.Unlock()
-			return
-		}
-		s.Phase = "request"
-		s.Request = p.Value
-		s.Name = p.Name
-		s.Message = "请确认关联设备"
-	case "ok", "expired", "waiting", "error":
-		s.Code = ""
-		s.Request = ""
-		s.Expires = 0
-		s.Name = ""
-		s.Message = p.Value
-		s.Phase = p.Op
-		if p.Op == "ok" && p.Value == "已关联" {
-			s.Phase = "paired"
-		}
 	case "pong":
 	default:
 		c.mu.Unlock()

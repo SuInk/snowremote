@@ -103,7 +103,7 @@ fun Root(model: AppModel) {
                         if (workspaceShowUrgent) model.windowsNeedingYou + model.terminalsNeedingYou else 0,
                         selected = model.tab == AppModel.Tab.TERMINALS || model.tab == AppModel.Tab.WINDOWS,
                     )
-                    TabItem(model, AppModel.Tab.SETTINGS, say("设置", "Settings"), Icons.Outlined.Settings, if (model.announcements.unread > 0 || model.account.approvals.isNotEmpty() || model.group.state?.request?.isNotEmpty() == true || model.tailnet.status.state == "error" || model.updater.available != null) -1 else 0)
+                    TabItem(model, AppModel.Tab.SETTINGS, say("设置", "Settings"), Icons.Outlined.Settings, if (model.announcements.unread > 0 || model.account.approvals.isNotEmpty() || model.tailnet.status.state == "error" || model.updater.available != null) -1 else 0)
                 }
             },
         ) { inner ->
@@ -191,13 +191,6 @@ fun Root(model: AppModel) {
             SignInScreen(model, close, anyRemoteOnly = true)
         }
     }
-    if (model.showPairSheet) {
-        val close = { model.showPairSheet = false }
-        Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-            PairScreen(model, close)
-        }
-    }
-
     model.alert?.let { NoticeSheet("", it) { model.alert = null } }
     model.connectPrompt?.let { p -> FailureSheet(model, p.name, p.failure, { model.connectPrompt = null }, p.retry) }
 }

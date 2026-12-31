@@ -9,7 +9,7 @@ struct TestFlightMigrationCard: View {
             Label(say("请前往官网下载 SnowRemote", "Get SnowRemote from the website"), systemImage: "airplane")
                 .font(.subheadline.weight(.semibold))
             Text(say("新版的应用标识已更换，需单独安装。请从官网下载安装新版，确认能连接电脑后再删除旧版。",
-                     "The new app installs separately. You may need to sign in or pair again. Keep this app until you can connect with the new one."))
+                     "The new app installs separately. You may need to sign in or approve access again. Keep this app until you can connect with the new one."))
                 .font(.footnote).foregroundStyle(.secondary)
             HStack {
                 Link(say("前往官网下载", "Visit the download page"), destination: AppStoreRelease.downloadURL)

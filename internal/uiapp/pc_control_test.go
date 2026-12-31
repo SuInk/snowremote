@@ -2,6 +2,7 @@ package uiapp
 
 import (
 	"context"
+	"errors"
 	"image/color"
 	"slices"
 	"strconv"
@@ -87,14 +88,14 @@ func TestShortcutsAreTheComputersOwn(t *testing.T) {
 }
 
 // Manual LAN connections can ask once. A denial must stay final, and a
-// host with requests disabled must show pairing guidance without asking.
-func TestDesktopShowsPairingGuidance(t *testing.T) {
+// host with requests disabled must show account guidance without asking.
+func TestDesktopShowsAccessGuidance(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		ask  bool
 		want string
 	}{
-		{"disabled", false, "匹配码"},
+		{"disabled", false, "同一账号"},
 		{"denied", true, "拒绝"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -112,7 +113,7 @@ func TestDesktopShowsPairingGuidance(t *testing.T) {
 			tt := ui.NewTesterWith(a.View, 1280, 820, ui.TesterOptions{Dark: true})
 			a.connectToEndpoint(hostEP(srv))
 			if !pump(t, tt, 5*time.Second, func() bool { return a.failedMsg != "" }) ||
-				!strings.Contains(a.failedMsg, tc.want) || strings.Contains(a.failedMsg, "TestFlight") ||
+				!strings.Contains(a.failedMsg, tc.want) || strings.Contains(a.failedMsg, "TestFlight") || strings.Contains(a.failedMsg, "匹配码") ||
 				a.conn != nil || a.askingCode != "" || a.reconnecting {
 				t.Fatalf("expected %q without retry, got %q", tc.want, a.failedMsg)
 			}
@@ -125,4 +126,67 @@ func TestDesktopShowsPairingGuidance(t *testing.T) {
 
 func hostEP(srv *host.Server) string {
 	return "127.0.0.1:" + strconv.Itoa(srv.Port())
+}
+
+func TestDesktopShowsPendingApproval(t *testing.T) {
+	for _, action := range []string{"cancel", "deny", "allow"} {
+		t.Run(action, func(t *testing.T) {
+			srv := startHost(t, host.Config{Platform: newFakeComputer(color.RGBA{40, 90, 160, 255})})
+			srv.SetAccess(true, false)
+			srv.SetAccountOnly(true)
+			srv.SetLANAsking(true)
+			request := make(chan string, 1)
+			answer := make(chan bool, 1)
+			finished := make(chan struct{})
+			srv.SetPairingApprover(func(ctx context.Context, r host.PairingRequest) bool {
+				defer close(finished)
+				request <- r.Code
+				select {
+				case ok := <-answer:
+					return ok
+				case <-ctx.Done():
+					return false
+				}
+			})
+			a := newTestApp(t)
+			a.simulateMobile = false
+			tt := ui.NewTesterWith(a.View, 1280, 820, ui.TesterOptions{})
+			a.connectToEndpoint(hostEP(srv))
+			defer a.disconnectRemote()
+			if !pump(t, tt, 5*time.Second, func() bool { return len(request) > 0 && a.askingCode != "" && tt.HasText(a.askingCode) }) {
+				t.Fatalf("no outgoing prompt: %v", tt.Texts())
+			}
+			code := <-request
+			if code != a.askingCode || !tt.HasText("请求已发送") || tt.HasText("匹配码") {
+				t.Fatalf("wrong prompt: %v", tt.Texts())
+			}
+			if action == "cancel" {
+				if err := tt.Click("取消"); err != nil {
+					t.Fatal(err)
+				}
+				tt.Frame()
+			} else {
+				answer <- action == "allow"
+			}
+			if !pump(t, tt, 5*time.Second, func() bool { return !a.connecting && a.askingCode == "" && !tt.HasText(code) }) {
+				t.Fatal("stale prompt")
+			}
+			select {
+			case <-finished:
+			case <-time.After(3 * time.Second):
+				t.Fatal("host still waiting")
+			}
+			if (a.conn != nil) != (action == "allow") {
+				t.Fatalf("unexpected result after %s: %s", action, a.failedMsg)
+			}
+		})
+	}
+}
+
+func TestLegacyHostDoesNotSuggestCodes(t *testing.T) {
+	for _, message := range []string{"请登录同一账号，或使用匹配码关联设备", "请改用配对码", "Use a pairing code"} {
+		if got := approvalFailure(errors.New(message)); got != approvalGuidance {
+			t.Errorf("unexpected guidance %q", got)
+		}
+	}
 }

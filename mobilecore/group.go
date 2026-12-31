@@ -30,5 +30,5 @@ func (c *Core) groupChanged(s devicegroup.State, removed []string) {
 	}
 	c.emit(EventDeviceGroup, s)
 }
-func (c *Core) GroupCommand(op, value string) { c.group.Command(op, value) }
-func (c *Core) GroupJSON() string             { raw, _ := marshal(c.group.State()); return raw }
+func (c *Core) RemoveGroupDevice(id string) { c.group.Remove(id) }
+func (c *Core) GroupJSON() string           { raw, _ := marshal(c.group.State()); return raw }

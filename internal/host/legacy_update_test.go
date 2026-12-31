@@ -35,7 +35,7 @@ func TestLegacyUpdatePrompt(t *testing.T) {
 		t.Fatalf("missing upgrade message: %v", err)
 	}
 	for _, tc := range []struct{ ask, peek bool }{{false, false}, {true, true}} {
-		if err := dial(tc.ask, tc.peek); err == nil || !strings.Contains(err.Error(), "匹配码") || strings.Contains(err.Error(), "TestFlight") {
+		if err := dial(tc.ask, tc.peek); err == nil || !strings.Contains(err.Error(), "同一账号") || strings.Contains(err.Error(), "TestFlight") {
 			t.Fatalf("unexpected response to %+v: %v", tc, err)
 		}
 	}

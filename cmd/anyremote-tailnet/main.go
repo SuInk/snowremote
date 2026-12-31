@@ -2,7 +2,7 @@
 // page to open), lists the devices on the tailnet, and with -connect connects to a computer and
 // says which way the connection went.
 //
-//	anyremote-tailnet -connect 100.101.102.103:24946 -pin 12345678
+//	anyremote-tailnet -connect 100.101.102.103:24946
 package main
 
 import (
@@ -16,6 +16,7 @@ import (
 
 	"anyremote/internal/auth"
 	"anyremote/internal/clientconn"
+	"anyremote/internal/protocol"
 	"anyremote/internal/tailnet"
 )
 
@@ -24,7 +25,6 @@ func main() {
 		dir     = flag.String("config-dir", filepath.Join(os.TempDir(), "anyremote-tailnet-check"), "Where the check keeps its own identity and Tailscale login")
 		control = flag.String("control", "", "Self-hosted control server, such as Headscale")
 		connect = flag.String("connect", "", "A computer to connect to (tailnet address:port)")
-		pin     = flag.String("pin", "", "Its pairing code, the first time")
 		wait    = flag.Duration("wait", 3*time.Minute, "How long to wait for signing in")
 		noNode  = flag.Bool("no-node", false, "Don't run a node of its own: connect over this machine's network (its Tailscale app, say)")
 	)
@@ -35,7 +35,7 @@ func main() {
 		if *connect == "" {
 			log.Fatal("-no-node needs -connect")
 		}
-		connectTo(*dir, *connect, *pin)
+		connectTo(*dir, *connect)
 		return
 	}
 	if err := tailnet.Start(tailnet.Config{Dir: filepath.Join(*dir, "tailnet"), Hostname: tailnet.Hostname(host) + "-check", ControlURL: *control}); err != nil {
@@ -64,18 +64,20 @@ func main() {
 		return
 	}
 
-	connectTo(*dir, *connect, *pin)
+	connectTo(*dir, *connect)
 }
 
 // connectTo connects to the computer at endpoint as this check's own device, and reports the way.
-func connectTo(dir, endpoint, pin string) {
+func connectTo(dir, endpoint string) {
 	store, err := auth.LoadOrCreateStore(dir, "")
 	if err != nil {
 		log.Fatal(err)
 	}
 	store.SetDeviceName("tailnet-check")
 	start := time.Now()
-	cli, snap, err := clientconn.Connect(clientconn.ConnectOptions{Endpoint: endpoint, PIN: pin, Store: store})
+	cli, snap, err := clientconn.Connect(clientconn.ConnectOptions{Endpoint: endpoint, Store: store, UserInitiated: true, AskApproval: true, OnApproval: func(code string, _ protocol.HostInfo) {
+		fmt.Println("Waiting for approval. Compare these digits on the computer:", code)
+	}})
 	if err != nil {
 		log.Fatalf("connect %s: %v", endpoint, err)
 	}
