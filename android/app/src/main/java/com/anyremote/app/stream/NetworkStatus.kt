@@ -65,6 +65,7 @@ data class NetworkStatus(
     val hardwareDecoding: Boolean? = null,
     val clientVersion: String = "",
     val clientSystem: String = "",
+    val decodedFps: Double = 0.0,
 ) {
     /// How much a number is felt: yellow, then red.
     enum class Level {
@@ -81,7 +82,7 @@ data class NetworkStatus(
 
     private val frameMs = stats?.frameMs?.takeIf { it > 0 }?.roundToInt()
     private val mbps = one(if (still || stats == null) 0.0 else stats.recvKBps * 8 / 1024) + " Mbps"
-    private val fps = if (still) "静止" else "${(stats?.recvFps ?: 0.0).roundToInt()} fps"
+    private val fps = if (still) "静止" else "${(if (decodedFps > 0) decodedFps else (stats?.recvFps ?: 0.0)).roundToInt()} fps"
 
     private val network = Level.of(rttMs?.toDouble(), 100.0, 200.0)
     private val frames = Level.of(frameMs?.toDouble(), 150.0, 300.0)

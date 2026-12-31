@@ -5,6 +5,7 @@ import android.graphics.BitmapFactory
 import android.media.MediaCodec
 import android.media.MediaCodecList
 import android.media.MediaFormat
+import android.os.SystemClock
 import android.util.Log
 import android.view.Surface
 import mobilecore.FrameSink
@@ -16,7 +17,16 @@ class VideoDecoder(
     private val onJpeg: (Bitmap) -> Unit,
     private val onBroken: () -> Unit, // a picture couldn't be decoded: ask for a keyframe
 ) : FrameSink {
+    private data class QueuedFrame(val mime: String, val w: Int, val h: Int, val data: ByteArray)
+
     private val lock = Object()
+    private val queueLock = Object()
+    private val pending = ArrayDeque<QueuedFrame>()
+    private var waitingForKeyframe = false
+    private var lastKeyframeReqMs = 0L
+    private var feeder: Thread? = null
+    @Volatile private var closed = false
+
     private var surface: Surface? = null
     private var codec: MediaCodec? = null
     private var mime = ""
@@ -25,11 +35,71 @@ class VideoDecoder(
     private var drain: Thread? = null
     private var pts = 0L
 
+    private val fpsLock = Object()
+    private var fpsWindowStartNs = 0L
+    private var fpsFrames = 0
+
+    private fun noteRenderedFrame() {
+        val nowNs = SystemClock.elapsedRealtimeNanos()
+        synchronized(fpsLock) {
+            lastRenderedAtNs = nowNs
+            if (fpsWindowStartNs == 0L) {
+                fpsWindowStartNs = nowNs
+                fpsFrames = 1
+            } else {
+                fpsFrames += 1
+                val elapsedNs = nowNs - fpsWindowStartNs
+                if (elapsedNs >= 500_000_000L) {
+                    measuredDecodedFps = fpsFrames * 1_000_000_000.0 / elapsedNs.toDouble()
+                    fpsWindowStartNs = nowNs
+                    fpsFrames = 0
+                }
+            }
+        }
+    }
+
+    private fun requestKeyframeThrottled() {
+        val now = SystemClock.elapsedRealtime()
+        val allow = synchronized(queueLock) {
+            if (now - lastKeyframeReqMs >= KEYFRAME_REQ_INTERVAL_MS) {
+                lastKeyframeReqMs = now
+                true
+            } else false
+        }
+        if (allow) onBroken()
+    }
+
+    private fun ensureFeederLocked() {
+        if (feeder != null || closed) return
+        feeder = Thread {
+            while (!closed && !Thread.currentThread().isInterrupted) {
+                val item = synchronized(queueLock) {
+                    while (pending.isEmpty() && !closed) {
+                        try {
+                            queueLock.wait()
+                        } catch (_: InterruptedException) {
+                            return@Thread
+                        }
+                    }
+                    if (closed) null else pending.removeFirst()
+                } ?: break
+                decode(item.mime, item.w, item.h, item.data)
+            }
+        }.apply {
+            name = "anyremote-video-in"
+            start()
+        }
+    }
+
     fun attach(s: Surface?) {
         synchronized(lock) {
             if (s === surface) return
             release()
             surface = s
+        }
+        synchronized(queueLock) {
+            pending.clear()
+            waitingForKeyframe = false
         }
         onBroken() // a fresh surface needs a keyframe to start from
     }
@@ -42,9 +112,18 @@ class VideoDecoder(
         }
     }
 
-    fun close() = synchronized(lock) {
-        release()
-        surface = null
+    fun close() {
+        closed = true
+        synchronized(queueLock) {
+            pending.clear()
+            queueLock.notifyAll()
+        }
+        feeder?.interrupt()
+        feeder = null
+        synchronized(lock) {
+            release()
+            surface = null
+        }
     }
 
     override fun onFrame(windowID: Long, codecId: Long, w: Long, h: Long, seq: Long, data: ByteArray) {
@@ -52,8 +131,36 @@ class VideoDecoder(
             CODEC_JPEG -> BitmapFactory.decodeByteArray(data, 0, data.size)?.let {
                 onSize(it.width, it.height)
                 onJpeg(it)
+                noteRenderedFrame()
             }
-            CODEC_H264, CODEC_HEVC -> decode(if (codecId.toInt() == CODEC_HEVC) MediaFormat.MIMETYPE_VIDEO_HEVC else MediaFormat.MIMETYPE_VIDEO_AVC, w.toInt(), h.toInt(), data)
+            CODEC_H264, CODEC_HEVC -> {
+                val hevc = codecId.toInt() == CODEC_HEVC
+                val m = if (hevc) MediaFormat.MIMETYPE_VIDEO_HEVC else MediaFormat.MIMETYPE_VIDEO_AVC
+                val isKey = isAnnexBKeyframe(data, hevc)
+                var needKey = false
+                synchronized(queueLock) {
+                    if (closed) return
+                    when {
+                        isKey -> {
+                            pending.clear()
+                            waitingForKeyframe = false
+                            pending.addLast(QueuedFrame(m, w.toInt(), h.toInt(), data))
+                        }
+                        waitingForKeyframe -> return
+                        pending.size >= MAX_PENDING_VIDEO -> {
+                            pending.clear()
+                            waitingForKeyframe = true
+                            needKey = true
+                        }
+                        else -> pending.addLast(QueuedFrame(m, w.toInt(), h.toInt(), data))
+                    }
+                    if (pending.isNotEmpty()) {
+                        ensureFeederLocked()
+                        queueLock.notifyAll()
+                    }
+                }
+                if (needKey) requestKeyframeThrottled()
+            }
         }
     }
 
@@ -92,14 +199,22 @@ class VideoDecoder(
             try {
                 val i = c.dequeueInputBuffer(20_000)
                 if (i < 0) {
-                    onBroken() // the decoder is behind: skip to the next keyframe
+                    synchronized(queueLock) {
+                        pending.clear()
+                        waitingForKeyframe = true
+                    }
+                    requestKeyframeThrottled() // the decoder is behind: skip to the next keyframe
                     return
                 }
                 val buf = c.getInputBuffer(i) ?: return
                 buf.clear()
                 if (data.size > buf.capacity()) {
                     c.queueInputBuffer(i, 0, 0, 0, 0)
-                    onBroken()
+                    synchronized(queueLock) {
+                        pending.clear()
+                        waitingForKeyframe = true
+                    }
+                    requestKeyframeThrottled()
                     return
                 }
                 buf.put(data)
@@ -108,7 +223,11 @@ class VideoDecoder(
             } catch (e: Exception) {
                 Log.w(TAG, "queue: $e")
                 release()
-                onBroken()
+                synchronized(queueLock) {
+                    pending.clear()
+                    waitingForKeyframe = true
+                }
+                requestKeyframeThrottled()
             }
         }
     }
@@ -126,6 +245,7 @@ class VideoDecoder(
                 if (o >= 0) {
                     try {
                         c.releaseOutputBuffer(o, true)
+                        noteRenderedFrame()
                     } catch (_: Exception) {
                         break
                     }
@@ -158,10 +278,51 @@ class VideoDecoder(
 
     companion object {
         private const val TAG = "AnyRemoteVideo"
+        private const val MAX_PENDING_VIDEO = 6
+        private const val KEYFRAME_REQ_INTERVAL_MS = 380L
 
         /// Whether the chip decodes the video now on screen; null before any.
         @Volatile var hardware: Boolean? = null
             private set
+
+        @Volatile private var measuredDecodedFps: Double = 0.0
+        @Volatile private var lastRenderedAtNs: Long = 0L
+
+        /// Real locally decoded/rendered FPS over the recent window (0 when still).
+        fun currentDecodedFps(): Double {
+            val last = lastRenderedAtNs
+            if (last == 0L || SystemClock.elapsedRealtimeNanos() - last > 1_500_000_000L) return 0.0
+            return measuredDecodedFps
+        }
+
+        private fun isAnnexBKeyframe(data: ByteArray, hevc: Boolean): Boolean {
+            val n = data.size
+            var i = 0
+            while (i + 3 < n) {
+                var start = -1
+                if (data[i].toInt() == 0 && data[i + 1].toInt() == 0) {
+                    if (data[i + 2].toInt() == 1) {
+                        start = i + 3
+                    } else if (i + 4 < n && data[i + 2].toInt() == 0 && data[i + 3].toInt() == 1) {
+                        start = i + 4
+                    }
+                }
+                if (start in 0 until n) {
+                    val b = data[start].toInt() and 0xFF
+                    if (hevc) {
+                        val t = (b shr 1) and 0x3F
+                        if (t in 16..21) return true
+                    } else {
+                        val t = b and 0x1F
+                        if (t == 5) return true
+                    }
+                    i = start + 1
+                } else {
+                    i += 1
+                }
+            }
+            return false
+        }
 
         private fun isHardware(c: MediaCodec): Boolean =
             if (android.os.Build.VERSION.SDK_INT >= 29) c.codecInfo.isHardwareAccelerated
