@@ -5,6 +5,19 @@ import XCTest
 
 /// 画中画 (StreamPip).
 final class StreamPipTests: XCTestCase {
+    @MainActor func testBackgroundPipRequiresAnExplicitChoiceAndKeepsIt() {
+        let defaults = UserDefaults.standard
+        let key = StreamPip.autoKey
+        let previous = defaults.object(forKey: key)
+        defer { defaults.set(previous, forKey: key) }
+        defaults.removeObject(forKey: key)
+        XCTAssertFalse(StreamPip().enabled)
+        defaults.set(true, forKey: key)
+        XCTAssertTrue(StreamPip().enabled)
+        defaults.set(false, forKey: key)
+        XCTAssertFalse(StreamPip().enabled)
+    }
+
     func testBeforeItOpensOnlyAPictureNowAndThen() {
         var f = PipFeed()
         let size = CGSize(width: 1920, height: 1200)

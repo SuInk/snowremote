@@ -39,7 +39,7 @@ final class StreamPip: NSObject {
     private var format: CMVideoFormatDescription?
     private var watches: [NSObjectProtocol] = []
 
-    init(enabled: Bool = UserDefaults.standard.object(forKey: StreamPip.autoKey) as? Bool ?? true) {
+    init(enabled: Bool = UserDefaults.standard.bool(forKey: StreamPip.autoKey)) {
         self.enabled = enabled
         super.init()
         layer.videoGravity = .resizeAspect

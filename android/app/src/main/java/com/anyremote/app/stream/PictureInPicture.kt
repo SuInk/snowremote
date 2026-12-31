@@ -23,7 +23,7 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.anyremote.app.core.AppModel
 import kotlinx.coroutines.delay
 
-/// How 画中画 behaves for remote screens. Matches iOS `PipMode` (StreamPip.swift).
+/// Leaving the app only starts PiP after an explicit opt-in.
 enum class PipMode(val id: String, val title: String, val detail: String) {
     AUTOMATIC("automatic", "自动开启", "离开应用时自动进入画中画，需系统允许。"),
     MANUAL("manual", "仅手动", "只在远程画面里点「画中画」时开启。"),
@@ -32,7 +32,7 @@ enum class PipMode(val id: String, val title: String, val detail: String) {
     companion object {
         const val KEY = "streamPipMode"
 
-        fun of(raw: String?): PipMode = entries.firstOrNull { it.id == raw } ?: AUTOMATIC
+        fun of(raw: String?): PipMode = entries.firstOrNull { it.id == raw } ?: OFF
         fun read(prefs: SharedPreferences): PipMode = of(prefs.getString(KEY, null))
         fun save(prefs: SharedPreferences, mode: PipMode) {
             prefs.edit().putString(KEY, mode.id).apply()
@@ -43,7 +43,7 @@ enum class PipMode(val id: String, val title: String, val detail: String) {
 /// 画中画: the computer's picture in the system's small window, over other apps: from its button, or on
 /// leaving the app while it shows. The iPhone app has the same (StreamPip.swift). Here it is the app's
 /// own page made small, so the page shows only the picture then.
-class PictureInPicture(private val activity: ComponentActivity, mode: PipMode = PipMode.AUTOMATIC) {
+class PictureInPicture(private val activity: ComponentActivity, mode: PipMode = PipMode.OFF) {
     /// The page is in the small window.
     var on by mutableStateOf(activity.isInPictureInPictureMode)
         internal set
@@ -129,7 +129,7 @@ class PictureInPicture(private val activity: ComponentActivity, mode: PipMode = 
 
 /// The page's 画中画; null where the phone has none.
 @Composable
-fun rememberPictureInPicture(model: AppModel, mode: PipMode = PipMode.AUTOMATIC): PictureInPicture? {
+fun rememberPictureInPicture(model: AppModel, mode: PipMode = PipMode.OFF): PictureInPicture? {
     val activity = LocalActivity.current as? ComponentActivity ?: return null
     val pip = remember(activity) {
         if (activity.packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) PictureInPicture(activity, mode) else null
