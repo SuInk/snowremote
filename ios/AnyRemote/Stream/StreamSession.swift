@@ -439,7 +439,7 @@ private final class FrameReceiver: NSObject, MobilecoreFrameSinkProtocol {
     private var pending: Picture?
     private var pendingVideo: [(data: Data, hevc: Bool)] = []
     private var drainScheduled = false
-    private var waitingForKeyframe = false
+    private var waitingForKeyframe = true
     private var lastKeyframeReqAt: CFTimeInterval = 0
     var onImage: ((Picture) -> Void)?
     /// A picture couldn't be decoded: the computer should send a keyframe.
