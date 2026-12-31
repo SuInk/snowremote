@@ -656,13 +656,18 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         core?.connect(endpoints)
     }
 
-    /// Switching computers from the panel: the one already connected (or connecting) is skipped;
-    /// after a failure tapping it again tries again.
+    /// Switching computers from the panel: opens the computer's desktop stream (matching iOS);
+    /// headless computers without a display fall back to the workspace tab.
     fun switchTo(c: Computer) {
         val byItself = dialingByItself
         autoConnecting = false
         if (connection.live && c.id == connection.host.hostId && !byItself) {
-            tab = Tab.WINDOWS
+            if (connection.connected && snapshot != null) {
+                go(ComputerPlace.DESKTOP)
+            } else {
+                wantedTerminal = null
+                wantedPlace = c.id to ComputerPlace.DESKTOP
+            }
             return
         }
         val way = ConnectWay.use(pickedWay(c.id), c.reach != Computer.Reach.OFFLINE, servicesOf(c).map { it.way })
@@ -671,10 +676,12 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             return
         }
         streaming = null
-        // The first computer ever: its screen is what the person came to see.
-        val first = (saved.isEmpty() || retainedHost(c.id)) && c.nearby?.hasGui != false
-        if (first) { wantedTerminal = null; wantedPlace = c.id to ComputerPlace.DESKTOP }
-        connect(endpoints(c), c.id, ask = true, keepWanted = first)
+        val wantDesktop = c.nearby?.hasGui != false
+        if (wantDesktop) {
+            wantedTerminal = null
+            wantedPlace = c.id to ComputerPlace.DESKTOP
+        }
+        connect(endpoints(c), c.id, ask = true, keepWanted = wantDesktop)
     }
 
     fun pickedWay(hostId: String): ConnectWay = ConnectWay.of(prefsOf(hostId).way)
@@ -1022,7 +1029,10 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     /// Something of the computer connected.
     private fun go(place: ComputerPlace) {
         when (place) {
-            ComputerPlace.DESKTOP -> snapshot?.displays?.let { d -> d.firstOrNull { it.main } ?: d.firstOrNull() }?.let { open(it) }
+            ComputerPlace.DESKTOP -> {
+                val d = snapshot?.displays?.let { list -> list.firstOrNull { it.main } ?: list.firstOrNull() }
+                if (d != null) open(d) else tab = Tab.WINDOWS
+            }
             ComputerPlace.WINDOWS -> tab = Tab.WINDOWS
             ComputerPlace.TERMINALS -> tab = Tab.TERMINALS
             ComputerPlace.NEW_TERMINAL -> { tab = Tab.TERMINALS; newTerminalSheet = true }
