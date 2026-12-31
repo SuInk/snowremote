@@ -7,6 +7,7 @@ struct StreamView: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
+    @AppStorage(StreamPip.autoKey) private var backgroundPip = true
     @StateObject private var session: StreamSession
     @State private var typing = false
     @State private var typingBump = 0
@@ -143,8 +144,10 @@ struct StreamView: View {
         .modelPrompts(when: true)
         .connectFeedback($feedback, "一直在连接，连不上电脑。")
         .onAppear {
+            session.pip?.setEnabled(backgroundPip)
             session.start()
         }
+        .onChange(of: backgroundPip) { _, enabled in session.pip?.setEnabled(enabled) }
         .task(id: waitingForPicture) {
             guard waitingForPicture else { return }
             try? await Task.sleep(for: .seconds(3))
@@ -162,7 +165,7 @@ struct StreamView: View {
             voice.cancel()
             closeSplit()
             session.stop()
-            session.pip?.close()
+            session.pip?.setEnabled(false)
         }
         .onChange(of: typing) { _, up in
             active.keyboardUp = up

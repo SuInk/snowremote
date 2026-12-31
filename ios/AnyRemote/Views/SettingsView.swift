@@ -68,10 +68,10 @@ struct MeView: View {
                             Label("后台画中画", systemImage: "pip.enter")
                         }
                         .onChange(of: autoPip) { _, on in
-                            model.pip?.autoStart = on
+                            model.pip?.setEnabled(on)
                         }
                     } footer: {
-                        Text("切到其他应用时自动开启画中画，适用于所有电脑。")
+                        Text("适用于所有电脑。关闭后，切到其他应用时会暂停远程画面。")
                     }
                 }
 

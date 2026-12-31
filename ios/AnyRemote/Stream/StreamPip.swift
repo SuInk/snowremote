@@ -12,23 +12,13 @@ import UIKit
 final class StreamPip: NSObject {
     static let supported = AVPictureInPictureController.isPictureInPictureSupported()
     /// UserDefaults key for automatically starting PiP when leaving the app.
-    static let autoKey = "streamAutoPip"
+    nonisolated static let autoKey = "streamAutoPip"
     /// As many pixels across as the small window needs.
     nonisolated static let maxWidth = 1280
 
-    static var autoEnabled: Bool {
-        get { UserDefaults.standard.object(forKey: autoKey) as? Bool ?? true }
-        set { UserDefaults.standard.set(newValue, forKey: autoKey) }
-    }
-
     let layer = AVSampleBufferDisplayLayer()
     private(set) var on = false
-    /// Whether leaving the app automatically starts picture-in-picture.
-    var autoStart: Bool = StreamPip.autoEnabled {
-        didSet {
-            controller?.canStartPictureInPictureAutomaticallyFromInline = autoStart
-        }
-    }
+    private(set) var enabled: Bool
     /// The app is in the background, or hasn't come back from it yet.
     private(set) var away = false
     /// The small window opened or closed.
@@ -38,7 +28,7 @@ final class StreamPip: NSObject {
     /// The phone was locked (true) or unlocked with the small window up.
     var locked: ((Bool) -> Void)?
 
-    private var controller: AVPictureInPictureController?
+    private(set) var controller: AVPictureInPictureController?
     private var opening: Task<Void, Never>? // or closing: see wait
     /// Its button that brings the app back was tapped.
     private var returning = false
@@ -49,8 +39,8 @@ final class StreamPip: NSObject {
     private var format: CMVideoFormatDescription?
     private var watches: [NSObjectProtocol] = []
 
-    init(automatic: Bool? = nil) {
-        self.autoStart = automatic ?? StreamPip.autoEnabled
+    init(enabled: Bool = UserDefaults.standard.object(forKey: StreamPip.autoKey) as? Bool ?? true) {
+        self.enabled = enabled
         super.init()
         layer.videoGravity = .resizeAspect
         for (name, lock) in [(UIApplication.protectedDataWillBecomeUnavailableNotification, true), (UIApplication.protectedDataDidBecomeAvailableNotification, false)] {
@@ -69,17 +59,12 @@ final class StreamPip: NSObject {
 
     /// From the first picture on, leaving the app opens the small window too (unless turned off).
     private func prepare() {
-        if let controller {
-            if controller.canStartPictureInPictureAutomaticallyFromInline != autoStart {
-                controller.canStartPictureInPictureAutomaticallyFromInline = autoStart
-            }
-            return
-        }
+        guard enabled, controller == nil else { return }
         useAudio()
         let c = AVPictureInPictureController(contentSource: .init(sampleBufferDisplayLayer: layer, playbackDelegate: self))
         c.delegate = self
         c.requiresLinearPlayback = true // live: nothing to skip to
-        c.canStartPictureInPictureAutomaticallyFromInline = autoStart
+        c.canStartPictureInPictureAutomaticallyFromInline = true
         controller = c
     }
 
@@ -91,7 +76,7 @@ final class StreamPip: NSObject {
     }
 
     func toggle() {
-        guard let controller else { return } // no picture yet
+        guard enabled, let controller else { return } // no picture yet
         if on { return controller.stopPictureInPicture() }
         useAudio()
         try? AVAudioSession.sharedInstance().setActive(true)
@@ -99,22 +84,39 @@ final class StreamPip: NSObject {
         controller.startPictureInPicture()
     }
 
-    /// The remote screen is left.
-    func close() {
+    /// Detach the source too: a pending system transition can outlive the setting change.
+    func setEnabled(_ value: Bool) {
+        guard enabled != value else { return }
+        enabled = value
+        guard !value else { return }
+        let leaving = away && (on || opening != nil)
+        away = false
         opening?.cancel()
         opening = nil
-        controller?.canStartPictureInPictureAutomaticallyFromInline = false
-        if on { controller?.stopPictureInPicture() }
+        returning = false
+        if let old = controller {
+            controller = nil
+            old.canStartPictureInPictureAutomaticallyFromInline = false
+            old.delegate = nil
+            old.stopPictureInPicture()
+            old.contentSource = nil
+        }
         last = nil
+        format = nil
+        feed = PipFeed()
+        layer.sampleBufferRenderer.flush(removingDisplayedImage: true, completionHandler: nil)
+        set(false)
+        if leaving { left?() }
     }
 
     /// The app goes to the background: whether the picture goes on in the small window. That may
     /// take a moment to open; `left` says when it didn't.
     func goesOn() -> Bool {
+        guard enabled else { return false }
         away = true
         returning = false // 恢复 was tapped, then the app left while the window was still closing
         if on || opening != nil { return true }
-        guard autoStart, let controller, controller.isPictureInPicturePossible else { return false }
+        guard let controller, controller.isPictureInPicturePossible else { return false }
         wait(1.5)
         return true
     }
@@ -143,6 +145,7 @@ final class StreamPip: NSObject {
     // MARK: - Pictures
 
     func show(_ picture: Picture) {
+        guard enabled else { return }
         last = picture
         prepare()
         if feed.take(size: picture.size, at: CACurrentMediaTime(), on: on) { enqueue(picture) }
@@ -176,6 +179,7 @@ final class StreamPip: NSObject {
     // MARK: - What the system says
 
     func opens() {
+        guard enabled else { return }
         opening?.cancel()
         opening = nil
         returning = false
@@ -207,20 +211,27 @@ struct PipFeed {
 }
 
 extension StreamPip: @preconcurrency AVPictureInPictureControllerDelegate {
-    func pictureInPictureControllerWillStartPictureInPicture(_ c: AVPictureInPictureController) { opens() }
+    func pictureInPictureControllerWillStartPictureInPicture(_ c: AVPictureInPictureController) {
+        guard c === controller, enabled else { return c.stopPictureInPicture() }
+        opens()
+    }
 
     func pictureInPictureController(_ c: AVPictureInPictureController, failedToStartPictureInPictureWithError error: Error) {
+        guard c === controller else { return }
         NSLog("[pip] %@", error.localizedDescription)
         set(false)
         if away { left?() }
     }
 
     func pictureInPictureController(_ c: AVPictureInPictureController, restoreUserInterfaceForPictureInPictureStopWithCompletionHandler done: @escaping (Bool) -> Void) {
+        guard c === controller else { return done(false) }
         returns()
         done(true) // the remote screen is still there
     }
 
-    func pictureInPictureControllerDidStopPictureInPicture(_ c: AVPictureInPictureController) { closed() }
+    func pictureInPictureControllerDidStopPictureInPicture(_ c: AVPictureInPictureController) {
+        if c === controller { closed() }
+    }
 }
 
 extension StreamPip: AVPictureInPictureSampleBufferPlaybackDelegate {
