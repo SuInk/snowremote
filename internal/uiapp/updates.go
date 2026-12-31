@@ -101,7 +101,7 @@ func InstallUpdateNow(ctx context.Context) error {
 
 // relaunchArgs are the arguments of the app relaunched into an update: those
 // it started with but -install-update, which would install again, -hidden
-// and any earlier -updated-from, with -updated-from=from.
+// and any earlier -updated-from. A bundle rename alone has no previous version.
 func relaunchArgs(args []string, from string) []string {
 	out := make([]string, 0, len(args)+1)
 	for _, a := range args {
@@ -111,7 +111,10 @@ func relaunchArgs(args []string, from string) []string {
 		}
 		out = append(out, a)
 	}
-	return append(out, "-updated-from="+from)
+	if from != "" {
+		out = append(out, "-updated-from="+from)
+	}
+	return out
 }
 
 // updateMenuItem is the menu's "检查更新…", hidden without updates.

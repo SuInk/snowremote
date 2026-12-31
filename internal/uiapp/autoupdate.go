@@ -152,6 +152,7 @@ func failedTries(version string) int {
 // startAutoUpdates runs when the app is ready: it confirms an update the
 // app relaunched into, then checks on its schedule.
 func startAutoUpdates() {
+	afterHealthy := prepareBundleRename()
 	go func() {
 		if !confirmHealthy() {
 			return
@@ -159,6 +160,9 @@ func startAutoUpdates() {
 		// Not before: the version put back otherwise couldn't read the key there.
 		if err := auth.MoveKeyToKeychain(); err != nil {
 			log.Printf("updates: the device key stays in its file: %v", err)
+		}
+		if afterHealthy != nil {
+			afterHealthy()
 		}
 	}()
 	// Always check on our own schedule so update reminders cannot be disabled; only automatic
@@ -356,12 +360,16 @@ func installAndRelaunch(ctx context.Context, up *mygo.Update, waitIdle bool) err
 		}
 	}
 	log.Printf("updates: relaunching into %s", up.Version)
+	runRelaunchApp(reopenArgs(from)...)
+	return nil
+}
+
+func reopenArgs(from string) []string {
 	args := relaunchArgs(os.Args[1:], from)
 	if windowHidden.Load() {
 		args = append(args, "-hidden") // an update doesn't bring the window back up
 	}
-	runRelaunchApp(args...)
-	return nil
+	return args
 }
 
 // runningBundle is the .app the app runs from, "" when it isn't one.
