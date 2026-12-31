@@ -40,10 +40,10 @@ func UseUpdater() {
 	mygo.App.WhenReady(startAutoUpdates)
 	if feed := os.Getenv("ANYREMOTE_UPDATE_FEED"); feed != "" {
 		log.Printf("updates: reading the feed %s instead of updates.url", feed)
-		mygo.Updater.SetSource(feedDir(feed))
+		mygo.Updater.SetSource(cacheUpdates(feedDir(feed)))
 		return
 	}
-	mygo.Updater.SetSource(newMirrorSource())
+	mygo.Updater.SetSource(cacheUpdates(newMirrorSource()))
 }
 
 // feedDir is a feed directory other than the configured one, an http(s) URL or a
