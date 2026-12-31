@@ -160,17 +160,24 @@ func TestSSH(t *testing.T) {
 }
 
 // Keep real PTYs, identity stores and sockets, but never touch the desktop.
-type headless struct{ platform.Provider }
+type headless struct {
+	platform.Provider
+	closed chan struct{}
+}
 
 func (headless) Permissions() platform.PermissionStatus      { return platform.PermissionStatus{} }
 func (headless) LockStatus() platform.ScreenLockStatus       { return platform.ScreenLockStatus{} }
 func (headless) ListWindows() ([]protocol.WindowInfo, error) { return nil, nil }
 func (headless) SetPreventSleep(bool) error                  { return nil }
-func (headless) Close() error                                { return nil }
+func (h headless) Close() error {
+	close(h.closed)
+	return nil
+}
 
 func startHost(t *testing.T, dir string) (*host.Server, string) {
 	t.Helper()
-	srv, err := host.NewServer(host.Config{ListenAddr: "127.0.0.1:0", ConfigDir: dir, FixedPIN: "123456", Platform: headless{}})
+	plat := headless{closed: make(chan struct{})}
+	srv, err := host.NewServer(host.Config{ListenAddr: "127.0.0.1:0", ConfigDir: dir, FixedPIN: "123456", Platform: plat})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -179,6 +186,15 @@ func startHost(t *testing.T, dir string) (*host.Server, string) {
 	if err = srv.Start(t.Context()); err != nil {
 		t.Fatal(err)
 	}
+	// Cancelling t.Context starts shutdown asynchronously. The host closes
+	// its platform after the last connection log write, before TempDir cleanup.
+	t.Cleanup(func() {
+		select {
+		case <-plat.closed:
+		case <-time.After(5 * time.Second):
+			t.Fatal("host did not close its connections")
+		}
+	})
 	return srv, fmt.Sprintf("127.0.0.1:%d", srv.Port())
 }
 
