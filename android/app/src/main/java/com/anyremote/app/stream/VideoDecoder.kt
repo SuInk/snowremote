@@ -5,6 +5,7 @@ import android.graphics.BitmapFactory
 import android.media.MediaCodec
 import android.media.MediaCodecList
 import android.media.MediaFormat
+import android.os.Process
 import android.os.SystemClock
 import android.util.Log
 import android.view.Surface
@@ -17,12 +18,12 @@ class VideoDecoder(
     private val onJpeg: (Bitmap) -> Unit,
     private val onBroken: () -> Unit, // a picture couldn't be decoded: ask for a keyframe
 ) : FrameSink {
-    private data class QueuedFrame(val mime: String, val w: Int, val h: Int, val data: ByteArray)
+    private data class QueuedFrame(val mime: String, val w: Int, val h: Int, val data: ByteArray, val isKey: Boolean)
 
     private val lock = Object()
     private val queueLock = Object()
     private val pending = ArrayDeque<QueuedFrame>()
-    private var waitingForKeyframe = false
+    private var waitingForKeyframe = true
     private var lastKeyframeReqMs = 0L
     private var feeder: Thread? = null
     @Volatile private var closed = false
@@ -72,6 +73,7 @@ class VideoDecoder(
     private fun ensureFeederLocked() {
         if (feeder != null || closed) return
         feeder = Thread {
+            runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_DISPLAY) }
             while (!closed && !Thread.currentThread().isInterrupted) {
                 val item = synchronized(queueLock) {
                     while (pending.isEmpty() && !closed) {
@@ -83,7 +85,7 @@ class VideoDecoder(
                     }
                     if (closed) null else pending.removeFirst()
                 } ?: break
-                decode(item.mime, item.w, item.h, item.data)
+                decode(item.mime, item.w, item.h, item.data, item.isKey)
             }
         }.apply {
             name = "anyremote-video-in"
@@ -99,7 +101,7 @@ class VideoDecoder(
         }
         synchronized(queueLock) {
             pending.clear()
-            waitingForKeyframe = false
+            waitingForKeyframe = true
         }
         onBroken() // a fresh surface needs a keyframe to start from
     }
@@ -144,7 +146,7 @@ class VideoDecoder(
                         isKey -> {
                             pending.clear()
                             waitingForKeyframe = false
-                            pending.addLast(QueuedFrame(m, w.toInt(), h.toInt(), data))
+                            pending.addLast(QueuedFrame(m, w.toInt(), h.toInt(), data, true))
                         }
                         waitingForKeyframe -> return
                         pending.size >= MAX_PENDING_VIDEO -> {
@@ -152,7 +154,7 @@ class VideoDecoder(
                             waitingForKeyframe = true
                             needKey = true
                         }
-                        else -> pending.addLast(QueuedFrame(m, w.toInt(), h.toInt(), data))
+                        else -> pending.addLast(QueuedFrame(m, w.toInt(), h.toInt(), data, false))
                     }
                     if (pending.isNotEmpty()) {
                         ensureFeederLocked()
@@ -164,7 +166,7 @@ class VideoDecoder(
         }
     }
 
-    private fun decode(m: String, w: Int, h: Int, data: ByteArray) {
+    private fun decode(m: String, w: Int, h: Int, data: ByteArray, isKey: Boolean) {
         synchronized(lock) {
             val s = surface ?: return
             if (codec == null || m != mime || w != width || h != height) {
@@ -173,6 +175,12 @@ class VideoDecoder(
                     val fmt = MediaFormat.createVideoFormat(m, w, h).apply {
                         setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
                         setInteger(MediaFormat.KEY_PRIORITY, 0)
+                        // Vendor low-latency hints (Qualcomm / MediaTek / Exynos / Kirin) reduce
+                        // hardware reorder buffering to 0 frames on devices that ignore KEY_LOW_LATENCY.
+                        runCatching { setInteger("vendor.qti-ext-dec-low-latency.enable", 1) }
+                        runCatching { setInteger("vendor.mtk.vdec.low.latency", 1) }
+                        runCatching { setInteger("vendor.rtc-ext-dec-low-latency.enable", 1) }
+                        runCatching { setInteger("vendor.hisi.extra.low-latency.enable", 1) }
                         // Twice the pictures there are: the chip runs faster and each is done sooner.
                         setInteger(MediaFormat.KEY_OPERATING_RATE, 120)
                         // Room for a keyframe at the bitrate of a local network.
@@ -219,7 +227,8 @@ class VideoDecoder(
                 }
                 buf.put(data)
                 pts += 16_666
-                c.queueInputBuffer(i, 0, data.size, pts, 0)
+                val flags = if (isKey) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0
+                c.queueInputBuffer(i, 0, data.size, pts, flags)
             } catch (e: Exception) {
                 Log.w(TAG, "queue: $e")
                 release()
@@ -232,24 +241,52 @@ class VideoDecoder(
         }
     }
 
-    /// Shows each picture as soon as it's decoded.
+    /// Shows the latest decoded picture immediately, dropping stale frames already queued in the
+    /// hardware decoder's output ring so bursts after a stall never lag behind real time.
     private fun startDrain(c: MediaCodec) {
         drain = Thread {
+            runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_DISPLAY) }
             val info = MediaCodec.BufferInfo()
             while (!Thread.currentThread().isInterrupted) {
-                val o = try {
+                var latest = try {
                     c.dequeueOutputBuffer(info, 50_000)
                 } catch (_: Exception) {
                     break
                 }
-                if (o >= 0) {
+                if (latest >= 0) {
+                    // Drain any extra already-decoded frames with 0us timeout and render only the newest.
+                    while (true) {
+                        val next = try {
+                            c.dequeueOutputBuffer(info, 0)
+                        } catch (_: Exception) {
+                            -1
+                        }
+                        if (next >= 0) {
+                            try {
+                                c.releaseOutputBuffer(latest, false)
+                            } catch (_: Exception) {
+                                break
+                            }
+                            latest = next
+                        } else {
+                            if (next == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                                val f = try { c.outputFormat } catch (_: Exception) { null }
+                                if (f != null) {
+                                    val cw = f.getInteger(MediaFormat.KEY_WIDTH)
+                                    val ch = f.getInteger(MediaFormat.KEY_HEIGHT)
+                                    if (cw > 0 && ch > 0 && (cw != width || ch != height)) onSize(width, height)
+                                }
+                            }
+                            break
+                        }
+                    }
                     try {
-                        c.releaseOutputBuffer(o, true)
+                        c.releaseOutputBuffer(latest, true)
                         noteRenderedFrame()
                     } catch (_: Exception) {
                         break
                     }
-                } else if (o == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                } else if (latest == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
                     // Stopped meanwhile, for a picture of another size: that one has its own thread.
                     val f = try { c.outputFormat } catch (_: Exception) { break }
                     val cw = f.getInteger(MediaFormat.KEY_WIDTH)
