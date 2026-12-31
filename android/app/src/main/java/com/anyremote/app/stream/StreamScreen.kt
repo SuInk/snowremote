@@ -320,6 +320,7 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
     val clientVersion = remember { context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty() }
     fun networkStatus() = NetworkStatus(
         events.stats, events.still, model.rttMs?.toInt(), VideoDecoder.hardware, clientVersion, "Android ${Build.VERSION.RELEASE}",
+        decodedFps = VideoDecoder.currentDecodedFps(),
     )
     // The bottom row as edited, less what has nothing to do here. While typing, the button
     // that puts the keyboard away is there even when hidden.
@@ -1310,7 +1311,11 @@ private fun key2(k: Any, content: @Composable () -> Unit) = androidx.compose.run
 /// Pictures a second and how long one takes to arrive, on top of 显示.
 private fun speedText(model: AppModel, st: StreamStats?): String? = when {
     !model.connection.answers -> null // the picture spins
-    st != null && st.fps > 0 -> "${Math.round(st.recvFps)} 帧 · ${Math.round(st.frameMs)} ms"
+    st != null && st.fps > 0 -> {
+        val localFps = VideoDecoder.currentDecodedFps()
+        val shownFps = if (localFps > 0) localFps else st.recvFps
+        "${Math.round(shownFps)} 帧 · ${Math.round(st.frameMs)} ms"
+    }
     else -> model.rttMs?.let { "$it ms" }
 }
 

@@ -392,15 +392,55 @@ struct Picture {
     }
 }
 
+/// Checks whether an Annex-B H.264/HEVC access unit contains an IDR / IRAP keyframe NAL.
+private func isAnnexBKeyframe(_ data: Data, hevc: Bool) -> Bool {
+    data.withUnsafeBytes { raw -> Bool in
+        guard let base = raw.bindMemory(to: UInt8.self).baseAddress else { return false }
+        let n = raw.count
+        var i = 0
+        while i + 3 < n {
+            var start = -1
+            if base[i] == 0 && base[i + 1] == 0 {
+                if base[i + 2] == 1 {
+                    start = i + 3
+                } else if i + 4 < n && base[i + 2] == 0 && base[i + 3] == 1 {
+                    start = i + 4
+                }
+            }
+            if start >= 0 && start < n {
+                let b = base[start]
+                if hevc {
+                    let t = (b >> 1) & 0x3F
+                    if t >= 16 && t <= 21 { return true }
+                } else {
+                    let t = b & 0x1F
+                    if t == 5 { return true }
+                }
+                i = start + 1
+            } else {
+                i += 1
+            }
+        }
+        return false
+    }
+}
+
 /// Receives the Go core's pictures on its goroutine and decodes them off the main thread: JPEG
-/// (only the newest matters) or H.264 video (every picture, in order).
+/// (only the newest matters) or H.264/HEVC video (bounded queue with keyframe preemption).
 private final class FrameReceiver: NSObject, MobilecoreFrameSinkProtocol {
+    private static let maxPendingVideo = 6
+    private static let keyframeReqInterval: CFTimeInterval = 0.38
+
     private let queue = DispatchQueue(label: "net.0oq.anyremote.decode", qos: .userInteractive)
     private var busy = false
     private let lock = NSLock()
     private let decoder = H264Decoder()
     private var showing = false // a picture is on its way to the screen
     private var pending: Picture?
+    private var pendingVideo: [(data: Data, hevc: Bool)] = []
+    private var drainScheduled = false
+    private var waitingForKeyframe = false
+    private var lastKeyframeReqAt: CFTimeInterval = 0
     var onImage: ((Picture) -> Void)?
     /// A picture couldn't be decoded: the computer should send a keyframe.
     var onNeedKeyframe: (() -> Void)?
@@ -409,11 +449,81 @@ private final class FrameReceiver: NSObject, MobilecoreFrameSinkProtocol {
     private var failures = 0
     /// How long decoding a picture takes, smoothed, in milliseconds.
     private(set) var decodeMs: Double = 0
+    private var fpsWindowStart: CFTimeInterval = 0
+    private var fpsFrames = 0
+    private var lastDecodedAt: CFTimeInterval = 0
+    private var measuredFPS: Double = 0
     var hardware: Bool? { decoder.hardware }
 
+    /// Real locally decoded/rendered FPS over the recent window (0 when still).
+    var decodedFPS: Double {
+        lock.lock()
+        let last = lastDecodedAt
+        let fps = measuredFPS
+        lock.unlock()
+        if last == 0 || CACurrentMediaTime() - last > 1.5 { return 0 }
+        return fps
+    }
+
     private func noteDecode(_ t0: CFTimeInterval) {
-        let ms = (CACurrentMediaTime() - t0) * 1000
+        let now = CACurrentMediaTime()
+        let ms = (now - t0) * 1000
         decodeMs = decodeMs == 0 ? ms : decodeMs * 0.8 + ms * 0.2
+        lock.lock()
+        lastDecodedAt = now
+        if fpsWindowStart == 0 {
+            fpsWindowStart = now
+            fpsFrames = 1
+        } else {
+            fpsFrames += 1
+            let elapsed = now - fpsWindowStart
+            if elapsed >= 0.5 {
+                measuredFPS = Double(fpsFrames) / elapsed
+                fpsWindowStart = now
+                fpsFrames = 0
+            }
+        }
+        lock.unlock()
+    }
+
+    private func requestKeyframeThrottled() {
+        let now = CACurrentMediaTime()
+        lock.lock()
+        let allow = now - lastKeyframeReqAt >= Self.keyframeReqInterval
+        if allow { lastKeyframeReqAt = now }
+        lock.unlock()
+        if allow { onNeedKeyframe?() }
+    }
+
+    private func drainVideo() {
+        while true {
+            lock.lock()
+            if pendingVideo.isEmpty {
+                drainScheduled = false
+                lock.unlock()
+                return
+            }
+            let item = pendingVideo.removeFirst()
+            lock.unlock()
+
+            let t0 = CACurrentMediaTime()
+            switch decoder.decode(item.data, hevc: item.hevc) {
+            case .picture(let buffer):
+                failures = 0
+                noteDecode(t0)
+                if let pic = Picture(buffer) { show(pic) }
+            case .failed:
+                failures += 1
+                if failures == 4 { onCantDecode?() }
+                lock.lock()
+                waitingForKeyframe = true
+                pendingVideo.removeAll(keepingCapacity: true)
+                lock.unlock()
+                requestKeyframeThrottled()
+            case .nothing:
+                break
+            }
+        }
     }
 
     /// Shows img, skipping pictures the screen didn't get to.
@@ -438,21 +548,33 @@ private final class FrameReceiver: NSObject, MobilecoreFrameSinkProtocol {
     func onFrame(_ windowID: Int64, codec: Int, width: Int, height: Int, seq: Int64, data: Data?) {
         guard let data else { return }
         if codec == 2 || codec == 4 {
-            queue.async { [weak self] in
-                guard let self else { return }
-                let t0 = CACurrentMediaTime()
-                switch self.decoder.decode(data, hevc: codec == 4) {
-                case .picture(let buffer):
-                    self.failures = 0
-                    self.noteDecode(t0)
-                    if let pic = Picture(buffer) { self.show(pic) }
-                case .failed:
-                    self.failures += 1
-                    if self.failures == 4 { self.onCantDecode?() }
-                    self.onNeedKeyframe?()
-                case .nothing:
-                    break
-                }
+            let hevc = codec == 4
+            let isKey = isAnnexBKeyframe(data, hevc: hevc)
+            var shouldSchedule = false
+            var needKey = false
+            lock.lock()
+            if isKey {
+                pendingVideo.removeAll(keepingCapacity: true)
+                waitingForKeyframe = false
+                pendingVideo.append((data, hevc))
+            } else if waitingForKeyframe {
+                lock.unlock()
+                return
+            } else if pendingVideo.count >= Self.maxPendingVideo {
+                pendingVideo.removeAll(keepingCapacity: true)
+                waitingForKeyframe = true
+                needKey = true
+            } else {
+                pendingVideo.append((data, hevc))
+            }
+            if !pendingVideo.isEmpty && !drainScheduled {
+                drainScheduled = true
+                shouldSchedule = true
+            }
+            lock.unlock()
+            if needKey { requestKeyframeThrottled() }
+            if shouldSchedule {
+                queue.async { [weak self] in self?.drainVideo() }
             }
             return
         }
@@ -614,6 +736,7 @@ final class StreamSession: ObservableObject {
     private weak var model: AppModel?
     private let receiver = FrameReceiver()
     var decodeMs: Double { receiver.decodeMs }
+    var decodedFPS: Double { receiver.decodedFPS }
     /// Whether the chip decodes the video (H264Decoder.hardware).
     var hardwareDecoding: Bool? { receiver.hardware }
     private var resized = false // this session resized the window (reflow): restore it on the way out

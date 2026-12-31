@@ -26,13 +26,18 @@ struct NetworkStatus {
     var still = false
     var rttMs: Int?
     var decodeMs: Double = 0
+    var decodedFPS: Double = 0
     var hardwareDecoding: Bool?
     var clientVersion = MeView.version
     var clientSystem = "\(UIDevice.current.systemName) \(UIDevice.current.systemVersion)"
 
     private var frameMs: Int? { stats?.frameMs.map { Int(($0 + decodeMs).rounded()) } }
     private var mbps: Double { still ? 0 : (stats?.recvKBps ?? 0) * 8 / 1024 }
-    private var fps: String { still ? "静止" : "\(Int((stats?.recvFPS ?? 0).rounded())) fps" }
+    private var fps: String {
+        if still { return "静止" }
+        let v = decodedFPS > 0 ? decodedFPS : (stats?.recvFPS ?? 0)
+        return "\(Int(v.rounded())) fps"
+    }
 
     private var network: Level { Level(rttMs.map(Double.init), slow: 100, bad: 200) }
     private var frames: Level { Level(frameMs.map(Double.init), slow: 150, bad: 300) }
@@ -135,7 +140,7 @@ struct SlowNotice: Equatable {
 extension NetworkStatus {
     @MainActor init(model: AppModel, session: StreamSession) {
         self.init(stats: model.streamStats, still: model.streamStill, rttMs: model.rttMs,
-                  decodeMs: session.decodeMs, hardwareDecoding: session.hardwareDecoding)
+                  decodeMs: session.decodeMs, decodedFPS: session.decodedFPS, hardwareDecoding: session.hardwareDecoding)
     }
 }
 
