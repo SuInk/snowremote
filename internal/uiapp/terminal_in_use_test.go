@@ -33,3 +33,30 @@ func TestTerminalInUse(t *testing.T) {
 		}
 	}
 }
+
+func TestServerSessionsHoldBackAnUpdateRestart(t *testing.T) {
+	a := &App{
+		sshTerms: map[string]*sshTerm{"shell": {phase: "closed"}},
+		desks:    map[string]*remoteDesk{"desktop": {phase: "failed"}},
+	}
+	a.fwds = map[int]*macForward{3000: {}}
+	if a.serverSessionInUse() {
+		t.Fatal("ended sessions and idle listeners should not block updates")
+	}
+	for _, phase := range []string{"connecting", "open"} {
+		a.sshTerms["shell"].phase = phase
+		if !a.serverSessionInUse() {
+			t.Fatal("did not wait for SSH", phase)
+		}
+		a.sshTerms["shell"].phase = "closed"
+		a.desks["desktop"].phase = phase
+		if !a.serverSessionInUse() {
+			t.Fatal("did not wait for VNC or RDP", phase)
+		}
+		a.desks["desktop"].phase = "closed"
+	}
+	a.fwds[3000].conns = 1
+	if !a.serverSessionInUse() {
+		t.Fatal("did not wait for a forwarded connection")
+	}
+}

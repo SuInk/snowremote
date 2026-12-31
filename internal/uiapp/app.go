@@ -2512,6 +2512,29 @@ func (a *App) terminalInUse() bool {
 	})
 }
 
+// A restart also closes independent server windows and forwarded connections.
+// Check them on the UI thread, even if their tab is not currently selected.
+func (a *App) serverSessionInUse() bool {
+	for _, term := range a.sshTerms {
+		if term != nil && (term.phase == "open" || term.phase == "connecting") {
+			return true
+		}
+	}
+	for _, desk := range a.desks {
+		if desk != nil && (desk.phase == "open" || desk.phase == "connecting") {
+			return true
+		}
+	}
+	a.fwdMu.Lock()
+	defer a.fwdMu.Unlock()
+	for _, fwd := range a.fwds {
+		if fwd.conns > 0 {
+			return true
+		}
+	}
+	return false
+}
+
 // remoteBusy reports whether the app is in use for remote control: someone
 // controls this Mac, it shows another computer or its terminal, or a viewer
 // window is open. An automatic update waits for it to end. Being connected alone
@@ -2522,7 +2545,7 @@ func (a *App) remoteBusy() bool {
 	}
 	busy := make(chan bool, 1)
 	a.runUI(func() {
-		busy <- (a.conn != nil && a.mode == modeWindowStream && a.activeWindow != nil) || a.terminalInUse()
+		busy <- (a.conn != nil && a.mode == modeWindowStream && a.activeWindow != nil) || a.terminalInUse() || a.serverSessionInUse()
 	})
 	select {
 	case b := <-busy:
