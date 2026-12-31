@@ -21,8 +21,9 @@ class PictureInPictureTest {
     }
 
     @Test fun pipModeRoundTripAndFallback() {
-        assertEquals(PipMode.AUTOMATIC, PipMode.of(null))
-        assertEquals(PipMode.AUTOMATIC, PipMode.of("unknown"))
+        assertEquals(PipMode.OFF, PipMode.of(null))
+        assertEquals(PipMode.OFF, PipMode.of("unknown"))
+        assertEquals(PipMode.AUTOMATIC, PipMode.of("automatic"))
         assertEquals(PipMode.MANUAL, PipMode.of("manual"))
         assertEquals(PipMode.OFF, PipMode.of("off"))
     }

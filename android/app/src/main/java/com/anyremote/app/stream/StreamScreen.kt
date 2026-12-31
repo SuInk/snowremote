@@ -729,6 +729,7 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                             PipMode.save(prefs, pickedMode)
                         }
                     }
+                    PanelHeading(if (pipMode == PipMode.OFF) "想边回消息边看电脑？选「自动开启」或「仅手动」。" else pipMode.detail)
                 }
                 val host = model.snapshot?.host
                 if (isDesktop && host?.spaces == true) {

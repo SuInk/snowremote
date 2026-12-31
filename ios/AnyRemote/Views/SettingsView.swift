@@ -7,7 +7,7 @@ struct MeView: View {
     @EnvironmentObject private var messages: AnnouncementsModel
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var updates: AppStoreUpdates
-    @AppStorage(StreamPip.autoKey) private var autoPip = true
+    @AppStorage(StreamPip.autoKey) private var autoPip = false
 
     static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
 
@@ -71,7 +71,7 @@ struct MeView: View {
                             model.pip?.setEnabled(on)
                         }
                     } footer: {
-                        Text("适用于所有电脑。关闭后，切到其他应用时会暂停远程画面。")
+                        Text("开启后，切换 App 时用小窗继续看电脑。关闭后暂停画面。也可以在远程画面的「屏幕」里调整，适用于所有电脑。")
                     }
                 }
 

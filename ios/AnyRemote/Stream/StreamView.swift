@@ -7,7 +7,7 @@ struct StreamView: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
-    @AppStorage(StreamPip.autoKey) private var backgroundPip = true
+    @AppStorage(StreamPip.autoKey) private var backgroundPip = false
     @StateObject private var session: StreamSession
     @State private var typing = false
     @State private var typingBump = 0
@@ -1020,6 +1020,7 @@ private struct StreamControls<Back: View>: ToolbarStyling {
     @Binding var homeScreenHelp: Bool
     @State private var switching = false
     @State private var networkShown = false
+    @AppStorage(StreamPip.autoKey) private var backgroundPip = false
     @AppStorage(NetworkStatus.pinnedKey) private var networkPinned = false
     /// What is open above the row.
     @State private var over: StreamOverlay?
@@ -1409,8 +1410,22 @@ private struct StreamControls<Back: View>: ToolbarStyling {
             settingRow("方向") {
                 segments("方向", [false, true], Binding(get: { session.turned }, set: { session.turn($0) })) { $0 ? "横" : "竖" }
             }
-            settingRow("画质", last: !spaces && displays.count < 2 && (desktop || displays.isEmpty)) {
+            let last = !spaces && displays.count < 2 && (desktop || displays.isEmpty)
+            settingRow("画质", last: session.pip == nil && last) {
                 segments("画质", StreamQuality.allCases, $session.quality) { $0.title }
+            }
+            if session.pip != nil {
+                Toggle(isOn: $backgroundPip) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("后台画中画")
+                        Text(backgroundPip ? "切换 App 时用小窗继续看，关闭后暂停画面。" : "想边回消息边看电脑？开启后切换 App 会显示小窗。")
+                            .font(.caption).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .toggleStyle(.switch)
+                .padding(.vertical, 8)
+                if !last { Divider() }
             }
             if spaces, let host {
                 let overview = host.os == "linux" ? "显示桌面" : "所有窗口"
