@@ -101,7 +101,7 @@ func (a *App) startSplit(sc sideComputer) {
 		viewer:      true, viewerShown: true, desktop: true, win: a.win,
 		services: a.services, hasSvc: a.hasSvc, authStore: a.authStore, configDir: a.configDir,
 		scanCtx: ctx, scanStop: cancel, settings: a.settings,
-		frameSlot: make(chan protocol.VideoFrame, 1), videoQ: make(chan protocol.VideoFrame, 48),
+		frameSlot: make(chan protocol.VideoFrame, 1), videoQ: make(chan protocol.VideoFrame, 8),
 		fpsTick: time.Now(), pendingUI: make(chan func(), 256),
 		besideState:   besideState{vdec: platform.NewVideoDecoder()},
 		endpointInput: sc.ep, selectedHostID: sc.ep,
