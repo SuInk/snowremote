@@ -9,32 +9,55 @@ final class WebAuth: NSObject, ASWebAuthenticationPresentationContextProviding {
 
     private var session: ASWebAuthenticationSession?
 
+    private var pending: (id: UUID, continuation: CheckedContinuation<URL, Error>)?
+
     func start(_ url: URL, callbackScheme: String, afresh: Bool = false) async throws -> URL {
-        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<URL, Error>) in
-            let s = ASWebAuthenticationSession(url: url, callbackURLScheme: callbackScheme) { [weak self] callback, error in
-                Task { @MainActor in self?.session = nil }
-                if let callback {
-                    cont.resume(returning: callback)
-                } else if let e = error as? ASWebAuthenticationSessionError, e.code == .canceledLogin {
-                    cont.resume(throwing: Canceled())
-                } else {
-                    cont.resume(throwing: error ?? Canceled())
-                }
+        try await runSession { complete in
+            let s = ASWebAuthenticationSession(url: url, callbackURLScheme: callbackScheme) { callback, error in
+                Task { @MainActor in complete(callback, error) }
             }
             s.presentationContextProvider = self
             s.prefersEphemeralWebBrowserSession = afresh // else signed in there at once as last time
             session = s
-            if !s.start() {
-                session = nil
-                cont.resume(throwing: NSError(domain: "SnowRemote", code: 0, userInfo: [NSLocalizedDescriptionKey: "无法打开登录页面"]))
+            return s.start()
+        }
+    }
+
+    // A failed start can also deliver a callback. Cancellation callbacks can arrive
+    // after a replacement sheet opens. Only the current attempt may finish once.
+    func runSession(_ launch: (@escaping @MainActor (URL?, Error?) -> Void) -> Bool) async throws -> URL {
+        cancel()
+        let id = UUID()
+        return try await withCheckedThrowingContinuation { continuation in
+            pending = (id, continuation)
+            let started = launch { [weak self] callback, error in
+                if let callback {
+                    self?.finish(id, .success(callback))
+                } else if let e = error as? ASWebAuthenticationSessionError, e.code == .canceledLogin {
+                    self?.finish(id, .failure(Canceled()))
+                } else {
+                    self?.finish(id, .failure(error ?? Canceled()))
+                }
+            }
+            if !started {
+                finish(id, .failure(NSError(domain: "SnowRemote", code: 0, userInfo: [NSLocalizedDescriptionKey: "无法打开登录页面"])))
             }
         }
     }
 
+    private func finish(_ id: UUID, _ result: Result<URL, Error>) {
+        guard let pending, pending.id == id else { return }
+        self.pending = nil
+        session = nil
+        pending.continuation.resume(with: result)
+    }
+
     /// Closes the sheet, if open (its start throws Canceled).
     func cancel() {
-        session?.cancel()
-        session = nil
+        guard let pending else { return }
+        let current = session
+        finish(pending.id, .failure(Canceled()))
+        current?.cancel()
     }
 
     nonisolated func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {

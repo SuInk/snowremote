@@ -23,8 +23,14 @@ final class SystemTailnetTests: XCTestCase {
         var state = ConnectionState()
         state.phase = .failed
         state.errorCode = "network"
-        XCTAssertTrue(ConnectFailure(state, signedOut: false).tip.contains("Tailscale"))
+        let missing = ConnectFailure(state, signedOut: false)
+        let system = say("系统 Tailscale", "system Tailscale")
+        XCTAssertTrue(missing.tip.contains(system))
+        XCTAssertTrue(missing.offerManualAddress)
         state.endpoint = "192.168.1.2:24946"
-        XCTAssertFalse(ConnectFailure(state, signedOut: false).tip.contains("Tailscale"))
+        let known = ConnectFailure(state, signedOut: false)
+        XCTAssertFalse(known.tip.contains(system))
+        XCTAssertFalse(known.offerManualAddress)
+        XCTAssertTrue(known.tip.contains(say("内置 Tailscale", "built-in Tailscale")))
     }
 }
