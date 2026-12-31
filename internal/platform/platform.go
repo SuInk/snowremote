@@ -2,6 +2,7 @@ package platform
 
 import (
 	"context"
+	"runtime"
 
 	"anyremote/internal/protocol"
 )
@@ -59,6 +60,14 @@ type PrivacyCurtain interface {
 	SetPrivacyCurtain(on bool)
 	// SetPrivacyLook changes what the covering shows, at once if it is up.
 	SetPrivacyLook(look CurtainLook)
+}
+
+// InteractiveCurtain covers a desktop until the last viewer leaves or the local
+// user dismisses it. On failure the host must notify viewers instead of claiming success.
+type InteractiveCurtain interface {
+	PrivacyAvailable() bool
+	ShowPrivacyCurtain(onExit func()) error
+	HidePrivacyCurtain()
 }
 
 // CurtainStyle is what a privacy curtain shows behind its words.
@@ -333,10 +342,8 @@ type Arranger interface {
 	Arranging() bool
 }
 
-// OfferMicrophone brings back 说话, the phone's microphone as the computer's. It is hidden for now: hosts
-// don't report it, so no phone shows its buttons, and the settings leave out its drivers.
-// docs/live-microphone.md is its part of the README. Tests turn it on.
-var OfferMicrophone = false
+// Only Windows ships a live microphone sink. Tests can opt into a fake sink.
+var OfferMicrophone = runtime.GOOS == "windows"
 
 // WindowChecker is a Provider that can tell that a window was closed, or put away where it is on no
 // screen and in no taskbar. One that is minimized or on another desktop isn't gone.

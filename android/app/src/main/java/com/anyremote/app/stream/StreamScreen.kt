@@ -227,6 +227,7 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
     val isDesktop = target.appId.isEmpty()
     // The computer's own settings (编辑): what is set there is also changed there from here.
     val hostId = remember(target.windowId) { model.connection.host.hostId }
+    val hostInfo = model.snapshot?.host?.takeIf { it.hostId == hostId } ?: model.connection.host
     val own = model.prefsOf(hostId)
     var mode by remember(target.windowId) {
         mutableStateOf(if (isDesktop) PortraitMode.desktop(own.mode) else PortraitMode.of(own.windowMode ?: prefs.getString("portraitMode", null), PortraitMode.REFLOW))
@@ -234,7 +235,9 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
     // 显示方向: the picture turned a quarter, to hold the phone sideways with its rotation locked.
     var turned by remember(target.windowId) { mutableStateOf(own.turned == true) }
     // 隐私屏保: the computer's own screens go black while this phone watches its whole desktop.
-    var privacy by remember { mutableStateOf(own.privacy ?: prefs.getBoolean("desktopPrivacy", true)) }
+    var privacy by remember(hostId, hostInfo.os, model.privacyFailures) {
+        mutableStateOf(hostInfo.os.isNotBlank() && hostInfo.os != "windows" && (own.privacy ?: prefs.getBoolean("desktopPrivacy", true)))
+    }
     // 大小 and 分辨率, of the whole desktop.
     var room by remember(target.windowId) { mutableStateOf(ScreenRoom.of(own.room)) }
     var size by remember(target.windowId) { mutableStateOf(ScreenSize.of(own.size)) }
@@ -270,7 +273,7 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
     val activeTarget = if (splitActive && split != null) split!! else target
     val activeWindow = activeTarget.windowId
     var skydive by remember(target.windowId) { mutableStateOf(false) }
-    var askMic by remember { mutableStateOf(false) }
+    var askMic by remember(hostId, model.connection.connected, otherActive) { mutableStateOf(false) }
     var pipMode by remember { mutableStateOf(PipMode.read(prefs)) }
     val pip = rememberPictureInPicture(model, pipMode)
     val small = pip?.on == true // only the picture shows then
@@ -333,11 +336,12 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
     fun useful(item: StreamBarItem) = if (otherActive) {
         item in listOf(StreamBarItem.KEYBOARD, StreamBarItem.KEYS, StreamBarItem.ENTER, StreamBarItem.SPLIT)
     } else when (item) {
-        StreamBarItem.MOUSE, StreamBarItem.RIGHT_CLICK, StreamBarItem.PRIVACY -> isDesktop
+        StreamBarItem.MOUSE, StreamBarItem.RIGHT_CLICK -> isDesktop
+        StreamBarItem.PRIVACY -> isDesktop && (hostInfo.os != "windows" || hostInfo.privacyCurtain)
         StreamBarItem.HOME, StreamBarItem.SHARE -> link != null
         StreamBarItem.PIP -> pip != null && pipMode != PipMode.OFF
         StreamBarItem.SKYDIVE -> false
-        StreamBarItem.MICROPHONE -> false
+        StreamBarItem.MICROPHONE -> hostInfo.canShareMic(model.connection.connected, voice.isIdle, LiveMicrophone.active)
         // One use of the microphone at a time.
         StreamBarItem.VOICE -> !LiveMicrophone.active && (model.snapshot?.host?.windowVoice == true || (!isDesktop && activeApp?.effectiveWindowVoice?.isNotEmpty() == true))
         else -> true
@@ -393,7 +397,7 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
     }
     fun togglePrivacy() {
         privacy = !privacy
-        model.setPrefs(hostId, model.prefsOf(hostId).copy(privacy = privacy))
+        if (hostInfo.os != "windows") model.setPrefs(hostId, model.prefsOf(hostId).copy(privacy = privacy))
     }
     fun pinHome() {
         if (link != null && !model.appLinks.pin(link)) model.alert = "这个桌面不支持添加快捷方式；长按 SnowRemote 的图标，最近用过的应用在那里"
@@ -544,7 +548,11 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                     key2(second to s.windowId) {
                         StreamPane(
                             model, s, alongside = true, mode = PortraitMode.FIT_WIDTH,
-                            quality = quality, privacy = second?.let { model.prefsOf(it.snapshot.host.hostId).privacy ?: prefs.getBoolean("desktopPrivacy", true) } ?: privacy,
+                            quality = quality, privacy = second?.let {
+                                val host = it.snapshot.host
+                                host.os.isNotBlank() && host.os != "windows" &&
+                                    (model.prefsOf(host.hostId).privacy ?: prefs.getBoolean("desktopPrivacy", true))
+                            } ?: privacy,
                             typing = typing, active = splitActive, label = s.title, peer = second,
                             onActivate = { splitActive = true },
                             onClose = { closeSplit() },
@@ -558,7 +566,7 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
             }) {
             // Keys, typing, and leaving.
             if (!small) Column(Modifier.fillMaxWidth().onSizeChanged { barHeight = it.height }.background(Color(0xFF111113)).pointerInput(Unit) {}.navigationBarsPadding().imePadding()) {
-                LiveMicControls(model, askMic) { askMic = false }
+                LiveMicControls(model, askMic, !otherActive && voice.isIdle) { askMic = false }
                 if (skydive) {
                     SkydiveBar(model, { askMic = true }) { skydive = false }
                 } else if (!voice.isIdle) {
@@ -1768,7 +1776,7 @@ private fun ColumnScope.StreamPane(
     val dragSlop = with(density) { 12.dp.toPx() }
     // Like the iPhone's: a tap clicks; a long press right-clicks or, moved, drags (selects text, moves
     // things); one finger scrolls the computer's window or, sideways, moves a picture wider than the
-    // screen (ScreenDrag); two pinch, move a picture larger than the screen or else scroll, and
+    // screen (ScreenDrag); two pinch to reposition or zoom, slide together to scroll, and
     // tapped, right-click.
     val touchGestures = Modifier.pointerInput(target.windowId) {
         awaitEachGesture {
@@ -1827,16 +1835,15 @@ private fun ColumnScope.StreamPane(
                     two.feed(pressed)
                     val pan = ev.calculatePan()
                     if (two.kind != was) {
-                        val whole = base.width * scale <= boxSize.width + 1 && base.height * scale <= boxSize.height + 1
-                        scrollAt = if (two.kind == TwoFingers.Kind.MOVE && whole) relative(two.middle) else null
+                        scrollAt = if (two.kind == TwoFingers.Kind.SCROLL) relative(two.middle) else null
                     }
                     val at = scrollAt
                     if (at != null) {
                         val d = two.along(pan) * pointsPerPixel()
                         input.scroll(at, d.x, d.y)
                         speed.add(ended, d.x, d.y)
-                    } else if (two.kind != null) {
-                        val z = if (two.kind == TwoFingers.Kind.PINCH) ev.calculateZoom() else 1f
+                    } else if (two.kind == TwoFingers.Kind.PINCH) {
+                        val z = ev.calculateZoom()
                         val ns = (scale * z).coerceIn(minScale, 5f)
                         scale = ns
                         offset = clamp(offset + pan, ns)
@@ -1892,7 +1899,7 @@ private fun ColumnScope.StreamPane(
     }
     // 鼠标, worked like a trackpad (the iPhone's too): one finger moves the cursor, a tap clicks at
     // it, a two-finger tap right-clicks, a long press right-clicks or, moved, drags from the cursor;
-    // two fingers scroll where the cursor is, or zoomed in (and pinching) move the picture.
+    // two fingers scroll where the cursor is, even when zoomed in. Pinching can still reposition the picture.
     val pointerGestures = Modifier.pointerInput(target.windowId) {
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false)
@@ -1940,14 +1947,14 @@ private fun ColumnScope.StreamPane(
                             val touches = fingers?.takeIf { it.holds(pressed) } ?: TwoTouches(pressed, density.density).also { fingers = it }
                             touches.feed(pressed)
                             val pan = ev.calculatePan()
-                            if (touches.kind == TwoFingers.Kind.MOVE && scale <= 1.01f) {
-                                // Not zoomed in: two fingers scroll where the cursor is, as on a trackpad.
+                            if (touches.kind == TwoFingers.Kind.SCROLL) {
+                                // Two fingers scroll where the cursor is, as on a trackpad.
                                 val d = touches.along(pan) * pointsPerPixel()
                                 cursor?.value?.let { input.scroll(it, d.x, d.y) }
                                 scrollSpeed.add(ended, d.x, d.y)
                                 scrolled = true
-                            } else if (touches.kind != null) {
-                                val z = if (touches.kind == TwoFingers.Kind.PINCH) ev.calculateZoom() else 1f
+                            } else if (touches.kind == TwoFingers.Kind.PINCH) {
+                                val z = ev.calculateZoom()
                                 val ns = (scale * z).coerceIn(minScale, 5f)
                                 scale = ns
                                 offset = clamp(offset + pan, ns)

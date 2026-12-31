@@ -213,12 +213,12 @@ func (a *App) openCodeFlow(c *ui.Context, f *oauth.Flow, link bool) {
 
 func (a *App) openOAuthPage(c *ui.Context, u string) {
 	if !a.oauth.link {
-		a.oauth.page = openLoginPage(c, u)
+		a.oauth.page = a.openLoginPage(c, u)
 		return
 	}
 	// Account binding links can grant access. Never offer to copy them.
 	id := a.oauth.flowID
-	c.OpenURLThen(u, func(err error) {
+	a.openSignInURL(c, u, func(err error) {
 		if err != nil && id == a.oauth.flowID && a.oauth.busy != "" {
 			a.cancelOAuth()
 			a.acctErr = tr("无法打开浏览器，请检查默认浏览器设置后重试。")

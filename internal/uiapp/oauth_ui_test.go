@@ -88,3 +88,16 @@ func TestSignInCallbackLinks(t *testing.T) {
 		}
 	}
 }
+
+func TestSignInBrowserTargets(t *testing.T) {
+	for _, raw := range []string{"https://example.org/login?state=a%2Fb&prompt=select_account", "http://127.0.0.1:8888/login"} {
+		if !validSignInURL(raw) {
+			t.Errorf("rejected %q", raw)
+		}
+	}
+	for _, raw := range []string{"", "file:///C:/test", "custom:open", "https:///abc", "https://user@example.org", "https://example.org/\x00", "https://example.org/\"arg"} {
+		if validSignInURL(raw) {
+			t.Errorf("accepted %q", raw)
+		}
+	}
+}

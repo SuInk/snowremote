@@ -218,13 +218,14 @@ func signInCircle(t *ui.Theme, hovered bool) ui.Color {
 // Each sign-in owns its page. Late browser or clipboard callbacks can only update
 // that page, and a retry reuses the same state and verifier.
 type loginPage struct {
+	app       *App
 	url, note string
 	failed    bool
 	action    uint64
 }
 
-func openLoginPage(c *ui.Context, u string) *loginPage {
-	p := &loginPage{url: u}
+func (a *App) openLoginPage(c *ui.Context, u string) *loginPage {
+	p := &loginPage{url: u, app: a}
 	p.open(c)
 	return p
 }
@@ -233,7 +234,7 @@ func (p *loginPage) open(c *ui.Context) {
 	p.note, p.failed = "", false
 	p.action++
 	action := p.action
-	c.OpenURLThen(p.url, func(err error) {
+	p.app.openSignInURL(c, p.url, func(err error) {
 		if action == p.action && err != nil {
 			// The Windows error can contain the full authorization URL.
 			p.note, p.failed = tr("无法打开浏览器，请复制登录链接手动打开。"), true

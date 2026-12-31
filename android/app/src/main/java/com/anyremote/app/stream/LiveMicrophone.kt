@@ -25,15 +25,20 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.anyremote.app.core.AppModel
+import com.anyremote.app.core.HostInfo
+import com.anyremote.app.core.say
 import kotlinx.coroutines.*
 import mobilecore.Core
+
+internal fun HostInfo.canShareMic(connected: Boolean, voiceIdle: Boolean, sharing: Boolean) =
+    connected && hostId.isNotBlank() && os == "windows" && microphone && voiceIdle && !sharing
 
 // The service owns capture. A reconnect, process restart or activity restoration
 // must never start recording. Only the explicit on-screen action arms it.
 class LiveMicrophone : Service() {
     companion object {
         private const val CHANNEL = "phone-microphone"
-        private var pending: Core? = null
+        private var pending: Pair<Core, String>? = null
         var active by mutableStateOf(false)
             private set
         var destination by mutableStateOf("")
@@ -42,10 +47,10 @@ class LiveMicrophone : Service() {
             private set
         var error by mutableStateOf<String?>(null)
 
-        fun start(context: Context, core: Core) {
+        fun start(context: Context, core: Core, hostId: String) {
             if (active) return
             active = true
-            pending = core
+            pending = core to hostId
             try {
                 context.startForegroundService(Intent(context, LiveMicrophone::class.java))
             } catch (e: Exception) {
@@ -65,20 +70,20 @@ class LiveMicrophone : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val core = pending
+        val request = pending
         pending = null
-        if (intent?.action == "stop" || core == null) {
+        if (intent?.action == "stop" || request == null) {
             stopSelf()
             return START_NOT_STICKY
         }
         val manager = getSystemService(NotificationManager::class.java)
-        manager.createNotificationChannel(NotificationChannel(CHANNEL, "说话", NotificationManager.IMPORTANCE_LOW))
+        manager.createNotificationChannel(NotificationChannel(CHANNEL, say("麦克风", "Microphone"), NotificationManager.IMPORTANCE_LOW))
         val stop = PendingIntent.getService(this, 0, Intent(this, LiveMicrophone::class.java).setAction("stop"), PendingIntent.FLAG_IMMUTABLE)
         val notification = Notification.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
-            .setContentTitle("SnowRemote 正在共享麦克风")
-            .setContentText("正在把手机的声音实时传到电脑")
-            .addAction(Notification.Action.Builder(null, "停止传音", stop).build())
+            .setContentTitle(say("SnowRemote 正在共享麦克风", "SnowRemote is sharing your microphone"))
+            .setContentText(say("正在把手机的声音实时传到电脑", "Streaming audio to your computer"))
+            .addAction(Notification.Action.Builder(null, say("停止传音", "Stop sharing"), stop).build())
             .setOngoing(true).build()
         try {
             startForeground(401, notification)
@@ -89,7 +94,7 @@ class LiveMicrophone : Service() {
         }
         scope.launch {
             try {
-                withContext(Dispatchers.IO) { capture(core) }
+                withContext(Dispatchers.IO) { capture(request.first, request.second) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -102,12 +107,12 @@ class LiveMicrophone : Service() {
     }
 
     @SuppressLint("MissingPermission") // checked before starting the microphone foreground service
-    private suspend fun capture(core: Core) {
+    private suspend fun capture(core: Core, hostId: String) {
         val rate = 48000
         val channel = AudioFormat.CHANNEL_IN_MONO
         val encoding = AudioFormat.ENCODING_PCM_16BIT
         val frame = ByteArray(rate / 50 * 2)
-        val mic = core.startMicrophone(rate.toLong())
+        val mic = core.startHostMicrophone(hostId, rate.toLong())
         try {
             currentCoroutineContext().ensureActive()
             val min = AudioRecord.getMinBufferSize(rate, channel, encoding)
@@ -140,30 +145,41 @@ class LiveMicrophone : Service() {
 }
 
 @Composable
-internal fun LiveMicControls(model: AppModel, ask: Boolean, dismiss: () -> Unit) {
+internal fun LiveMicControls(model: AppModel, ask: Boolean, available: Boolean, dismiss: () -> Unit) {
     val context = LocalContext.current
+    val id = model.connection.host.hostId
+    val connected = model.connection.connected
+    val host = model.snapshot?.host?.takeIf { it.hostId == id } ?: model.connection.host
+    var requested by remember(id, connected, available) { mutableStateOf<String?>(null) }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
-        if (!allowed) model.alert = "请在系统设置中允许麦克风"
-        else model.core?.let { LiveMicrophone.start(context, it) }
+        val target = requested
+        requested = null
+        if (!allowed) model.alert = say("请在系统设置中允许麦克风", "Allow microphone access in Settings.")
+        else if (target == id && host.canShareMic(connected, available, LiveMicrophone.active)) {
+            model.core?.let { LiveMicrophone.start(context, it, id) }
+        }
     }
-    DisposableEffect(Unit) { onDispose { LiveMicrophone.stop(context) } }
+    DisposableEffect(id) { onDispose { LiveMicrophone.stop(context) } }
     LaunchedEffect(model.connection.connected) { if (!model.connection.connected) LiveMicrophone.stop(context) }
     LaunchedEffect(LiveMicrophone.error) {
         LiveMicrophone.error?.let { model.alert = it; LiveMicrophone.error = null }
     }
-    if (ask) AlertDialog(
+    if (ask && host.canShareMic(connected, available, LiveMicrophone.active)) AlertDialog(
         onDismissRequest = dismiss,
-        title = { Text("把手机当电脑的麦克风？") },
-        text = { Text((if (model.snapshot?.host?.os == "windows") "Windows 已有 VB-CABLE 时，选择 CABLE Output 的应用可以收听。否则仅支持当前账户下能读取本机 WAV 管道的应用，不会新增系统麦克风。" else "电脑上选择 AnyRemote Mic 的应用都能收听。") + "声音实时传到电脑，锁屏或切换应用时也继续。点「停止传音」或退出远程画面结束。") },
-        confirmButton = { TextButton(onClick = { dismiss(); permission.launch(Manifest.permission.RECORD_AUDIO) }) { Text("开始说话") } },
-        dismissButton = { TextButton(onClick = dismiss) { Text("取消") } },
+        title = { Text(say("将麦克风共享给 ${host.hostname}？", "Share microphone with ${host.hostname}?")) },
+        text = { Text(say(
+            "Windows 已安装 VB-CABLE 时，语音应用请选择 CABLE Output。否则仅支持当前账户下能读取 WAV 管道的应用。锁屏或切换应用后仍会传音，点「停止传音」或退出远程画面即可结束。",
+            "Select CABLE Output in your Windows app if VB-CABLE is installed. Otherwise only apps reading the local WAV pipe can listen. Audio continues in the background and while locked. Stop sharing or leave the remote screen to end it.",
+        )) },
+        confirmButton = { TextButton(onClick = { requested = id; dismiss(); permission.launch(Manifest.permission.RECORD_AUDIO) }) { Text(say("开始传音", "Share audio")) } },
+        dismissButton = { TextButton(onClick = dismiss) { Text(say("取消", "Cancel")) } },
     )
     if (LiveMicrophone.active) {
         Row(Modifier.fillMaxWidth().background(Color(0xFFB5282B)).padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically) {
-            if (LiveMicrophone.sending) Text("正在传音 · ${LiveMicrophone.destination}", modifier = Modifier.weight(1f), color = Color.White)
+            if (LiveMicrophone.sending) Text(say("正在传音", "Sharing audio") + " · ${LiveMicrophone.destination}", modifier = Modifier.weight(1f), color = Color.White)
             else Box(Modifier.weight(1f)) { CircularProgressIndicator(Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp) }
-            TextButton(onClick = { LiveMicrophone.stop(context) }) { Text("停止传音", color = Color.White) }
+            TextButton(onClick = { LiveMicrophone.stop(context) }) { Text(say("停止传音", "Stop sharing"), color = Color.White) }
         }
     }
 }

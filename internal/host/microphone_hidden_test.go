@@ -15,8 +15,11 @@ type lockableMic struct {
 
 func (*lockableMic) CloseMicrophone() {}
 
-// Phones show 说话 only where the host reports a microphone, which it doesn't while that is hidden.
-func TestMicrophoneIsHidden(t *testing.T) {
+// Controllers only see a microphone when both the platform and the provider support it.
+func TestMicrophoneAdvertisement(t *testing.T) {
+	old := platform.OfferMicrophone
+	defer func() { platform.OfferMicrophone = old }()
+	platform.OfferMicrophone = false
 	s, err := host.NewServer(host.Config{ListenAddr: "127.0.0.1:0", ConfigDir: t.TempDir(), FixedPIN: "246801", Platform: &lockableMic{}})
 	if err != nil {
 		t.Fatal(err)
@@ -25,7 +28,6 @@ func TestMicrophoneIsHidden(t *testing.T) {
 		t.Fatal("reports a microphone while it is hidden")
 	}
 	platform.OfferMicrophone = true
-	defer func() { platform.OfferMicrophone = false }()
 	if !s.HostInfo().Microphone {
 		t.Fatal("no microphone once it is offered")
 	}

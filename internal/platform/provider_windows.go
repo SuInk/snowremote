@@ -99,6 +99,7 @@ type winProvider struct {
 	pointer pointerCache
 	wall    wallpaperStill
 	block   inputBlock
+	curtain winCurtain
 }
 
 func NewProvider() (Provider, error) {
@@ -259,6 +260,7 @@ func (p *winProvider) SetPreventSleep(enable bool) error {
 }
 
 func (p *winProvider) Close() error {
+	p.HidePrivacyCurtain()
 	p.CloseMicrophone()
 	winFit.settle()
 	return p.SetPreventSleep(false)

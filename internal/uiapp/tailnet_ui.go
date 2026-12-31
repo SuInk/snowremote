@@ -221,7 +221,7 @@ func (a *App) noteTailnetStatus(st tailnet.Status, added bool) {
 func (a *App) followTailnetLogin(c *ui.Context, st tailnet.Status) {
 	if a.tn.wantLogin && st.AuthURL != "" && st.AuthURL != a.tn.opened {
 		a.tn.opened = st.AuthURL
-		a.tn.page = openLoginPage(c, st.AuthURL)
+		a.tn.page = a.openLoginPage(c, st.AuthURL)
 	}
 	if a.tn.wantLogin && st.State == tailnet.StateRunning && !a.tn.adding { // adding: still the account before
 		a.tn.wantLogin = false
@@ -293,7 +293,7 @@ func (a *App) tailnetLogin(c *ui.Context) {
 	a.tn.wantLogin, a.tn.opened, a.tn.page = true, "", nil
 	if st := tailnet.Current(); st.AuthURL != "" {
 		a.tn.opened = st.AuthURL
-		a.tn.page = openLoginPage(c, st.AuthURL)
+		a.tn.page = a.openLoginPage(c, st.AuthURL)
 	}
 }
 

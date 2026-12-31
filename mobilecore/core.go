@@ -19,6 +19,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sort"
 	"strconv"
@@ -650,7 +651,7 @@ func (c *Core) dial(ctx context.Context, seq uint64, endpoint string, cands []st
 				}
 			},
 			OnError: func(code, message string) {
-				if c.current(seq) && (code == "space_failed" || code == "launch_failed" || code == "stream_start_failed") {
+				if c.current(seq) && (code == "privacy_failed" || code == "space_failed" || code == "launch_failed" || code == "stream_start_failed") {
 					c.emit(EventNotice, map[string]string{"code": code, "message": message})
 				}
 			},
@@ -1339,6 +1340,7 @@ func (c *Core) displayFit(cli *clientconn.Client) {
 	} else {
 		cli.SetDisplayFit(w, h)
 	}
+	cli.SetInteractivePrivacy(runtime.GOOS == "android" && priv)
 	cli.SetPrivacy(priv)
 	cli.SetBoost(boost)
 }

@@ -594,6 +594,7 @@ func (s *Server) HostInfo() protocol.HostInfo {
 	_, closes := s.plat.(platform.WindowCloser)
 	sky, hasSky := s.plat.(platform.SkydiveController)
 	_, mic := s.plat.(platform.MicrophoneOutput)
+	curtain, interactive := s.plat.(platform.InteractiveCurtain)
 	return protocol.HostInfo{
 		Spaces:                 spaces && !lock.Secure && !lock.ScreenLocked && !lock.SessionDisconnected,
 		AppList:                appList,
@@ -622,6 +623,7 @@ func (s *Server) HostInfo() protocol.HostInfo {
 		Power:          s.powerActions(),
 		WindowVoice:    true,
 		Microphone:     mic && platform.OfferMicrophone,
+		PrivacyCurtain: interactive && curtain.PrivacyAvailable(),
 		Skydive:        hasSky && sky.HasSkydive(),
 		InputAck:       true,
 		Wake:           wake,
@@ -2366,7 +2368,7 @@ func (c *clientConn) updateStream(req protocol.StartWindowStreamRequest) {
 		ws.showCursor.Store(req.ShowCursor)
 	}
 	if ws != nil && protocol.IsDisplayStream(ws.winID) {
-		c.srv.setPrivacy(c, req.Privacy)
+		c.srv.setPrivacy(c, req.Privacy, req.InteractivePrivacy)
 	}
 	if f, ok := ctrl.(platform.DisplayFitter); ok && protocol.IsDisplayStream(ws.winID) && req.FitWidth > 0 && req.FitHeight > 0 {
 		// The device turned: the virtual screen takes its new shape. That takes the computer a
@@ -2419,7 +2421,7 @@ func (c *clientConn) startStream(req protocol.StartWindowStreamRequest, reqID st
 	}
 	if protocol.IsDisplayStream(req.WindowID) {
 		initOpts.FitWidth, initOpts.FitHeight, initOpts.FitExact = req.FitWidth, req.FitHeight, req.FitExact
-		c.srv.setPrivacy(c, req.Privacy)
+		c.srv.setPrivacy(c, req.Privacy, req.InteractivePrivacy)
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -2514,6 +2516,9 @@ func (c *clientConn) startStream(req protocol.StartWindowStreamRequest, reqID st
 			c.settlePrimaryLocked()
 		}
 		c.streamMu.Unlock()
+		if protocol.IsDisplayStream(req.WindowID) {
+			c.releaseUnusedCurtain()
+		}
 		c.sendError(reqID, "stream_start_failed", err.Error())
 		return
 	}
@@ -2891,7 +2896,7 @@ func (c *clientConn) watchAppPopupsAndClipboard(ctx context.Context, targetWinID
 }
 
 func (c *clientConn) stopStream() {
-	c.srv.setPrivacy(c, false)
+	c.srv.setPrivacy(c, false, false)
 	c.stopWindowStream(0)
 	// Pictures of the streams that ended must not reach the next one's decoder.
 	for {

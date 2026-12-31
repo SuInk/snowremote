@@ -89,6 +89,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         private set
     var saved by mutableStateOf<List<SavedComputer>>(emptyList())
         private set
+    var privacyFailures by mutableStateOf(0)
+        private set
     var alert by mutableStateOf<String?>(null)
     /// A computer that was tapped and didn't connect: why, over whatever page is open.
     var connectPrompt by mutableStateOf<ConnectPrompt?>(null)
@@ -497,6 +499,10 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 val o = runCatching { json.parseToJsonElement(payload).jsonObject }.getOrNull() ?: return
                 val msg = o["message"]?.jsonPrimitive?.content ?: return
                 alert = when (o["code"]?.jsonPrimitive?.content) {
+                    "privacy_failed" -> {
+                        privacyFailures++
+                        say(msg, "The privacy screen is off. The desktop is visible on the computer.")
+                    }
                     "launch_failed" -> "没打开：$msg"
                     "stream_start_failed" -> "已连接，画面启动失败。$msg"
                     else -> msg

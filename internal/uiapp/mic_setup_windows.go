@@ -47,7 +47,7 @@ func (s windowsMicSetup) hint() string {
 	case s.busy:
 		return tr("正在检测虚拟音频设备…")
 	case s.status == micstream.CableReady:
-		return tr("已找到配对设备。在手机上点「说话」后，在语音应用中选择 CABLE Output。")
+		return tr("已找到配对设备。在手机上点「麦克风」后，在语音应用中选择 CABLE Output。")
 	case s.status == micstream.CableMissingInput:
 		return tr("未找到 CABLE Input。请在 Windows 声音设置中启用此播放设备。")
 	case s.status == micstream.CableMissingOutput:
@@ -61,7 +61,7 @@ func (s windowsMicSetup) hint() string {
 	case s.err != nil:
 		return fmt.Sprintf(tr("驱动安装未完成，仍可使用本机 WAV 管道。%s"), s.err)
 	case !s.bundled:
-		return tr("此版本未内置驱动，可使用本机 WAV 管道。")
+		return tr("语音应用需安装 VB-CABLE。未安装时仅提供本机 WAV 管道。")
 	default:
 		return tr("内置 VB-Audio 的 VB-CABLE。授权后点 Install Driver，重启电脑再选 CABLE Output。")
 	}
@@ -96,7 +96,7 @@ func (a *App) windowsMicRows() []func(*ui.Context) {
 			})
 		})
 	}
-	if s.bundled {
+	if s.bundled || s.status != micstream.CableReady {
 		rows = append(rows, func(c *ui.Context) {
 			macSettingRow(c, "VB-CABLE · VB-Audio", tr("VB-CABLE 是捐赠软件，欢迎前往 www.vb-cable.com 支持作者。"), func() {
 				if macButton(c.Key("windows-mic-vendor"), tr("访问官网"), false).Clicked() {
