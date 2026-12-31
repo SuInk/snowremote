@@ -2,7 +2,7 @@
 
 # SnowRemote
 
-**简体中文** · [English](./README.en.md)
+**简体中文** · [繁體中文](./README.zh-TW.md) · [English](./README.en.md) · [日本語](./README.ja.md)
 
 **代码在电脑上跑，出门用手机接着改。**<br />
 *Keep code running on your computer. Pick it up on your phone.*
@@ -16,34 +16,30 @@ Claude Code 或 Codex 等你确认时，拿出手机就能继续。
 [![Go](https://img.shields.io/badge/Go-1.27.5%2B-00ADD8)](https://go.dev/)
 [![License](https://img.shields.io/badge/License-Limited%20Redistribution-informational)](./LICENSE)
 
-[官网](https://snowremote.com) · [下载与安装](#下载与安装) · [正式版](https://github.com/SuInk/anyremote-releases/releases/latest) · [自部署](./docs/device-groups.md#部署) · [从源码构建](./docs/build.md) · [更新日志](./CHANGELOG.md)
+[官网](https://snowremote.com) · [下载与安装](#下载与安装) · [正式版](https://github.com/SuInk/anyremote-releases/releases/latest) · [从源码构建](./docs/build.md) · [更新日志](https://snowremote.com/#changelog)
 
 </div>
 
 <p align="center">
-  <img src="./website/public/img/phone-desktop.webp" width="30%" alt="在手机上操作适配竖屏的电脑桌面" />
-  <img src="./website/public/img/phone-switcher.webp" width="30%" alt="切换电脑上的窗口和应用" />
-  <img src="./website/public/img/phone-terminal.webp" width="30%" alt="在手机上继续使用 Claude Code 终端" />
+  <img src="https://snowremote.com/img/phone-desktop.webp" width="30%" alt="在手机上操作适配竖屏的电脑桌面" />
+  <img src="https://snowremote.com/img/phone-switcher.webp" width="30%" alt="切换电脑上的窗口和应用" />
+  <img src="https://snowremote.com/img/phone-terminal.webp" width="30%" alt="在手机上继续使用 Claude Code 终端" />
 </p>
 
 > [!IMPORTANT]
-> **从账号版升级？** 请保留原应用数据，直接覆盖升级。不要先退出账号、卸载或清空配置。符合条件的设备会自动归组，能核实的原有授权继续有效，无需重新配对。[查看升级条件与无人值守说明](./docs/device-groups.md#旧版设备)
+> **从旧版 AnyRemote 升级？** 请保留原应用数据，直接覆盖升级，不要先退出账号、卸载或清空配置。原有设备信任关系与配置会自动迁移保留。
 
 ## 三分钟连上电脑
 
-以下步骤适用于这份源码中的设备组版本。正式版的界面和功能请以[发行说明](https://github.com/SuInk/anyremote-releases/releases/latest)为准。
-
 **① [两端安装](#下载与安装)**　在要控制的电脑和手机上打开 SnowRemote。桌面版已经包含被控服务。首次控制 Mac 时，在「系统设置 → 隐私与安全性」中允许屏幕录制和辅助功能。
 
-**② 找到电脑**　账号登录可选。登录后可查看同一账号下的设备，也可以免登录使用匹配码。
+**② 找到并授权电脑**
 
-- **在同一 Wi-Fi 下**，打开手机的「电脑」页，点选自动发现的电脑。
-- **出门也要连**，在电脑上点「关联设备 → 生成匹配码」，在手机上输入六位匹配码，再回到电脑确认关联。下次打开设备列表就能找到它。
-
-**③ 确认连接**　首次控制时，核对手机和电脑上的**连接码**。两边一致后，在电脑上点「允许」。现在可以打开桌面、选择窗口，或新建一个终端。
+- **在同一 Wi-Fi 下**：打开手机的「电脑」页，点选自动发现的电脑。核对手机和电脑上的 6 位数字一致后，在电脑弹窗点「允许」即可连接，之后自动记住这台设备。
+- **多设备免确认 / 跨网直连**：可选登录 SnowRemote 账号（同一账号设备自动互信）；跨网直连请搭配内置 Tailscale 或 WireGuard（直连，不含中继）。
 
 > [!TIP]
-> 匹配码用来加入设备组，连接码用来确认谁能控制电脑。无界面服务器上用 `snowremoted pair` 关联，再用 `snowremoted allow <连接码>` 确认首次控制。[Linux 安装](./docs/linux-host.md) · [Windows 安装](./docs/windows-host.md)
+> 无界面服务器上用 `snowremoted allow <核对码>` 确认首次接入。更多跨网、分屏与进阶用法见 [进阶使用](./docs/usage.md)。
 
 ## 能做什么
 
@@ -58,15 +54,15 @@ Claude Code 或 Codex 等你确认时，拿出手机就能继续。
 
 ## 下载与安装
 
-在**被控电脑**和**手机 / 另一台控制端电脑**上分别安装 SnowRemote 即可（桌面版已内置客户端与被控服务，支持后台增量自动更新；以下直链均走国内加速镜像并自动指向最新正式版）：
+在**被控电脑**和**手机 / 另一台控制端电脑**上分别安装 SnowRemote 即可（桌面版已内置客户端与被控服务，支持后台增量自动更新；以下直链均走加速镜像并自动指向最新正式版）：
 
 | 平台 | 一键下载（最新正式版） | 系统要求与说明 |
 | --- | --- | --- |
 | **macOS** | [**Apple Silicon (`.dmg`)**](https://snowremote.com/download/mac) · [**Intel (`.dmg`)**](https://snowremote.com/download/mac-intel) | macOS 13.0+；拖入 `Applications` 即可 |
 | **Windows** | [**64 位 x64 (`setup.exe`)**](https://snowremote.com/download/windows-x64) · [**ARM64 (`setup.exe`)**](https://snowremote.com/download/windows-arm64) | Windows 10 / 11；双击安装，自动配置自启与防火墙提示 |
 | **Linux 桌面版** | [**x64 `.deb`**](https://snowremote.com/download/linux-amd64) · [**ARM64 `.deb`**](https://snowremote.com/download/linux-arm64) · [**x64 `.rpm`**](https://snowremote.com/download/linux-amd64-rpm) · [**ARM64 `.rpm`**](https://snowremote.com/download/linux-arm64-rpm) | Ubuntu / Debian / Fedora 等（画面与键鼠需 X11 会话） |
-| **Android** | [**正式签名 `.apk`**](https://snowremote.com/download/android) | Android 8.0+；包名及签名一致时可覆盖升级，旧版请从官网单独安装 |
-| **iPhone / iPad** | [**官网下载**](https://snowremote.com/download/ios) · [侧载版 `.ipa`](https://snowremote.com/download/ios-ipa) | iOS / iPadOS 18.0+；见下方侧载说明 |
+| **Android** | [**正式签名 `.apk`**](https://snowremote.com/download/android) | Android 8.0+；包名及签名一致时可覆盖升级 |
+| **iPhone / iPad** | [**TestFlight**](https://snowremote.com/download/ios) · [侧载版 `.ipa`](https://snowremote.com/download/ios-ipa) | iOS / iPadOS 18.0+；见下方侧载说明 |
 
 > [!TIP]
 > 全部历史版本、免安装压缩包与 `SHA256SUMS` 校验文件可在 [GitHub Releases](https://github.com/SuInk/anyremote-releases/releases/latest) 查看。
@@ -85,10 +81,10 @@ Claude Code 或 Codex 等你确认时，拿出手机就能继续。
 - **Linux 桌面版**：
   ```sh
   # Debian / Ubuntu（在下载目录执行）
-  sudo apt install ./anyremote_*_amd64.deb      # ARM64 用 ./anyremote_*_arm64.deb
+  sudo apt install ./snowremote_*_amd64.deb      # ARM64 用 ./snowremote_*_arm64.deb
 
   # Fedora / RHEL / openSUSE
-  sudo dnf install ./anyremote-*.x86_64.rpm     # ARM64 用 ./anyremote-*.aarch64.rpm
+  sudo dnf install ./snowremote-*.x86_64.rpm     # ARM64 用 ./snowremote-*.aarch64.rpm
 
   # 或免 root 一键安装到当前用户目录 (~/.local/snowremote.app)
   curl -fsSL https://dl.0oq.net/anyremote/latest/install.sh | sh
@@ -113,7 +109,7 @@ sudo loginctl enable-linger "$USER"
 journalctl --user -u snowremoted -n 30 -f
 ```
 
-- **首次授权手机接入**：手机点这台服务器连接时会显示验证码，在服务器终端执行 `snowremoted allow <验证码>` 即可放行（之后按设备密钥自动信任）。
+- **首次授权手机接入**：手机点这台服务器连接时会显示核对码，在服务器终端执行 `snowremoted allow <核对码>` 即可放行（之后按设备密钥自动信任）。
 - **可选虚拟桌面 / 卸载**：无显示器服务器如需跑 X11 图形程序，先装 `xvfb` 再传 `--xvfb`（`curl -fsSL https://dl.0oq.net/anyremote/latest/install-linux-host.sh | sh -s -- --xvfb`）；卸载执行 `curl -fsSL https://dl.0oq.net/anyremote/latest/install-linux-host.sh | sh -s -- --uninstall`。
 
 **Windows 服务器 / 常驻被控端（PowerShell，`x64` / `ARM64`）**
@@ -128,27 +124,20 @@ irm https://dl.0oq.net/anyremote/latest/install-windows-host.ps1 | iex
 | 平台 | 角色 | 安装方式 |
 | --- | --- | --- |
 | macOS | 控制端和被控端 | Apple Silicon / Intel，`.dmg` |
-| Windows | 控制端和被控端 | x64 / ARM64，桌面安装包或 [独立被控端](./docs/windows-host.md) |
-| Linux | 控制端和被控端 | x64 / ARM64，`.deb`、`.rpm` 或 [独立被控端](./docs/linux-host.md)。图形控制需要 X11 或 Xvfb。 |
-| iPhone / iPad | 控制端 | [官网下载](https://snowremote.com) · [SwiftUI 源码](./ios/) |
-| Android | 控制端 | APK · [Compose 源码](./android/) |
+| Windows | 控制端和被控端 | x64 / ARM64，`setup.exe` 或 `snowremoted` |
+| Linux | 控制端和被控端 | x64 / ARM64，`.deb`、`.rpm` 或 `snowremoted`（图形控制需要 X11 或 Xvfb） |
+| iPhone / iPad | 控制端 | [TestFlight](https://snowremote.com/download/ios) · [SwiftUI 源码](./ios/) |
+| Android | 控制端 | [APK](https://snowremote.com/download/android) · [Compose 源码](./android/) |
 
 ## 连接与无人值守
 
-**在外面怎么连？** 优先使用可用的直连路径。设备组内的电脑无法直连时，可以通过中继连接。也可以使用 Tailscale 或 WireGuard。手动连接默认使用 TCP `24946`，旧版使用 `7890` 时请带上端口。局域网发现使用 UDP `7891`。
+**在外面怎么连？** 优先使用可用的局域网直连路径；跨网时搭配内置 Tailscale 或 WireGuard 直连。手动连接默认使用 TCP `24946`，局域网发现使用 UDP `7891`。
 
 **网络断了怎么办？** 桌面控制端会自动重试，手机回到前台后继续重连。只要被控服务和终端进程仍在运行，就能接回原会话。整机重启后，已经退出的进程无法靠重连恢复。
 
 **电脑重启后呢？** 原地升级保留已有自启选择。桌面版和 Windows 登录任务在系统用户登录后启动。Linux 服务沿用原有 systemd 配置。无人值守电脑升级前请保留备用连接，并确认重启后被控服务能自行启动。
 
-**谁能控制我的电脑？** 加入设备组不会自动获得控制权。SnowRemote 通过设备密钥核对身份，控制连接在两端加密。中继能看到设备和连接元数据。设备丢失后请及时移除，并检查单独配置的固定 PIN 和 VPN 权限。[安全说明](./docs/crypto-review.md)
-
-<details>
-<summary>连接旧版电脑时有哪些限制？</summary>
-
-当前连接协议为 3.0.0，与 0.2.15 的旧协议不能直接互连。请原地升级两端，保留原配置目录。使用新中继前，协调服务和两端应用都需要支持设备组。已经撤销的授权不会因升级恢复。
-
-</details>
+**谁能控制我的电脑？** SnowRemote 通过设备密钥和端到端加密（mTLS 1.3）核对身份；同一账号下互信，局域网新设备首次接入必须经电脑端确认。设备丢失后请及时在「设备互联」中移除。
 
 ## 参与开发
 
@@ -160,16 +149,16 @@ make build
 ./bin/snowremote
 ```
 
-[构建各平台](./docs/build.md) · [贡献指南](./CONTRIBUTING.md) · [私下报告安全问题](./SECURITY.md)
+[构建各平台](./docs/build.md) · [贡献指南](./CONTRIBUTING.md) · [技术支持](https://snowremote.com/support)
 
 ## 文档
 
 | 文档 | 内容 |
 | --- | --- |
-| [设备组与自部署](./docs/device-groups.md) | 设备关联、老用户迁移、协调服务和中继部署 |
+| [从源码构建](./docs/build.md) | macOS、Windows、Linux、iOS、Android 构建与测试包说明 |
 | [进阶使用](./docs/usage.md) | Tailscale、跨设备分屏、MCP 和 Skydive |
 | [远程终端 MCP](./docs/terminal-mcp.md) | 选择可访问的电脑、接入示例和撤销授权 |
-| [支持服务](./cmd/anyremote-account/README.md) | 可选账号、反馈、公告、版本提醒及旧设备迁移 |
+| [实时麦克风](./docs/live-microphone.md) | 跨端语音传输与权限说明 |
 
 ## 许可证
 
