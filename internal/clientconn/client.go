@@ -83,20 +83,21 @@ type Client struct {
 	heard    atomic.Int64 // when the computer last sent something, by the clock on the wall (CheckAlive)
 	answered atomic.Int64 // when the newest ping it has answered was sent, in milliseconds
 
-	endpoint   string
-	ws         *websocket.Conn
-	writeMu    sync.Mutex
-	sec        *securechan.Channel // device-to-device TLS, including the hello
-	closed     chan struct{}
-	closeOnce  sync.Once
-	owner      atomic.Pointer[Callbacks]
-	peerID     string
-	latest     atomic.Pointer[protocol.StateSnapshot]
-	iceServers []protocol.ICEServer // the host's gateway's first (with TURN credentials), then ours
-	rttMs      atomic.Int64
-	rttOnAsk   bool         // ConnectOptions.RTTOnAsk
-	pictureAt  atomic.Int64 // when the computer last told the numbers of a picture being watched
-	measuring  atomic.Bool
+	endpoint       string
+	ws             *websocket.Conn
+	writeMu        sync.Mutex
+	streamControls chan protocol.Envelope
+	sec            *securechan.Channel // device-to-device TLS, including the hello
+	closed         chan struct{}
+	closeOnce      sync.Once
+	owner          atomic.Pointer[Callbacks]
+	peerID         string
+	latest         atomic.Pointer[protocol.StateSnapshot]
+	iceServers     []protocol.ICEServer // the host's gateway's first (with TURN credentials), then ours
+	rttMs          atomic.Int64
+	rttOnAsk       bool         // ConnectOptions.RTTOnAsk
+	pictureAt      atomic.Int64 // when the computer last told the numbers of a picture being watched
+	measuring      atomic.Bool
 
 	unlockKeyMu      sync.RWMutex
 	hostUnlockKeyB64 string
@@ -192,6 +193,9 @@ type ConnectOptions struct {
 	// picture it costs nothing, and the picture's numbers need it. The pings that notice a lost
 	// connection go on, as small as they get.
 	RTTOnAsk bool
+	// QueueStreamControls lets a mobile UI post one-way stream commands without
+	// waiting for a slow network writer. Errors surface through OnDisconnect.
+	QueueStreamControls bool
 	// DialTimeout overrides clientHandshakeTimeout for the TCP/WebSocket dial when > 0.
 	DialTimeout time.Duration
 	// TCPTimeout, when > 0, is how long the computer may take to answer at all; what follows keeps
@@ -601,6 +605,10 @@ func connect(opts ConnectOptions, tail []devicechain.Record, pre *Prepared) (*Cl
 
 	if ack.Snapshot.Host.InputAck && !opts.Peek {
 		c.typist = typistFor(ack.Snapshot.Host.HostID)
+	}
+	if opts.QueueStreamControls {
+		c.streamControls = make(chan protocol.Envelope, 128)
+		go c.drainStreamControls()
 	}
 	go c.readLoop()
 	go c.inputCoalesceWorker()
@@ -1807,6 +1815,44 @@ func (c *Client) sendControl(msgType protocol.MessageType, payload any) error {
 	if err != nil {
 		return err
 	}
+	if c.streamControls != nil {
+		switch msgType {
+		case protocol.MsgStartWindowStream, protocol.MsgUpdateWindowStream, protocol.MsgStopWindowStream,
+			protocol.MsgKeyframeRequest, protocol.MsgAudioStart, protocol.MsgAudioStop,
+			protocol.MsgFocusWindow, protocol.MsgResizeWindow, protocol.MsgRestoreWindows,
+			protocol.MsgListState, protocol.MsgGetThumbnails, protocol.MsgGetAppIcons,
+			protocol.MsgListApps, protocol.MsgSwitchSpace:
+			select {
+			case c.streamControls <- env:
+				return nil
+			case <-c.closed:
+				return errors.New("connection closed")
+			default:
+				// Don't silently lose a stop/restore or replay a backlog on a new connection.
+				go c.Close()
+				return errors.New("stream control queue full")
+			}
+		}
+	}
+	return c.writeControl(env)
+}
+
+// One writer per connection preserves start/stop order across rapidly reopened screens.
+func (c *Client) drainStreamControls() {
+	for {
+		select {
+		case <-c.closed:
+			return
+		case env := <-c.streamControls:
+			if err := c.writeControl(env); err != nil {
+				_ = c.Close()
+				return
+			}
+		}
+	}
+}
+
+func (c *Client) writeControl(env protocol.Envelope) error {
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
 	if c.closed != nil {
