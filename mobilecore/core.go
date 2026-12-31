@@ -563,12 +563,13 @@ func (c *Core) dial(ctx context.Context, seq uint64, endpoint string, cands []st
 				c.setState(StateEvent{Phase: PhaseConnecting, Endpoint: endpoint, Host: h, ApprovalCode: code})
 			}
 		},
-		Endpoint:   endpoint,
-		Store:      c.store,
-		PIN:        c.pinCode(),
-		ICEServers: stunServers,
-		Prepared:   preConn,
-		RTTOnAsk:   true,
+		Endpoint:            endpoint,
+		Store:               c.store,
+		PIN:                 c.pinCode(),
+		ICEServers:          stunServers,
+		Prepared:            preConn,
+		RTTOnAsk:            true,
+		QueueStreamControls: true,
 		Callbacks: clientconn.Callbacks{
 			OnSnapshot: func(s protocol.StateSnapshot) {
 				if c.current(seq) {
