@@ -353,7 +353,7 @@ func New(opts Options) (*App, error) {
 		vdec:              platform.NewVideoDecoder(),
 		sideHidden:        opts.Viewer,
 		frameSlot:         make(chan protocol.VideoFrame, 1),
-		videoQ:            make(chan protocol.VideoFrame, 48),
+		videoQ:            make(chan protocol.VideoFrame, 8),
 		fpsTick:           time.Now(),
 		unlockSaveChecked: true,
 	}
@@ -1972,9 +1972,49 @@ func (a *App) noteFrame(w, h, frameBytes int) {
 	}
 }
 
-// queueVideo keeps every video picture in order; when the decoder falls behind it drops them
-// all and asks for a keyframe, rather than show pictures built on missing ones.
+// isAnnexBKeyframe reports whether an H.264/HEVC Annex-B frame contains an IDR / IRAP NAL unit.
+func isAnnexBKeyframe(codec uint8, data []byte) bool {
+	hevc := codec == protocol.CodecHEVC || codec == protocol.CodecHEVC444
+	n := len(data)
+	for i := 0; i+3 < n; {
+		start := -1
+		if data[i] == 0 && data[i+1] == 0 {
+			if data[i+2] == 1 {
+				start = i + 3
+			} else if i+4 < n && data[i+2] == 0 && data[i+3] == 1 {
+				start = i + 4
+			}
+		}
+		if start >= 0 && start < n {
+			b := data[start]
+			if hevc {
+				if t := (b >> 1) & 0x3F; t >= 16 && t <= 21 {
+					return true
+				}
+			} else if b&0x1F == 5 {
+				return true
+			}
+			i = start + 1
+		} else {
+			i++
+		}
+	}
+	return false
+}
+
+// queueVideo keeps every video picture in order; when a keyframe arrives it preempts stale queued
+// frames, and when the decoder falls behind it drops them all and asks for a keyframe.
 func (a *App) queueVideo(vf protocol.VideoFrame) {
+	if isAnnexBKeyframe(vf.Codec, vf.Data) {
+		for {
+			select {
+			case <-a.videoQ:
+				continue
+			default:
+			}
+			break
+		}
+	}
 	select {
 	case a.videoQ <- vf:
 		return
