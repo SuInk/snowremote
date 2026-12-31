@@ -65,8 +65,8 @@ Claude Code 或 Codex 等你确认时，拿出手机就能继续。
 | **macOS** | [**Apple Silicon (`.dmg`)**](https://snowremote.com/download/mac) · [**Intel (`.dmg`)**](https://snowremote.com/download/mac-intel) | macOS 13.0+；拖入 `Applications` 即可 |
 | **Windows** | [**64 位 x64 (`setup.exe`)**](https://snowremote.com/download/windows-x64) · [**ARM64 (`setup.exe`)**](https://snowremote.com/download/windows-arm64) | Windows 10 / 11；双击安装，自动配置自启与防火墙提示 |
 | **Linux 桌面版** | [**x64 `.deb`**](https://snowremote.com/download/linux-amd64) · [**ARM64 `.deb`**](https://snowremote.com/download/linux-arm64) · [**x64 `.rpm`**](https://snowremote.com/download/linux-amd64-rpm) · [**ARM64 `.rpm`**](https://snowremote.com/download/linux-arm64-rpm) | Ubuntu / Debian / Fedora 等（画面与键鼠需 X11 会话） |
-| **Android** | [**正式签名 `.apk`**](https://snowremote.com/download/android) | Android 8.0+；直接安装，新版本可直接覆盖升级 |
-| **iPhone / iPad** | [**侧载版 `.ipa`**](https://snowremote.com/download/ios-ipa) | iOS / iPadOS 17.0+；见下方侧载说明 |
+| **Android** | [**正式签名 `.apk`**](https://snowremote.com/download/android) | Android 8.0+；包名及签名一致时可覆盖升级，旧版请从官网单独安装 |
+| **iPhone / iPad** | [**官网下载**](https://snowremote.com/download/ios) · [侧载版 `.ipa`](https://snowremote.com/download/ios-ipa) | iOS / iPadOS 18.0+；见下方侧载说明 |
 
 > [!TIP]
 > 全部历史版本、免安装压缩包与 `SHA256SUMS` 校验文件可在 [GitHub Releases](https://github.com/SuInk/anyremote-releases/releases/latest) 查看。
@@ -94,7 +94,7 @@ Claude Code 或 Codex 等你确认时，拿出手机就能继续。
   curl -fsSL https://dl.0oq.net/anyremote/latest/install.sh | sh
   ```
   *注：Linux 远程画面与键鼠采集目前支持 **X11（Xorg）** 会话；Wayland 会话下可正常使用持久化终端与文件互传。*
-- **iPhone / iPad（`.ipa` 侧载）**：下载 [`.ipa`](https://snowremote.com/download/ios-ipa) 后，可用 [AltStore](https://altstore.io/)、[SideStore](https://sidestore.io/) 或 [Sideloadly](https://sideloadly.io/)（免费 Apple ID 即可自签安装）或 TrollStore 安装；若手头有装了 Xcode 的 Mac，也可插线在仓库根目录执行 `make install-iphone` 直接编译装机。
+- **iPhone / iPad（`.ipa` 侧载）**：下载 [`.ipa`](https://snowremote.com/download/ios-ipa) 后，可用 [AltStore](https://altstore.io/)、[SideStore](https://sidestore.io/) 或 [Sideloadly](https://sideloadly.io/)（免费 Apple ID 即可自签安装）安装；若手头有装了 Xcode 的 Mac，也可插线在仓库根目录执行 `make install-iphone` 直接编译装机。
 
 ### 无界面服务器安装（`snowremoted`）
 

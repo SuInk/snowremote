@@ -3,7 +3,6 @@ package uiapp
 import (
 	_ "embed"
 	"fmt"
-	"strings"
 
 	"github.com/egoist/mygo/ui"
 
@@ -136,7 +135,7 @@ func (a *App) renderSignInChoices(c *ui.Context) {
 		a.tailscaleButton(c).Height(38).Radius(10).FillWidth()
 		ui.Row(c).FillWidth().Gap(10).Padding(10, 0, 4, 0).AlignItems(ui.Center).Children(func() {
 			ui.Box(c).Grow(1).Height(0.5).Background(t.Text.Alpha(0.14))
-			ui.Text(c, tr("或者用 SnowRemote 账号免配对码直连")).FontSize(12).TextColor(t.TextMuted).SingleLine()
+			ui.Text(c, tr("或者登录 SnowRemote 同步设备")).FontSize(12).TextColor(t.TextMuted).SingleLine()
 			ui.Box(c).Grow(1).Height(0.5).Background(t.Text.Alpha(0.14))
 		})
 	}
@@ -302,7 +301,7 @@ func renderLoginActions(c *ui.Context, name string, page *loginPage, cancel func
 // renderLegalLinks is 服务条款 · 隐私政策, faint, at the foot of the sign-in.
 func (a *App) renderLegalLinks(c *ui.Context) {
 	t := c.Theme()
-	base := strings.TrimRight(a.accountService(), "/")
+	base := a.legalSite()
 	link := func(key, text, path string) {
 		b := ui.ButtonBase(c.Key(key)).Padding(2, 4).Label(text).FocusRing(false)
 		col := t.Text.Alpha(0.38)

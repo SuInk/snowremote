@@ -76,3 +76,19 @@ func TestLookWithOlderVersions(t *testing.T) {
 		t.Errorf("%+v, %d windows", k, len(s.next))
 	}
 }
+
+func TestLookNoticesNewCongestion(t *testing.T) {
+	now := time.Now()
+	s := &mediaSender{}
+	for i := range 24 {
+		rtt := 20 * time.Millisecond
+		if i >= 20 {
+			rtt = 180 * time.Millisecond
+		}
+		s.asks = append(s.asks, mediaAsk{at: now.Add(-time.Duration(24-i) * AskEvery), took: rtt})
+	}
+	l := s.look(now)
+	if l.RecentRTT != 180*time.Millisecond || l.RTT != 100*time.Millisecond {
+		t.Fatalf("recent %s, smoothed %s", l.RecentRTT, l.RTT)
+	}
+}

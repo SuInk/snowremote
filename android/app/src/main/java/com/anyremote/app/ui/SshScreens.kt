@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -400,9 +401,9 @@ internal fun SshHostSheet(model: AppModel, editing: SshHost?, allowSnowRemote: B
             )
             if (kind == "snowremote") {
                 Spacer(Modifier.height(8.dp))
-                val snowErr = if (triedSnowRemote && c.phase == com.anyremote.app.core.ConnectionState.PHASE_FAILED) c.errorMessage else null
+                val snowFailed = triedSnowRemote && c.phase == com.anyremote.app.core.ConnectionState.PHASE_FAILED
                 when {
-                    snowErr != null -> Text(snowErr, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                    snowFailed -> AddressConnectionFailure(model)
                     snowRemoteConnecting && c.approvalCode.isNotEmpty() -> Text("核对两端连接码 ${c.approvalCode}，在电脑上点「允许」。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     snowRemoteConnecting -> Text("正在连接电脑…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     else -> Text("连接成功后会自动记住该电脑。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -547,6 +548,20 @@ fun SshTerminalScreen(model: AppModel, s: SshSession) {
             }
         }
 
+        if (model.active && s.phase == SshSession.Phase.CONNECTED) {
+            var usage by remember(s) { mutableStateOf("") }
+            LaunchedEffect(s) {
+                while (true) {
+                    usage = s.stats().summary()
+                    delay(3000)
+                }
+            }
+            if (usage.isNotEmpty()) Text(
+                usage, style = MaterialTheme.typography.labelSmall, color = Color.LightGray, maxLines = 1,
+                modifier = Modifier.fillMaxWidth().background(Color(0xFF1A1A1A))
+                    .horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 6.dp),
+            )
+        }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             TerminalView(s.terminal, Modifier.fillMaxSize(), hold = !voice.isIdle) { c, r -> s.sized(c, r) }
             when (s.phase) {

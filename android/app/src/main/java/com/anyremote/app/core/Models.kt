@@ -145,6 +145,7 @@ data class ConnectionState(
     val p2p: Boolean = false,
     @SerialName("error_code") val errorCode: String = "",
     @SerialName("error_message") val errorMessage: String = "",
+    @SerialName("update_target") val updateTarget: String = "",
     /// While connected: back from the background, and the computer hasn't answered yet.
     val checking: Boolean = false,
     /// While connecting: the computer is asking its person to let this phone in, showing these digits too.
@@ -158,7 +159,24 @@ data class ConnectionState(
     @SerialName("tailnet_addr") val tailnetAddr: String = "",
     @SerialName("tailnet_endpoint") val tailnetEndpoint: String = "",
 ) {
-    val isRelay: Boolean get() = endpoint.contains("/r/")
+    val isRelay: Boolean get() = route == "relay" || endpoint.contains("/r/")
+    val throughRelay: Boolean get() = !p2p && (isRelay || (route == "tailnet" && tailnetPath == "derp"))
+
+    // A WebRTC path can coexist with relayed signaling.
+    fun routeLabel(short: Boolean = false, via: String? = null): String {
+        if (p2p) return if (short) "P2P" else "P2P 直连"
+        if (isRelay) return "跨网中继"
+        if (route == "wireguard") return "WireGuard"
+        if (route == "tailnet" && tailnetPath == "derp") {
+            return if (short || tailnetAddr.isEmpty()) "Tailscale 中继" else "Tailscale 中继（$tailnetAddr）"
+        }
+        val host = FoundService.address(endpoint)
+        if (route == "tailnet" || ConnectFailure.tailscaleAddress(endpoint) ||
+            host.endsWith(".ts.net") || host.startsWith("fd7a:115c:a1e0:")) return "Tailscale"
+        if (isForwarded) return via?.let { if (short) "经 $it" else "经 $it 转接" } ?: "经其他电脑转接"
+        return if (short) "局域网" else "局域网直连"
+    }
+
     val isForwarded: Boolean get() = endpoint.contains("/f/")
     val connected: Boolean get() = phase == PHASE_CONNECTED
     val connecting: Boolean get() = phase == PHASE_CONNECTING
@@ -202,7 +220,32 @@ data class SavedComputer(
     val wake: List<WakeTarget> = emptyList(),
     val tailnetEndpoint: String = "",
     val magicDNS: String = "",
+    val directHint: String = "",
 ) {
+    // A hint may change the order, never the set of addresses or the expected identity.
+    fun preferredEndpoint(candidates: String): String = directHint.takeIf { it in candidates.split(",") }.orEmpty()
+
+    fun noteRoute(s: ConnectionState): SavedComputer {
+        if (!s.answers || s.host.hostId != hostId || s.endpoint.isEmpty() || s.endpoint !in endpoints.split(",")) return this
+        val direct = when (s.route) {
+            "wireguard" -> true
+            "tailnet" -> s.tailnetPath == "direct"
+            "" -> !s.isRelay && !s.isForwarded && localAddress(FoundService.address(s.endpoint))
+            else -> false
+        }
+        return if (direct) copy(directHint = s.endpoint) else this
+    }
+
+    private fun localAddress(host: String): Boolean {
+        if (host.endsWith(".local") || host == "localhost" || host == "::1") return true
+        if (':' in host) return !host.startsWith("fd7a:115c:a1e0:") &&
+            (host.startsWith("fc") || host.startsWith("fd") || host.startsWith("fe80:"))
+        val parts = host.split('.').map { it.toIntOrNull() ?: return false }
+        if (parts.size != 4 || parts.any { it !in 0..255 }) return false
+        val (a, b) = parts
+        return a == 10 || a == 127 || (a == 192 && b == 168) || (a == 172 && b in 16..31) || (a == 169 && b == 254)
+    }
+
     // Discovery asks here first. A hint alone doesn't mark a device online or change its dial order.
     val discoveryEndpoints: String get() =
         if (tailnetEndpoint.isBlank() || tailnetEndpoint in endpoints.split(",")) endpoints
@@ -345,7 +388,7 @@ data class LastOpen(val hostId: String, val windowId: Long, val appId: String, v
 }
 
 /// A computer that was tapped and didn't connect, and why.
-data class ConnectPrompt(val computer: Computer, val failure: ConnectFailure)
+data class ConnectPrompt(val name: String, val failure: ConnectFailure, val retry: () -> Unit)
 
 /// Why a computer couldn't be connected to: a word or two for its card, and the whole of it for the
 /// panel the card opens.
@@ -364,37 +407,74 @@ data class ConnectFailure(
     val offerManualAddress: Boolean = false,
     /// Nothing the person can surely put right: 反馈 is offered. One that was refused says what to do.
     val offerFeedback: Boolean = false,
+    val download: Download? = null,
 ) {
+    enum class Download { DESKTOP, ANDROID }
+
     companion object {
-        fun of(s: ConnectionState, signedOut: Boolean, onTailscale: Boolean = false): ConnectFailure = when (s.errorCode) { // the core says why in Chinese
-            Mobilecore.ErrCodeUpgradeRequired -> ConnectFailure(
-                say("需要升级", "Update required"), s.errorMessage,
-                say("更新后再连接，已保存的设备可以保留。", "Reconnect after updating. You can keep your saved devices."),
-                answered = true,
+        private fun missingPrompt() = say(
+            "若电脑没有弹出确认窗口，请先解锁电脑，检查是否允许局域网连接，并将电脑端更新到最新版。",
+            "If no prompt appears, unlock the computer, check that local requests are allowed and update SnowRemote on the computer.",
+        )
+
+        private fun approvalRequired() = ConnectFailure(
+            say("需要授权", "Approval required"),
+            say("请登录同一账号，或在同一局域网内重新连接并在电脑上点「允许」。", "Sign in to the same account, or reconnect on the same local network and click Allow on the computer."),
+            missingPrompt(), offerSignIn = true, answered = true, download = Download.DESKTOP,
+        )
+
+        private fun denied(message: String): ConnectFailure = when {
+            "校验" in message || "未能验证配对码" in message -> ConnectFailure(
+                say("连接校验失败", "Verification failed"),
+                say("无法验证本次连接，已停止连接。", "The connection could not be verified and was stopped."),
+                say("请确认电脑和本机上的 SnowRemote 都已更新，再重新连接。", "Check that SnowRemote is up to date on both devices, then reconnect."),
+                answered = true, download = Download.DESKTOP,
             )
+            listOf("被允许", "不能确认", "还没在", "还没允许", "匹配码", "配对码", "同一账号").any { it in message } -> approvalRequired()
+            "没有人点允许" in message -> ConnectFailure(
+                say("授权超时", "Approval timed out"),
+                say("电脑未在规定时间内确认连接。请重新连接并在电脑上点「允许」。", "No one approved the request in time. Reconnect and click Allow on the computer."),
+                missingPrompt(), answered = true, download = Download.DESKTOP,
+            )
+            else -> {
+                val noCooldown = "太旧" in message || "版本" in message
+                ConnectFailure(
+                    say("连接失败", "Connection failed"), message,
+                    if (noCooldown) "" else say("登录同一账号后可直接连接；若仅在电脑弹窗确认，请过半分钟再点「重新连接」。", "Sign in to the same account to connect right away, or wait half a minute to ask again."),
+                    offerSignIn = !noCooldown, answered = true,
+                )
+            }
+        }
+
+        fun of(s: ConnectionState, signedOut: Boolean, onTailscale: Boolean = false): ConnectFailure = when (s.errorCode) { // the core says why in Chinese
+            Mobilecore.ErrCodeUpgradeRequired -> {
+                // Older cores only sent the message.
+                if (s.updateTarget == "host" || (s.updateTarget.isEmpty() && "电脑" in s.errorMessage)) {
+                    ConnectFailure(
+                        say("请更新电脑端", "Update the computer"),
+                        say("请在这台电脑上安装最新版 SnowRemote，然后重新连接。", "Install the latest SnowRemote on this computer, then reconnect."),
+                        say("在电脑上访问 snowremote.com 下载，无需删除已保存的设备。", "Visit snowremote.com on the computer. You can keep your saved devices."),
+                        answered = true, download = Download.DESKTOP,
+                    )
+                } else {
+                    ConnectFailure(
+                        say("请更新本机", "Update this device"),
+                        say("请在本机安装最新版 SnowRemote 安卓客户端，然后重新连接。", "Install the latest SnowRemote for Android on this device, then reconnect."),
+                        say("可在「设置」中检查更新，或前往官网下载。", "Check for updates in Settings or visit the official download page."),
+                        answered = true, download = Download.ANDROID,
+                    )
+                }
+            }
             Mobilecore.ErrCodeHostDisconnected -> ConnectFailure(
                 say("已断开", "Disconnected"), say("对方电脑已断开连接。", "The remote computer ended the connection."), "", answered = true,
             )
-            Mobilecore.ErrCodeNotOnAccount -> ConnectFailure(
-                say("需要授权", "Approval required"), say("请登录同一账号，或在同一 Wi-Fi 下重新连接并在电脑端点击「允许」。", "Sign in to the same account, or reconnect on the same Wi-Fi and click Allow on the computer."), "",
-                offerSignIn = true, answered = true,
-            )
+            Mobilecore.ErrCodeNotOnAccount -> approvalRequired()
             Mobilecore.ErrCodeWrongHost -> ConnectFailure(
                 say("不是这台", "Not this one"), say("这个地址上不是你要连的电脑，已停止连接。", "Another computer answered at this address, so it stopped."),
                 say("电脑重装过的话，删掉它再重新添加。", "If you reinstalled the computer, delete it here and add it again."),
                 offerFeedback = true,
             )
-            Mobilecore.ErrCodeDenied -> {
-                val needsAuth = "被允许" in s.errorMessage || "还没在" in s.errorMessage || "还没允许" in s.errorMessage || "匹配码" in s.errorMessage || "同一账号" in s.errorMessage
-                val noCooldown = "太旧" in s.errorMessage || "校验" in s.errorMessage || "版本" in s.errorMessage
-                ConnectFailure(
-                    say("连接失败", "Connection failed"),
-                    if (needsAuth) say("请登录同一账号，或在同一 Wi-Fi 下重新连接并在电脑端点击「允许」。", "Sign in to the same account, or reconnect on the same Wi-Fi and click Allow on the computer.") else s.errorMessage,
-                    if (noCooldown) "" else say("登录同一账号后可直接连接；若仅在电脑弹窗确认，请过半分钟再点「重新连接」。", "Sign in to the same account to connect right away, or wait half a minute to ask again."),
-                    offerSignIn = !noCooldown,
-                    answered = true,
-                )
-            }
+            Mobilecore.ErrCodeDenied -> denied(s.errorMessage)
             Mobilecore.ErrCodeSelf -> ConnectFailure(say("连接失败", "Connection failed"), say(s.errorMessage.removePrefix("连不上：").removePrefix("连接失败："), "That is this phone."), "")
             else -> {
                 val t = s.errorMessage.removePrefix("连不上：").removePrefix("连接失败：")
@@ -416,7 +496,7 @@ data class ConnectFailure(
                     ConnectFailure(
                         label = say("连接失败", "Connection failed"),
                         reason = say("当前网络无法连接电脑。", "The computer is unreachable."),
-                        tip = say("检查电脑是否在线，或用匹配码关联设备。", "Check the computer is online or pair it with a code."),
+                        tip = say("请检查电脑是否在线、SnowRemote 是否正在运行，以及两端网络是否互通。", "Check that the computer is online, SnowRemote is running and both devices can reach each other."),
                         offerSignIn = true,
                         offerTailscale = !onTailscale,
                         offerFeedback = true,

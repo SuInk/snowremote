@@ -4,6 +4,9 @@ import android.app.Application
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.net.ConnectivityManager
+import android.net.LinkProperties
+import android.net.Network
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Handler
@@ -47,6 +50,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     var openAccountPage by mutableStateOf(false)
     var showPairSheet by mutableStateOf(false)
     var showSignInSheet by mutableStateOf(false)
+    var emailSignInRequested by mutableStateOf(false)
     fun openDevices() {
         tab = Tab.SETTINGS
         openDevicesPage = true
@@ -188,7 +192,23 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     var newTerminalSheet by mutableStateOf(false)
     /// The computer something is to be opened on once it is connected.
     val wantedHost: String? get() = wantedTerminal?.first ?: wantedPlace?.first
-    private var active = false
+    var active by mutableStateOf(false)
+        private set
+    private val connectivity = app.getSystemService(ConnectivityManager::class.java)
+    private var routeJob: Job? = null
+    private val routes = object : ConnectivityManager.NetworkCallback() {
+        private fun changed() {
+            routeJob?.cancel()
+            routeJob = viewModelScope.launch {
+                delay(150)
+                core?.networkChanged()
+                if (active && connection.connected) core?.measureLatency()
+            }
+        }
+        override fun onAvailable(network: Network) = changed()
+        override fun onLost(network: Network) = changed()
+        override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) = changed()
+    }
     private var reconnectHostId = ""
     private var reconnectTries = 0
     private var reconnectJob: Job? = null
@@ -208,6 +228,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             alert = "启动失败：${e.message ?: "无法创建本机身份"}"
             null
         }
+        runCatching { connectivity?.registerDefaultNetworkCallback(routes, main) }
         tailnet = TailnetModel(core, prefs, viewModelScope)
         wireguard = WireGuardModel(core, prefs, File(app.filesDir, "wireguard.conf"), viewModelScope)
         account = AccountModel(core, prefs, viewModelScope)
@@ -323,7 +344,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         services.stop()
         startDiscovery()
         if (connection.connected) {
-            core?.refreshState()
+            refreshState()
             core?.requestThumbnails(WALLPAPER_ID.toString(), 640)
         }
     }
@@ -385,7 +406,10 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 }
                 when (s.phase) {
                     ConnectionState.PHASE_CONNECTED -> {
-                        if (was != ConnectionState.PHASE_CONNECTED) connects++
+                        if (was != ConnectionState.PHASE_CONNECTED) {
+                            connects++
+                            clipboard.requestFromComputer()
+                        }
                         if (s.host.hostId != appsOf) { // another computer: not the last one's apps
                             dropApps()
                             appsOf = s.host.hostId
@@ -472,7 +496,11 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             Mobilecore.EventNotice -> {
                 val o = runCatching { json.parseToJsonElement(payload).jsonObject }.getOrNull() ?: return
                 val msg = o["message"]?.jsonPrimitive?.content ?: return
-                alert = if (o["code"]?.jsonPrimitive?.content == "launch_failed") "没打开：$msg" else msg
+                alert = when (o["code"]?.jsonPrimitive?.content) {
+                    "launch_failed" -> "没打开：$msg"
+                    "stream_start_failed" -> "已连接，画面启动失败。$msg"
+                    else -> msg
+                }
             }
             Mobilecore.EventAppIcon -> {
                 val o = runCatching { json.parseToJsonElement(payload).jsonObject }.getOrNull() ?: return
@@ -542,27 +570,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     /// How the connection gets there.
     fun route(short: Boolean = false): String {
         val c = connection
-        if (c.route == "tailnet") {
-            return when (c.tailnetPath) {
-                "direct" -> if (short) "Tailscale" else "Tailscale 直连"
-                "derp" -> if (short || c.tailnetAddr.isEmpty()) "Tailscale 中继" else "Tailscale 中继（${c.tailnetAddr}）"
-                else -> "Tailscale"
-            }
-        }
-        if (c.route == "wireguard") return if (short) "WireGuard" else "WireGuard 直连"
-        val host = c.endpoint.substringBeforeLast(":")
-        if (host.startsWith("100.") || host.endsWith(".ts.net")) {
-            return if (short) "Tailscale" else "Tailscale 直连"
-        }
-        return when {
-            c.p2p -> if (short) "P2P" else "P2P 直连"
-            c.isRelay -> "经网关"
-            c.isForwarded -> {
-                val via = nearby.firstOrNull { it.hostId == c.host.hostId && it.source == "relay" }?.via
-                via?.let { if (short) "经 $it" else "经 $it 转接" } ?: "经其他电脑转接"
-            }
-            else -> if (short) "局域网" else "局域网直连"
-        }
+        val via = if (c.isForwarded) nearby.firstOrNull { it.hostId == c.host.hostId && it.source == "relay" }?.via else null
+        return c.routeLabel(short, via)
     }
 
     // endregion
@@ -653,7 +662,12 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         dialedHost = hostId
         core?.setAskToConnect(ask)
         core?.setExpectedHost(hostId)
-        core?.connect(endpoints)
+        dialKnown(endpoints, hostId)
+    }
+
+    private fun dialKnown(endpoints: String, hostId: String) {
+        val preferred = saved.firstOrNull { it.hostId == hostId }?.preferredEndpoint(endpoints).orEmpty()
+        core?.connectPreferred(endpoints, preferred)
     }
 
     /// Switching computers from the panel: opens the computer's desktop stream (matching iOS);
@@ -738,9 +752,17 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         // One that was up and dropped is being got back.
         if (s.errorCode == Mobilecore.ErrCodeLost || quietFailure || autoConnecting || reconnectTries > 0 || s.errorMessage.isEmpty() || s.host.hostId.ifEmpty { dialedHost } in tools.waking) return
         val f = ConnectFailure.of(s, !account.signedIn && !group.joined, onTailscale)
-        val c = (computers.first + computers.second).firstOrNull { it.id == s.host.hostId.ifEmpty { dialedHost } }
-        if (c != null) connectPrompt = ConnectPrompt(c, f)
-        else alert = "连接失败 ${s.host.hostname.ifEmpty { "电脑" }}：${f.reason}" + if (f.tip.isEmpty()) "" else "\n${f.tip}"
+        val id = s.host.hostId.ifEmpty { dialedHost }
+        val c = (computers.first + computers.second).firstOrNull { it.id == id }
+        val name = s.host.hostname.ifEmpty { wantedName.ifEmpty { say("电脑", "Computer") } }
+        if (c != null) {
+            connectPrompt = ConnectPrompt(c.name, f) { switchTo(c) }
+        } else if (f.download != null && s.endpoint.isNotEmpty()) {
+            // Discovery may have dropped the computer while approval was pending.
+            connectPrompt = ConnectPrompt(name, f) { connect(s.endpoint, id, ask = true) }
+        } else {
+            alert = "连接失败 $name：${f.reason}" + if (f.tip.isEmpty()) "" else "\n${f.tip}"
+        }
     }
 
     /// Connecting, or trying again by itself, has gone on for so long that the person can only wonder:
@@ -849,7 +871,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         }
         core?.setAskToConnect(false)
         core?.setExpectedHost(hostId)
-        core?.connect(pendingEndpoints)
+        dialKnown(pendingEndpoints, hostId)
     }
 
     private fun stopReconnecting() {
@@ -864,7 +886,10 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     // region What the computer has open
 
-    fun refreshState() = core?.refreshState()
+    fun refreshState() {
+        core?.refreshState()
+        core?.measureLatency()
+    }
 
     fun launchApp(app: AppEntry) {
         core?.launchApp(app.id)
@@ -1487,7 +1512,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             // How to wake it: what it says now, else what it said before (an older computer says nothing).
             s.host.wake.ifEmpty { before?.wake.orEmpty() },
             tailnetEndpoint = s.tailnetEndpoint.ifEmpty { before?.tailnetEndpoint.orEmpty() },
-            magicDNS = before?.magicDNS.orEmpty())
+            magicDNS = before?.magicDNS.orEmpty(), directHint = before?.directHint.orEmpty()).noteRoute(s)
         saved = collapseReplaced(saved.filter { it.hostId != entry.hostId } + entry)
         persistSaved()
         lookAtSaved()
@@ -1526,6 +1551,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     // endregion
 
     override fun onCleared() {
+        runCatching { connectivity?.unregisterNetworkCallback(routes) }
         ssh.close()
         core?.disconnectRetained("")
         core?.disconnect()

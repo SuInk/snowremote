@@ -105,6 +105,7 @@ data class SignInProviders(
     val discord: GitHubProvider? = null,
     val vercel: GitHubProvider? = null,
     val passkey: Boolean = false,
+    val email: Boolean = false,
 ) {
     @Serializable
     data class GitHubProvider(@SerialName("client_id") val clientId: String = "")
@@ -132,6 +133,17 @@ data class PendingApproval(
 
 /// What the 账号 screens show, and the calls behind them. Every core call goes to the network, so each
 /// runs off the main thread and lands back here.
+internal enum class PasswordMode(val title: String) { LOGIN("登录"), REGISTER("注册"), RESET("发送重设链接") }
+
+internal fun credentialsReady(email: Boolean, user: String, password: String, confirm: String, mode: PasswordMode): Boolean {
+    if (user.isBlank() || (email && !Regex("""[^@\s]+@[^@\s]+\.[^@\s]+""").matches(user.trim()))) return false
+    return when (mode) {
+        PasswordMode.LOGIN -> password.isNotEmpty() && (email || password.length >= 8)
+        PasswordMode.REGISTER -> password.length >= 8 && password == confirm
+        PasswordMode.RESET -> email
+    }
+}
+
 class AccountModel(private val core: Core?, private val prefs: SharedPreferences, private val scope: CoroutineScope) {
     /// Signed in on this phone (it may still be waiting to be let in).
     var sessionAccountId by mutableStateOf<String?>(null)
@@ -272,6 +284,26 @@ class AccountModel(private val core: Core?, private val prefs: SharedPreferences
             }
             profile.loadSignIns(st.active)
         }.onFailure { if (!quiet) error = it.message }
+    }
+
+    fun signInEmail(user: String, password: String) {
+        val c = core ?: return
+        call({ c.accountEmailSignIn(ACCOUNT_SERVICE, user.trim(), password) }) { signedInWith(it) }
+    }
+
+    fun registerEmail(user: String, password: String, sent: () -> Unit) {
+        val c = core ?: return
+        call({ c.accountEmailRegister(ACCOUNT_SERVICE, user.trim(), password) }) { sent() }
+    }
+
+    fun resendEmail(user: String, sent: () -> Unit) {
+        val c = core ?: return
+        call({ c.accountEmailResend(ACCOUNT_SERVICE, user.trim()) }) { sent() }
+    }
+
+    fun forgotEmail(user: String, sent: () -> Unit) {
+        val c = core ?: return
+        call({ c.accountEmailForgot(ACCOUNT_SERVICE, user.trim()) }) { sent() }
     }
 
     fun signIn(user: String, password: String, register: Boolean, done: () -> Unit = {}) {

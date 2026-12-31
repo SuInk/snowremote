@@ -50,8 +50,7 @@ type Status struct {
 }
 
 type serving struct {
-	h   http.Handler
-	srv *http.Server
+	http.Handler
 }
 
 type node struct {
@@ -61,6 +60,7 @@ type node struct {
 	net      *netstack.Net
 	status   Status
 	serves   map[int]*serving
+	servers  map[int]*http.Server // one listener per port for the life of this network
 	watch    map[int]func(Status)
 	watchID  int
 	stopPoll chan struct{}
@@ -117,8 +117,9 @@ func Start(text string) error {
 
 	n.mu.Lock()
 	n.cfg, n.dev, n.net = cfg, dev, tnet
-	for port, sv := range n.serves {
-		n.listenLocked(port, sv)
+	n.servers = make(map[int]*http.Server)
+	for port := range n.serves {
+		n.listenLocked(port)
 	}
 	stop := make(chan struct{})
 	n.stopPoll = stop
@@ -148,15 +149,16 @@ func Stop() {
 		close(n.stopPoll)
 		n.stopPoll = nil
 	}
-	for _, sv := range n.serves {
-		if sv.srv != nil {
-			_ = sv.srv.Close()
-			sv.srv = nil
-		}
-	}
+	servers := n.servers
+	n.servers = nil
 	n.cfg, n.dev, n.net = nil, nil, nil
 	n.inbound = map[string]string{}
 	n.mu.Unlock()
+	// Server.Close waits for Accept and closes idle tracked connections.
+	// Both paths take n.mu, so close only after detaching the network.
+	for _, srv := range servers {
+		_ = srv.Close()
+	}
 	if dev != nil {
 		dev.Close()
 		n.setStatus(Status{State: StateOff})
@@ -186,7 +188,9 @@ func uapiConfig(c *Config) (string, error) {
 			if err != nil {
 				return "", fmt.Errorf("找不到 %s 的地址 %s：%w", p.label(), p.Endpoint, err)
 			}
-			fmt.Fprintf(&b, "endpoint=%s\n", ua.AddrPort().String())
+			// UDPAddr.String renders mapped IPv4 as IPv4. Passing an IPv6
+			// mapped address to wireguard-go selects its IPv6-only socket.
+			fmt.Fprintf(&b, "endpoint=%s\n", ua.String())
 		}
 		if p.Keepalive > 0 {
 			fmt.Fprintf(&b, "persistent_keepalive_interval=%d\n", p.Keepalive)
@@ -403,14 +407,11 @@ func Owner(remoteAddr string) (name string, ok bool) {
 // Serve serves h on port of this device's network addresses, while the network runs, until
 // the returned func is called.
 func Serve(port int, h http.Handler) func() {
-	sv := &serving{h: h}
+	sv := &serving{Handler: h}
 	n.mu.Lock()
-	if old := n.serves[port]; old != nil && old.srv != nil {
-		_ = old.srv.Close()
-	}
 	n.serves[port] = sv
-	if n.net != nil {
-		n.listenLocked(port, sv)
+	if n.net != nil && n.servers[port] == nil {
+		n.listenLocked(port)
 	}
 	n.mu.Unlock()
 	return func() {
@@ -418,26 +419,41 @@ func Serve(port int, h http.Handler) func() {
 		if n.serves[port] == sv {
 			delete(n.serves, port)
 		}
-		if sv.srv != nil {
-			_ = sv.srv.Close()
-		}
 		n.mu.Unlock()
 	}
 }
 
-func (n *node) listenLocked(port int, sv *serving) {
+// The userspace stack can reject a rebind while old connections are in
+// TIME_WAIT. Switch the handler on the existing listener instead.
+func (n *node) listenLocked(port int) {
 	ln, err := n.net.ListenTCP(&net.TCPAddr{Port: port})
 	if err != nil {
 		log.Printf("[wgnet] listen :%d: %v", port, err)
 		return
 	}
-	hs := &http.Server{Handler: sv.h, ReadHeaderTimeout: 15 * time.Second}
-	sv.srv = hs
-	go func() { _ = hs.Serve(&trackedListener{Listener: ln}) }()
+	network := n.net
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n.mu.Lock()
+		sv := n.serves[port]
+		active := network == n.net && sv != nil
+		n.mu.Unlock()
+		if !active {
+			w.Header().Set("Connection", "close")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		sv.ServeHTTP(w, r)
+	})
+	hs := &http.Server{Handler: handler, ReadHeaderTimeout: 15 * time.Second}
+	n.servers[port] = hs
+	go func() { _ = hs.Serve(&trackedListener{Listener: ln, network: network}) }()
 }
 
 // trackedListener notes who each connection came from, for Owner, while it is open.
-type trackedListener struct{ net.Listener }
+type trackedListener struct {
+	net.Listener
+	network *netstack.Net
+}
 
 func (l *trackedListener) Accept() (net.Conn, error) {
 	c, err := l.Listener.Accept()
@@ -447,6 +463,11 @@ func (l *trackedListener) Accept() (net.Conn, error) {
 	ra := c.RemoteAddr().String()
 	ip, _ := hostIP(ra)
 	n.mu.Lock()
+	if n.net != l.network {
+		n.mu.Unlock()
+		_ = c.Close()
+		return nil, net.ErrClosed
+	}
 	p, found := n.peerFor(ip)
 	if found {
 		n.inbound[ra] = p.label()
@@ -457,19 +478,22 @@ func (l *trackedListener) Accept() (net.Conn, error) {
 		_ = c.Close()
 		return l.Accept()
 	}
-	return &trackedConn{Conn: c, ra: ra}, nil
+	return &trackedConn{Conn: c, ra: ra, network: l.network}, nil
 }
 
 type trackedConn struct {
 	net.Conn
-	ra   string
-	once sync.Once
+	ra      string
+	network *netstack.Net
+	once    sync.Once
 }
 
 func (c *trackedConn) Close() error {
 	c.once.Do(func() {
 		n.mu.Lock()
-		delete(n.inbound, c.ra)
+		if n.net == c.network {
+			delete(n.inbound, c.ra)
+		}
 		n.mu.Unlock()
 	})
 	return c.Conn.Close()

@@ -144,6 +144,8 @@ struct LockPage: View {
                 Text("正在解锁…")
             } else if let failed, !failed.isEmpty {
                 Text(failed).foregroundStyle(Color(red: 1, green: 0.5, blue: 0.47))
+            } else if let help = model.snapshot?.host.desktopPermissionHelp {
+                Text(help)
             } else if !canUnlock {
                 Text("在电脑上解锁后，才能看到和操作画面")
             } else if !typed {

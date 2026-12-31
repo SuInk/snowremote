@@ -113,6 +113,24 @@ func TestStreamFramesAndInput(t *testing.T) {
 		t.Fatalf("not connected: %+v", s)
 	}
 
+	// Connecting, foregrounding and opening chat can request the same snapshot.
+	c.RequestClipboard()
+	c.mu.Lock()
+	firstPull := c.clipPullAt
+	c.mu.Unlock()
+	c.RequestClipboard()
+	c.mu.Lock()
+	merged := !firstPull.IsZero() && firstPull == c.clipPullAt
+	c.clipPullAt = firstPull.Add(-time.Second)
+	c.mu.Unlock()
+	c.RequestClipboard()
+	c.mu.Lock()
+	resumed := c.clipPullAt.After(firstPull)
+	c.mu.Unlock()
+	if !merged || !resumed {
+		t.Fatalf("clipboard pulls: merged=%t resumed=%t", merged, resumed)
+	}
+
 	// A slow sink still gets pictures, the newest ones, without the connection backing up.
 	sink := &frameRecorder{slow: 60 * time.Millisecond}
 	c.SetFrameSink(sink)
@@ -367,4 +385,58 @@ func TestUnlockManualAndAuto(t *testing.T) {
 		t.Fatalf("auto unlock: %+v locked=%v", e, mac.isLocked())
 	}
 	c.Disconnect()
+}
+
+type captureDenied struct{ fakeMac }
+
+func (*captureDenied) StartWindowStream(context.Context, platform.StreamOptions, func(platform.CapturedFrame)) (platform.StreamController, error) {
+	return nil, fmt.Errorf("screen recording denied")
+}
+
+type streamNotices struct {
+	recorder
+	notices chan string
+}
+
+func (r *streamNotices) OnEvent(kind, payload string) {
+	r.recorder.OnEvent(kind, payload)
+	if kind == EventNotice {
+		r.notices <- payload
+	}
+}
+
+func TestConnectedPhoneSeesCaptureFailure(t *testing.T) {
+	srv, err := host.NewServer(host.Config{ListenAddr: "127.0.0.1:0", ConfigDir: t.TempDir(), FixedPIN: "13572468", Platform: &captureDenied{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Shutdown()
+	r := &streamNotices{notices: make(chan string, 1)}
+	c, err := NewCore(t.TempDir(), "iPhone", r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Disconnect()
+	ep := fmt.Sprintf("127.0.0.1:%d", srv.Port())
+	trustOn(t, c, ep, "13572468")
+	c.Connect(ep)
+	for end := time.Now().Add(5 * time.Second); r.last().Phase != PhaseConnected; {
+		if time.Now().After(end) {
+			t.Fatalf("did not connect: %+v", r.last())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	c.StartStream(42, 30, 1280, 70, false)
+	select {
+	case raw := <-r.notices:
+		var notice map[string]string
+		if json.Unmarshal([]byte(raw), &notice) != nil || notice["code"] != "stream_start_failed" || notice["message"] != "screen recording denied" || r.last().Phase != PhaseConnected {
+			t.Fatalf("unexpected notice or connection state: %s, %s", raw, r.last().Phase)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("no capture failure shown to the phone")
+	}
 }

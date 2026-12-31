@@ -1,0 +1,20 @@
+name: Mobile parity
+on:
+  pull_request:
+    paths:
+      - 'ios/**'
+      - 'android/**'
+      - 'mobilecore/**'
+      - 'scripts/check-mobile-parity.py'
+      - '.github/workflows/mobile-parity.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  bindings:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 scripts/check-mobile-parity.py

@@ -56,7 +56,7 @@ func (c *slowConn) WriteTo(b []byte, to net.Addr) (int, error) {
 	return len(b), nil
 }
 
-// The pictures move to the quicker of two real ways, and back, without a gap. In a process of its
+// A faster tunnel stays on standby until WebRTC degrades. In a process of its
 // own, as WebRTC's network is made once.
 func TestPicturesTakeTheQuickerWay(t *testing.T) {
 	if os.Getenv("ANYREMOTE_TEST_WAYS") == "" {
@@ -111,6 +111,12 @@ func TestPicturesTakeTheQuickerWay(t *testing.T) {
 		}
 	}
 	phase("direct 20 ms, tailnet 40 ms", "webrtc", time.Second)
+	w.mu.Lock()
+	route := w.stats.Route
+	w.mu.Unlock()
+	if route != "direct" || w.cli.Route() != "tailnet" {
+		t.Fatalf("picture route %q, signaling route %q", route, w.cli.Route())
+	}
 	slowBy.Store(int64(90 * time.Millisecond))
 	phase("direct 180 ms", "tailnet-udp", 9*time.Second)
 	slowBy.Store(int64(2 * time.Millisecond))

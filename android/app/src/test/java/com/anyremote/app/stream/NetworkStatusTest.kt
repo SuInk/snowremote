@@ -1,10 +1,26 @@
 package com.anyremote.app.stream
 
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class NetworkStatusTest {
     private fun NetworkStatus.texts() = groups.flatten().map { "${it.name}=${it.value}" }
+
+    @Test fun panelStaysInsideThePane() {
+        val at = Offset(0.5f, 0.75f)
+        assertEquals(IntOffset(100, 300), networkPanelOffset(at, Offset.Zero, IntSize(200, 400)))
+        assertEquals(IntOffset(200, 150), networkPanelOffset(at, Offset.Zero, IntSize(400, 200)))
+        assertEquals(IntOffset(0, 200), networkPanelOffset(at, Offset(-500f, 500f), IntSize(400, 200)))
+        assertEquals(IntOffset.Zero, networkPanelOffset(at, Offset(20f, 20f), IntSize.Zero))
+    }
+
+    @Test fun webRTCChannel() {
+        val n = NetworkStatus(StreamStats(via = "webrtc", route = "direct"))
+        assertEquals("UDP P2P 直连", n.short.first().value)
+    }
 
     @Test fun allTheNumbers() {
         val st = StreamStats(

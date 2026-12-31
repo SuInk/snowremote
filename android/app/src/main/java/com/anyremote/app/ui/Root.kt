@@ -74,7 +74,7 @@ import com.anyremote.app.stream.StreamScreen
 
 @Composable
 fun Root(model: AppModel) {
-    LaunchedEffect(Unit) { model.updater.check(manual = false) }
+    LaunchedEffect(model.active) { if (model.active) model.updater.check(manual = false) }
     val target = model.streaming
     val ssh = model.ssh.session
     val desk = model.ssh.desktop
@@ -185,6 +185,7 @@ fun Root(model: AppModel) {
             model.account.error = null
             signInFromTailnet = false
             model.showSignInSheet = false
+            model.emailSignInRequested = false
         }
         Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
             SignInScreen(model, close, anyRemoteOnly = true)
@@ -198,7 +199,7 @@ fun Root(model: AppModel) {
     }
 
     model.alert?.let { NoticeSheet("", it) { model.alert = null } }
-    model.connectPrompt?.let { p -> FailureSheet(model, p.computer.name, p.failure, { model.connectPrompt = null }) { model.switchTo(p.computer) } }
+    model.connectPrompt?.let { p -> FailureSheet(model, p.name, p.failure, { model.connectPrompt = null }, p.retry) }
 }
 
 @Composable
@@ -223,10 +224,14 @@ private fun AppUpdateHost(updater: AppUpdater) {
     val sizeText = rel.sizeLabel?.let { " · $it" }.orEmpty()
     AlertDialog(
         onDismissRequest = { updater.dismissDialog() },
-        title = { Text("发现新版本 v${rel.version}") },
+        title = { Text(if (updater.websiteOnly) "请前往官网下载" else "发现新版本 v${rel.version}") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text("当前版本 v${updater.currentVersion}$sizeText", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (updater.websiteOnly && updater.statusMessage == null) {
+                    Spacer(Modifier.height(10.dp))
+                    Text("新版 SnowRemote 的包名与当前应用不同，无法覆盖安装。请前往 snowremote.com 下载安卓版，确认新版能连接后再决定是否保留旧版。")
+                }
                 if (rel.notes.isNotEmpty()) {
                     val codeBg = MaterialTheme.colorScheme.surfaceContainerHighest
                     val linkColor = MaterialTheme.colorScheme.primary
@@ -268,6 +273,7 @@ private fun AppUpdateHost(updater: AppUpdater) {
         },
         confirmButton = {
             when {
+                updater.websiteOnly -> TextButton(onClick = { updater.openWebsite() }) { Text("前往官网下载") }
                 updater.downloading -> TextButton(onClick = { updater.cancelDownload() }) { Text("取消下载") }
                 updater.needsInstallPermission -> Row {
                     TextButton(onClick = { updater.openInstallPermissionSettings() }) { Text("去授权") }

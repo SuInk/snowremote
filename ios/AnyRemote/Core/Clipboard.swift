@@ -11,7 +11,7 @@ import UIKit
 /// isn't overwritten by an old one each time the app comes back.
 /// 剪贴板同步 in the computer's 编辑 turns that off; the text still shows in 会话.
 /// Phone → computer: only from the conversation with it (Chat.swift), when the user sends something.
-/// The text itself is never logged or saved; only a hash of the last text from the computer is kept.
+/// The text itself is never logged or saved; only fingerprints of the last text per computer are kept.
 extension AppModel {
     private static let lastClipKey = "clipboard.lastFromComputer"
     /// 剪贴板同步 of a computer, on until turned off. It was one switch for all of them in 设置 before: off
@@ -32,6 +32,7 @@ extension AppModel {
         guard let r = try? JSONDecoder().decode(Incoming.self, from: data), !r.text.isEmpty else { return }
         let text = r.text
         let host = connection.host.hostID
+        guard !host.isEmpty, connection.phase == .connected else { return }
         if r.chat == true {
             let foreground = UIApplication.shared.applicationState == .active
             if chat.receivedMessage(text, from: host, foreground: foreground) {
@@ -46,7 +47,7 @@ extension AppModel {
         } else {
             chat.arrived(text, from: host)
         }
-        guard Self.takesClip(text, sync: clipSync(of: connection.host.hostID)) else { return }
+        guard Self.takesClip(text, sync: clipSync(of: host), host: host) else { return }
         UIPasteboard.general.string = text
         if r.chat != true { clipNotice = "已拿到电脑上复制的文字" }
     }
@@ -60,7 +61,7 @@ extension AppModel {
         }
         do {
             try core.sendClipboard(text)
-            Self.noteOwnClip(text)
+            Self.noteOwnClip(text, host: connection.host.hostID)
             clipNotice = "已放到电脑剪贴板"
         } catch {
             clipNotice = "没发出去：\(error.localizedDescription)"
@@ -69,15 +70,23 @@ extension AppModel {
 
     /// Whether text the computer copied goes on this phone's clipboard: only once, and not with
     /// 剪贴板同步 off. It counts as seen then too: turned on again, only what is copied from then on goes there.
-    static func takesClip(_ text: String, sync: Bool, _ d: UserDefaults = .standard) -> Bool {
-        let h = clipHash(text)
-        guard d.string(forKey: lastClipKey) != h else { return false }
-        d.set(h, forKey: lastClipKey)
-        return sync
+    static func takesClip(_ text: String, sync: Bool, _ d: UserDefaults = .standard, host: String = "") -> Bool {
+        let hash = clipHash(text)
+        let key = lastClipKey + "." + host
+        guard d.string(forKey: key) != hash else { return false }
+        d.set(hash, forKey: key)
+        // A reconnect to A after using B must not replay A's old clipboard.
+        guard sync, d.string(forKey: lastClipKey) != hash else { return false }
+        d.set(hash, forKey: lastClipKey)
+        return true
     }
 
     /// Text sent from this phone: when the computer reports it, it isn't put back here.
-    static func noteOwnClip(_ text: String) { UserDefaults.standard.set(clipHash(text), forKey: lastClipKey) }
+    static func noteOwnClip(_ text: String, host: String, _ d: UserDefaults = .standard) {
+        let hash = clipHash(text)
+        d.set(hash, forKey: lastClipKey + "." + host)
+        d.set(hash, forKey: lastClipKey)
+    }
 
     private static func clipHash(_ s: String) -> String {
         SHA256.hash(data: Data(s.utf8)).map { String(format: "%02x", $0) }.joined()

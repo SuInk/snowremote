@@ -59,7 +59,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.anyremote.app.R
-import com.anyremote.app.core.ACCOUNT_SERVICE
 import com.anyremote.app.core.AppModel
 import com.anyremote.app.core.say
 
@@ -144,6 +143,8 @@ fun SignInScreen(model: AppModel, close: (() -> Unit)? = null, anyRemoteOnly: Bo
             Box(Modifier.padding(top = 14.dp).fillMaxWidth().heightIn(min = 90.dp), contentAlignment = Alignment.Center) {
                 when {
                     ways.isEmpty() && acct.providersFailed -> TextButton(onClick = { acct.loadProviders(force = true) }) { Text("连不上账号服务，重试") }
+                    acct.providers != null && (ways.isEmpty() || (model.emailSignInRequested && acct.providers?.email == true)) ->
+                        PasswordSignIn(acct, model.emailSignInRequested)
                     ways.isEmpty() -> CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
                     else -> Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
                         for (w in ways) RoundWay(w, busy == w.key, busy == null && !acct.working, w.key == acct.lastWay, Modifier.weight(1f))
@@ -173,9 +174,9 @@ fun SignInScreen(model: AppModel, close: (() -> Unit)? = null, anyRemoteOnly: Bo
                 val small = MaterialTheme.typography.labelMedium
                 val link = PaddingValues(horizontal = 4.dp)
                 Text("继续即表示同意", style = small, color = faint)
-                TextButton(onClick = { uri.openUri("$ACCOUNT_SERVICE/terms") }, contentPadding = link) { Text("服务条款", style = small) }
+                TextButton(onClick = { uri.openUri("https://snowremote.com/terms") }, contentPadding = link) { Text("服务条款", style = small) }
                 Text("和", style = small, color = faint)
-                TextButton(onClick = { uri.openUri("$ACCOUNT_SERVICE/privacy") }, contentPadding = link) { Text("隐私政策", style = small) }
+                TextButton(onClick = { uri.openUri("https://snowremote.com/privacy") }, contentPadding = link) { Text("隐私政策", style = small) }
             }
             Spacer(Modifier.height(16.dp))
         }

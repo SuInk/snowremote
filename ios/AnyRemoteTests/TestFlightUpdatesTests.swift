@@ -28,6 +28,28 @@ final class TestFlightUpdatesTests: XCTestCase {
         XCTAssertEqual(app.displayVersion, "0.2.19 (1)")
     }
 
+    func testIncompleteFeedsDoNotWithdrawUpdates() async throws {
+        let empty = Data("{}".utf8)
+        XCTAssertThrowsError(try check(empty))
+        do {
+            _ = try await AppStoreRelease.lookup(distributor: .testFlight, service: "https://example.org",
+                                                 installed: "0.2.18", build: "2022", system: "18",
+                                                 bundleID: AppStoreRelease.snowBundle) { _ in empty }
+            XCTFail("Missing invitation key should fail the refresh")
+        } catch DecodingError.keyNotFound { }
+    }
+
+    func testConnectionUpgradeUsesInstalledChannel() {
+        let app = AppStoreRelease.snowBundle
+        XCTAssertEqual(AppStoreRelease.updateURL(for: .appStore, bundleID: app).absoluteString,
+                       "https://apps.apple.com/app/id6854263516")
+        XCTAssertEqual(AppStoreRelease.updateURL(for: .testFlight, bundleID: app).absoluteString,
+                       "https://testflight.apple.com/join/ERmXCjnC")
+        XCTAssertEqual(AppStoreRelease.updateURL(for: .testFlight, bundleID: AppStoreRelease.legacyBundle),
+                       AppStoreRelease.downloadURL)
+        XCTAssertEqual(AppStoreRelease.updateURL(for: nil, bundleID: app), AppStoreRelease.downloadURL)
+    }
+
     func testIndependentChannels() async throws {
         let service = "https://example.org"
         let result = try await AppStoreRelease.lookup(distributor: .testFlight, service: service, installed: "0.2.18",
@@ -59,7 +81,15 @@ final class TestFlightUpdatesTests: XCTestCase {
                 return self.feed()
             }
         }
-        for code: String? in [nil, "", "GEKs567Y", "https://evil.example", "../abcde"] {
+        for bundle in [AppStoreRelease.legacyBundle, AppStoreRelease.snowBundle] {
+            do {
+                _ = try await check(bundle, nil)
+                XCTFail("A timeout isn't a withdrawn invitation")
+            } catch let error as URLError {
+                XCTAssertEqual(error.code, .timedOut)
+            }
+        }
+        for code: String? in ["", "GEKs567Y", "https://evil.example", "../abcde"] {
             let legacy = try await check(AppStoreRelease.legacyBundle, code)
             XCTAssertEqual(legacy, try self.check(feed()))
             let newApp = try await check(AppStoreRelease.snowBundle, code)
@@ -74,6 +104,25 @@ final class TestFlightUpdatesTests: XCTestCase {
     }
 
     @MainActor
+    func testAvailableUpdateSurvivesRelaunchAndOfflineRefreshUntilWithdrawn() async throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let offer = try check(feed())
+        let first = AppStoreUpdates(defaults: defaults) { offer }
+        await first.check()
+        let offline = AppStoreUpdates(defaults: defaults) { throw URLError(.timedOut) }
+        XCTAssertEqual(offline.status, offer)
+        await offline.check()
+        XCTAssertEqual(offline.status, offer)
+        XCTAssertTrue(offline.refreshFailed)
+        let withdrawn = AppStoreUpdates(defaults: defaults) { .noBeta }
+        XCTAssertNotNil(withdrawn.reminder)
+        await withdrawn.check()
+        XCTAssertNil(AppStoreUpdates(defaults: defaults).reminder)
+    }
+
+    @MainActor
     func testMigrationDismissalAndWithdrawal() async throws {
         let suite = UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
@@ -85,6 +134,8 @@ final class TestFlightUpdatesTests: XCTestCase {
         XCTAssertEqual(model.migrationReminder, invite)
         model.dismissMigration(invite)
         let reopened = AppStoreUpdates(defaults: defaults) { result }
+        XCTAssertEqual(reopened.status, .migrate(invite))
+        XCTAssertNil(reopened.migrationReminder)
         await reopened.check()
         XCTAssertNil(reopened.migrationReminder)
         XCTAssertEqual(reopened.status, .migrate(invite))

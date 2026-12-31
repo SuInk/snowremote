@@ -2,6 +2,7 @@ package wgnet
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 )
 
@@ -42,5 +43,29 @@ func TestParse(t *testing.T) {
 	}
 	if _, err := Parse("[Interface]\nAddress = 10.0.0.1\n"); err == nil {
 		t.Fatal("no private key accepted")
+	}
+}
+
+func TestUAPIEndpointAddressFamily(t *testing.T) {
+	// wireguard-go picks its UDP socket using netip.Addr.Is6, which is
+	// also true for an IPv4-mapped IPv6 address.
+	for _, tc := range []struct{ endpoint, want string }{
+		{"192.0.2.1:51820", "192.0.2.1:51820"},
+		{"[::ffff:192.0.2.1]:51820", "192.0.2.1:51820"},
+		{"[2001:db8::1]:51820", "[2001:db8::1]:51820"},
+		{"[fe80::1%en1]:51820", "[fe80::1%en1]:51820"},
+	} {
+		t.Run(tc.endpoint, func(t *testing.T) {
+			cfg := &Config{Peers: []PeerConfig{{Endpoint: tc.endpoint}}}
+			uapi, err := uapiConfig(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, after, ok := strings.Cut(uapi, "\nendpoint=")
+			got, _, _ := strings.Cut(after, "\n")
+			if !ok || got != tc.want {
+				t.Fatalf("endpoint = %q, want %q", got, tc.want)
+			}
+		})
 	}
 }

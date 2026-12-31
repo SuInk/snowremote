@@ -109,14 +109,14 @@ func TestClipboardBothWays(t *testing.T) {
 		t.Fatal("no clipboard from the computer")
 	}
 
-	messages := make(chan bool, 2)
+	messages := make(chan bool, 4)
 	srv.OnTextReceived(func(_, _, _ string, chat bool) { messages <- chat })
-	for _, send := range []func(string) error{cli.SyncClipboard, cli.SendChatText} {
+	for _, send := range []func(string) error{cli.SyncClipboard, cli.SyncClipboard, cli.SendChatText, cli.SendChatText} {
 		if err := send("同一段文字"); err != nil {
 			t.Fatal(err)
 		}
 	}
-	for _, want := range []bool{false, true} {
+	for _, want := range []bool{false, true, true} {
 		select {
 		case chat := <-messages:
 			if chat != want {
@@ -126,7 +126,13 @@ func TestClipboardBothWays(t *testing.T) {
 			t.Fatal("no text from phone")
 		}
 	}
+	if _, change, _ := plat.ReadClipboard(-1); change != 2 {
+		t.Fatalf("repeat text rewrote clipboard: change=%d", change)
+	}
 	srv.OnTextReceived(nil)
+	_ = plat.WriteClipboard("新内容")
+	_ = cli.SyncClipboard("同一段文字")
+	waitFor(t, func() bool { return plat.get() == "同一段文字" })
 	if err := srv.SendText(phone.Identity().DeviceID, "回信"); err != nil {
 		t.Fatal(err)
 	}
@@ -202,6 +208,16 @@ func TestClipboardImageBothWays(t *testing.T) {
 	}
 	waitFor(t, func() bool { return bytes.Equal(plat.getImg(), clientPNG) })
 
+	_ = cli.SyncClipboardImage(clientPNG)
+	_ = cli.RequestClipboard() // ordered after the repeat
+	select {
+	case <-got:
+		if _, change, _ := plat.ReadClipboard(-1); change != 2 {
+			t.Fatalf("repeat image rewrote clipboard: change=%d", change)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("no reply after the second image")
+	}
 	if cli.SyncClipboardImage(make([]byte, protocol.MaxClipboardImage+1)) == nil {
 		t.Fatal("oversized clipboard image was sent")
 	}

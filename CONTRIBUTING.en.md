@@ -46,3 +46,9 @@ Choose checks that cover your changes. The [build guide in Chinese](./docs/build
 2. Start from the latest `main` and focus on one change. Update relevant documentation when behavior changes. Keep English and Chinese text in separate files.
 3. Open a pull request against `main`. Use a specific title and explain the problem and impact in the opening paragraph. List checks, results and untested platforms. Include the root cause and a regression test where possible for bug fixes.
 4. Release notes use the first paragraph of the commit body. Routine changes need no version bump or release tag.
+
+## Mobile feature parity
+
+Check entry points, permissions, recovery from errors and background behavior on both iOS and Android. Share connection and protocol logic in `mobilecore` where possible. Use the platform APIs for sign-in, updates and notifications.
+
+Run `python3 scripts/check-mobile-parity.py` to check that the shared calls, events and error codes used by iOS have counterparts on Android. This check matches names in source code. Test the controls and their behavior on each platform and record the results in the pull request.

@@ -489,7 +489,7 @@ struct OtherNetworkView: View {
                 if let wrong {
                     Text(wrong).foregroundStyle(.red)
                 } else if tried, model.connection.phase == .failed {
-                    Text(model.connection.errorMessage).foregroundStyle(.red)
+                    AddressConnectionFailure()
                 } else if busy, !model.connection.approvalCode.isEmpty {
                     Text("核对两端连接码 \(model.connection.approvalCode)，在电脑上点「允许」。")
                 } else if busy {

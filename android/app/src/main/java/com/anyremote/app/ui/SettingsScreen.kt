@@ -75,7 +75,6 @@ import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.Laptop
 import androidx.compose.material.icons.outlined.PhoneAndroid
 import androidx.compose.material.icons.outlined.PhoneIphone
-import com.anyremote.app.core.ACCOUNT_SERVICE
 import com.anyremote.app.core.GroupDevice
 import com.anyremote.app.core.Computer
 import androidx.compose.material.icons.outlined.Info
@@ -209,7 +208,7 @@ fun SettingsScreen(model: AppModel) {
                     Divider()
                     Row2("官方网站", "snowremote.com", onClick = { uri.openUri("https://snowremote.com") })
                     Divider()
-                    Row2("隐私政策", "查看", onClick = { uri.openUri("$ACCOUNT_SERVICE/privacy") })
+                    Row2("隐私政策", "查看", onClick = { uri.openUri("https://snowremote.com/privacy") })
                 }
             }
         }

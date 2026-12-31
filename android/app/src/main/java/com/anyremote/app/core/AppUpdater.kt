@@ -14,6 +14,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -23,11 +24,13 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 
+@Serializable
 data class AppRelease(
     val version: String,
     val apkUrl: String,
     val sizeLabel: String?,
     val notes: List<String>,
+    val packageName: String,
 )
 
 /// Checks https://snowremote.com/download/releases.json for newer Android APK releases, downloads the
@@ -40,6 +43,9 @@ class AppUpdater(private val context: Context, private val scope: CoroutineScope
         private set
     var available by mutableStateOf<AppRelease?>(null)
         private set
+    private var skipped by mutableStateOf(prefs.getString(KEY_SKIPPED, null))
+    val reminder: AppRelease? get() = available?.takeUnless { it.version == skipped }
+
     var dialogShown by mutableStateOf(false)
         private set
     var downloading by mutableStateOf(false)
@@ -57,6 +63,9 @@ class AppUpdater(private val context: Context, private val scope: CoroutineScope
     var statusMessage by mutableStateOf<String?>(null)
         private set
 
+    var websiteOnly by mutableStateOf(false)
+        private set
+
     private var downloadJob: Job? = null
 
     val currentVersion: String
@@ -64,31 +73,61 @@ class AppUpdater(private val context: Context, private val scope: CoroutineScope
             context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty()
         }.getOrDefault("")
 
+    @Serializable
+    internal data class CachedUpdate(val installed: String, val version: String, val release: AppRelease, val websiteOnly: Boolean) {
+        fun appliesTo(id: String, local: String) = id == installed && version == local &&
+            shouldOffer(release.version, local, websiteOnly)
+    }
+
+    init {
+        val cached = prefs.getString(KEY_AVAILABLE, null)?.let {
+            runCatching { json.decodeFromString(CachedUpdate.serializer(), it) }.getOrNull()
+        }
+        if (cached != null && cached.appliesTo(context.packageName, currentVersion)) {
+            available = cached.release
+            websiteOnly = cached.websiteOnly
+        } else {
+            prefs.edit().remove(KEY_AVAILABLE).remove(KEY_LAST_CHECK).apply()
+        }
+    }
+
+    private fun saveUpdate() {
+        val cached = available?.let { CachedUpdate(context.packageName, currentVersion, it, websiteOnly) }
+        prefs.edit().putString(KEY_AVAILABLE, cached?.let { json.encodeToString(CachedUpdate.serializer(), it) }).apply()
+    }
+
     fun check(manual: Boolean) {
         if (checking || downloading) return
         val now = System.currentTimeMillis()
         if (!manual) {
             val lastCheck = prefs.getLong(KEY_LAST_CHECK, 0L)
-            if (now - lastCheck < AUTO_CHECK_INTERVAL_MS) return
+            if (now - lastCheck in 0 until AUTO_CHECK_INTERVAL_MS) return
         }
         checking = true
         if (manual) statusMessage = null
         scope.launch {
             val result = withContext(Dispatchers.IO) { fetchLatestRelease(json) }
             checking = false
-            prefs.edit().putLong(KEY_LAST_CHECK, System.currentTimeMillis()).apply()
             result.onSuccess { rel ->
-                if (rel != null && isNewerVersion(rel.version, currentVersion)) {
+                prefs.edit().putLong(KEY_LAST_CHECK, System.currentTimeMillis()).apply()
+                if (rel != available) {
+                    readyApk = null
+                    needsInstallPermission = false
+                    websiteOnly = rel != null && requiresWebsite(context.packageName, rel.packageName)
+                    statusMessage = null
+                }
+                if (rel != null && shouldOffer(rel.version, currentVersion, websiteOnly)) {
                     available = rel
-                    val skipped = prefs.getString(KEY_SKIPPED, null)
                     if (manual || skipped != rel.version) {
                         dialogShown = true
                     }
                     if (manual) statusMessage = null
                 } else {
                     available = null
+                    dialogShown = false
                     if (manual) statusMessage = "当前已是最新版本（v$currentVersion）"
                 }
+                saveUpdate()
             }.onFailure { err ->
                 if (manual) statusMessage = "检查更新失败：${err.message ?: "请检查网络"}"
             }
@@ -107,6 +146,7 @@ class AppUpdater(private val context: Context, private val scope: CoroutineScope
 
     fun skipCurrent() {
         val ver = available?.version ?: return
+        skipped = ver
         prefs.edit().putString(KEY_SKIPPED, ver).apply()
         dialogShown = false
         needsInstallPermission = false
@@ -114,7 +154,7 @@ class AppUpdater(private val context: Context, private val scope: CoroutineScope
 
     fun startDownload() {
         val rel = available ?: return
-        if (downloading) return
+        if (downloading || websiteOnly) return
         val dir = File(context.cacheDir, "updates").apply { mkdirs() }
         val target = File(dir, "snowremote-${rel.version}.apk")
         // Reuse an already downloaded APK of the exact same version.
@@ -206,6 +246,7 @@ class AppUpdater(private val context: Context, private val scope: CoroutineScope
     }
 
     fun retryInstall() {
+        if (websiteOnly) return
         val file = readyApk ?: return
         if (!file.exists()) {
             readyApk = null
@@ -230,6 +271,17 @@ class AppUpdater(private val context: Context, private val scope: CoroutineScope
     }
 
     private fun triggerInstall(apkFile: File) {
+        // Check the actual APK, including cached files, before asking for install permission.
+        val target = runCatching { context.packageManager.getPackageArchiveInfo(apkFile.absolutePath, 0)?.packageName }.getOrNull()
+        if (requiresWebsite(context.packageName, target)) {
+            readyApk = null
+            needsInstallPermission = false
+            websiteOnly = true
+            saveUpdate()
+            statusMessage = if (target.isNullOrBlank()) "无法识别安装包，请从官网下载。" else null
+            apkFile.delete()
+            return
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !context.packageManager.canRequestPackageInstalls()) {
             needsInstallPermission = true
             return
@@ -246,9 +298,12 @@ class AppUpdater(private val context: Context, private val scope: CoroutineScope
     }
 
     companion object {
-        const val WEBSITE_URL = "https://snowremote.com"
+        const val WEBSITE_URL = "https://snowremote.com/#download"
+        internal fun requiresWebsite(installed: String, target: String?): Boolean =
+            target.isNullOrBlank() || installed != target
         const val FEED_URL = "https://snowremote.com/download/releases.json"
         const val MIRROR_BASE = "https://dl.0oq.net/anyremote"
+        private const val KEY_AVAILABLE = "androidAvailableUpdate"
         private const val KEY_LAST_CHECK = "androidUpdateLastCheckMs"
         private const val KEY_SKIPPED = "androidUpdateSkippedVer"
         private const val AUTO_CHECK_INTERVAL_MS = 30L * 60 * 1000
@@ -270,9 +325,9 @@ class AppUpdater(private val context: Context, private val scope: CoroutineScope
 
         internal fun parseReleasesPayload(json: Json, body: String): AppRelease? {
             val root = json.parseToJsonElement(body).jsonObject
-            val stable = root["stable"]?.jsonObject ?: return null
+            val stable = root["stable"]?.jsonObject ?: error("缺少正式版信息")
             val version = stable["version"]?.jsonPrimitive?.content?.trim().orEmpty()
-            if (version.isEmpty()) return null
+            require(parseVersionParts(version).isNotEmpty() && "available" in stable) { "更新信息不完整" }
             val available = stable["available"]?.jsonArray?.mapNotNull { it.jsonPrimitive.content }.orEmpty()
             if ("/download/android" !in available) return null
             val sizes = stable["sizes"]?.jsonObject
@@ -285,8 +340,16 @@ class AppUpdater(private val context: Context, private val scope: CoroutineScope
                 ?: defaultApkFilename(version)
             val base = "$MIRROR_BASE/download/v$version/$fileName"
             val apkUrl = if (rev != null) "$base?rev=${URLEncoder.encode(rev, "UTF-8")}" else base
-            return AppRelease(version = version, apkUrl = apkUrl, sizeLabel = sizeLabel, notes = notes)
+            // Older feeds don't carry an application ID. Always verify the downloaded manifest too.
+            val packageName = stable["androidPackage"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() }
+                ?: if (defaultApkFilename(version) == "anyremote.apk") "com.anyremote.app" else "com.snowremote.app"
+            return AppRelease(version = version, apkUrl = apkUrl, sizeLabel = sizeLabel, notes = notes, packageName = packageName)
         }
+
+        // A package migration can keep the same version, but a stale feed must not suggest a downgrade.
+        internal fun shouldOffer(remote: String, current: String, websiteOnly: Boolean): Boolean =
+            isNewerVersion(remote, current) || (websiteOnly && parseVersionParts(remote).isNotEmpty() &&
+                parseVersionParts(remote) == parseVersionParts(current))
 
         /// Compares semantic versions like "0.2.16" vs "0.2.15". Strips leading "v" and suffixes after "-".
         internal fun isNewerVersion(remote: String, current: String): Boolean {

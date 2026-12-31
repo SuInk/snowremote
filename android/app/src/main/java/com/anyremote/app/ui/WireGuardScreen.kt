@@ -57,7 +57,7 @@ fun WireGuardGroup(wg: WireGuardModel) {
             Divider()
             when (st.state) {
                 "running" -> {
-                    Text("已连上 · ${st.addresses?.firstOrNull().orEmpty()}", color = Color(0xFF30D158), modifier = Modifier.padding(16.dp, 12.dp))
+                    Text("已开启 · ${st.addresses?.firstOrNull().orEmpty()}", color = Color(0xFF30D158), modifier = Modifier.padding(16.dp, 12.dp))
                     st.publicKey?.let { key ->
                         Divider()
                         Row2("本机公钥（点一下拷贝）", key.take(10) + "…") { clipboard.setText(AnnotatedString(key)) }

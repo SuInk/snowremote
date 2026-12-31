@@ -57,8 +57,8 @@ These instructions cover the device group version in this source tree. Check the
 | macOS | Client and host | Apple Silicon and Intel, `.dmg` |
 | Windows | Client and host | x64 and ARM64, installer or [standalone host](./docs/windows-host.md) |
 | Linux | Client and host | x64 and ARM64, `.deb`, `.rpm`, or [standalone host](./docs/linux-host.md). Graphical control requires X11 or Xvfb. |
-| iPhone and iPad | Client | [Website](https://snowremote.com/en/) · [SwiftUI source](./ios/) |
-| Android | Client | APK · [Compose source](./android/) |
+| iPhone and iPad | Client, iOS or iPadOS 18+ | [Download](https://snowremote.com/download/ios) · [SwiftUI source](./ios/) |
+| Android | Client, Android 8+ | [APK](https://snowremote.com/download/android) · [Compose source](./android/) |
 
 ## Remote and unattended access
 

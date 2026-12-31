@@ -15,6 +15,26 @@ struct HostInfo: Codable, Equatable {
     var upgradeForPairing: Bool { !version.isEmpty && !deviceGroup }
     var screenRecordingGranted: Bool = false
     var accessibilityGranted: Bool = false
+    /// A successful handshake does not imply that macOS will allow capture or input.
+    var desktopPermissionHelp: String? {
+        guard os == "darwin", hasGUI else { return nil }
+        var missing: [String] = []
+        if !screenRecordingGranted { missing.append("「屏幕录制」") }
+        if !accessibilityGranted { missing.append("「辅助功能」") }
+        guard !missing.isEmpty else { return nil }
+        return "请在电脑的「系统设置 › 隐私与安全性」中为 SnowRemote 开启" + missing.joined(separator: "和") + "，按提示重新打开应用。"
+    }
+
+    var desktopUnavailable: String {
+        let name = hostname.isEmpty ? "电脑" : hostname
+        if let help = desktopPermissionHelp {
+            return "已连接到\(name)，" + (screenLocked ? "电脑已锁屏。" : "暂时无法打开桌面。") + help
+        }
+        if screenLocked { return "已连接到\(name)，电脑已锁屏。请先解锁，再轻点电脑卡片。" }
+        if !hasGUI { return "已连接到\(name)，这台电脑没有图形桌面，可从工作台打开终端。" }
+        return "已连接到\(name)，暂时没有可用的显示器。请确认电脑的显示器已唤醒，再轻点电脑卡片。"
+    }
+
     var screenLocked: Bool = false
     var sessionDisconnected = false
     var canUnlock: Bool = false
@@ -361,6 +381,7 @@ struct ConnectionState: Codable, Equatable {
     var p2p: Bool = false
     var errorCode: String = ""
     var errorMessage: String = ""
+    var updateTarget: String = ""
     /// While connected: back from the background, and the computer hasn't answered yet.
     var checking: Bool = false
     /// While connecting: the computer is asking its person to let this phone in, showing these digits too.
@@ -381,6 +402,7 @@ struct ConnectionState: Codable, Equatable {
     enum CodingKeys: String, CodingKey {
         case phase, endpoint, host, p2p, checking, note
         case errorCode = "error_code", errorMessage = "error_message", approvalCode = "approval_code"
+        case updateTarget = "update_target"
         case route, tailnetPath = "tailnet_path", tailnetAddr = "tailnet_addr"
         case tailnetEndpoint = "tailnet_endpoint"
     }
@@ -395,6 +417,7 @@ struct ConnectionState: Codable, Equatable {
         p2p = try c.decodeIfPresent(Bool.self, forKey: .p2p) ?? false
         errorCode = try c.decodeIfPresent(String.self, forKey: .errorCode) ?? ""
         errorMessage = try c.decodeIfPresent(String.self, forKey: .errorMessage) ?? ""
+        updateTarget = try c.decodeIfPresent(String.self, forKey: .updateTarget) ?? ""
         checking = try c.decodeIfPresent(Bool.self, forKey: .checking) ?? false
         approvalCode = try c.decodeIfPresent(String.self, forKey: .approvalCode) ?? ""
         note = try c.decodeIfPresent(String.self, forKey: .note) ?? ""
@@ -404,8 +427,19 @@ struct ConnectionState: Codable, Equatable {
         tailnetEndpoint = try c.decodeIfPresent(String.self, forKey: .tailnetEndpoint) ?? ""
     }
 
-    /// Through a Tailscale relay (DERP) rather than straight to the computer.
-    var throughRelay: Bool { route == "tailnet" && tailnetPath == "derp" }
+    /// The WebRTC path can be up even while signaling still goes over a relay.
+    var throughRelay: Bool { !p2p && (route == "relay" || (route == "tailnet" && tailnetPath == "derp")) }
+
+    func routeLabel(short: Bool = false) -> String {
+        if p2p { return short ? "P2P" : "P2P 直连" }
+        if route == "relay" { return "跨网中继" }
+        if route == "wireguard" { return "WireGuard" }
+        if route == "tailnet" && tailnetPath == "derp" {
+            return short || tailnetAddr.isEmpty ? "Tailscale 中继" : "Tailscale 中继（\(tailnetAddr)）"
+        }
+        if route == "tailnet" || ServerRoute.of(FoundService.address(endpoint)) == .tailscale { return "Tailscale" }
+        return short ? "局域网" : "局域网直连"
+    }
 }
 
 /// A computer found on the LAN or Tailscale (mobilecore.NearbyHost).
@@ -999,16 +1033,29 @@ struct ConnectFailure: Identifiable, Equatable {
     let offerTailscale: Bool
     /// No reachable endpoint was discovered for this computer: offer direct IP entry.
     var offerManualAddress = false
+    var offerDesktopUpdate = false
+    var offerClientUpdate = false
     /// Nothing the person can surely put right: 反馈 is offered. One that was refused says what to do.
     var offerFeedback = false
     var id: String { label + reason }
 
     init(_ s: ConnectionState, signedOut: Bool, onTailscale: Bool = false) {
+        let approval = say("请登录同一账号，或在同一局域网内重新连接并在电脑上点「允许」。", "Sign in to the same account, or reconnect on the same local network and click Allow on the computer.")
+        let missingPrompt = say("若电脑没有弹出确认窗口，请先解锁电脑，检查是否允许局域网连接，并将电脑端更新到最新版。", "If no prompt appears, unlock the computer, check that local requests are allowed and update SnowRemote on the computer.")
         switch s.errorCode {
         case MobilecoreErrCodeUpgradeRequired:
-            label = say("需要升级", "Update required")
-            reason = s.errorMessage
-            tip = say("更新后再连接，已保存的设备可以保留。", "Reconnect after updating. You can keep your saved devices.")
+            // Older cores only sent the message.
+            if s.updateTarget == "host" || (s.updateTarget.isEmpty && s.errorMessage.contains("电脑")) {
+                label = say("请更新电脑端", "Update the computer")
+                reason = say("请在这台电脑上安装最新版 SnowRemote，然后重新连接。", "Install the latest SnowRemote on this computer, then reconnect.")
+                tip = say("在电脑上访问 snowremote.com 下载，无需删除已保存的设备。", "Visit snowremote.com on the computer. You can keep your saved devices.")
+                offerDesktopUpdate = true
+            } else {
+                label = say("请更新本机", "Update this device")
+                reason = say("请在这台设备上更新 SnowRemote，然后重新连接。", "Update SnowRemote on this device, then reconnect.")
+                tip = ""
+                offerClientUpdate = true
+            }
             offerSignIn = false
             answered = true
             offerTailscale = false
@@ -1021,8 +1068,9 @@ struct ConnectFailure: Identifiable, Equatable {
             offerTailscale = false
         case MobilecoreErrCodeNotOnAccount:
             label = say("需要授权", "Approval required")
-            reason = say("请登录同一账号，或在同一 Wi-Fi 下重新连接并在电脑端点击「允许」。", "Sign in to the same account, or reconnect on the same Wi-Fi and click Allow on the computer.")
-            tip = ""
+            reason = approval
+            tip = missingPrompt
+            offerDesktopUpdate = true
             offerSignIn = true
             answered = true
             offerTailscale = false
@@ -1035,13 +1083,32 @@ struct ConnectFailure: Identifiable, Equatable {
             offerTailscale = false
             offerFeedback = true
         case MobilecoreErrCodeDenied:
-            label = say("连接失败", "Connection failed")
-            // An older computer says it at length.
-            let needsAuth = s.errorMessage.contains("被允许") || s.errorMessage.contains("还没在") || s.errorMessage.contains("还没允许") || s.errorMessage.contains("匹配码") || s.errorMessage.contains("同一账号")
-            reason = needsAuth ? say("请登录同一账号，或在同一 Wi-Fi 下重新连接并在电脑端点击「允许」。", "Sign in to the same account, or reconnect on the same Wi-Fi and click Allow on the computer.") : s.errorMessage
-            let noCooldown = s.errorMessage.contains("太旧") || s.errorMessage.contains("校验") || s.errorMessage.contains("版本")
-            tip = noCooldown ? "" : say("登录同一账号后可直接连接；若仅在电脑弹窗确认，请过半分钟再点「重新连接」。", "Sign in to the same account to connect right away, or wait half a minute to ask again.")
-            offerSignIn = !noCooldown
+            let message = s.errorMessage
+            if message.contains("校验") || message.contains("未能验证配对码") {
+                label = say("连接校验失败", "Verification failed")
+                reason = say("无法验证本次连接，已停止连接。", "The connection could not be verified and was stopped.")
+                tip = say("请确认电脑和本机上的 SnowRemote 都已更新，再重新连接。", "Check that SnowRemote is up to date on both devices, then reconnect.")
+                offerDesktopUpdate = true
+                offerSignIn = false
+            } else if ["被允许", "不能确认", "还没在", "还没允许", "匹配码", "配对码", "同一账号"].contains(where: message.contains) {
+                label = say("需要授权", "Approval required")
+                reason = approval
+                tip = missingPrompt
+                offerDesktopUpdate = true
+                offerSignIn = true
+            } else if message.contains("没有人点允许") {
+                label = say("授权超时", "Approval timed out")
+                reason = say("电脑未在规定时间内确认连接。请重新连接并在电脑上点「允许」。", "No one approved the request in time. Reconnect and click Allow on the computer.")
+                tip = missingPrompt
+                offerDesktopUpdate = true
+                offerSignIn = false
+            } else {
+                label = say("连接失败", "Connection failed")
+                reason = message
+                let noCooldown = message.contains("太旧") || message.contains("版本")
+                tip = noCooldown ? "" : say("登录同一账号后可直接连接；若仅在电脑弹窗确认，请过半分钟再点「重新连接」。", "Sign in to the same account to connect right away, or wait half a minute to ask again.")
+                offerSignIn = !noCooldown
+            }
             answered = true
             offerTailscale = false
         default:
@@ -1063,7 +1130,7 @@ struct ConnectFailure: Identifiable, Equatable {
             } else if !self_ && signedOut && !reachedHost {
                 label = say("连接失败", "Connection failed")
                 reason = say("当前网络无法连接电脑。", "The computer is unreachable.")
-                tip = say("检查电脑是否在线，或用匹配码关联设备。", "Check the computer is online or pair it with a code.")
+                tip = say("请检查电脑是否在线、SnowRemote 是否正在运行，以及两端网络是否互通。", "Check that the computer is online, SnowRemote is running and both devices can reach each other.")
             } else {
                 label = say("连接失败", "Connection failed")
                 // The core says why in Chinese.

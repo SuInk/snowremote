@@ -2,8 +2,8 @@ import Foundation
 import StoreKit
 import MarketplaceKit
 
-struct AppStoreRelease: Equatable {
-    enum Destination: Equatable {
+struct AppStoreRelease: Equatable, Codable {
+    enum Destination: Equatable, Codable {
         case appStore(Int64)
         case testFlight(build: String, expires: Date, invite: URL)
     }
@@ -12,12 +12,31 @@ struct AppStoreRelease: Equatable {
     let destination: Destination
 
     static let testFlightURL = URL(string: "https://testflight.apple.com/join/GEKs567Y")!
+    static let downloadURL = URL(string: "https://snowremote.com/#download")!
     static let migrationURL = URL(string: "https://snowremote.com/download/testflight.json")!
     static let legacyBundle = "net.0oq.anyremote"
     static let snowBundle = "com.snowremote.app"
+    static let snowTestFlightURL = URL(string: "https://testflight.apple.com/join/ERmXCjnC")!
+    static let storeURL = URL(string: "https://apps.apple.com/app/id6854263516")!
+
+    static func updateURL(for distributor: AppDistributor?, bundleID: String?) -> URL {
+        guard bundleID == snowBundle else { return downloadURL }
+        switch distributor {
+        case .appStore?: return storeURL
+        case .testFlight?: return snowTestFlightURL
+        default: return downloadURL
+        }
+    }
 
     private struct Migration: Decodable {
         let snowremoteInviteCode: String?
+
+        // A withdrawal sends an explicit null. A missing key is a failed refresh.
+        private enum Keys: CodingKey { case snowremoteInviteCode }
+        init(from decoder: Decoder) throws {
+            let values = try decoder.container(keyedBy: Keys.self)
+            snowremoteInviteCode = try values.decode(String?.self, forKey: .snowremoteInviteCode)
+        }
 
         var invitation: URL? {
             guard let code = snowremoteInviteCode, code.utf8.count == 8,
@@ -48,7 +67,7 @@ struct AppStoreRelease: Equatable {
         }
     }
 
-    enum Status: Equatable {
+    enum Status: Equatable, Codable {
         case unlisted, noBeta, current, incompatible, failed
         case available(AppStoreRelease)
         case migrate(URL)
@@ -74,6 +93,12 @@ struct AppStoreRelease: Equatable {
             let expiresAt: Int64
         }
         let release: Release?
+
+        private enum Keys: CodingKey { case release }
+        init(from decoder: Decoder) throws {
+            let values = try decoder.container(keyedBy: Keys.self)
+            release = try values.decode(Release?.self, forKey: .release)
+        }
     }
 
     private static func components(_ version: String) throws -> [Int] {
@@ -149,14 +174,14 @@ struct AppStoreRelease: Equatable {
         if case .testFlight = distributor {
             // The website switches the public invite and the migration notice together.
             // Never send a new-ID tester back to the legacy group.
-            let migration = try? await JSONDecoder().decode(Migration.self, from: get(migrationURL))
+            let migration = try await JSONDecoder().decode(Migration.self, from: get(migrationURL))
             let invite: URL
             switch bundleID {
             case legacyBundle:
-                if let next = migration?.invitation { return .migrate(next) }
+                if let next = migration.invitation { return .migrate(next) }
                 invite = testFlightURL
             case snowBundle:
-                guard let next = migration?.invitation else { return .noBeta }
+                guard let next = migration.invitation else { return .noBeta }
                 invite = next
             default:
                 return .noBeta
@@ -182,16 +207,36 @@ struct AppStoreRelease: Equatable {
 final class AppStoreUpdates: ObservableObject {
     @Published private(set) var status: AppStoreRelease.Status?
     @Published private(set) var checking = false
+    @Published private(set) var refreshFailed = false
     @Published private var skipped: String?
     private let defaults: UserDefaults
     private let lookup: () async throws -> AppStoreRelease.Status
     private var retryAt = Date.distantPast
     private static let skippedKey = "skippedAppStoreVersion"
 
+    private static let cacheKey = "lastAvailableAppUpdate"
+    private struct CachedUpdate: Codable {
+        let installation: String
+        let status: AppStoreRelease.Status
+    }
+    private static var installation: String {
+        let bundle = Bundle.main
+        return [bundle.bundleIdentifier, bundle.infoDictionary?["CFBundleShortVersionString"] as? String,
+                bundle.infoDictionary?["CFBundleVersion"] as? String].compactMap { $0 }.joined(separator: "/")
+    }
+
     init(defaults: UserDefaults = .standard, lookup: @escaping () async throws -> AppStoreRelease.Status = AppStoreRelease.lookup) {
         self.defaults = defaults
         self.lookup = lookup
         skipped = defaults.string(forKey: Self.skippedKey)
+        if let data = defaults.data(forKey: Self.cacheKey),
+           let cached = try? JSONDecoder().decode(CachedUpdate.self, from: data),
+           cached.installation == Self.installation {
+            status = cached.status
+            expireBeta(at: Date())
+        } else {
+            defaults.removeObject(forKey: Self.cacheKey)
+        }
     }
 
     var reminder: AppStoreRelease? {
@@ -214,19 +259,38 @@ final class AppStoreUpdates: ObservableObject {
         defaults.set(app.displayVersion, forKey: Self.skippedKey)
     }
 
-    func check(manual: Bool = false, now: Date = Date()) async {
+    private func expireBeta(at now: Date) {
         if case .available(let app) = status, case .testFlight(_, let expires, _) = app.destination, now >= expires {
             status = .noBeta
+            defaults.removeObject(forKey: Self.cacheKey)
             retryAt = .distantPast
         }
+    }
+
+    func check(manual: Bool = false, now: Date = Date()) async {
+        expireBeta(at: now)
         guard !checking, manual || now >= retryAt else { return }
         checking = true
         defer { checking = false }
         do {
-            status = try await lookup()
+            let result = try await lookup()
+            guard result != .failed else { throw URLError(.badServerResponse) }
+            refreshFailed = false
+            status = result
+            switch result {
+            case .available, .migrate:
+                let cached = CachedUpdate(installation: Self.installation, status: result)
+                defaults.set(try? JSONEncoder().encode(cached), forKey: Self.cacheKey)
+            default:
+                defaults.removeObject(forKey: Self.cacheKey)
+            }
             retryAt = now.addingTimeInterval(30 * 60)
         } catch {
-            status = .failed
+            refreshFailed = true
+            switch status {
+            case .available, .migrate: break
+            default: status = .failed
+            }
             retryAt = now.addingTimeInterval(15 * 60)
         }
     }

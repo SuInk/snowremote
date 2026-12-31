@@ -29,10 +29,11 @@ type mediaAsk struct {
 
 // Look is how a way did lately.
 type Look struct {
-	N      int           // probes answered
-	Lost   int           // and not
-	Missed int           // the newest ones, in a row, without an answer yet
-	RTT    time.Duration // between a usual one and a slow one
+	N         int           // probes answered
+	Lost      int           // and not
+	Missed    int           // the newest ones, in a row, without an answer yet
+	RTT       time.Duration // between a usual one and a slow one
+	RecentRTT time.Duration // the most recent second of replies, to notice new congestion
 }
 
 func (l Look) String() string {
@@ -99,6 +100,11 @@ func (s *mediaSender) look(now time.Time) (l Look) {
 		l.Missed++
 	}
 	if l.N = len(took); l.N > 0 {
+		recent := took[max(0, len(took)-int(time.Second/AskEvery)):]
+		for _, d := range recent {
+			l.RecentRTT += d
+		}
+		l.RecentRTT /= time.Duration(len(recent))
 		slices.Sort(took)
 		l.RTT = (took[l.N/2] + took[l.N*9/10]) / 2
 	}

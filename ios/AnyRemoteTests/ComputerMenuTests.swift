@@ -16,9 +16,52 @@ final class ComputerMenuTests: XCTestCase {
         state.errorCode = "upgrade_required"
         state.errorMessage = "请升级远端电脑上的 SnowRemote，再重新连接。"
         let f = ConnectFailure(state, signedOut: true)
-        XCTAssertEqual(f.reason, state.errorMessage)
+        XCTAssertTrue(f.offerDesktopUpdate)
+        XCTAssertTrue(f.tip.contains("snowremote.com"))
         XCTAssertTrue(f.answered)
         XCTAssertFalse(f.offerSignIn || f.offerTailscale || f.offerFeedback)
+    }
+
+    func testUpdateTargetComesFromTheCore() throws {
+        for target in ["host", "client"] {
+            let json = #"{"phase":"failed","error_code":"upgrade_required","update_target":"\#(target)","error_message":"Update required"}"#
+            let state = try JSONDecoder().decode(ConnectionState.self, from: Data(json.utf8))
+            let f = ConnectFailure(state, signedOut: true)
+            XCTAssertEqual(f.offerDesktopUpdate, target == "host")
+            XCTAssertEqual(f.offerClientUpdate, target == "client")
+            XCTAssertFalse(f.reason.contains("TestFlight"))
+            XCTAssertFalse(f.offerSignIn || f.offerTailscale || f.offerManualAddress)
+        }
+    }
+
+    func testApprovalAndVerificationOfferDesktopHelpWithoutAskingForAPairingCode() {
+        for (code, message, signIn) in [
+            ("not_on_account", "请登录同一账号，或使用匹配码关联设备", true),
+            ("denied", "这台电脑现在不能确认，请改用配对码", true),
+            ("denied", "未能验证配对码，请核对后重试", false),
+            ("denied", "连接安全校验未通过", false),
+            ("denied", "电脑上没有人点允许，已超时", false)
+        ] {
+            var state = ConnectionState()
+            state.errorCode = code
+            state.errorMessage = message
+            let f = ConnectFailure(state, signedOut: true)
+            XCTAssertTrue(f.answered && f.offerDesktopUpdate, message)
+            XCTAssertEqual(f.offerSignIn, signIn, message)
+            XCTAssertFalse(f.reason.contains("配对码") || f.reason.contains("匹配码"))
+        }
+    }
+
+    func testUnrelatedFailuresDoNotRecommendAnUpdateOrPairingCode() {
+        for code in ["network", "wrong_host", "denied", "host_disconnected"] {
+            var state = ConnectionState()
+            state.endpoint = "local-test-mac.local:24946"
+            state.errorCode = code
+            state.errorMessage = code == "denied" ? "电脑上拒绝了这台设备" : "电脑没有回应"
+            let f = ConnectFailure(state, signedOut: true)
+            XCTAssertFalse(f.offerDesktopUpdate)
+            XCTAssertFalse(f.tip.contains("匹配码") || f.tip.contains("pair it with a code"))
+        }
     }
 
     func testOptionalAccountDoesNotDuplicateOrReplacePairedDevices() throws {

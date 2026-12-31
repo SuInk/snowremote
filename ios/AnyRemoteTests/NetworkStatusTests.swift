@@ -4,6 +4,22 @@ import XCTest
 final class NetworkStatusTests: XCTestCase {
     private func stats(_ json: String) throws -> StreamStats { try JSONDecoder().decode(StreamStats.self, from: Data(json.utf8)) }
 
+    func testPanelStaysInsideThePane() {
+        let panel = CGSize(width: 80, height: 80)
+        let portrait = NetworkPanelPosition(pane: CGSize(width: 280, height: 480), panel: panel)
+        let landscape = NetworkPanelPosition(pane: CGSize(width: 480, height: 280), panel: panel)
+        XCTAssertEqual(portrait.offset(x: 0.5, y: 0.75, drag: .zero), CGSize(width: 100, height: 300))
+        XCTAssertEqual(landscape.offset(x: 0.5, y: 0.75, drag: .zero), CGSize(width: 200, height: 150))
+        XCTAssertEqual(landscape.offset(x: 0.5, y: 0.75, drag: CGSize(width: -500, height: 500)), CGSize(width: 0, height: 200))
+        XCTAssertEqual(NetworkPanelPosition(pane: .zero, panel: panel).offset(x: 1, y: 1, drag: panel), .zero)
+    }
+
+    func testWebRTCChannel() throws {
+        let st = try stats(#"{"fps":5,"kb_per_frame":1,"delivery_ms":0,"width":0,"height":0,"direct":true,"via":"webrtc","route":"direct"}"#)
+        let n = NetworkStatus(stats: st, clientVersion: "", clientSystem: "")
+        XCTAssertEqual(n.short.first?.value, "UDP P2P 直连")
+    }
+
     func testAllTheNumbers() throws {
         let st = try stats(#"{"fps":17,"kb_per_frame":9.8,"delivery_ms":30,"frame_ms":22,"recv_fps":17.2,"recv_kbps":166,"width":1920,"height":1080,"direct":false,"via":"tailnet-udp","loss_pct":6.24,"codec":"hevc","encoder":"hardware","encoder_is":"VideoToolbox","capture":"ScreenCaptureKit","app_version":"0.2.6","system":"macOS 15.1 (arm64)","client_ip":"100.64.0.8","host_ip":"100.64.0.9","route":"tailnet-relay","sealed":true}"#)
         let n = NetworkStatus(stats: st, rttMs: 23, decodeMs: 4, hardwareDecoding: true, clientVersion: "0.2.6", clientSystem: "iOS 26")

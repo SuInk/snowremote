@@ -32,6 +32,11 @@ struct StreamView: View {
         return RemoteAppLink(hostID: h.hostID, hostName: h.hostname, appID: session.target.app.id, appName: session.target.app.name)
     }
 
+    private var waitingForPicture: Bool {
+        scenePhase == .active && model.connection.answers && !session.hasPicture &&
+            !lockCovers && model.streamFailure == nil && !windowGone(session)
+    }
+
     private var active: StreamSession { splitActive ? (split ?? session) : session }
 
     @AppStorage(GestureHint.key) private var hintSeen = false
@@ -140,6 +145,17 @@ struct StreamView: View {
         .onAppear {
             session.start()
         }
+        .task(id: waitingForPicture) {
+            guard waitingForPicture else { return }
+            try? await Task.sleep(for: .seconds(3))
+            guard !Task.isCancelled, waitingForPicture else { return }
+            model.refreshState()
+            model.core?.requestWindowKeyframe(Int64(session.target.window.windowID))
+            try? await Task.sleep(for: .seconds(7))
+            guard !Task.isCancelled, waitingForPicture else { return }
+            model.streamFailure = "已连接，但还没收到画面。"
+        }
+        .onChange(of: session.hasPicture) { _, shown in if shown { model.streamFailure = nil } }
         .modifier(LiveMicPrompts(mic: mic, ask: $askMic))
         .onDisappear {
             mic.stop()
@@ -205,6 +221,7 @@ struct StreamView: View {
 
     /// The first window resumes, then the second alongside it (the first one's start replaces all).
     private func resumeAll() {
+        model.streamFailure = nil
         if session.pip?.away == true { return } // the session sees to it
         session.resume()
         if splitComputer == nil { split?.resume() }
@@ -225,6 +242,23 @@ struct StreamView: View {
             }
             if lockCovers {
                 if !s.hasPicture, s.target.isDesktop { backdrop }
+            } else if s === session, !s.hasPicture, model.connection.answers, let failure = model.streamFailure {
+                VStack(spacing: 14) {
+                    Text(failure).font(.subheadline)
+                    if let help = model.snapshot?.host.desktopPermissionHelp { Text(help).font(.footnote) }
+                    Button("重试画面") {
+                        model.streamFailure = nil
+                        model.refreshState()
+                        resumeAll()
+                    }.buttonStyle(.borderedProminent)
+                }
+                .multilineTextAlignment(.center)
+                .foregroundStyle(.white)
+                .padding(24)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Color.black.opacity(0.75))
+                .contentShape(Rectangle())
+                .onTapGesture {}
             } else if !s.hasPicture, let host = model.snapshot?.host, host.screenLocked || model.lockOpening || !host.screenRecordingGranted {
                 noPicture(host)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -465,6 +499,7 @@ struct StreamView: View {
         if !model.connection.answers { return connectionText }
         if windowGone(s) { return nil }
         if !s.hasPicture {
+            if s === session && model.streamFailure != nil { return nil }
             if let host = model.snapshot?.host, host.screenLocked || model.lockOpening || !host.screenRecordingGranted { return nil }
             return "正在接收画面…"
         }

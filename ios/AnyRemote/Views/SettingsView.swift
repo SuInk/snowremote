@@ -90,7 +90,9 @@ struct MeView: View {
                         AboutView()
                     } label: {
                         LabeledContent {
-                            if let release = updates.reminder {
+                            if case .migrate = updates.status {
+                                Text(say("前往官网下载新版", "Get the new app")).foregroundStyle(Color.accentColor)
+                            } else if case .available(let release) = updates.status {
                                 Text(say("可更新至 \(release.displayVersion)", "Update to \(release.displayVersion)"))
                                     .foregroundStyle(Color.accentColor)
                             } else {
@@ -598,10 +600,10 @@ struct AboutView: View {
                 if let site = URL(string: "https://snowremote.com") {
                     Link("官方网站 (snowremote.com)", destination: site)
                 }
-                if let terms = URL(string: AppModel.accountService + "/terms") {
+                if let terms = URL(string: "https://snowremote.com/terms") {
                     Link("服务条款", destination: terms)
                 }
-                if let privacy = URL(string: AppModel.accountService + "/privacy") {
+                if let privacy = URL(string: "https://snowremote.com/privacy") {
                     Link("隐私政策", destination: privacy)
                 }
             }
@@ -2264,11 +2266,11 @@ private struct SignInHome: View {
 
                 HStack(spacing: 4) {
                     Text("继续即表示同意")
-                    if let terms = URL(string: AppModel.accountService + "/terms") {
+                    if let terms = URL(string: "https://snowremote.com/terms") {
                         Link("服务条款", destination: terms)
                     }
                     Text("和")
-                    if let privacy = URL(string: AppModel.accountService + "/privacy") {
+                    if let privacy = URL(string: "https://snowremote.com/privacy") {
                         Link("隐私政策", destination: privacy)
                     }
                 }

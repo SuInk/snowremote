@@ -1,5 +1,20 @@
 package com.anyremote.app.stream
 
+import android.content.Context
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
@@ -74,7 +89,7 @@ data class NetworkStatus(
 
     private val channel: String? = stats?.takeIf { it.via.isNotEmpty() }?.let { st ->
         val way = when (st.route) {
-            "direct" -> "直连"
+            "direct" -> if (st.via == "webrtc") "P2P 直连" else "直连"
             "tailnet-direct" -> "Tailscale 直连"
             "relay" -> "跨网中继"
             "tailnet-relay" -> "Tailscale 中继"
@@ -161,10 +176,16 @@ class SlowNotice {
     }
 }
 
+// Store a fraction of each axis so rotation and split screen cannot hide the panel.
+internal fun networkPanelOffset(at: Offset, drag: Offset, travel: IntSize) = IntOffset(
+    (at.x * travel.width + drag.x).roundToInt().coerceIn(0, travel.width),
+    (at.y * travel.height + drag.y).roundToInt().coerceIn(0, travel.height),
+)
+
 /// The corner: all the short numbers when they are to stay, else the slow ones for a moment, then a dot
 /// while it is slow.
 @Composable
-fun NetworkStatusOverlay(status: NetworkStatus, pinned: Boolean, modifier: Modifier = Modifier) {
+fun NetworkStatusOverlay(status: NetworkStatus, pinned: Boolean, modifier: Modifier = Modifier, onDetails: () -> Unit) {
     val now by rememberUpdatedState(status)
     val notice = remember { SlowNotice() }
     var show by remember { mutableStateOf(SlowNotice.Show.NOTHING) }
@@ -175,8 +196,42 @@ fun NetworkStatusOverlay(status: NetworkStatus, pinned: Boolean, modifier: Modif
         }
     }
     val rows = if (pinned) status.short else if (show == SlowNotice.Show.NUMBERS) status.slow else emptyList()
-    if (rows.isNotEmpty()) NetworkStatusCorner(rows, modifier)
-    else if (!pinned && show != SlowNotice.Show.NOTHING) NetworkStatusDot(notice.level, modifier)
+    val context = LocalContext.current
+    val prefs = remember(context) { context.getSharedPreferences("anyremote", Context.MODE_PRIVATE) }
+    var at by remember { mutableStateOf(Offset(prefs.getFloat("networkPanelX", 0f), prefs.getFloat("networkPanelY", 0f))) }
+    var panel by remember { mutableStateOf(IntSize.Zero) }
+    if (rows.isEmpty() && (pinned || show == SlowNotice.Show.NOTHING)) return
+    BoxWithConstraints(modifier.fillMaxSize()) {
+        val travel = IntSize((constraints.maxWidth - panel.width).coerceAtLeast(0), (constraints.maxHeight - panel.height).coerceAtLeast(0))
+        if (rows.isEmpty()) {
+            NetworkStatusDot(notice.level, Modifier.offset { networkPanelOffset(at, Offset.Zero, travel) })
+        } else {
+            var drag by remember { mutableStateOf(Offset.Zero) }
+            val space by rememberUpdatedState(travel)
+            NetworkStatusCorner(rows, Modifier
+                .offset { networkPanelOffset(at, drag, travel) }
+                .onSizeChanged { panel = it }
+                .alpha(if (drag == Offset.Zero) 0.82f else 1f)
+                .pointerInput(Unit) {
+                    detectDragGestures(
+                        onDragCancel = { drag = Offset.Zero },
+                        onDragEnd = {
+                            val end = networkPanelOffset(at, drag, space)
+                            at = Offset(
+                                if (space.width > 0) end.x.toFloat() / space.width else at.x,
+                                if (space.height > 0) end.y.toFloat() / space.height else at.y,
+                            )
+                            prefs.edit().putFloat("networkPanelX", at.x).putFloat("networkPanelY", at.y).apply()
+                            drag = Offset.Zero
+                        },
+                    ) { change, delta ->
+                        change.consume()
+                        drag += delta
+                    }
+                }
+                .clickable(onClickLabel = "查看网络状态", onClick = onDetails))
+        }
+    }
 }
 
 /// What is left of the slow numbers after a moment.
@@ -189,12 +244,12 @@ fun NetworkStatusDot(level: NetworkStatus.Level, modifier: Modifier = Modifier) 
     )
 }
 
-/// The short numbers in the picture's top left corner; touches go through to the picture.
+/// A light panel with a text shadow to keep numbers readable over bright desktops.
 @Composable
 fun NetworkStatusCorner(rows: List<NetworkStatus.Row>, modifier: Modifier = Modifier) {
-    Column(modifier.padding(6.dp).background(Color.Black.copy(alpha = 0.5f), RoundedCornerShape(7.dp)).padding(horizontal = 7.dp, vertical = 5.dp)) {
+    Column(modifier.padding(6.dp).background(Color.Black.copy(alpha = 0.30f), RoundedCornerShape(7.dp)).padding(horizontal = 6.dp, vertical = 4.dp)) {
         rows.forEach {
-            Text(it.value, color = it.level.color(Color.White.copy(alpha = 0.92f)), fontSize = 11.sp, lineHeight = 14.sp, maxLines = 1)
+            Text(it.value, color = it.level.color(Color.White.copy(alpha = 0.92f)), fontSize = 10.sp, lineHeight = 12.sp, maxLines = 1, style = TextStyle(shadow = Shadow(Color.Black, blurRadius = 3f)))
         }
     }
 }
@@ -212,7 +267,7 @@ fun NetworkStatusSheet(status: NetworkStatus, pinned: Boolean, onPinned: (Boolea
             ) {
                 Column(Modifier.weight(1f)) {
                     Text("一直显示在画面上")
-                    Text("没打开时，网络变慢才显示几秒", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("拖动浮窗可调整位置，轻点可查看详情。关闭常显后，网络变慢时才短暂显示。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Switch(pinned, onCheckedChange = null)
             }

@@ -119,7 +119,17 @@ func (c *Core) refreshRoute() {
 	before := s
 	withRoute(&s, cli)
 	if s.TailnetPath != before.TailnetPath || s.TailnetAddr != before.TailnetAddr {
-		c.setState(s)
+		// The lookup can overlap a WebRTC upgrade or a device switch.
+		// Only merge the two fields that belong to this lookup.
+		c.mu.Lock()
+		if c.cli != cli || c.state.Phase != PhaseConnected {
+			c.mu.Unlock()
+			return
+		}
+		c.state.TailnetPath, c.state.TailnetAddr = s.TailnetPath, s.TailnetAddr
+		s = c.state
+		c.mu.Unlock()
+		c.emit(EventState, s)
 		go cli.MeasureRTT()
 	}
 }

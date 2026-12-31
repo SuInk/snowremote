@@ -278,6 +278,8 @@ final class AppModel: ObservableObject {
     /// The window shown full screen, if any.
     @Published var streaming: StreamTarget? {
         didSet {
+            if streaming != nil { desktopIssue = nil }
+            streamFailure = nil
             if oldValue?.isDesktop == true, streaming == nil {
                 // Back from the desktop: the list shows it as it was left.
                 Task { @MainActor [weak self] in
@@ -494,8 +496,18 @@ final class AppModel: ObservableObject {
     private var restoringLastOpen = false
     /// A computer was just tapped in the list: show its whole desktop once its first state comes,
     /// unless a window is opened by then. (Connecting by itself at launch stays on the list.)
+    @Published private(set) var desktopIssue: String?
+    @Published var streamFailure: String?
+    private var desktopWait: Task<Void, Never>?
     private var openDesktopNext = false {
-        didSet { if openDesktopNext { enteringDesktop = true } }
+        didSet {
+            desktopWait?.cancel()
+            desktopWait = nil
+            if openDesktopNext {
+                desktopIssue = nil
+                enteringDesktop = true
+            }
+        }
     }
     /// From the tap on a computer until its desktop covers the screen: the pages under it don't say
     /// 已连接, or change to the computer's windows, before that.
@@ -819,6 +831,10 @@ final class AppModel: ObservableObject {
             let was = connection.phase
             let code = connection.approvalCode
             connection = s
+            if s.phase != .connected {
+                desktopIssue = nil
+                streamFailure = nil
+            }
             if s.phase != was, !arranging.isEmpty { arranging = [] }
             if s.phase != was, !goneWindows.isEmpty { goneWindows = [] }
             if !s.approvalCode.isEmpty, s.approvalCode != code { asking = true }
@@ -832,6 +848,7 @@ final class AppModel: ObservableObject {
             }
             switch s.phase {
             case .connected:
+                if was != .connected && openDesktopNext { waitForDesktop(on: s.host.hostID) }
                 autoDialed = false
                 if s.host.hostID != appsOf { // another computer: not the last one's apps
                     dropApps()
@@ -853,6 +870,7 @@ final class AppModel: ObservableObject {
                     wantedName = ""
                 }
             case .failed:
+                desktopWait?.cancel()
                 enteringDesktop = false
                 sayFailure(s)
                 if s.errorCode == MobilecoreErrCodeLost {
@@ -917,6 +935,7 @@ final class AppModel: ObservableObject {
         case MobilecoreEventUnlock:
             if let u = try? dec.decode(UnlockStatus.self, from: data) {
                 unlockStatus = u
+                if u.phase == .done && desktopIssue != nil { retryDesktop() }
                 if u.phase == .failed { unlockFailures += 1 }
                 if u.wrongPassword { askPasswordAgain() }
                 loadUnlockSettings()
@@ -938,7 +957,14 @@ final class AppModel: ObservableObject {
             core?.refreshState() // its tab and its screen say so now, not at the next refresh
         case MobilecoreEventNotice:
             if let r = try? dec.decode([String: String].self, from: data) {
-                alert = r["code"] == "launch_failed" ? "没打开：\(r["message"] ?? "")" : r["message"]
+                if r["code"] == "stream_start_failed" {
+                    guard streaming != nil, connection.phase == .connected else { return }
+                    let reason = r["message"] ?? ""
+                    streamFailure = reason.isEmpty ? "电脑未能启动画面采集" : "画面启动失败 · " + reason
+                    refreshState()
+                } else {
+                    alert = r["code"] == "launch_failed" ? "没打开：\(r["message"] ?? "")" : r["message"]
+                }
             }
         case MobilecoreEventAppIcon:
             if let r = try? dec.decode([String: String].self, from: data), let id = r["app_id"], let path = r["path"] {
@@ -1010,20 +1036,8 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// How the connection gets there: "Tailscale 直连", "P2P 直连", "局域网".
     func route(short: Bool = false) -> String {
-        let c = connection
-        if c.route == "wireguard" { return short ? "WireGuard" : "WireGuard 直连" }
-        if c.route == "tailnet" {
-            switch c.tailnetPath {
-            case "direct": return short ? "Tailscale" : "Tailscale 直连"
-            case "derp": return short || c.tailnetAddr.isEmpty ? "Tailscale 中继" : "Tailscale 中继（\(c.tailnetAddr)）"
-            default: return "Tailscale"
-            }
-        }
-        if Self.tailscaleAddress(c.endpoint) { return short ? "Tailscale" : "Tailscale 直连" }
-        if c.p2p { return short ? "P2P" : "P2P 直连" }
-        return short ? "局域网" : "局域网直连"
+        connection.routeLabel(short: short)
     }
 
     // MARK: - AI status
@@ -1112,11 +1126,14 @@ final class AppModel: ObservableObject {
         // disconnect the last computer is still in `connection.host`, and tapping it must try again.
         let live = connection.phase == .connected || connection.isConnecting
         if live && c.id == connection.host.hostID && !dialingByItself {
-            if connection.phase == .connected, let s = snapshot,
-               let d = preferredDisplay(s.displays) {
-                streaming = .desktop(d)
-            } else {
-                openDesktopNext = true
+            openDesktopNext = true
+            if connection.phase == .connected {
+                if let s = snapshot, s.host.hostID == c.id, !s.displays.isEmpty {
+                    openDesktopIfNew(s)
+                } else {
+                    waitForDesktop(on: c.id)
+                    refreshState()
+                }
             }
             return
         }
@@ -1316,6 +1333,11 @@ final class AppModel: ObservableObject {
             promptFailure(s, name: name, note: "") { [weak self] in
                 if let self, let c = self.computer(id) { self.switchTo(c) }
             }
+        } else if f.offerDesktopUpdate && !s.endpoint.isEmpty {
+            // The computer may have disappeared from discovery while approval was pending.
+            promptFailure(s, name: name, note: "") { [weak self] in
+                self?.connect(endpoints: s.endpoint, name: name, hostID: id, ask: true)
+            }
         } else {
             alert = "连接失败 \(name)：\(f.reason)" + (f.tip.isEmpty ? "" : "\n" + f.tip)
         }
@@ -1394,22 +1416,65 @@ final class AppModel: ObservableObject {
 
     // MARK: - Straight to the desktop
 
+    func retryDesktop() {
+        guard connection.phase == .connected, streaming == nil else { return }
+        openDesktopNext = true
+        waitForDesktop(on: connection.host.hostID)
+        refreshState()
+    }
+
+    // A connected card needs a display snapshot to open. Retry once, then
+    // release the spinner even if the host never sends a decodable snapshot.
+    private func waitForDesktop(on id: String) {
+        desktopWait?.cancel()
+        desktopWait = Task { [weak self] in
+            for delay in [1, 4] {
+                try? await Task.sleep(for: .seconds(delay))
+                guard !Task.isCancelled, let self, self.openDesktopNext,
+                      self.connection.phase == .connected, self.connection.host.hostID == id else { return }
+                if delay == 1 {
+                    self.refreshState()
+                } else {
+                    self.openDesktopNext = false
+                    self.enteringDesktop = false
+                    if let s = self.snapshot, s.host.hostID == id {
+                        self.desktopIssue = s.host.desktopUnavailable
+                    } else {
+                        let host = self.connection.host
+                        self.desktopIssue = host.desktopPermissionHelp != nil || host.screenLocked
+                            ? host.desktopUnavailable : "已连接，但没有收到桌面信息。"
+                    }
+                }
+            }
+        }
+    }
+
     /// Right after connecting to a computer, its whole desktop, not the list of its windows: unless
     /// something else (a window put back, an app asked for) is opening, or it has no display.
     private func openDesktopIfNew(_ s: StateSnapshot) {
         let restore = !restoreDesktopOn.isEmpty && restoreDesktopOn == s.host.hostID
-        guard openDesktopNext || restore, connection.phase == .connected else { return }
+        guard openDesktopNext || restore, connection.phase == .connected,
+              s.host.hostID == connection.host.hostID else { return }
+        let requested = openDesktopNext
+        // A waking Mac may not have published its active displays yet.
+        // Keep the request alive through the scheduled refresh.
+        if requested, s.displays.isEmpty, desktopWait != nil, s.host.hasGUI,
+           !s.host.screenLocked, s.host.desktopPermissionHelp == nil { return }
         openDesktopNext = false
         restoreDesktopOn = ""
-        guard streaming == nil, pendingApp == nil,
-              let d = preferredDisplay(s.displays) else {
+        guard streaming == nil, pendingApp == nil else {
             enteringDesktop = false
+            return
+        }
+        guard let d = preferredDisplay(s.displays) else {
+            enteringDesktop = false
+            if requested { desktopIssue = s.host.desktopUnavailable }
             return
         }
         streaming = .desktop(d)
         Task { @MainActor in
             try? await Task.sleep(for: .seconds(0.7)) // the cover has slid up
-            enteringDesktop = false
+            if !openDesktopNext { enteringDesktop = false }
         }
     }
 
@@ -1834,6 +1899,7 @@ final class AppModel: ObservableObject {
         switch place {
         case .desktop:
             if let s = snapshot, let d = preferredDisplay(s.displays) { streaming = .desktop(d) }
+            else { retryDesktop() }
         case .windows: tab = .workspace
         case .terminals: tab = .workspace
         case .newTerminal:

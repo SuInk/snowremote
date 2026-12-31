@@ -2,6 +2,21 @@ import XCTest
 @testable import AnyRemote
 
 final class LockMotionTests: XCTestCase {
+    func testLockedMacWithoutDisplayExplainsMissingPermissions() throws {
+        let payload = #"{"host":{"host_id":"a","hostname":"local-test-mac","os":"darwin","has_gui":true,"screen_locked":true,"screen_recording_granted":false,"accessibility_granted":false},"displays":[]}"#
+        let snapshot = try JSONDecoder().decode(StateSnapshot.self, from: Data(payload.utf8))
+        var host = snapshot.host
+        XCTAssertTrue(snapshot.displays.isEmpty)
+        for text in ["local-test-mac", "锁屏", "屏幕录制", "辅助功能"] { XCTAssertTrue(host.desktopUnavailable.contains(text)) }
+        host.screenRecordingGranted = true
+        XCTAssertFalse(host.desktopUnavailable.contains("屏幕录制"))
+        host.accessibilityGranted = true
+        XCTAssertNil(host.desktopPermissionHelp)
+        XCTAssertTrue(host.desktopUnavailable.contains("解锁"))
+        host.screenLocked = false
+        XCTAssertTrue(host.desktopUnavailable.contains("显示器"))
+    }
+
     func testShakeSettles() {
         XCTAssertEqual(LockMotion.shakeOffset(0), 0)
         XCTAssertEqual(LockMotion.shakeOffset(LockMotion.shake), 0)

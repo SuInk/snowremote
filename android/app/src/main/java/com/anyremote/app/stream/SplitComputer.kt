@@ -48,6 +48,13 @@ internal class SplitComputer(parent: Core, initial: StateSnapshot) {
             }
         }
     }
-    val core: Core? = parent.openSplit(initial.host.hostId, listener)
+    val core: Core? = parent.openSplit(initial.host.hostId, listener)?.let { split ->
+        val state = runCatching { json.decodeFromString(ConnectionState.serializer(), split.stateJSON()) }.getOrNull()
+        if (state?.connected == true && state.host.hostId == initial.host.hostId) split else {
+            connected = false
+            split.closeSplit()
+            null
+        }
+    }
     fun close() { core?.closeSplit() }
 }

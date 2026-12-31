@@ -21,7 +21,7 @@ import java.security.MessageDigest
 /// not seen before, so an old copy doesn't overwrite the phone's newer one each time.
 /// 剪贴板同步 in the computer's 编辑 turns that off; the text still shows in 会话.
 /// Phone → computer: only from the conversation with it (Chat.kt), when the user sends something.
-/// The text is never logged or saved; only a hash of the last text from the computer is kept.
+/// The text is never logged or saved; only fingerprints of the last text per computer are kept.
 class ClipboardShare(private val app: Application, private val model: AppModel) {
     /// A short line on what happened to the clipboard; clears itself.
     var notice by mutableStateOf<String?>(null)
@@ -29,18 +29,15 @@ class ClipboardShare(private val app: Application, private val model: AppModel) 
     private val prefs = app.getSharedPreferences("anyremote", Context.MODE_PRIVATE)
     private val cm get() = app.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
     private val main = Handler(Looper.getMainLooper())
-    private var wasConnected = false
 
     init {
         model.onEvent(Mobilecore.EventClipboard) { payload ->
-            val text = runCatching { json.parseToJsonElement(payload).jsonObject["text"]?.jsonPrimitive?.content }
-                .getOrNull()
-            if (!text.isNullOrEmpty()) fromComputer(text)
-        }
-        model.onEvent(Mobilecore.EventState) {
-            val now = model.connection.connected
-            if (now && !wasConnected) requestFromComputer()
-            wasConnected = now
+            val clip = runCatching { json.parseToJsonElement(payload).jsonObject }.getOrNull() ?: return@onEvent
+            val text = clip["text"]?.jsonPrimitive?.content.orEmpty()
+            val host = model.connection.host.hostId
+            if (text.isNotEmpty() && host.isNotEmpty() && model.connection.connected) {
+                fromComputer(host, text, clip["chat"]?.jsonPrimitive?.content == "true")
+            }
         }
     }
 
@@ -49,20 +46,34 @@ class ClipboardShare(private val app: Application, private val model: AppModel) 
     fun syncOf(hostId: String): Boolean = model.prefsOf(hostId).clipboard ?: prefs.getBoolean("clipboardSync", true)
 
     /// Asks the computer what it has copied; it comes as EventClipboard.
+    var pullUntil = 0L
+        private set
+
     fun requestFromComputer() {
-        if (model.connection.connected) model.core?.requestClipboard()
+        if (model.connection.connected) {
+            pullUntil = System.currentTimeMillis() + 2500
+            model.core?.requestClipboard()
+        }
     }
 
     /// Text sent from this phone: when the computer reports it, it isn't put back here.
-    fun noteOwn(text: String) { prefs.edit().putString(KEY, hash(text)).apply() }
+    fun noteOwn(host: String, text: String) {
+        val fingerprint = hash(text)
+        prefs.edit().putString("$KEY.$host", fingerprint).putString(KEY, fingerprint).apply()
+    }
 
-    private fun fromComputer(text: String) {
-        val h = hash(text)
-        if (prefs.getString(KEY, null) == h) return
-        prefs.edit().putString(KEY, h).apply() // off too: turned on again, it takes only what is copied from then on
-        if (!syncOf(model.connection.host.hostId)) return
+    private fun fromComputer(host: String, text: String, explicit: Boolean) {
+        val fingerprint = hash(text)
+        val hostKey = "$KEY.$host"
+        val last = prefs.getString(hostKey, null)
+        if (last == fingerprint) return
+        if (!shouldWriteClipboard(fingerprint, last, prefs.getString(KEY, null), syncOf(host))) {
+            prefs.edit().putString(hostKey, fingerprint).apply()
+            return
+        }
         cm.setPrimaryClip(ClipData.newPlainText("SnowRemote", text))
-        show("已拿到电脑上复制的文字")
+        prefs.edit().putString(hostKey, fingerprint).putString(KEY, fingerprint).apply()
+        if (!explicit) show("已拿到电脑上复制的文字")
     }
 
     private fun show(s: String) {
@@ -77,3 +88,6 @@ class ClipboardShare(private val app: Application, private val model: AppModel) 
         const val KEY = "clipboard.lastFromComputer"
     }
 }
+
+internal fun shouldWriteClipboard(incoming: String, lastOnHost: String?, lastOnPhone: String?, sync: Boolean) =
+    sync && incoming != lastOnHost && incoming != lastOnPhone
