@@ -1,3 +1,4 @@
+import AVKit
 import CoreVideo
 import XCTest
 @testable import AnyRemote
@@ -21,7 +22,7 @@ final class StreamPipTests: XCTestCase {
 
     /// 恢复 is tapped in the app, which is left before the window is gone: nobody watches after that.
     @MainActor func testLeavingWhileItClosesStopsThePicture() {
-        let pip = StreamPip()
+        let pip = StreamPip(enabled: true)
         var left = 0
         pip.left = { left += 1 }
         pip.opens()
@@ -34,7 +35,7 @@ final class StreamPipTests: XCTestCase {
 
     /// Its own button brings the app back: the picture goes on, unless the app never gets there.
     @MainActor func testComingBackKeepsThePictureUnlessItNeverHappens() async throws {
-        let pip = StreamPip()
+        let pip = StreamPip(enabled: true)
         pip.patience = 0.2
         var left = 0
         pip.left = { left += 1 }
@@ -50,15 +51,72 @@ final class StreamPipTests: XCTestCase {
         }
     }
 
-    /// Turning off autoStart stops backgrounding from keeping PiP alive unless manually opened.
-    @MainActor func testAutoStartOffDisablesBackgroundPipUnlessManual() {
-        let pip = StreamPip()
-        pip.autoStart = false
+    @MainActor func testDisabledPipIgnoresStartsAndBackgroundChanges() {
+        let pip = StreamPip(enabled: false)
+        pip.opens()
+        pip.toggle()
+        XCTAssertFalse(pip.on)
         XCTAssertFalse(pip.goesOn())
+        XCTAssertFalse(pip.away)
         pip.cameBack()
+        XCTAssertFalse(pip.goesOn())
+    }
+
+    @MainActor func testDisabledPipDoesNotRegisterFramesWithTheSystem() throws {
+        let context = try XCTUnwrap(CGContext(data: nil, width: 160, height: 90, bitsPerComponent: 8,
+                                              bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        let picture = Picture(try XCTUnwrap(context.makeImage()))
+        let pip = StreamPip(enabled: false)
+        pip.show(picture)
+        XCTAssertNil(pip.controller)
+        guard StreamPip.supported else { return }
+        pip.setEnabled(true)
+        pip.show(picture)
+        let old = try XCTUnwrap(pip.controller)
+        pip.setEnabled(false)
+        XCTAssertNil(old.contentSource)
+        XCTAssertNil(old.delegate)
+        pip.show(picture)
+        XCTAssertNil(pip.controller)
+        pip.setEnabled(true)
+        pip.show(picture)
+        XCTAssertNotNil(pip.controller)
+        XCTAssertFalse(pip.controller === old)
+        pip.pictureInPictureControllerWillStartPictureInPicture(old)
+        XCTAssertFalse(pip.on)
+        pip.setEnabled(false)
+    }
+
+    @MainActor func testSwitchingOffStopsOpenWindowAndRejectsLateStart() {
+        let pip = StreamPip(enabled: true)
+        var left = 0
+        pip.left = { left += 1 }
         pip.opens()
         XCTAssertTrue(pip.goesOn())
-        pip.close()
+        pip.setEnabled(false)
+        pip.opens()
+        XCTAssertFalse(pip.on)
+        XCTAssertFalse(pip.goesOn())
+        XCTAssertEqual(left, 1)
+        pip.setEnabled(true)
+        pip.opens()
+        XCTAssertTrue(pip.goesOn())
+    }
+
+    @MainActor func testSwitchingOffCancelsPendingRestore() async throws {
+        let pip = StreamPip(enabled: true)
+        var left = 0
+        pip.left = { left += 1 }
+        pip.patience = 0.05
+        pip.opens()
+        XCTAssertTrue(pip.goesOn())
+        pip.returns()
+        pip.closed()
+        pip.setEnabled(false)
+        XCTAssertFalse(pip.goesOn())
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertEqual(left, 1)
     }
 
     /// An older computer's JPEG pictures go in as video frames, the right way up.
