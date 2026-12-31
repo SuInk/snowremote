@@ -1134,8 +1134,8 @@ struct ConnectFailure: Identifiable, Equatable {
             } else {
                 label = say("连接失败", "Connection failed")
                 // The core says why in Chinese.
-                reason = say(t, self_ ? "That is this phone." : "The computer may be off, or not on this network.")
-                tip = self_ ? "" : say("看看电脑是不是开着、连着网。", "Check that it is on and online.")
+                reason = say(t, self_ ? "That is this phone." : "Could not reach the computer.")
+                tip = self_ ? "" : say("请确认电脑已开机并运行 SnowRemote；跨网请开启内置 Tailscale 或处于同一网络。", "Check that the computer is on and running SnowRemote. Across networks, enable built-in Tailscale or join the same network.")
             }
             answered = false
             offerFeedback = !self_

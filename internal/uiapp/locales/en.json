@@ -392,7 +392,7 @@
   "新弹窗：%s": "New dialog: %s",
   "无": "None",
   "无法连接电脑：": "Can't connect to computer: ",
-  "连不上：电脑没有回应。可能关机了、不在这个网络里，或被防火墙挡住了": "Can't connect: the computer doesn't answer. It may be off, not on this network, or behind a firewall",
+  "连不上：无法连接电脑": "Can't connect: the computer didn't respond",
   "连不上：电脑上的 SnowRemote 没在运行": "Can't connect: SnowRemote isn't running on the computer",
   "连不上：电脑上的 SnowRemote 可能正在重启": "Can't connect: SnowRemote on the computer may be restarting",
   "；在外面推荐两边都登录 Tailscale": "; away from home, sign both in to Tailscale",
