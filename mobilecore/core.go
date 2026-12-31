@@ -172,12 +172,10 @@ type AudioSink interface {
 
 // Core is one device's connection to a computer, with its identity.
 type Core struct {
-	sessions  *clientconn.Sessions
-	splitDone chan struct{}
-	splitOnce sync.Once
-	mic       *Microphone
-	// pin is a pairing code sent when connecting (SetPIN), for a computer started with -pin.
-	pin        string
+	sessions   *clientconn.Sessions
+	splitDone  chan struct{}
+	splitOnce  sync.Once
+	mic        *Microphone
 	expectHost string // the computer the next Connect is for (SetExpectedHost)
 	// askToConnect is SetAskToConnect's.
 	askToConnect atomic.Bool
@@ -566,7 +564,6 @@ func (c *Core) dial(ctx context.Context, seq uint64, endpoint string, cands []st
 		},
 		Endpoint:            endpoint,
 		Store:               c.store,
-		PIN:                 c.pinCode(),
 		ICEServers:          stunServers,
 		Prepared:            preConn,
 		RTTOnAsk:            true,
@@ -1941,21 +1938,6 @@ func (c *Core) pumpAudio() {
 			s.OnAudio(int(vf.Width), int(vf.Height), vf.Data)
 		}
 	}
-}
-
-// SetPIN sets a pairing code to send when connecting, "" for none: for a computer started with
-// snowremoted -pin, which also lets in devices off the Tailscale account that know the code
-// (debug builds and tests).
-func (c *Core) SetPIN(pin string) {
-	c.mu.Lock()
-	c.pin = pin
-	c.mu.Unlock()
-}
-
-func (c *Core) pinCode() string {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.pin
 }
 
 // ---- Account device chain: connecting without a pairing code ----

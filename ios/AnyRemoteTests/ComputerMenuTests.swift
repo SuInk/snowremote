@@ -85,13 +85,10 @@ final class ComputerMenuTests: XCTestCase {
         XCTAssertEqual(GroupDevice.ordered([pc, local, linked], local: local), [local, pc])
     }
 
-    func testMatchingCodeKeepsLeadingZerosAndAcceptsPastedSpaces() {
-        XCTAssertEqual(DeviceGroup.matchingDigits("001 284"), "001284")
-        XCTAssertEqual(DeviceGroup.matchingDigits("123-45 678"), "123456")
-        XCTAssertEqual(DeviceGroup.matchingDigits("三a4"), "4")
-        XCTAssertEqual(DeviceGroup.matchingDigits("００１ ２８４"), "001284")
-        XCTAssertEqual(DeviceGroup.matchingDigits("٠١٢-٣٤٥"), "012345")
-        XCTAssertEqual(DeviceGroup.matchingDigits("Ⅳ²万"), "")
+    func testLegacyGroupPromptsDoNotChangeDevices() throws {
+        let old = Data(#"{"code":"123456","request":"old","devices":[]}"#.utf8)
+        let group = try JSONDecoder().decode(DeviceGroup.self, from: old)
+        XCTAssertEqual(group, DeviceGroup(devices: []))
     }
 
     private func menu(live: Bool, failed: Bool = false, gui: Bool = true, power: Bool = false, wakes: Bool = false, saved: Bool = true) -> [[ComputerMenuItem]] {

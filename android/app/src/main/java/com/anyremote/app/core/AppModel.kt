@@ -48,17 +48,11 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     var tab by mutableStateOf(Tab.DEVICES)
     var openDevicesPage by mutableStateOf(false)
     var openAccountPage by mutableStateOf(false)
-    var showPairSheet by mutableStateOf(false)
     var showSignInSheet by mutableStateOf(false)
     var emailSignInRequested by mutableStateOf(false)
     fun openDevices() {
         tab = Tab.SETTINGS
         openDevicesPage = true
-    }
-    fun openPairCode(showOwnCode: Boolean = false) {
-        connectPrompt = null
-        if (showOwnCode) group.command("create") else group.command("dismiss")
-        showPairSheet = true
     }
     fun openAccountFromPrompt() {
         connectPrompt = null
@@ -1444,13 +1438,13 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     fun removeLinkedDevice(id: String, isSelf: Boolean = false) {
         if (isSelf) {
-            if (isGroupDevice(id)) group.command("remove", id)
+            if (isGroupDevice(id)) group.removeDevice(id)
             return
         }
         val hadGroup = isGroupDevice(id)
         val hadAcct = account.signedIn && (account.status == null || account.status?.devices?.any { it.deviceId == id } == true)
         if (hadGroup) {
-            group.command("remove", id)
+            group.removeDevice(id)
         }
         val comp = (computers.first + computers.second).firstOrNull { it.id == id }
         if (comp != null) {

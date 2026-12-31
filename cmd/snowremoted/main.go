@@ -24,9 +24,6 @@ import (
 var version string
 
 func main() {
-	if len(os.Args) > 1 && os.Args[1] == "pair" {
-		os.Exit(pairCommand(os.Args[2:]))
-	}
 	if len(os.Args) > 1 && os.Args[1] == "mcp" {
 		if err := terminalmcp.Run(os.Args[2:]); err != nil {
 			log.Fatal(err)
@@ -38,7 +35,6 @@ func main() {
 	var (
 		port       = flag.Int("port", protocol.DefaultPort, "TCP listen port for snowremoted")
 		listenAddr = flag.String("listen", "", "Explicit listen address (default :<port>, dual-stack IPv4/IPv6)")
-		pin        = flag.String("pin", "", "Also let in devices with this fixed pairing code")
 		configDir  = flag.String("config-dir", "", "Custom configuration & key directory")
 		stunURL    = flag.String("stun", strings.Join(protocol.DefaultSTUN(), ","), "Comma-separated STUN/TURN URLs (empty for LAN/Tailscale-only)")
 		noMDNS     = flag.Bool("no-advertise", false, "Disable LAN UDP discovery beacons")
@@ -53,6 +49,9 @@ func main() {
 		os.Exit(answerCommand(os.Args[1] == "allow", os.Args[2:]))
 	}
 	flag.Parse()
+	if flag.NArg() != 0 {
+		log.Fatal("unknown command")
+	}
 
 	var ice []string
 	for _, u := range strings.Split(*stunURL, ",") {
@@ -70,7 +69,6 @@ func main() {
 		ListenAddr: *listenAddr,
 		Port:       *port,
 		ConfigDir:  dir,
-		FixedPIN:   *pin,
 		ICEServers: ice,
 		Advertise:  !*noMDNS,
 		AppVersion: version,
@@ -82,7 +80,8 @@ func main() {
 	srv.SetClipboardSharing(*clipShare)
 	srv.SetPortMapping(*mapPorts)
 	// New device group and Tailscale requests wait for "snowremoted allow".
-	srv.SetAccess(true, *pin != "")
+	srv.SetAccess(true, false)
+	srv.SetLANAsking(true)
 	srv.SetPairingApprover(approver(dir))
 	if *reqPerm {
 		srv.RequestPermissions()
@@ -99,7 +98,8 @@ func main() {
 		log.Fatalf("failed to start snowremoted: %v", err)
 	}
 
-	serveGroup(ctx, dir, group, srv)
+	group.SetHost(true, srv.Permissions().HasGUI)
+	go group.Run(ctx)
 	if *tsOn {
 		startTailnet(ctx, filepath.Join(dir, "tailnet"), *tsControl, srv.HostInfo().Hostname)
 	}
@@ -126,11 +126,7 @@ func main() {
 	fmt.Printf("  snowremoted Host Service (%s/%s)\n", info.OS, info.Arch)
 	fmt.Println("==========================================================")
 	fmt.Printf("  Host Name     : %s (ID: %s)\n", info.Hostname, info.HostID)
-	fmt.Println("  Link devices  : snowremoted pair [code]")
 	fmt.Println("  First access  : \"snowremoted allow <code>\"")
-	if *pin != "" {
-		fmt.Println("                  and devices with the fixed pairing code (-pin)")
-	}
 	fmt.Printf("  Listen Port   : %d\n", srv.Port())
 	if len(info.Addresses) > 0 {
 		fmt.Printf("  Reachable IPs : %s\n", strings.Join(info.Addresses, ", "))

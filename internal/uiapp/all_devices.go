@@ -205,12 +205,9 @@ func (a *App) renderPairingIntro(c *ui.Context) {
 	}
 	ui.Column(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
 		ui.Text(c, tr("连接你的电脑与手机")).FontSize(17).FontWeight(600)
-		ui.Text(c, tr("在其他设备浏览器访问 snowremote.com 下载安装，同一 Wi-Fi 可自动发现，跨网络输入 6 位匹配码一步直连。")).FontSize(13).LineHeight(1.45).TextColor(c.Theme().TextMuted).TextAlign(ui.Center)
+		ui.Text(c, tr("在其他设备上访问 snowremote.com 安装客户端。同一 Wi-Fi 下可自动发现电脑，首次连接时请在电脑上点「允许」。")).FontSize(13).LineHeight(1.45).TextColor(c.Theme().TextMuted).TextAlign(ui.Center)
 		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-			if macButton(c.Key("pair-device"), tr("关联设备"), true).Clicked() {
-				a.openPairDialog()
-			}
-			if macButton(c.Key("card-account"), tr("登录 SnowRemote"), false).Clicked() {
+			if macButton(c.Key("card-account"), tr("登录 SnowRemote"), true).Clicked() {
 				a.openSignIn()
 			}
 			if macButton(c.Key("card-nearby"), tr("查找附近的电脑"), false).Clicked() {

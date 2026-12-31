@@ -226,7 +226,7 @@ func TestComputerTabsStay(t *testing.T) {
 	}
 }
 
-// A fresh install shows both pairing and local discovery.
+// A fresh install offers sign-in and local discovery.
 func TestPairingWelcome(t *testing.T) {
 	a := newTestApp(t)
 	a.simulateMobile = false
@@ -238,18 +238,12 @@ func TestPairingWelcome(t *testing.T) {
 		tt.Frame()
 	}
 	snap(t, tt, "welcome.png")
-	if !tt.HasText("连接你的电脑") || !tt.HasText("关联设备") || tt.HasText("（这台）") {
+	if !tt.HasText("连接你的电脑") || tt.HasText("关联设备") || !tt.HasText("登录 SnowRemote") || tt.HasText("（这台）") {
 		t.Fatalf("%v", tt.Texts())
 	}
-	a.openPairDialog()
-	tt.Frame()
-	if !tt.HasText("查看本机匹配码") {
+	if tt.HasText("匹配码") {
 		t.Fatal(tt.Texts())
 	}
-	a.pairDialogOpen = false
-	tt.Frame()
-	tt.Advance(400 * time.Millisecond)
-	tt.Frame()
 	if err := tt.Click("查找附近的电脑"); err != nil {
 		t.Fatal(err)
 	}

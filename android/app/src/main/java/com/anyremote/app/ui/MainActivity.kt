@@ -131,19 +131,12 @@ class MainActivity : ComponentActivity() {
         else intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM)) ?: emptyList()
 
     /// Debug builds only, for testing without a Tailscale sign-in:
-    ///   adb shell am start -n com.anyremote.app/.ui.MainActivity --es testPin <code> --es testHost <host:port>
-    /// against a computer started with `snowremoted -pin <code>`. An empty testPin asks the person at the
-    /// computer instead, as tapping it does. --es testNearby '<JSON>' has these computers found nearby, and
-    /// --ez testAccount true an account with none on it.
+    ///   adb shell am start -n com.snowremote.app/.ui.MainActivity --es testHost <host:port>
     private fun testConnect(intent: Intent?) {
         if (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE == 0) return
         intent?.getStringExtra("testNearby")?.let { model.testNearby(it) }
         if (intent?.getBooleanExtra("testAccount", false) == true) model.account.testSignedIn()
-        val pin = intent?.getStringExtra("testPin") ?: return
-        val host = intent.getStringExtra("testHost") ?: return
-        if (pin.isEmpty()) return model.connect(host, ask = true)
-        model.core?.setPIN(pin)
-        model.tailnet.skipLogin = true
-        model.connect(host)
+        val host = intent?.getStringExtra("testHost") ?: return
+        model.connect(host, ask = true)
     }
 }

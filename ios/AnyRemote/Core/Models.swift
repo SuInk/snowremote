@@ -776,19 +776,7 @@ struct GroupDevice: Codable, Identifiable, Equatable {
 }
 
 struct DeviceGroup: Decodable, Equatable {
-    static func matchingDigits(_ value: String) -> String {
-        // Preserve leading zeros and accept pasted, grouped or full-width decimal digits.
-        value.unicodeScalars.lazy.filter { $0.properties.numericType == .decimal }
-            .compactMap { Character($0).wholeNumberValue }.prefix(6).map(String.init).joined()
-    }
-
-    var phase: String?
-    var expires: Int64?
     var devices: [GroupDevice]?
-    var code: String?
-    var request: String?
-    var name: String?
-    var message: String?
     var connected: Bool?
 }
 

@@ -118,7 +118,6 @@ type App struct {
 	prefsTab             int        // the Mac settings tab: 0 这台 Mac, 1 账号
 	profileState                    // 昵称和头像 (account_profile.go)
 	emailState                      // 邮箱注册和登录 (email_ui.go)
-	pairDialogOpen       bool
 	groupUI
 	accountState  // sign-in form and the account's devices (account_ui.go)
 	feedbackState // 反馈 (feedback_ui.go)
@@ -706,7 +705,6 @@ func (a *App) AttachWindow(win *mygo.Window) {
 				return
 			case <-secTick.C:
 				a.watchViewerSeen()
-				// The pairing code's countdown on 本机被控 ticks once a second.
 				if a.hostPageVisible.Load() {
 					a.runUI(func() {})
 				}
@@ -1665,6 +1663,15 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 			}
 		}
 		mayAsk := !isAutoResume && !a.viewer
+		// Only a live, manual dial may show a verification prompt. post
+		// discards late callbacks after cancellation or a change of device.
+		onApproval := func(code string, _ protocol.HostInfo) {
+			post(func() {
+				if a.connecting {
+					a.askingCode = code
+				}
+			})
+		}
 		began = time.Now()
 		dialWait, tcpWait := clientconn.Patience(ep, len(clientconn.DedupeEndpoints(cands)) > 1, preConn != nil)
 		cli, snap, err := clientconn.Connect(clientconn.ConnectOptions{
@@ -1681,11 +1688,13 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 			Context:        dialCtx,
 			UserInitiated:  mayAsk,
 			AskApproval:    mayAsk,
+			OnApproval:     onApproval,
 		})
 		if err != nil && dialCtx.Err() == nil {
 			a.trail.Tried(ep, time.Since(began), err)
 		}
-		if err != nil && !errors.Is(err, clientconn.ErrSelfConnect) && !errors.Is(err, clientconn.ErrHostDisconnected) && dialCtx.Err() == nil {
+		var denied *clientconn.ErrPairingDenied
+		if err != nil && !errors.As(err, &denied) && !errors.Is(err, clientconn.ErrSelfConnect) && !errors.Is(err, clientconn.ErrHostDisconnected) && dialCtx.Err() == nil {
 			fb := overlayFallback(cands, ep)
 			if fb == "" && errors.Is(err, securechan.ErrHostIDMismatch) {
 				// Another computer has this address now (or pretends to): the one picked may be at another.
@@ -1694,6 +1703,7 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 				}
 			}
 			if fb != "" {
+				post(func() { a.askingCode = "" })
 				ep, began = fb, time.Now()
 				dialWait, tcpWait = clientconn.Patience(fb, false, false)
 				cli, snap, err = clientconn.Connect(clientconn.ConnectOptions{
@@ -1705,6 +1715,7 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 					ForceTCP:    forceTCP,
 					Callbacks:   makeCallbacks(),
 					Context:     dialCtx, ExpectedHostID: expect, UserInitiated: mayAsk, AskApproval: mayAsk,
+					OnApproval: onApproval,
 				})
 				if err != nil && dialCtx.Err() == nil {
 					a.trail.Tried(fb, time.Since(began), err)
@@ -1739,17 +1750,12 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 					a.page = navDevices
 					return
 				}
-				var denied *clientconn.ErrPairingDenied
-				if errors.Is(err, clientconn.ErrPINRequired) || errors.As(err, &denied) {
-					// The computer doesn't take this device: it is on another account, or its person said no.
+				if reason := approvalFailure(err); reason != "" {
 					a.reconnecting = false
 					a.desiredEndpoint = ""
 					a.desiredEndpoints = nil
 					a.wantTerm, a.failedEP = nil, rowEP
-					a.failedMsg = tr("请登录同一账号，或使用匹配码关联设备")
-					if denied != nil {
-						a.failedMsg = denied.Reason
-					}
+					a.failedMsg = reason
 					a.page = navDevices
 					return
 				}

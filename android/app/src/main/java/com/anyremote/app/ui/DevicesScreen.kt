@@ -205,7 +205,6 @@ fun DevicesScreen(model: AppModel, arranging: Boolean, arrange: (Boolean) -> Uni
     }
     var adding by remember { mutableStateOf(false) }
     var showingDiscovery by remember { mutableStateOf(false) }
-    var pairing by remember { mutableStateOf(false) }
     var newGroup by remember { mutableStateOf(false) }
     // 编辑: computers are dragged by their handles to another place or group, and ticked to be moved or
     // deleted together; 完成 puts the cards back.
@@ -289,10 +288,6 @@ fun DevicesScreen(model: AppModel, arranging: Boolean, arrange: (Boolean) -> Uni
                 ) { ticked = if (it in ticked) ticked - it else ticked + it }
             }
         }
-    }
-    if (pairing) {
-        val close = { pairing = false }
-        androidx.compose.ui.window.Dialog(onDismissRequest = close, properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) { PairScreen(model, close) }
     }
     if (showingDiscovery) {
         AutoDiscoverySheet(

@@ -81,7 +81,7 @@ func (a *App) removeDevice(r deviceRemoval) {
 		a.clearRecords(id)
 	}
 	for _, id := range r.groups {
-		a.group.Command("remove", id)
+		a.group.Remove(id)
 	}
 	if len(r.accounts) == 0 {
 		return
@@ -115,7 +115,7 @@ func (a *App) removeDevice(r deviceRemoval) {
 // renderRemoveDeviceSheet asks before removing, in the app's own sheet.
 func (a *App) renderRemoveDeviceSheet(c *ui.Context) {
 	r := a.removeAsk
-	note := tr("它和这台 Mac 的配对会作废，正在进行的控制会断开。以后要再连接，需要重新配对。")
+	note := tr("这台 Mac 将撤销对该设备的授权并断开当前连接。下次连接时需要重新授权。")
 	if len(r.accounts) > 0 {
 		note = tr("移除后该设备会退出账号。请另行检查设备组和各台电脑上的授权。")
 	} else if len(r.groups) > 0 {

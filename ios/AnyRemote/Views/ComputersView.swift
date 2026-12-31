@@ -90,7 +90,6 @@ struct ComputerList: View {
     @State private var showingDiscovery = false
     @State private var selectedNearby: Computer?
     @State private var selectedService: FoundService?
-    @State private var pairing = false
     @State private var failure: ConnectFailure?
     /// 编辑 is shown by the list, not by the row: rows are made anew as computers come and go, which
     /// threw away what was changed on the page.
@@ -606,7 +605,6 @@ struct ComputerList: View {
             .toolbar { listToolbar(items, autoCount: autoCount) }
 
         return page
-            .pairSheet($pairing)
             .sheet(item: $failure) { f in FailureSheet(name: model.dialing.name, failure: f) { model.retryUnlisted() } }
             .sheet(isPresented: $showingDiscovery, onDismiss: { finishDiscovery() }) {
                 discoverySheet(ignored: ignored)

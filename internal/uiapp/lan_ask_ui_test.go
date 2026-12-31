@@ -64,14 +64,6 @@ func TestAskingSheetDoesNotRequireLogin(t *testing.T) {
 		t.Fatalf("missing code or unexpected login; texts: %v", tt.Texts())
 	}
 	snap(t, tt, "desktop_asking.png")
-	a.openPairDialog()
-	if !pump(t, tt, time.Second, func() bool { return a.pairDialogOpen && !tt.HasText("123456") }) {
-		t.Fatal("the digits are over the sign-in")
-	}
-	a.pairDialogOpen = false
-	if !pump(t, tt, time.Second, func() bool { return tt.HasText("123456") }) {
-		t.Fatal("still asked, but the digits didn't come back")
-	}
 }
 
 func TestAskerName(t *testing.T) {

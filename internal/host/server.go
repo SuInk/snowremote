@@ -1591,7 +1591,7 @@ func (c *clientConn) performHandshake() bool {
 		}
 		if firstTime { // A Tailscale identity alone cannot authorize a new device.
 			log.Printf("[snowremoted] %s (%s) is on this computer's account but not allowed here yet", hello.DeviceName, who)
-			reason := "请登录同一账号，或使用匹配码关联设备"
+			reason := "请登录同一账号，或在同一局域网内请求电脑允许连接"
 			if c.srv.canAsk() {
 				reason = "还没在那台电脑上点「允许」，请重新连接"
 			}
@@ -1599,7 +1599,7 @@ func (c *clientConn) performHandshake() bool {
 			return false
 		}
 		log.Printf("[snowremoted] refused %s from %s (%s): no matching approval or trusted network", hello.DeviceName, c.remoteAddr(), who)
-		c.sendSyncError(env.RequestID, "auth_failed", "请登录同一账号，或使用匹配码关联设备")
+		c.sendSyncError(env.RequestID, "auth_failed", "请登录同一账号，或在同一局域网内请求电脑允许连接")
 		return false
 	}
 	// A client further along tells us what we missed: sealed in its auth when it's let in anyway,

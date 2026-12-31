@@ -165,9 +165,6 @@ func (a *App) renderMacDialogs(c *ui.Context) {
 	if a.deleteAsk {
 		a.renderDeleteAccountSheet(c)
 	}
-	if a.pairDialogOpen {
-		a.renderPairDialog(c)
-	}
 	if a.tn.askOpen {
 		a.renderTailnetAsk(c)
 	}
@@ -195,7 +192,7 @@ func (a *App) renderMacDialogs(c *ui.Context) {
 	if a.lanAsk != nil {
 		a.renderLANAskSheet(c)
 	}
-	if a.askingCode != "" && !a.signInOpen && !a.pairDialogOpen { // back once the pairing dialog is closed, if still asked
+	if a.askingCode != "" && !a.signInOpen && a.lanAsk == nil {
 		a.renderAskingSheet(c)
 	}
 	if a.announceOpen {
@@ -299,9 +296,6 @@ func (a *App) renderMacAddDialog(c *ui.Context) {
 			}
 		})
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-			if macLink(c, "add-tailnet", tr("用匹配码关联设备")) {
-				a.openPairDialog()
-			}
 			ui.Spacer(c)
 			if macButton(c.Key("add-cancel"), tr("取消"), false).Clicked() {
 				a.addOpen = false

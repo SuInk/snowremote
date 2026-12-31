@@ -31,17 +31,9 @@ internal fun orderedDevices(devices: List<GroupDevice>, local: GroupDevice): Lis
         .sortedWith(compareBy<GroupDevice> { it.name }.thenBy { it.deviceId })
 }
 
-internal fun matchingDigits(raw: String) = raw.filter { it in '0'..'9' }.take(6)
-
 @Serializable
 data class GroupState(
-    val phase: String = "",
-    val expires: Long = 0,
     val devices: List<GroupDevice>? = null,
-    val code: String = "",
-    val request: String = "",
-    val name: String = "",
-    val message: String = "",
     val connected: Boolean = false,
 )
 
@@ -57,6 +49,6 @@ class DeviceGroup(private val core: Core?) {
         state = runCatching { json.decodeFromString(GroupState.serializer(), raw) }.getOrNull() ?: return
     }
 
-    fun command(op: String, value: String = "") { core?.groupCommand(op, value) }
-    fun removeDevice(device: GroupDevice) = command("remove", device.deviceId)
+    fun removeDevice(id: String) { core?.removeGroupDevice(id) }
+    fun removeDevice(device: GroupDevice) = removeDevice(device.deviceId)
 }

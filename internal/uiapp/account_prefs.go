@@ -189,7 +189,7 @@ func (a *App) renderAccountsPrefs(c *ui.Context) {
 		on := a.tailnetSignedIn() || (a.group != nil && a.group.State().Connected && a.grouped())
 		groupedCard(c, func() {
 			ui.Row(c).FillWidth().MinHeight(56).Padding(10, 16).Gap(12).AlignItems(ui.Center).Children(func() {
-				title, sub, col := tr("在外面还连不上这台电脑"), tr("用匹配码关联设备，或连接 Tailscale"), t.TextMuted
+				title, sub, col := tr("在外面还连不上这台电脑"), tr("请检查两端的 Tailscale 连接"), t.TextMuted
 				sym, ic := "wifi", svgNetwork
 				if on {
 					title, sub, col = tr("在外面也能连上这台电脑"), tr("请在手机上选择这台电脑"), t.Success

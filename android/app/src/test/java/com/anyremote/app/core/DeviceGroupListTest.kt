@@ -22,9 +22,8 @@ class DeviceGroupListTest {
         assertEquals(2, mergedDevices(emptyList(), account).size)
     }
 
-    @Test fun codesPreserveLeadingZeroesAndAcceptSpaces() {
-        assertEquals("001284", matchingDigits("001 284"))
-        assertEquals("123456", matchingDigits("123-45 678"))
-        assertEquals("4", matchingDigits("三a4"))
+    @Test fun legacyPromptsDoNotChangeDevices() {
+        val old = """{"code":"123456","request":"old","devices":[]}"""
+        assertEquals(GroupState(devices = emptyList()), json.decodeFromString(GroupState.serializer(), old))
     }
 }

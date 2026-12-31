@@ -141,7 +141,7 @@ func (a *App) answerAdminAsk() {
 
 // adminAskShows waits for the other sheets: this one can.
 func (a *App) adminAskShows() bool {
-	return a.admin.ask && !a.announceOpen && !a.signInOpen && !a.pairDialogOpen && !a.addOpen && a.askingCode == "" && a.lanAsk == nil && !a.tn.askOpen
+	return a.admin.ask && !a.announceOpen && !a.signInOpen && !a.addOpen && a.askingCode == "" && a.lanAsk == nil && !a.tn.askOpen
 }
 
 func (a *App) renderAdminAsk(c *ui.Context) {

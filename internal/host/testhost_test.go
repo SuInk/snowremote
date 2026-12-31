@@ -41,5 +41,5 @@ func waitUntil(t *testing.T, what string, cond func() bool) {
 // refused reports a connection this computer turned away: it wants a code it doesn't have, or the
 // device is on neither of its accounts.
 func refused(err error) bool {
-	return errors.Is(err, clientconn.ErrPINRequired) || (err != nil && strings.Contains(err.Error(), "匹配码"))
+	return errors.Is(err, clientconn.ErrPINRequired) || (err != nil && strings.Contains(err.Error(), "同一账号"))
 }

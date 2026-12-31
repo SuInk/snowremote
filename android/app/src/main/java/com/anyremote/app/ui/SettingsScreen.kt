@@ -174,7 +174,6 @@ fun SettingsScreen(model: AppModel) {
             if (editingProfile) ProfileEditPage(model.account) { editingProfile = false }
         }
         "signin" -> SignInPage(model, back)
-        "pair" -> PairPage(model, back)
         "keys" -> Dialog(onDismissRequest = back, properties = DialogProperties(usePlatformDefaultWidth = false)) { SshCredentialsScreen(model, back) }
         "about" -> SubPage("关于", back) {
             item {
@@ -222,7 +221,6 @@ private fun MyDevicesPage(model: AppModel, close: () -> Unit) {
     val acct = model.group
     var editingComputer by remember { mutableStateOf<Computer?>(null) }
     var removing by remember { mutableStateOf<GroupDevice?>(null) }
-    var pairing by remember { mutableStateOf(false) }
     val local = GroupDevice(model.deviceId, model.deviceName(), "android", isSelf = true, online = true)
     val computersById = model.computers.first.associateBy { it.id }
     val baseLinked = model.linkedDevices
@@ -312,7 +310,7 @@ private fun MyDevicesPage(model: AppModel, close: () -> Unit) {
                                 Text(title, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Text(status, style = MaterialTheme.typography.bodySmall,
-                                        color = if (connected) PairGreen else MaterialTheme.colorScheme.onSurfaceVariant)
+                                        color = if (connected) Color(0xFF0A9B70) else MaterialTheme.colorScheme.onSurfaceVariant)
                                     if (d.deviceId in hasUnlock) {
                                         Spacer(Modifier.width(4.dp))
                                         Icon(Icons.Outlined.Key, "已保存开机密码", modifier = Modifier.size(14.dp))
@@ -415,7 +413,6 @@ private fun MyDevicesPage(model: AppModel, close: () -> Unit) {
         }
     }
 
-    if (pairing) PairPage(model) { pairing = false }
     when (netSubPage) {
         "tailnet" -> TailnetAccountPage(model) { netSubPage = null }
         "headscale" -> HeadscaleSignInPage(model) { netSubPage = null }
@@ -517,13 +514,6 @@ private fun DisplayPreferencesPage(close: () -> Unit) {
 internal fun SignInPage(model: AppModel, close: () -> Unit) {
     val done = { model.account.error = null; close() }
     Dialog(onDismissRequest = done, properties = DialogProperties(usePlatformDefaultWidth = false)) { SignInScreen(model, done) }
-}
-
-
-@Composable
-internal fun PairPage(model: AppModel, close: () -> Unit) {
-    val done = { close() }
-    Dialog(onDismissRequest = done, properties = DialogProperties(usePlatformDefaultWidth = false)) { PairScreen(model, done) }
 }
 
 /// A full-screen page one level down in 设置, with 返回.
