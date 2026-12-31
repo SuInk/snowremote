@@ -38,3 +38,29 @@ func TestMeasureTellsWhatCame(t *testing.T) {
 	c.rttMs.Store(500)
 	near("never less than the encoding", second(1, 1, time.Second).FrameMs, 5.1)
 }
+
+func TestMeasureDoesNotSpikeOnBurst(t *testing.T) {
+	c := &Client{}
+	now := time.Now()
+	tick := func(frames, bytes int64, after time.Duration, hostFPS float64) protocol.StreamStats {
+		c.recv.frames.Add(frames)
+		c.recv.bytes.Add(bytes)
+		now = now.Add(after)
+		st := protocol.StreamStats{FPS: hostFPS, KBPerFrame: 10}
+		c.measure(&st, now)
+		return st
+	}
+	_ = tick(60, 60<<10, time.Second, 60)
+	_ = tick(60, 60<<10, time.Second, 60)
+	// Two queued StreamStats arrive 10ms apart with a burst of frames after a stall.
+	st1 := tick(80, 80<<10, 10*time.Millisecond, 60)
+	st2 := tick(80, 80<<10, 10*time.Millisecond, 60)
+	if st1.RecvFPS > 60 || st2.RecvFPS > 60 {
+		t.Fatalf("burst spiked RecvFPS: st1=%.1f st2=%.1f", st1.RecvFPS, st2.RecvFPS)
+	}
+	// After a 6s stall where frames queued up in TCP, RecvFPS must still not exceed host FPS.
+	st3 := tick(240, 240<<10, 6*time.Second, 60)
+	if st3.RecvFPS > 60 {
+		t.Fatalf("post-stall burst spiked RecvFPS: %.1f", st3.RecvFPS)
+	}
+}

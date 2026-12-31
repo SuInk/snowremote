@@ -120,32 +120,48 @@ func (c *Client) inTime(vf protocol.VideoFrame) bool {
 type received struct {
 	frames, bytes atomic.Int64
 	// Only for the goroutine that reads the connection: when it was last counted, and that count.
-	at  time.Time
-	was receivedCount
+	at                time.Time
+	was               receivedCount
+	lastFPS, lastKBps float64
 }
 
 type receivedCount struct{ frames, bytes, secs float64 }
+
+// minMeasureWindow prevents queued StreamStats reports that arrive back-to-back after a network
+// stall (a few ms apart) from dividing burst frames by a tiny interval and spiking RecvFPS to
+// hundreds of fps.
+const minMeasureWindow = 500 * time.Millisecond
 
 // measure adds what this end alone can tell: what came, over the last two of the computer's reports,
 // and how old a picture is when it comes. The computer times a picture until it hears that it came,
 // so the way of that answer, half a round trip, is taken off.
 func (c *Client) measure(st *protocol.StreamStats, now time.Time) {
 	r := &c.recv
-	n := receivedCount{frames: float64(r.frames.Swap(0)), bytes: float64(r.bytes.Swap(0))}
-	if !r.at.IsZero() {
-		n.secs = now.Sub(r.at).Seconds()
-	}
-	if n.secs > 5 { // a stream begun again: that time had none
-		n.secs, r.was = 1, receivedCount{}
-	}
-	r.at = now
-	if n.secs > 0 {
-		secs := n.secs + r.was.secs
-		st.RecvFPS = (n.frames + r.was.frames) / secs
-		st.RecvKBps = (n.bytes + r.was.bytes) / 1024 / secs
-		r.was = n
-	} else { // the first report
-		st.RecvFPS, st.RecvKBps = st.FPS, st.FPS*st.KBPerFrame
+	if !r.at.IsZero() && now.Sub(r.at) < minMeasureWindow {
+		st.RecvFPS, st.RecvKBps = r.lastFPS, r.lastKBps
+	} else {
+		n := receivedCount{frames: float64(r.frames.Swap(0)), bytes: float64(r.bytes.Swap(0))}
+		if !r.at.IsZero() {
+			n.secs = now.Sub(r.at).Seconds()
+		}
+		if n.secs > 5 { // a stream begun again: that time had none
+			n.secs, r.was = 1, receivedCount{}
+		}
+		r.at = now
+		if n.secs > 0 {
+			secs := n.secs + r.was.secs
+			fps := (n.frames + r.was.frames) / secs
+			if st.FPS > 0 && fps > st.FPS*1.15 {
+				// A burst of frames queued during a stall cannot exceed what the host sent.
+				fps = st.FPS
+			}
+			st.RecvFPS = fps
+			st.RecvKBps = (n.bytes + r.was.bytes) / 1024 / secs
+			r.was = n
+		} else { // the first report
+			st.RecvFPS, st.RecvKBps = st.FPS, st.FPS*st.KBPerFrame
+		}
+		r.lastFPS, r.lastKBps = st.RecvFPS, st.RecvKBps
 	}
 	if st.DeliveryMs > 0 {
 		st.FrameMs = st.HostMs + max(st.DeliveryMs-float64(c.rttMs.Load())/2, 0.1) // round trips are told in whole ms
