@@ -27,7 +27,7 @@ func TestConnectReportAfterFailure(t *testing.T) {
 	}
 	seq, ctx := c.begin()
 	c.trail.Begin(addr)
-	go c.dial(ctx, seq, addr, nil, "", "", nil, false)
+	go c.dial(ctx, seq, addr, nil, "", "", nil)
 	for end := time.Now().Add(20 * time.Second); time.Now().Before(end) && r.last().Phase != PhaseFailed; {
 		time.Sleep(20 * time.Millisecond)
 	}

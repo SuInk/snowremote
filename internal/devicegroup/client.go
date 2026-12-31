@@ -87,8 +87,8 @@ func (c *Client) State() State {
 	return s
 }
 
-// WithRelay refreshes a reconnect's routes when a computer first reached
-// over LAN has since come online in the group. Direct addresses still race first.
+// WithRelay includes the group route for a known online host, even when
+// the caller only remembered its direct address.
 func (c *Client) WithRelay(routes []string, hostID string) []string {
 	if hostID == "" || slices.ContainsFunc(routes, func(ep string) bool { return Target(ep) == hostID }) {
 		return routes
@@ -228,7 +228,24 @@ func connect(ctx context.Context, store *auth.Store, d Device, op, target string
 	u.Path += Path + op
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	ws, _, err := websocket.DefaultDialer.DialContext(ctx, u.String(), nil)
+	// DialContext sets the upgrade deadline, but cancellation alone does not
+	// interrupt a blocked HTTP response. Release a losing relay immediately,
+	// including while it is still waiting for the WebSocket upgrade.
+	dialer := *websocket.DefaultDialer
+	var stopUpgrade func() bool
+	if op == "dial" {
+		dialer.NetDialContext = func(dctx context.Context, network, addr string) (net.Conn, error) {
+			conn, err := (&net.Dialer{}).DialContext(dctx, network, addr)
+			if err == nil {
+				stopUpgrade = context.AfterFunc(ctx, func() { _ = conn.Close() })
+			}
+			return conn, err
+		}
+	}
+	ws, _, err := dialer.DialContext(ctx, u.String(), nil)
+	if stopUpgrade != nil {
+		stopUpgrade()
+	}
 	if err != nil {
 		return nil, err
 	}

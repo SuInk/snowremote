@@ -30,7 +30,7 @@ func (c *Core) OpenSplit(id string, listener Listener) *Core {
 		sessions: c.sessions, listener: listener, expectHost: id, splitDone: make(chan struct{}),
 		state: StateEvent{Phase: PhaseConnecting}, frames: make(chan protocol.VideoFrame, 1),
 		video: make(chan protocol.VideoFrame, 120), audio: make(chan protocol.VideoFrame, 32)}
-	side.dial(context.Background(), 0, "", nil, id, "", nil, false)
+	side.dial(context.Background(), 0, "", nil, id, "", nil)
 	if side.client() == nil {
 		return nil
 	}

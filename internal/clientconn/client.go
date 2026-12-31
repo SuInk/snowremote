@@ -177,6 +177,8 @@ type ConnectOptions struct {
 	OnApproval func(code string, host protocol.HostInfo)
 	// Context, when set, ends the handshake as it ends, also while the computer's person decides.
 	Context context.Context
+	// Prepared is the single-use transport selected by RaceTransport. Connect owns it.
+	Prepared *Prepared
 	// PreDialedConn, when set, is an already-established TCP socket to Endpoint (e.g. from
 	// RaceEndpoints), consumed once on the initial attempt to avoid a second TCP handshake RTT.
 	PreDialedConn       net.Conn
@@ -269,26 +271,26 @@ func readApprovalCode(sec *securechan.Channel, commit, own string) (string, erro
 }
 
 func Connect(opts ConnectOptions) (*Client, protocol.StateSnapshot, error) {
-	if opts.Context != nil && opts.Context.Err() != nil {
-		if opts.PreDialedConn != nil {
+	pre := opts.Prepared
+	if opts.PreDialedConn != nil {
+		if pre == nil {
+			pre = &Prepared{endpoint: strings.TrimSpace(opts.Endpoint), tcp: opts.PreDialedConn, via: opts.PreDialedViaTailnet}
+		} else {
 			_ = opts.PreDialedConn.Close()
 		}
+	}
+	defer pre.Close()
+	opts.Prepared, opts.PreDialedConn = nil, nil
+	if opts.Context != nil && opts.Context.Err() != nil {
 		return nil, protocol.StateSnapshot{}, opts.Context.Err()
 	}
 	if c, s := opts.Sessions.take(opts); c != nil {
-		if opts.PreDialedConn != nil {
-			_ = opts.PreDialedConn.Close()
-		}
 		return c, s, nil
 	}
 	if opts.RetainedOnly {
 		return nil, protocol.StateSnapshot{}, ErrHostDisconnected
 	}
-	pre := opts.PreDialedConn
-	preVia := opts.PreDialedViaTailnet
-	opts.PreDialedConn = nil
-	opts.PreDialedViaTailnet = false
-	cli, snap, err := connect(opts, nil, pre, preVia)
+	cli, snap, err := connect(opts, nil, pre)
 	var cw *chainWanted
 	if !errors.As(err, &cw) {
 		return cli, snap, err
@@ -297,7 +299,7 @@ func Connect(opts ConnectOptions) (*Client, protocol.StateSnapshot, error) {
 	if len(tail) == 0 || len(tail) > protocol.MaxChainTail {
 		return nil, protocol.StateSnapshot{Host: cw.host}, ErrPINRequired
 	}
-	cli, snap, err = connect(opts, tail, nil, false)
+	cli, snap, err = connect(opts, tail, nil)
 	if errors.As(err, &cw) {
 		err = ErrPINRequired
 	}
@@ -305,71 +307,29 @@ func Connect(opts ConnectOptions) (*Client, protocol.StateSnapshot, error) {
 }
 
 // connect makes one connection; tail is the account chain records the computer asked for, if any.
-func connect(opts ConnectOptions, tail []devicechain.Record, preConn net.Conn, preViaTailnet bool) (*Client, protocol.StateSnapshot, error) {
-	defer func() {
-		if preConn != nil {
-			_ = preConn.Close()
-		}
-	}()
+func connect(opts ConnectOptions, tail []devicechain.Record, pre *Prepared) (*Client, protocol.StateSnapshot, error) {
 	ep, wsURL := normalizeClientWSURL(opts.Endpoint)
-
-	dialTimeout := clientHandshakeTimeout
-	if opts.DialTimeout > 0 {
-		dialTimeout = opts.DialTimeout
-	}
-
-	// A tailnet address goes through the in-process Tailscale node when it runs (internal/tailnet).
-	var viaTailnet atomic.Bool
-	var heard *heardConn
-	dialer := websocket.Dialer{
-		NetDialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-			if preConn != nil {
-				c := preConn
-				preConn = nil
-				viaTailnet.Store(preViaTailnet)
-				heard = &heardConn{Conn: c, wait: clientReadTimeout}
-				return heard, nil
-			}
-			wait := dialTimeout
-			if opts.TCPTimeout > 0 {
-				wait = min(wait, opts.TCPTimeout)
-			}
-			ctx, cancel := context.WithTimeout(ctx, wait)
-			defer cancel()
-			conn, viaNode, err := tailnet.Dial(ctx, network, addr)
-			viaTailnet.Store(viaNode)
-			if err != nil {
-				return nil, err
-			}
-			heard = &heardConn{Conn: conn, wait: clientReadTimeout}
-			return heard, nil
-		},
-		HandshakeTimeout:  dialTimeout,
-		EnableCompression: false, // TLS records are incompressible
-	}
-	id := opts.Store.Identity()
-	var ws *websocket.Conn
-	var err error
 	if target := devicegroup.Target(ep); target != "" {
 		if opts.ExpectedHostID != "" && opts.ExpectedHostID != target {
 			return nil, protocol.StateSnapshot{}, securechan.ErrHostIDMismatch
 		}
 		opts.ExpectedHostID = target
-		ctx := opts.Context
-		if ctx == nil {
-			ctx = context.Background()
-		}
-		ws, err = devicegroup.Dial(ctx, opts.Store, target)
-		if err == nil {
-			heard = &heardConn{Conn: ws.UnderlyingConn(), wait: clientReadTimeout}
-		}
-	} else {
-		ws, _, err = dialer.Dial(wsURL, nil)
 	}
-	if err != nil {
+	if pre == nil {
+		pre = &Prepared{endpoint: ep}
+	} else if pre.endpoint != ep {
+		return nil, protocol.StateSnapshot{}, securechan.ErrHostIDMismatch
+	}
+	ctx := opts.Context
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := pre.open(ctx, opts.Store, opts.DialTimeout, opts.TCPTimeout); err != nil {
 		return nil, protocol.StateSnapshot{}, err
 	}
-
+	ws, heard := pre.ws, pre.heard
+	pre.ws = nil // now owned by the handshake, then by Client
+	id := opts.Store.Identity()
 	if opts.Context != nil {
 		defer context.AfterFunc(opts.Context, func() { _ = ws.Close() })()
 	}
@@ -632,7 +592,7 @@ func connect(opts ConnectOptions, tail []devicechain.Record, preConn net.Conn, p
 	}
 
 	c.forceTCP.Store(opts.ForceTCP)
-	c.viaTailnet = viaTailnet.Load()
+	c.viaTailnet = pre.via
 	c.lanInput = localControlLink(ws.RemoteAddr(), c.viaTailnet)
 	if c.dialUDP = opts.DialUDP; c.dialUDP == nil {
 		c.dialUDP = tailnet.DialUDP

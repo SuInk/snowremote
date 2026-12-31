@@ -251,7 +251,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 0.2.26;
+				MARKETING_VERSION = 0.2.28;
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-lresolv",
@@ -281,7 +281,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 0.2.26;
+				MARKETING_VERSION = 0.2.28;
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-lresolv",

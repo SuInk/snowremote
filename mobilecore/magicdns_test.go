@@ -21,13 +21,13 @@ func TestMagicDNSSavedRoutes(t *testing.T) {
 			}
 			return updated
 		}
-		got, preferred := route.candidates(t.Context(), []string{lan, old, updated}, old, resolve)
-		if !slices.Equal(got, []string{updated, lan, old}) || preferred != updated {
-			t.Fatal(got, preferred)
+		got, lookup := route.candidates([]string{lan, old}, resolve)
+		if !slices.Equal(got, []string{lan, old}) || lookup(t.Context()) != updated {
+			t.Fatal(got)
 		}
-		got, preferred = route.candidates(t.Context(), []string{lan}, lan, func(context.Context, string, string) string { return "" })
-		if !slices.Equal(got, []string{lan, old}) || preferred != lan {
-			t.Fatal(got, preferred)
+		got, lookup = route.candidates([]string{lan}, func(context.Context, string, string) string { return "" })
+		if !slices.Equal(got, []string{lan, old}) || lookup(t.Context()) != "" {
+			t.Fatal(got)
 		}
 	}
 	c.SetSavedComputers("[]")
@@ -35,8 +35,8 @@ func TestMagicDNSSavedRoutes(t *testing.T) {
 		t.Fatal("forgotten device retained")
 	}
 	c.SetSavedComputers(`[{"hostId":"` + id + `","endpoints":"` + old + `"}]`)
-	got, preferred := c.savedRoutes[id].candidates(t.Context(), []string{old}, "", nil)
-	if !slices.Equal(got, []string{old}) || preferred != "" {
+	got, lookup := c.savedRoutes[id].candidates([]string{old}, nil)
+	if !slices.Equal(got, []string{old}) || lookup != nil {
 		t.Fatal("old record changed")
 	}
 }

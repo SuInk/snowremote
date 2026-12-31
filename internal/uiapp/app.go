@@ -1440,6 +1440,8 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 	expect := a.desiredHost
 	if isAutoResume {
 		cands = clientconn.ResumeEndpoints(cands, expect, a.group)
+	} else if a.group != nil && securechan.IsHostID(expect) {
+		cands = a.group.WithRelay(cands, expect)
 	}
 	if expect != "" {
 		a.trail.Begin(expect)
@@ -1450,15 +1452,14 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 		defer dialCancel()
 		began := time.Now()
 		ep := endpoint
-		var preConn net.Conn
-		var preVia bool
+		var preConn *clientconn.Prepared
 		reuse := a.sessions().Has(expect)
 		if !reuse {
-			ep, preConn, preVia = clientconn.RaceEndpoints(dialCtx, cands)
+			ep, preConn = clientconn.RaceTransport(dialCtx, cands, clientconn.RaceOptions{ExpectedHostID: expect, Store: a.authStore})
 		}
 		if dialCtx.Err() != nil {
 			if preConn != nil {
-				_ = preConn.Close()
+				preConn.Close()
 			}
 			return
 		}
@@ -1667,20 +1668,19 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 		began = time.Now()
 		dialWait, tcpWait := clientconn.Patience(ep, len(clientconn.DedupeEndpoints(cands)) > 1, preConn != nil)
 		cli, snap, err := clientconn.Connect(clientconn.ConnectOptions{
-			Sessions:            a.sessions(),
-			Endpoint:            ep,
-			DialTimeout:         dialWait,
-			TCPTimeout:          tcpWait,
-			Store:               a.authStore,
-			ICEServers:          protocol.DefaultSTUN(),
-			ForceTCP:            forceTCP,
-			PreDialedConn:       preConn,
-			PreDialedViaTailnet: preVia,
-			ExpectedHostID:      expect,
-			Callbacks:           makeCallbacks(),
-			Context:       dialCtx,
-			UserInitiated: mayAsk,
-			AskApproval:   mayAsk,
+			Sessions:       a.sessions(),
+			Endpoint:       ep,
+			DialTimeout:    dialWait,
+			TCPTimeout:     tcpWait,
+			Store:          a.authStore,
+			ICEServers:     protocol.DefaultSTUN(),
+			ForceTCP:       forceTCP,
+			Prepared:       preConn,
+			ExpectedHostID: expect,
+			Callbacks:      makeCallbacks(),
+			Context:        dialCtx,
+			UserInitiated:  mayAsk,
+			AskApproval:    mayAsk,
 		})
 		if err != nil && dialCtx.Err() == nil {
 			a.trail.Tried(ep, time.Since(began), err)
@@ -1704,7 +1704,7 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 					ICEServers:  protocol.DefaultSTUN(),
 					ForceTCP:    forceTCP,
 					Callbacks:   makeCallbacks(),
-					Context: dialCtx, ExpectedHostID: expect, UserInitiated: mayAsk, AskApproval: mayAsk,
+					Context:     dialCtx, ExpectedHostID: expect, UserInitiated: mayAsk, AskApproval: mayAsk,
 				})
 				if err != nil && dialCtx.Err() == nil {
 					a.trail.Tried(fb, time.Since(began), err)
