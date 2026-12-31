@@ -16,7 +16,8 @@ echo "::add-mask::$pass"
 security create-keychain -p "$pass" "$kc"
 security set-keychain-settings -lut 7500 "$kc"
 security unlock-keychain -p "$pass" "$kc"
-security import "$p12" -k "$kc" -P "$MACOS_CERT_PASSWORD" -T /usr/bin/codesign >/dev/null
+# mktemp uses a random suffix, so security cannot infer the certificate format.
+security import "$p12" -f pkcs12 -k "$kc" -P "$MACOS_CERT_PASSWORD" -T /usr/bin/codesign >/dev/null
 unset MACOS_CERT_PASSWORD
 security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$pass" "$kc" >/dev/null
 security list-keychains -d user -s "$kc" "$HOME/Library/Keychains/login.keychain-db"
