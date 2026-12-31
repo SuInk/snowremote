@@ -703,19 +703,25 @@ private fun ComputerRow(model: AppModel, c: Computer, currentId: String, ask: (G
         }
     }
     Box {
-      val haptic = LocalHapticFeedback.current
-      val isOffline = c.reach == Computer.Reach.OFFLINE && !isCurrent && !model.retainedHost(c.id)
-      val badge: Pair<String, Color>? = when {
-          shown != null -> shown.label to Color(0xFFFF9F0A)
-          isCurrent && conn.connecting -> say("连接中", "Connecting") to Color(0xFFFF9F0A)
-          (isCurrent && conn.connected) || model.retainedHost(c.id) -> say("已连接", "Connected") to Color(0xFF30D158)
-          c.found -> say("在线", "Online") to Color(0xFF30D158)
-          else -> null
-      }
-      Column(Modifier.fillMaxWidth().then(if (edit != null) Modifier.toggleable(edit.ticked, role = Role.Checkbox) { edit.toggle() } else Modifier.tapOrHold(onTap = { tap() }, onMenu = { menu = true }) { haptic.performHapticFeedback(HapticFeedbackType.LongPress) })) {
+        val haptic = LocalHapticFeedback.current
+        val isOffline = c.reach == Computer.Reach.OFFLINE && !isCurrent && !model.retainedHost(c.id)
+        val badge: Pair<String, Color>? = when {
+            shown != null -> shown.label to Color(0xFFFF9F0A)
+            isCurrent && conn.connecting -> say("连接中", "Connecting") to Color(0xFFFF9F0A)
+            (isCurrent && conn.connected) || model.retainedHost(c.id) -> say("已连接", "Connected") to Color(0xFF30D158)
+            c.found -> say("在线", "Online") to Color(0xFF30D158)
+            else -> null
+        }
+        val interaction = if (edit != null) {
+            Modifier.toggleable(edit.ticked, role = Role.Checkbox) { edit.toggle() }
+        } else {
+            Modifier.tapOrHold(onTap = { tap() }, onMenu = { menu = true }) {
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+            }
+        }
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().then(interaction),
         ) {
             if (edit != null) {
                 Box(Modifier.padding(start = 8.dp)) { RowTick(edit) }
@@ -762,8 +768,6 @@ private fun ComputerRow(model: AppModel, c: Computer, currentId: String, ask: (G
                 GroupMenu(model, listOf(c.id), groups, { groups = false }, ask)
             }
         }
-        if (isCurrent && model.stuck && !conn.connected && edit == null) StuckFeedback(model, "比平时慢，还在试。反馈给我们", Modifier.padding(start = 16.dp, bottom = 6.dp))
-      }
     }
 }
 
