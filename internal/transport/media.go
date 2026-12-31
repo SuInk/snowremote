@@ -106,6 +106,8 @@ type mediaSender struct {
 	ask       bool       // one is to be sent
 	got       float64    // bytes a second arriving
 	lately    [5]float64 // got over the last second, newest first
+	goodRate  float64    // last delivery rate on this path without a queue
+	goodRTT   time.Duration
 }
 
 func newMediaSender(write func([]byte)) *mediaSender {
@@ -151,6 +153,7 @@ func (s *mediaSender) send(win uint32, raw []byte, key bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if key {
+		s.resumeAfterStandby(now)
 		for _, p := range s.queue {
 			if p.win == win && p.body[14]&mediaKeyFlag != 0 {
 				return ErrFrameSkipped // the last keyframe is still leaving: replacing it, none would ever get there
@@ -199,6 +202,35 @@ func (s *mediaSender) send(win uint32, raw []byte, key bool) error {
 	}
 	s.kick()
 	return nil
+}
+
+// A congested path can spend seconds on standby at its last reduced rate.
+// On the first keyframe back, start no faster than this path has delivered
+// before, and never above the normal startup rate. Probes alone cannot
+// establish bandwidth, so require a previous sample and a full idle period.
+func (s *mediaSender) resumeAfterStandby(now time.Time) {
+	if s.rate >= s.goodRate || s.waiting != 0 || s.low != s.seq+1 || now.Sub(s.ackAt) < mediaSilence {
+		return
+	}
+	replies := 0
+	for i := len(s.asks) - 1; i >= 0; i-- {
+		a := s.asks[i]
+		age := now.Sub(a.at)
+		if age > time.Second {
+			break
+		}
+		if a.took == 0 && age < AskEvery && i == len(s.asks)-1 {
+			continue // newest probe may still be in flight
+		}
+		if a.took == 0 || a.took > s.goodRTT+20*time.Millisecond {
+			return
+		}
+		replies++
+	}
+	if replies >= 3 {
+		s.rate = s.goodRate
+		s.ackAt, s.ackBytes = now, 0
+	}
 }
 
 // parity is how many parity chunks go with k chunks: none while nothing is lost, near by (sending
@@ -448,6 +480,9 @@ func (s *mediaSender) pace(delay uint32, now time.Time) {
 			}
 			heavy = l > 0.2 && s.lossN >= 30
 			s.lossN, s.lostN = 0, 0
+		}
+		if !heavy && queued < 20 && s.got >= mediaTelling && dt < mediaSilence && now.Sub(s.cutAt) > time.Second {
+			s.goodRate, s.goodRTT = min(s.got, mediaRate0), s.rtt
 		}
 		s.ackBytes, s.ackAt = 0, now
 	}
