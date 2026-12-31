@@ -503,8 +503,8 @@ data class ConnectFailure(
                     )
                 } else {
                     ConnectFailure(
-                        say("连接失败", "Connection failed"), say(t, "The computer may be off, or not on this network."),
-                        say("看看电脑是不是开着、连着网。", "Check that it is on and online."),
+                        say("连接失败", "Connection failed"), say(t, "Could not reach the computer."),
+                        say("请确认电脑已开机并运行 SnowRemote；跨网请开启内置 Tailscale 或处于同一网络。", "Check that the computer is on and running SnowRemote. Across networks, enable built-in Tailscale or join the same network."),
                         offerSignIn = signedOut,
                         offerTailscale = !onTailscale,
                         offerFeedback = true,
