@@ -53,11 +53,11 @@ enum class ScreenDrag {
 }
 
 /// What two fingers on the picture do, told from how they move from where they came down: together,
-/// they scroll or move the picture; apart or closer, they zoom. Two fingers never move quite alike,
+/// they scroll the remote content at any scale; apart or closer, they zoom. Two fingers never move quite alike,
 /// so scrolling isn't taken for a pinch, nor a pinch for scrolling. Until it is clear nothing moves,
 /// and they may still be a tap. The iPhone app has the same rules (ScreenDrag.swift).
 internal class TwoFingers {
-    enum class Kind { MOVE, PINCH }
+    enum class Kind { SCROLL, PINCH }
 
     var kind: Kind? = null
         private set
@@ -77,11 +77,11 @@ internal class TwoFingers {
             null -> if (apart >= 12f && apart > far) {
                 kind = Kind.PINCH
             } else if (far >= 8f) {
-                kind = Kind.MOVE
+                kind = Kind.SCROLL
                 sideways = abs(x) * 2 >= abs(y)
                 upDown = abs(y) * 2 >= abs(x)
             }
-            Kind.MOVE -> if (apart >= 36f && apart > far) kind = Kind.PINCH // a pinch that began slanting
+            Kind.SCROLL -> if (apart >= 36f && apart > far) kind = Kind.PINCH // a pinch that began slanting
             Kind.PINCH -> {}
         }
     }

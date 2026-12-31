@@ -23,6 +23,8 @@ EQUIVALENTS = {
     "AccountGoogleBegin": {"AccountGoogleNonce"},
     "AccountGoogleFinish": {"AccountGoogleSignIn"},
     "AccountGoogleLinkFinish": {"AccountGoogleLink"},
+    # Android pins the microphone permission result to the selected host.
+    "StartMicrophone": {"StartHostMicrophone"},
 }
 
 

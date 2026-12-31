@@ -1,15 +1,11 @@
-# 说话：把手机当电脑的麦克风
+# 把安卓手机当 Windows 电脑的麦克风
 
-> 这个功能暂时隐藏。恢复时把 `internal/platform/platform.go` 里的 `OfferMicrophone` 改成 `true`，再把本页放回 README。
-
-更新手机和电脑上的 SnowRemote。手机连接电脑，进入远程画面，点工具栏「说话」，确认「开始说话」并允许麦克风权限。Skydive 也可以使用控制栏的波形按钮。手机红色传音栏会显示电脑返回的接收方式。
+更新两端的 SnowRemote。用安卓手机连接 Windows 电脑，进入远程画面，点「更多 → 麦克风」。核对电脑名称，点「开始传音」并允许录音。红色传音栏会显示电脑返回的接收方式。切换电脑后需要重新确认。
 
 | 电脑环境 | 如何收听 |
 | --- | --- |
-| Linux 桌面 | 以桌面登录用户运行 SnowRemote。开始说话后在应用中选择 **AnyRemote Mic**。停止时设备自动移除。支持已有的 PipeWire 和带 `module-pipe-source` 的 PulseAudio。 |
-| Windows 系统麦克风 | 在 SnowRemote 的「设置 → 设备连接 → 手机麦克风设备」中点「安装驱动…」。已有标准 VB-CABLE 时可直接在应用里选 **CABLE Output**。 |
+| 语音通话或会议应用 | 在 Windows 上安装 VB-CABLE，然后在应用中选择 **CABLE Output**。可在 SnowRemote 的「设置 → 设备连接 → 手机麦克风设备」中检测，未安装时可从这里访问驱动官网。 |
 | Windows 无虚拟音频线 | 直接向当前 Windows 账户的本机命名管道 `\\.\pipe\AnyRemoteMic` 提供实时 WAV 流。适用于支持流式音频的 Agent。只接受系统麦克风的应用需要已有的虚拟音频设备。 |
-| macOS | 不再内置虚拟麦克风插件。附近的 iPhone 可通过 [Apple 连续互通](https://support.apple.com/zh-cn/guide/mac-help/mchl77879b8a/mac) 直接作为输入设备。 |
 
 应用需要打开语音模式，例如 Skydive 的 Start Voice。只接收文字的接口无法收听。请保持日常使用的扬声器输出。系统默认输出不会更改，也不会在找不到指定设备时把声音播放到扬声器。
 
@@ -19,13 +15,13 @@
 
 ## Windows 虚拟麦克风
 
-Windows 桌面安装版和便携版内置 [VB-Audio 的 VB-CABLE 标准版](https://www.vb-cable.com/)原包。VB-CABLE 是捐赠软件，欢迎到官网支持作者。专业环境分发前请查阅 [VB-Audio 授权条款](https://vb-audio.com/Services/licensing.htm)。
+包含驱动的 Windows 版本使用 [VB-Audio 的 VB-CABLE 标准版](https://www.vb-cable.com/)原包。VB-CABLE 是捐赠软件，欢迎到官网支持作者。专业环境分发前请查阅 [VB-Audio 授权条款](https://vb-audio.com/Services/licensing.htm)。
 
 1. 在电脑上点击「安装驱动…」后，SnowRemote 会核对内置原包和安装程序签名。确认 Windows 管理员授权，在 VB-Audio 窗口中点击 **Install Driver**。完成后保存工作并重启电脑。手机传音不会自动触发安装。
-2. 在 Windows「设置 → 系统 → 声音」中确认日常扬声器仍是默认输出。连接电脑后在手机上点「说话」。SnowRemote 会将声音写入 **CABLE Input**，请在需要收听的应用中选择 **CABLE Output** 作为麦克风。
+2. 在 Windows「设置 → 系统 → 声音」中确认日常扬声器仍是默认输出。连接电脑后在手机上点「麦克风」。SnowRemote 会将声音写入 **CABLE Input**，请在需要收听的应用中选择 **CABLE Output** 作为麦克风。
 3. 如要移除驱动，先停止传音并切换回日常麦克风，在 Windows「已安装的应用」中卸载 VB-CABLE，然后重启。卸载 SnowRemote 不会自动删除其他应用可能共用的音频驱动。
 
-**检查收音设备**　在「手机麦克风设备」中点「重新检测」。检测只读取音频设备名称，不会录音或播放声音。缺少 CABLE Input 时检查播放设备，缺少 CABLE Output 时检查录音设备。设备重名或编号不匹配时，只保留一对同编号且使用原名的设备处于启用状态。调整后请停止传音，再重新点「说话」，确认手机显示 **CABLE Output**。
+**检查收音设备**　在「手机麦克风设备」中点「重新检测」。检测只读取音频设备名称，不会录音或播放声音。缺少 CABLE Input 时检查播放设备，缺少 CABLE Output 时检查录音设备。设备重名或编号不匹配时，只保留一对同编号且使用原名的设备处于启用状态。调整后请停止传音，再重新点「麦克风」，确认手机显示 **CABLE Output**。
 
 如果手机显示「Windows 本机管道」，可在电脑设置页点「复制地址」，让支持流式 WAV 的本机程序读取。只接收系统麦克风的应用需要先启用虚拟音频设备。
 

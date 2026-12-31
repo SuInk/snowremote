@@ -24,9 +24,24 @@ type Microphone struct {
 
 // StartMicrophone opens the computer's virtual input. Call off the UI thread.
 func (c *Core) StartMicrophone(rate int) (*Microphone, error) {
+	return c.startMicrophone("", rate)
+}
+
+// StartHostMicrophone pins a delayed permission result to the computer the user selected.
+func (c *Core) StartHostMicrophone(hostID string, rate int) (*Microphone, error) {
+	if hostID == "" {
+		return nil, errors.New("未选择电脑")
+	}
+	return c.startMicrophone(hostID, rate)
+}
+
+func (c *Core) startMicrophone(hostID string, rate int) (*Microphone, error) {
 	c.mu.Lock()
-	cli, enabled := c.cli, c.state.Host.Microphone
+	cli, enabled, id := c.cli, c.state.Host.Microphone, c.state.Host.HostID
 	c.mu.Unlock()
+	if hostID != "" && hostID != id {
+		return nil, errors.New("连接已切换，请重新确认传音")
+	}
 	if cli == nil || !enabled {
 		return nil, errors.New("这台电脑还不能用手机当麦克风，请更新它的 SnowRemote")
 	}

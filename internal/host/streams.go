@@ -173,6 +173,20 @@ func (c *clientConn) settlePrimaryLocked() {
 	}
 }
 
+// A failed display capture or closing just the desktop pane must not leave
+// the physical screens covered while only app windows remain.
+func (c *clientConn) releaseUnusedCurtain() {
+	c.streamMu.Lock()
+	for id := range c.streams {
+		if protocol.IsDisplayStream(id) {
+			c.streamMu.Unlock()
+			return
+		}
+	}
+	c.streamMu.Unlock()
+	c.srv.setPrivacy(c, false, false)
+}
+
 // stopWindowStream stops one window's stream (0: all of them).
 func (c *clientConn) stopWindowStream(winID uint32) {
 	c.streamMu.Lock()
@@ -185,6 +199,9 @@ func (c *clientConn) stopWindowStream(winID uint32) {
 	}
 	c.settlePrimaryLocked()
 	c.streamMu.Unlock()
+	if protocol.IsDisplayStream(winID) {
+		c.releaseUnusedCurtain()
+	}
 	for _, s := range stop {
 		s.cancel()
 	}

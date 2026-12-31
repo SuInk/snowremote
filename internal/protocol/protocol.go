@@ -182,6 +182,8 @@ type HostInfo struct {
 	WindowVoice bool `json:"window_voice,omitempty"`
 	// Supports sending continuous PCM to a virtual microphone. The driver may be offline.
 	Microphone bool `json:"microphone,omitempty"`
+	// PrivacyCurtain lets controllers distinguish capable Windows hosts from older ones.
+	PrivacyCurtain bool `json:"privacy_curtain,omitempty"`
 	// Skydive is available through the Mac's ChatGPT desktop app.
 	Skydive bool `json:"skydive,omitempty"`
 	// InputAck: the computer answers for numbered keys and text (InputEvent.Seq).
@@ -748,6 +750,9 @@ type StartWindowStreamRequest struct {
 	// Privacy, for a whole display, covers the computer's own screens while the stream runs (隐私
 	// 屏保): people by the computer don't see what is done from the device, which still does.
 	Privacy bool `json:"privacy,omitempty"`
+	// Older controllers default Privacy to true even for Windows. Require a separate
+	// opt-in from a viewer that handles local dismissal.
+	InteractivePrivacy bool `json:"interactive_privacy,omitempty"`
 	// Boost lets the computer send far more than usual (a higher bitrate, MaxFPS over 60) while
 	// the network has room. Devices leave it off where traffic costs or is shared: on a metered
 	// network, or through a relay.
@@ -775,8 +780,9 @@ func (r StartWindowStreamRequest) WithFitExact(on bool) StartWindowStreamRequest
 }
 
 // WithPrivacy is the request asking for the privacy curtain when it is for a whole display.
-func (r StartWindowStreamRequest) WithPrivacy(on bool) StartWindowStreamRequest {
+func (r StartWindowStreamRequest) WithPrivacy(on, interactive bool) StartWindowStreamRequest {
 	r.Privacy = on && IsDisplayStream(r.WindowID)
+	r.InteractivePrivacy = r.Privacy && interactive
 	return r
 }
 

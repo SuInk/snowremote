@@ -1,5 +1,7 @@
 package com.anyremote.app.stream
 
+import com.anyremote.app.core.say
+
 /// Something 定制工具栏 orders, hides and adds back. The ids are what the phone keeps; the iPhone app
 /// has the same ones and the same rules (StreamBar.swift).
 interface EditableItem {
@@ -23,7 +25,7 @@ enum class StreamBarItem(
     SPLIT("split", "分屏", null, true),
     FILES("files", "传文件"),
     SKYDIVE("skydive", "Skydive"),
-    MICROPHONE("microphone", "说话", null, true),
+    MICROPHONE("microphone", say("麦克风", "Mic"), null, true),
     VOICE("voice", "听写"),
     KEYBOARD("keyboard", "键盘"),
     // Not in the row until added.

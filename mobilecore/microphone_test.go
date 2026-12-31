@@ -61,8 +61,10 @@ func connectMicReader(t *testing.T, address string) net.Conn {
 }
 
 func TestMicrophoneRoundTrip(t *testing.T) {
+	old := platform.OfferMicrophone
+	defer func() { platform.OfferMicrophone = old }()
 	platform.OfferMicrophone = true
-	defer func() { platform.OfferMicrophone = false }()
+
 	m := &micMac{address: make(chan string, 1), stopped: make(chan bool, 3)}
 	srv, err := host.NewServer(host.Config{ListenAddr: "127.0.0.1:0", ConfigDir: t.TempDir(), FixedPIN: "12345678", Platform: m})
 	if err != nil {
@@ -88,7 +90,10 @@ func TestMicrophoneRoundTrip(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	for _, disconnect := range []bool{false, true} {
-		mic, err := c.StartMicrophone(48000)
+		if _, err := c.StartHostMicrophone("other-host", 48000); err == nil {
+			t.Fatal("accepted permission for a different computer")
+		}
+		mic, err := c.StartHostMicrophone(c.host().HostID, 48000)
 		if err != nil {
 			t.Fatal(err)
 		}

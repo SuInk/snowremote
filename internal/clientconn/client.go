@@ -144,6 +144,8 @@ type Client struct {
 	fitExact    atomic.Bool       // displayFit is the very size, not a shape (SetDisplaySize)
 	displayFit  atomic.Uint64     // the screen whole displays are shaped to: width<<32 | height, points
 
+	interactivePrivacy atomic.Bool // handles local dismissal notices
+
 	// Smart Input Coalescer State
 	inputMu       sync.Mutex
 	inputWake     chan struct{}
@@ -771,7 +773,7 @@ func (c *Client) StartWindowStreamAlongside(windowID uint32, maxFPS, maxWidth, q
 		Boost:        !c.noBoost.Load(),
 		PointerShape: c.callbacks().OnPointerShape != nil,
 		Add:          true,
-	}.WithFit(c.DisplayFit()).WithFitExact(c.fitExact.Load()).WithPrivacy(c.privacy.Load()))
+	}.WithFit(c.DisplayFit()).WithFitExact(c.fitExact.Load()).WithPrivacy(c.privacy.Load(), c.interactivePrivacy.Load()))
 }
 
 // StopOneWindowStream stops one window's stream, leaving the others.
@@ -791,7 +793,7 @@ func (c *Client) StartWindowStreamEx(windowID uint32, maxFPS, maxWidth, quality 
 		Codec:        c.StreamCodec(),
 		Boost:        !c.noBoost.Load(),
 		PointerShape: c.callbacks().OnPointerShape != nil,
-	}.WithFit(c.DisplayFit()).WithFitExact(c.fitExact.Load()).WithPrivacy(c.privacy.Load()))
+	}.WithFit(c.DisplayFit()).WithFitExact(c.fitExact.Load()).WithPrivacy(c.privacy.Load(), c.interactivePrivacy.Load()))
 }
 
 func (c *Client) UpdateWindowStream(windowID uint32, maxFPS, maxWidth, quality int, showCursor bool) error {
@@ -810,7 +812,7 @@ func (c *Client) UpdateWindowStreamEx(windowID uint32, maxFPS, maxWidth, quality
 		Codec:        c.StreamCodec(),
 		Boost:        !c.noBoost.Load(),
 		PointerShape: c.callbacks().OnPointerShape != nil,
-	}.WithFit(c.DisplayFit()).WithFitExact(c.fitExact.Load()).WithPrivacy(c.privacy.Load()))
+	}.WithFit(c.DisplayFit()).WithFitExact(c.fitExact.Load()).WithPrivacy(c.privacy.Load(), c.interactivePrivacy.Load()))
 }
 
 // SetStreamCodec picks how window streams come: "h264" for video, "" for JPEG pictures.
@@ -842,6 +844,9 @@ func (c *Client) storeFit(width, height int) {
 // SetBoost says whether the computer may send far more than usual while the network has room (it
 // may unless told otherwise). It goes with the next start or update of a stream.
 func (c *Client) SetBoost(on bool) { c.noBoost.Store(!on) }
+
+// SetInteractivePrivacy opts into curtains with local dismissal and failure notices.
+func (c *Client) SetInteractivePrivacy(on bool) { c.interactivePrivacy.Store(on) }
 
 // SetPrivacy asks the computer to cover its own screens while it streams a whole display (隐私
 // 屏保). It goes with the next start or update of a display's stream.

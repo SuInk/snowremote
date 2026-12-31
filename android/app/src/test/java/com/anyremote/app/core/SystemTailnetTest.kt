@@ -21,7 +21,12 @@ class SystemTailnetTest {
 
     @Test fun missingAddressExplainsSystemTailscale() {
         val state = ConnectionState(phase = "failed", errorCode = "network")
-        assertTrue(ConnectFailure.of(state, signedOut = false).tip.contains("Tailscale"))
-        assertFalse(ConnectFailure.of(state.copy(endpoint = "192.168.1.2:24946"), signedOut = false).tip.contains("Tailscale"))
+        val missing = ConnectFailure.of(state, signedOut = false)
+        val known = ConnectFailure.of(state.copy(endpoint = "192.168.1.2:24946"), signedOut = false)
+        assertTrue(missing.tip.contains("系统 Tailscale"))
+        assertTrue(missing.offerManualAddress)
+        assertFalse(known.tip.contains("系统 Tailscale"))
+        assertFalse(known.offerManualAddress)
+        assertTrue(known.tip.contains("内置 Tailscale"))
     }
 }

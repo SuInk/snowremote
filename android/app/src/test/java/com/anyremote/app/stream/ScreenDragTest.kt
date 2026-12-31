@@ -77,10 +77,10 @@ class ScreenDragTest {
         two.feed(3f, -5f, 6f)
         assertEquals(null, two.kind) // shaky fingers, still a tap
         two.feed(2f, -20f, 9f)
-        assertEquals(TwoFingers.Kind.MOVE, two.kind)
+        assertEquals(TwoFingers.Kind.SCROLL, two.kind)
         assertEquals(false, two.sideways) // straight up: doesn't drift sideways
         two.feed(30f, -160f, 60f) // the fingers drift apart on a long scroll
-        assertEquals(TwoFingers.Kind.MOVE, two.kind)
+        assertEquals(TwoFingers.Kind.SCROLL, two.kind)
 
         two = TwoFingers()
         two.feed(6f, 1f, 13f) // one finger stays, the other goes

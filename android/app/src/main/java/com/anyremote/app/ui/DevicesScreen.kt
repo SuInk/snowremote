@@ -1234,7 +1234,7 @@ internal fun ComputerEditPage(model: AppModel, c: Computer, close: () -> Unit) {
                 Divider(56.dp)
                 SwitchRow("播放它的声音", null, e.sound, Icons.AutoMirrored.Outlined.VolumeUp) { e = e.copy(sound = it) }
                 Divider(56.dp)
-                SwitchRow("隐私屏保", "电脑自己的屏幕保持黑屏", e.privacy, Icons.Outlined.VisibilityOff) { e = e.copy(privacy = it) }
+                SwitchRow("隐私屏保", say("Windows 请在远程桌面的「更多」中单独开启", "On Windows, enable this from More in each desktop session."), e.privacy, Icons.Outlined.VisibilityOff) { e = e.copy(privacy = it) }
             }
         }
         item {
