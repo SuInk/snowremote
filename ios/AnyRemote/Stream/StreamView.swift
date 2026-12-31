@@ -43,7 +43,7 @@ struct StreamView: View {
     @AppStorage(GestureHint.key) private var hintSeen = false
     /// The first desktop ever seen, once there is a picture to use.
     private var hints: Bool {
-        !hintSeen && session.target.isDesktop && session.pointer && session.hasPicture && split == nil
+        !hintSeen && !session.inPip && session.target.isDesktop && session.pointer && session.hasPicture && split == nil
             && !lockCovers && busyText(session) == nil
     }
 
@@ -234,18 +234,17 @@ struct StreamView: View {
     /// button to close the second.
     @ViewBuilder
     private func pane(_ s: StreamSession, isActive: Bool) -> some View {
+        let busy = busyText(s)
+        let gone = windowGone(s)
         ZStack(alignment: .topTrailing) {
             RemoteScreen(session: s, pointerPicture: model.pointerPicture)
             if s === session, s.hasPicture, !lockCovers {
                 NetworkStatusOverlay(session: s, pinned: networkPinned)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
-            if s.inPip {
-                pipPlaceholder(s)
-            }
             if lockCovers {
                 if !s.hasPicture, s.target.isDesktop { backdrop }
-            } else if s === session, !s.hasPicture, model.connection.answers, let failure = model.streamFailure {
+            } else if !gone, s === session, !s.hasPicture, model.connection.answers, let failure = model.streamFailure {
                 VStack(spacing: 14) {
                     Text(failure).font(.subheadline)
                     if let help = model.snapshot?.host.desktopPermissionHelp { Text(help).font(.footnote) }
@@ -262,10 +261,12 @@ struct StreamView: View {
                 .background(Color.black.opacity(0.75))
                 .contentShape(Rectangle())
                 .onTapGesture {}
-            } else if !s.hasPicture, let host = model.snapshot?.host, host.screenLocked || model.lockOpening || !host.screenRecordingGranted {
+            } else if busy == nil, !gone, !s.hasPicture, let host = model.snapshot?.host, host.screenLocked || model.lockOpening || !host.screenRecordingGranted {
                 noPicture(host)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background { if s.target.isDesktop { backdrop } }
+            } else if s.inPip, busy == nil, !gone {
+                pipPlaceholder(s)
             }
             ZStack {
                 if lockCovers {
@@ -281,7 +282,7 @@ struct StreamView: View {
             }
             .animation(LockMotion.fading, value: lockCovers)
             ZStack {
-                if let busy = busyText(s) {
+                if let busy {
                     // Over an old picture, or none: takes the touches meant for it, which would do nothing.
                     ZStack {
                         if !s.hasPicture, let was = s.before {
@@ -291,25 +292,27 @@ struct StreamView: View {
                         }
                         // Switching usually takes a moment only: no spinner flashes over it.
                         Waiting(at: s.before != nil && !s.hasPicture ? 0.8 : 0) {
-                        Color.black.opacity(0.35)
-                        VStack(spacing: 8) {
-                            HStack(spacing: 10) {
-                                if !model.gaveUp { ProgressView().tint(.white).accessibilityHidden(true) }
-                                Text(busy).font(.subheadline.weight(.medium)).foregroundStyle(.white)
+                            Color.black.opacity(0.35)
+                            VStack(spacing: 12) {
+                                HStack(spacing: 10) {
+                                    if !model.gaveUp { ProgressView().tint(.white).accessibilityHidden(true) }
+                                    Text(busy).font(.subheadline.weight(.medium)).foregroundStyle(.white)
+                                        .multilineTextAlignment(.center)
+                                }
+                                .padding(.horizontal, 18).padding(.vertical, 12)
+                                .background(.ultraThinMaterial, in: Capsule())
+                                .accessibilityElement(children: .combine)
+                                if model.gaveUp {
+                                    Button("重新连接") { model.reconnectPicked() }
+                                        .buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
+                                }
+                                if (model.stuck && model.connection.phase != .connected) || model.gaveUp {
+                                    FeedbackLink(color: .white) { feedback = true }
+                                        .padding(.horizontal, 14)
+                                        .background(.black.opacity(0.45), in: Capsule())
+                                }
                             }
-                            .padding(.horizontal, 18).padding(.vertical, 12)
-                            .background(.ultraThinMaterial, in: Capsule())
-                            .accessibilityElement(children: .combine)
-                            if model.gaveUp {
-                                Button("重新连接") { model.reconnectPicked() }
-                                    .buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
-                            }
-                            if (model.stuck && model.connection.phase != .connected) || model.gaveUp {
-                                FeedbackLink(color: .white) { feedback = true }
-                                    .padding(.horizontal, 14)
-                                    .background(.black.opacity(0.45), in: Capsule())
-                            }
-                        }
+                            .padding(.horizontal, 16)
                         }
                     }
                     .contentShape(Rectangle())
@@ -317,9 +320,9 @@ struct StreamView: View {
                     .transition(.opacity)
                 }
             }
-            .animation(LockMotion.fading, value: busyText(s))
+            .animation(s.inPip ? nil : LockMotion.fading, value: busy)
             ZStack {
-                if windowGone(s) {
+                if gone {
                     ZStack {
                         Color.black.opacity(0.7)
                         VStack(spacing: 14) {
@@ -333,9 +336,9 @@ struct StreamView: View {
                     .transition(.opacity)
                 }
             }
-            .animation(LockMotion.fading, value: windowGone(s))
+            .animation(LockMotion.fading, value: gone)
             ZStack {
-                if isActive, s.hasPicture, !lockCovers, !windowGone(s), busyText(s) == nil, !blockedBy.isEmpty, blockedBy != blockedClosed {
+                if isActive, s.hasPicture, !lockCovers, !gone, busy == nil, !blockedBy.isEmpty, blockedBy != blockedClosed {
                     InputBlockedNotice(window: blockedBy) { blockedClosed = blockedBy }
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                         .transition(.opacity)

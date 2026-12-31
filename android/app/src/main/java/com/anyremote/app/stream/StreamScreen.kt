@@ -2156,28 +2156,26 @@ private fun ColumnScope.StreamPane(
         var lastBusy by remember { mutableStateOf("") } // still there while it fades
         LaunchedEffect(busy) { if (busy != null) lastBusy = busy }
         androidx.compose.animation.AnimatedVisibility(busy != null, enter = fadeIn(tween(LockMotion.FADE)), exit = fadeOut(tween(LockMotion.FADE))) {
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.35f)).pointerInput(Unit) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                // Block the remote screen behind the controls without intercepting their taps.
+                Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = 0.35f)).pointerInput(Unit) {
                     awaitEachGesture { do { val e = awaitPointerEvent(); e.changes.forEach { it.consume() } } while (e.changes.any { it.pressed }) }
-                },
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.background(Color.Black.copy(alpha = 0.7f), RoundedCornerShape(50)).padding(horizontal = 18.dp, vertical = 12.dp),
-                ) {
-                    if (connected || (peer == null && !model.gaveUp)) CircularProgressIndicator(Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
-                    Text(busy ?: lastBusy, color = Color.White)
-                }
-            }
-            // Outside the box above, which takes every touch.
-            if (peer == null && (model.stuck || model.gaveUp) && !model.connection.connected) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                })
                 Column(
-                    Modifier.padding(top = if (model.gaveUp) 180.dp else 112.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp),
+                    Modifier.padding(horizontal = 16.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    if (model.gaveUp) androidx.compose.material3.Button(onClick = { model.reconnectPicked() }) { Text("重新连接") }
-                    com.anyremote.app.ui.StuckFeedback(model, "仍有问题？反馈给我们", Modifier.background(Color.Black.copy(alpha = 0.7f), RoundedCornerShape(50)), Color.White)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.background(Color.Black.copy(alpha = 0.7f), RoundedCornerShape(50)).padding(horizontal = 18.dp, vertical = 12.dp),
+                    ) {
+                        if (connected || (peer == null && !model.gaveUp)) CircularProgressIndicator(Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
+                        Text(busy ?: lastBusy, color = Color.White, textAlign = TextAlign.Center)
+                    }
+                    if (peer == null && (model.stuck || model.gaveUp) && !model.connection.connected) {
+                        if (model.gaveUp) androidx.compose.material3.Button(onClick = { model.reconnectPicked() }) { Text("重新连接") }
+                        com.anyremote.app.ui.StuckFeedback(model, "仍有问题？反馈给我们", Modifier.background(Color.Black.copy(alpha = 0.7f), RoundedCornerShape(50)), Color.White)
+                    }
                 }
             }
         }
