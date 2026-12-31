@@ -2,12 +2,12 @@
 
 # SnowRemote
 
-[简体中文](./README.md) · **English**
+[简体中文](./README.md) · [繁體中文](./README.zh-TW.md) · **English** · [日本語](./README.ja.md)
 
 **Keep code running on your computer. Pick it up on your phone.**
 
-SnowRemote gives you a remote desktop, individual app windows, and persistent terminals.<br />
-When Claude Code or Codex pauses for approval, open the same session on your phone.
+SnowRemote is a cross-platform remote desktop and terminal app. Focus on a single app window, switch to the full desktop, or return to the terminal you just left.<br />
+When Claude Code or Codex pauses for approval, pick up the same session on your phone.
 
 <sub>macOS · Windows · Linux · iPhone · iPad · Android</sub>
 
@@ -15,64 +15,132 @@ When Claude Code or Codex pauses for approval, open the same session on your pho
 [![Go](https://img.shields.io/badge/Go-1.27.5%2B-00ADD8)](https://go.dev/)
 [![License](https://img.shields.io/badge/License-Limited%20Redistribution-informational)](./LICENSE)
 
-[Website](https://snowremote.com/en/) · [Download](https://github.com/SuInk/anyremote-releases/releases/latest) · [Self-hosting](./docs/device-groups.md#部署) · [Build guide](./docs/build.md) · [Changelog](./CHANGELOG.md)
+[Website](https://snowremote.com/en/) · [Download & Install](#download--install) · [Releases](https://github.com/SuInk/anyremote-releases/releases/latest) · [Build Guide](./docs/build.md) · [Changelog](https://snowremote.com/en/#changelog)
 
 </div>
 
 <p align="center">
-  <img src="./website/public/img/phone-desktop.webp" width="30%" alt="A remote desktop fitted to a phone screen" />
-  <img src="./website/public/img/phone-switcher.webp" width="30%" alt="Switching between remote windows and apps" />
-  <img src="./website/public/img/phone-terminal.webp" width="30%" alt="A Claude Code terminal session on a phone" />
+  <img src="https://snowremote.com/img/phone-desktop.webp" width="30%" alt="A remote desktop fitted to a phone screen" />
+  <img src="https://snowremote.com/img/phone-switcher.webp" width="30%" alt="Switching between remote windows and apps" />
+  <img src="https://snowremote.com/img/phone-terminal.webp" width="30%" alt="A Claude Code terminal session on a phone" />
 </p>
 
 > [!IMPORTANT]
-> **Upgrading from the account-based release?** Update in place. Keep both devices signed in and preserve their app data. Eligible devices migrate to the same group. Existing pairings and verifiable approvals carry over. Keep another way to reach unattended machines until you have tested a reboot. [Migration details](./docs/device-groups.md#旧版设备)
+> **Upgrading from AnyRemote?** Keep your existing app data and install directly over the old version—do not sign out, uninstall, or clear config first. Existing device trust and settings migrate automatically.
 
-## Connect in three steps
+## Connect in Three Minutes
 
-These instructions cover the device group version in this source tree. Check the [release notes](https://github.com/SuInk/anyremote-releases/releases/latest) for the features available in the latest download.
+**1. [Install on both devices](#download--install)** — Open SnowRemote on the computer you want to control and on your phone. The desktop app already includes the host service. On macOS, grant **Screen Recording** and **Accessibility** in *System Settings → Privacy & Security*.
 
-1. **Install on both devices.** Open SnowRemote on your computer and phone. The desktop app includes the host. On a Mac, grant Screen Recording and Accessibility permissions under System Settings → Privacy & Security.
-2. **Find your computer.** Sign in to see devices on your account, or pair by code without signing in. On the same Wi-Fi network, select it from the Computers list. For access away from home, generate a six-digit pairing code on the computer, enter it on the phone, then confirm on the computer. No SnowRemote account is required.
-3. **Approve the first connection.** Compare the connection codes on both screens. If they match, click Allow on the computer. Open a desktop, choose a window, or start a terminal.
+**2. Find & authorize your computer**
+
+- **On the same Wi-Fi**: Open the **Computers** tab on your phone and tap the discovered computer. Verify that the 6-digit confirmation code matches on both screens, then click **Allow** on the computer. Your device is remembered for future connections.
+- **Zero-prompt across devices / remote networks**: Optionally sign in to a SnowRemote account (devices on the same account trust each other automatically). For cross-network direct connections, use built-in **Tailscale** or **WireGuard** (direct connections, no official relay).
 
 > [!TIP]
-> A pairing code adds a device to a group. A connection code confirms who can control the computer. On a headless host, use `snowremoted pair` to join the group and `snowremoted allow <code>` to approve the first connection.
+> On headless servers, run `snowremoted allow <code>` to approve a new device. See [Advanced Usage](./docs/usage.md) for Tailscale, split view, and MCP tips.
 
-## What you can do
+## What You Can Do
 
-| Task | How it works |
+| Scenario | How it works |
 | --- | --- |
-| Check a long-running job | Reopen the same SnowRemote terminal. Read output, type a command, or dictate a reply. The job keeps running on the host during a brief network outage. |
-| Focus on one app | On supported hosts, open just the editor window. Switch to the full desktop or fit it to a portrait phone screen. |
-| Preview a local web app | Forward the development server's port to your phone and open the preview in its browser. |
-| Work across two computers | Display two hosts in split view. Tap a pane to send input to that computer. |
-| Share a file | Transfer files, images, and text between devices or paste into a remote window. |
-| Connect an AI tool | Select specific computers and SSH servers under Settings → MCP. Connected tools can read terminal history and run commands. [MCP permissions](./docs/terminal-mcp.md) |
+| A long-running task is still going after you step away | Open the same persistent SnowRemote terminal on your phone to check output, type commands, or reply by voice. Brief network drops keep the process alive. |
+| Only need your editor | Pick a single app window on supported hosts, or switch back to the full desktop—fitted cleanly to a portrait phone screen. |
+| Just changed a web page and want to test on mobile | Forward your computer's local dev port to your phone and open it in the mobile browser. |
+| Working across two computers | Put two computers in split view, tap either side to type, and keep sessions alive when switching. |
+| Send a screenshot or file to a remote app | Use Share to send images, files, or text, or paste straight into the remote window. |
+| Let AI tools use remote terminals | Pick specific computers and SSH hosts in *Settings → MCP* so connected tools can inspect terminal history and run commands. [Permissions guide](./docs/terminal-mcp.md) |
 
-## Platforms
+## Download & Install
 
-| Platform | Role | Distribution |
+Install SnowRemote on both the **host computer** and your **phone / controller computer** (the desktop app bundles both client and host with background incremental auto-updates; all links below point to the latest official release):
+
+| Platform | Direct Download (Latest) | Requirements & Notes |
 | --- | --- | --- |
-| macOS | Client and host | Apple Silicon and Intel, `.dmg` |
-| Windows | Client and host | x64 and ARM64, installer or [standalone host](./docs/windows-host.md) |
-| Linux | Client and host | x64 and ARM64, `.deb`, `.rpm`, or [standalone host](./docs/linux-host.md). Graphical control requires X11 or Xvfb. |
-| iPhone and iPad | Client, iOS or iPadOS 18+ | [Download](https://snowremote.com/download/ios) · [SwiftUI source](./ios/) |
-| Android | Client, Android 8+ | [APK](https://snowremote.com/download/android) · [Compose source](./android/) |
+| **macOS** | [**Apple Silicon (`.dmg`)**](https://snowremote.com/download/mac) · [**Intel (`.dmg`)**](https://snowremote.com/download/mac-intel) | macOS 13.0+; drag to `Applications` |
+| **Windows** | [**x64 (`setup.exe`)**](https://snowremote.com/download/windows-x64) · [**ARM64 (`setup.exe`)**](https://snowremote.com/download/windows-arm64) | Windows 10 / 11; double-click installer with autostart and firewall prompt |
+| **Linux Desktop** | [**x64 `.deb`**](https://snowremote.com/download/linux-amd64) · [**ARM64 `.deb`**](https://snowremote.com/download/linux-arm64) · [**x64 `.rpm`**](https://snowremote.com/download/linux-amd64-rpm) · [**ARM64 `.rpm`**](https://snowremote.com/download/linux-arm64-rpm) | Ubuntu / Debian / Fedora, etc. (X11 session required for screen & input capture) |
+| **Android** | [**Signed `.apk`**](https://snowremote.com/download/android) | Android 8.0+; supports in-place upgrades when package ID & signature match |
+| **iPhone / iPad** | [**TestFlight**](https://snowremote.com/download/ios) · [Sideload `.ipa`](https://snowremote.com/download/ios-ipa) | iOS / iPadOS 18.0+; see sideload notes below |
 
-## Remote and unattended access
+> [!TIP]
+> All past releases, portable archives, and `SHA256SUMS` checksums are available on [GitHub Releases](https://github.com/SuInk/anyremote-releases/releases/latest).
 
-**How does it connect?** SnowRemote prefers a direct route. Devices in the same group can use a relay when the computer is unreachable directly. Tailscale and WireGuard are also supported. Manual connections default to TCP `24946`. Include `:7890` for hosts still using the older port. LAN discovery uses UDP `7891`.
+### Platform Notes
 
-**What happens after a network drop?** The desktop client retries automatically. Mobile clients resume retries in the foreground. A terminal can reconnect while its host and process are still running. Rebooting the computer ends those processes.
+- **macOS (host setup)**: After dragging to `Applications`, enable **Screen Recording** and **Accessibility** in *System Settings › Privacy & Security* so the Mac can stream its screen and accept remote input.
+  - One-line CLI install to `/Applications`:
+    ```sh
+    curl -fsSL https://dl.0oq.net/anyremote/latest/install.sh | sh
+    ```
+- **Windows**: Run `setup.exe` (allow firewall access on first launch), or install silently from PowerShell:
+  ```powershell
+  irm https://dl.0oq.net/anyremote/latest/install.ps1 | iex
+  ```
+- **Linux Desktop**:
+  ```sh
+  # Debian / Ubuntu
+  sudo apt install ./snowremote_*_amd64.deb      # ARM64: ./snowremote_*_arm64.deb
 
-**What happens after a reboot?** In-place upgrades preserve existing startup preferences. Desktop login items and the Windows logon task run after the user signs in. Linux hosts keep their existing systemd configuration. Test this on a machine you can reach locally before upgrading unattended hosts.
+  # Fedora / RHEL / openSUSE
+  sudo dnf install ./snowremote-*.x86_64.rpm     # ARM64: ./snowremote-*.aarch64.rpm
 
-**Who can control the computer?** Membership in a device group alone grants no control. SnowRemote verifies device keys and encrypts the control connection between endpoints. The relay can see device and connection metadata. Remove lost devices promptly and review separately configured PINs and VPN access. [Protocol notes](./docs/crypto-review.md)
+  # Or rootless install to ~/.local/snowremote.app
+  curl -fsSL https://dl.0oq.net/anyremote/latest/install.sh | sh
+  ```
+  *Note: Remote screen and input capture on Linux currently require an **X11 (Xorg)** session. Persistent terminals and file transfer work on Wayland as well.*
+- **iPhone / iPad (`.ipa` sideload)**: Download the [`.ipa`](https://snowremote.com/download/ios-ipa) and install with [AltStore](https://altstore.io/), [SideStore](https://sidestore.io/), or [Sideloadly](https://sideloadly.io/) using a free Apple ID; or plug your iPhone into a Mac with Xcode and run `make install-iphone` from the repo root.
 
-## Build from source
+### Headless Server Host (`snowremoted`)
 
-The desktop app uses Go and [MyGo](https://github.com/egoist/mygo). iOS and Android share the [Go connection layer](./mobilecore/). Run these commands from the project root to build the desktop app and standalone host.
+For Linux or Windows servers without a desktop UI, install the lightweight `snowremoted` daemon (verifies `SHA-256` and registers a user-level autostart service automatically):
+
+**Linux Server (`x86_64` / `arm64`, systemd user service)**
+
+```sh
+# 1. Download and start the systemd user service
+curl -fsSL https://dl.0oq.net/anyremote/latest/install-linux-host.sh | sh
+
+# 2. Keep the service running after SSH logout and across reboots (recommended)
+sudo loginctl enable-linger "$USER"
+
+# 3. Check status and built-in Tailscale login link
+journalctl --user -u snowremoted -n 30 -f
+```
+
+- **Approve first phone connection**: Run `snowremoted allow <code>` in the server terminal with the 6-digit code shown on your phone.
+- **Optional virtual display / uninstall**: Install `xvfb` and pass `--xvfb` (`curl -fsSL https://dl.0oq.net/anyremote/latest/install-linux-host.sh | sh -s -- --xvfb`) to run X11 GUI apps; uninstall with `--uninstall`.
+
+**Windows Server / Unattended Host (PowerShell, `x64` / `ARM64`)**
+
+```powershell
+# Download and register a logon scheduled task (admin PowerShell also opens the firewall port)
+irm https://dl.0oq.net/anyremote/latest/install-windows-host.ps1 | iex
+```
+
+## Supported Platforms
+
+| Platform | Role | Install |
+| --- | --- | --- |
+| macOS | Controller & Host | Apple Silicon / Intel `.dmg` |
+| Windows | Controller & Host | x64 / ARM64 `setup.exe` or `snowremoted` |
+| Linux | Controller & Host | x64 / ARM64 `.deb`, `.rpm`, or `snowremoted` (X11 or Xvfb for GUI) |
+| iPhone / iPad | Controller | [TestFlight](https://snowremote.com/download/ios) · [SwiftUI source](./ios/) |
+| Android | Controller | [APK](https://snowremote.com/download/android) · [Compose source](./android/) |
+
+## Connectivity & Unattended Access
+
+**Connecting away from home**: SnowRemote prefers direct LAN routes when available, and uses built-in **Tailscale** or **WireGuard** for cross-network direct connections. Manual connections default to TCP `24946`; LAN discovery uses UDP `7891`.
+
+**Network drops**: Desktop clients reconnect automatically, and mobile apps resume as soon as they return to the foreground. As long as the host daemon and terminal processes stay alive, you return to the exact same session.
+
+**Reboots**: In-place upgrades preserve your autostart configuration. Desktop apps and Windows logon tasks start when the user signs in; Linux hosts keep their systemd user service. Keep a fallback access path before upgrading unattended machines.
+
+**Security & access control**: Devices authenticate with per-device keys over end-to-end encrypted **mTLS 1.3**. Same-account devices trust each other automatically, while new LAN devices require explicit confirmation on the computer. If a device is lost, remove it promptly from **Device Connections**.
+
+## Development
+
+The desktop app is built with Go and [MyGo](https://github.com/egoist/mygo). iOS and Android share the [Go mobile core](./mobilecore/). Build the desktop client and standalone host from the repository root:
 
 ```sh
 go mod download
@@ -80,17 +148,19 @@ make build
 ./bin/snowremote
 ```
 
-[Build guide](./docs/build.md) · [Contributing](./CONTRIBUTING.md) · [Report a security issue privately](./SECURITY.md)
+[Build Guide](./docs/build.md) · [Contributing](./CONTRIBUTING.en.md) · [Support](https://snowremote.com/support#en)
 
 ## Documentation
 
-The detailed guides are in Chinese.
-
-- [Device groups, migration, and self-hosting](./docs/device-groups.md)
-- [Tailscale, split view, MCP, and Skydive](./docs/usage.md)
-- [Remote terminal access over MCP](./docs/terminal-mcp.md)
-- [Support service and legacy migration](./cmd/anyremote-account/README.md)
+| Doc | Topics |
+| --- | --- |
+| [Build Guide](./docs/build.md) | Building macOS, Windows, Linux, iOS, and Android packages |
+| [Advanced Usage](./docs/usage.md) | Tailscale, split view, MCP, and Skydive |
+| [Remote Terminal MCP](./docs/terminal-mcp.md) | Scoped computer/SSH access, examples, and revocation |
+| [Live Microphone](./docs/live-microphone.md) | Cross-device audio input and permissions |
 
 ## License
 
-SnowRemote uses the [Limited Redistribution License (SuInk)](./LICENSE). It allows personal noncommercial use, modification, and self-hosting, with restrictions on publishing modified versions. Section 5 (NO CLAUDE) excludes Anthropic and related parties from the license. Other users may still use Claude or Claude Code for permitted purposes. See the [third-party notices](./THIRD_PARTY_NOTICES.md) for component licenses.
+SnowRemote's own source code is licensed under the [Limited Redistribution License (SuInk)](./LICENSE). Non-commercial personal use, modification, and self-deployment are permitted; public redistribution of modified builds is prohibited. Section 5 (NO CLAUDE) excludes Anthropic and its affiliates; ordinary users may still use Claude or Claude Code for permitted purposes.
+
+[Third-Party Notices](./THIRD_PARTY_NOTICES.md)
