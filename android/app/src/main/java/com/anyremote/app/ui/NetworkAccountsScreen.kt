@@ -386,14 +386,29 @@ internal fun OwnNetworksPage(model: AppModel, close: () -> Unit) {
 }
 
 @Composable
-internal fun WireGuardPage(model: AppModel, close: () -> Unit) = SubPage("WireGuard", close) { item { WireGuardGroup(model.wireguard) } }
+internal fun WireGuardPage(model: AppModel, close: () -> Unit) {
+    var connecting by remember { mutableStateOf(false) }
+    SubPage("WireGuard", close) {
+        item { WireGuardGroup(model.wireguard) }
+        item {
+            Group("") {
+                IconRow(Icons.Outlined.Hub, say("用 WireGuard IP 连接", "Connect by WireGuard IP"), onClick = { connecting = true })
+            }
+            Note(say(
+                "使用系统 WireGuard 或只配置了网段时，电脑可能不会自动出现。可以直接输入电脑的组网 IP。",
+                "If you use the WireGuard app or configured a whole subnet, your computer may not appear automatically. Enter its WireGuard IP to connect.",
+            ))
+        }
+    }
+    if (connecting) OtherNetworkPage(model, wireGuard = true) { connecting = false }
+}
 
 @Composable
 internal fun OtherNetworksRow(open: () -> Unit) = IconRow(Icons.Outlined.Hub, say("系统 Tailscale / 其他组网", "System Tailscale / other VPNs"), "已开启系统 Tailscale、ZeroTier、EasyTier 等时按地址直连", onClick = open)
 
-/// 其他组网方式: a computer with SnowRemote on a network another app makes, by its address there.
+/// Connect by address on an existing network, including the built-in WireGuard tunnel.
 @Composable
-internal fun OtherNetworkPage(model: AppModel, close: () -> Unit) {
+internal fun OtherNetworkPage(model: AppModel, wireGuard: Boolean = false, close: () -> Unit) {
     var address by remember { mutableStateOf("") }
     var name by remember { mutableStateOf("") }
     var wrong by remember { mutableStateOf<String?>(null) }
@@ -410,18 +425,25 @@ internal fun OtherNetworkPage(model: AppModel, close: () -> Unit) {
         if (busy) CircularProgressIndicator(Modifier.padding(end = 16.dp).size(20.dp), strokeWidth = 2.dp)
         else TextButton(onClick = { connect() }, enabled = ready) { Text("连接", fontWeight = FontWeight.SemiBold) }
     }) {
-        item { Note(say("使用系统 Tailscale 时，打开 Tailscale，复制电脑的 100.x.x.x 地址或 MagicDNS 名称。", "Using the Tailscale app? Copy the computer’s 100.x.x.x address or MagicDNS name from it.")) }
+        item {
+            Note(if (wireGuard) {
+                say("请输入电脑在 WireGuard 网络中的 IP。不要填手机地址或服务器的公网 Endpoint。", "Enter the computer’s WireGuard IP. Do not use the phone’s IP or the server’s public endpoint.")
+            } else {
+                say("输入电脑的组网 IP。使用系统 Tailscale 时，也可以填写 MagicDNS 名称。", "Enter your computer’s VPN IP. With the Tailscale app, you can also use a MagicDNS name.")
+            })
+        }
         item {
             Group("") {
                 Column(Modifier.padding(16.dp)) {
-                    val failed = wrong ?: c.errorMessage.takeIf { tried && c.phase == ConnectionState.PHASE_FAILED }
+                    val failed = tried && c.phase == ConnectionState.PHASE_FAILED
                     OutlinedTextField(
                         address, { address = it; wrong = null; tried = false }, singleLine = true, modifier = Modifier.fillMaxWidth(),
-                        label = { Text("地址") }, placeholder = { Text("100.101.102.103") }, isError = failed != null,
-                        supportingText = if (failed != null) { { Text(failed) } } else null,
+                        label = { Text("地址") }, placeholder = { Text(if (wireGuard) "10.8.0.1" else "100.101.102.103") }, isError = wrong != null || failed,
+                        supportingText = wrong?.let { message -> { Text(message) } },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
                         keyboardActions = KeyboardActions(onGo = { if (ready) connect() }),
                     )
+                    if (failed) AddressConnectionFailure(model)
                     Spacer(Modifier.height(8.dp))
                     OutlinedTextField(name, { name = it }, singleLine = true, modifier = Modifier.fillMaxWidth(), label = { Text("名称（可不填）") })
                 }

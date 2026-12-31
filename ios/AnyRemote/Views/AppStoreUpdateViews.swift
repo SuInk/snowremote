@@ -6,13 +6,13 @@ struct TestFlightMigrationCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Label(say("加入 SnowRemote 新测试组", "Join the new SnowRemote beta"), systemImage: "airplane")
+            Label(say("请前往官网下载 SnowRemote", "Get SnowRemote from the website"), systemImage: "airplane")
                 .font(.subheadline.weight(.semibold))
-            Text(say("新版会单独安装，可能需要重新登录或配对。确认能连接电脑后，再删除旧版。",
+            Text(say("新版的应用标识已更换，需单独安装。请从官网下载安装新版，确认能连接电脑后再删除旧版。",
                      "The new app installs separately. You may need to sign in or pair again. Keep this app until you can connect with the new one."))
                 .font(.footnote).foregroundStyle(.secondary)
             HStack {
-                Link(say("在 TestFlight 中安装", "Install in TestFlight"), destination: invite)
+                Link(say("前往官网下载", "Visit the download page"), destination: AppStoreRelease.downloadURL)
                 Spacer()
                 Button(say("不再提醒", "Dismiss")) { updates.dismissMigration(invite) }
                     .foregroundStyle(.secondary)
@@ -67,8 +67,8 @@ struct AppStoreUpdateRow: View {
     @State private var requested = false
 
     var body: some View {
-        if case .migrate(let invite) = updates.status {
-            Link(say("在 TestFlight 中单独安装新版 SnowRemote", "Install the new SnowRemote separately in TestFlight"), destination: invite)
+        if case .migrate = updates.status {
+            Link(say("前往官网单独安装新版 SnowRemote", "Install the new SnowRemote from the website"), destination: AppStoreRelease.downloadURL)
         }
         if case .available(let app) = updates.status {
             Link(destination: app.url) {
@@ -87,7 +87,9 @@ struct AppStoreUpdateRow: View {
             }
         }
         .disabled(updates.checking)
-        if requested, !updates.checking, let message {
+        if requested, !updates.checking, updates.refreshFailed, updates.status != .failed {
+            Text(say("暂时无法刷新，显示上次查到的更新。", "Couldn’t refresh. Showing the last known update.")).font(.footnote).foregroundStyle(.secondary)
+        } else if requested, !updates.checking, let message {
             Text(message).font(.footnote).foregroundStyle(.secondary)
             if updates.status == .noBeta, Bundle.main.bundleIdentifier == AppStoreRelease.legacyBundle {
                 Link(say("打开 TestFlight", "Open TestFlight"), destination: AppStoreRelease.testFlightURL)
@@ -98,8 +100,8 @@ struct AppStoreUpdateRow: View {
     private var message: String? {
         switch updates.status {
         case .unlisted:
-            say("当前地区的 App Store 暂无正式版。测试版请在 TestFlight 中检查更新。",
-                "No public release in your App Store region yet. Check TestFlight for beta updates.")
+            say("当前地区的 App Store 暂无正式版。",
+                "No public release in your App Store region yet.")
         case .noBeta:
             say("暂无新测试版提醒，可在 TestFlight 中查看可用构建。", "No beta update announced. Check TestFlight for available builds.")
         case .current:

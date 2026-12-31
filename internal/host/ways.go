@@ -7,18 +7,20 @@ import (
 	"anyremote/internal/transport"
 )
 
-// The direct way is usually the quickest, but not always: with a proxy app on the phone it may go by
-// way of the app's server, while the tailnet finds a shorter one. So with two ways up they are timed
-// side by side (transport/look.go), and the pictures move to the other when that is clearly the
-// quicker for a while. Each move costs a keyframe, so they get rarer the more there are.
+// Compare two physical paths by latency and loss. A Tailscale path is a
+// standby while WebRTC is healthy, even if its probes are faster. Probe
+// both to detect a stalled direct path and to switch back on recovery.
 const (
-	wayNeeds  = 12                    // answers from both before they are compared
-	wayGain   = 15 * time.Millisecond // the other must be this much quicker, and a quarter
-	wayFor    = 3 * time.Second       // all this time
-	wayHold   = 10 * time.Second      // after a move, twice as long after each
-	wayHolds  = 2 * time.Minute       // but no longer
-	wayCalm   = 5 * time.Minute       // without a move the holding begins anew
-	waySilent = 5                     // probes in a row without an answer: that way is dead
+	// Leave room for jitter between failing over and preferring P2P again.
+	wayDegraded  = 150 * time.Millisecond // RTT plus probe loss penalty
+	wayRecovered = 125 * time.Millisecond
+	wayNeeds     = 12                    // answers from both before they are compared
+	wayGain      = 15 * time.Millisecond // the other must be this much quicker, and a quarter
+	wayFor       = 3 * time.Second       // all this time
+	wayHold      = 10 * time.Second      // after a move, twice as long after each
+	wayHolds     = 2 * time.Minute       // but no longer
+	wayCalm      = 5 * time.Minute       // without a move the holding begins anew
+	waySilent    = 5                     // probes in a row without an answer: that way is dead
 )
 
 // wayPicker says which of two ways to take, the first unless the second did better.
@@ -45,7 +47,7 @@ func (w *wayPicker) pause() {
 }
 
 // compare takes how both do now, and reports whether it changed its mind.
-func (w *wayPicker) compare(now time.Time, of [2]any, first, second transport.Look) (moved bool) {
+func (w *wayPicker) compare(now time.Time, of [2]any, first, second transport.Look, standby bool) (moved bool) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.of != of {
@@ -69,7 +71,15 @@ func (w *wayPicker) compare(now time.Time, of [2]any, first, second transport.Lo
 		return move()
 	}
 	a, b := cur.Cost(), alt.Cost()
-	if cur.N < wayNeeds || alt.N < wayNeeds || alt.Missed >= waySilent/2 && alt.Missed > cur.Missed || a-b < wayGain || b > a*3/4 {
+	quicker := a-b >= wayGain && b <= a*3/4
+	if standby {
+		if w.other {
+			quicker = quicker || max(b, first.RecentRTT) <= wayRecovered
+		} else {
+			quicker = quicker && max(a, first.RecentRTT) >= wayDegraded
+		}
+	}
+	if cur.N < wayNeeds || alt.N < wayNeeds || alt.Missed >= waySilent/2 && alt.Missed > cur.Missed || !quicker {
 		w.better = time.Time{}
 		return false
 	}

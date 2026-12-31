@@ -66,8 +66,31 @@ func TestClassify(t *testing.T) {
 		errors.New("dial tcp: no route"):          ErrCodeNetwork,
 	}
 	for err, want := range cases {
-		if code, msg := classify(err); code != want || msg == "" {
+		if code, msg, _ := classify(err); code != want || msg == "" {
 			t.Errorf("classify(%v) = %q %q, want %q", err, code, msg, want)
+		}
+	}
+}
+
+func TestConnectionUpdateTarget(t *testing.T) {
+	for _, tc := range []struct {
+		err          error
+		code, target string
+	}{
+		{securechan.ErrLegacy, ErrCodeUpgradeRequired, "host"},
+		{&clientconn.ErrPairingDenied{Reason: "那台电脑上的 SnowRemote 太旧，请先更新它，再重新连接"}, ErrCodeUpgradeRequired, "host"},
+		{&clientconn.ErrPairingDenied{Reason: "这台设备上的 SnowRemote 太旧，请先更新它，再重新连接"}, ErrCodeUpgradeRequired, "client"},
+		{&clientconn.ErrPairingDenied{Reason: "AnyRemote 太旧，请先更新再连接。"}, ErrCodeUpgradeRequired, "client"},
+		{clientconn.ErrHandshakeSealed, ErrCodeDenied, ""},
+		{clientconn.ErrPINRequired, ErrCodeNotOnAccount, ""},
+		{&clientconn.ErrPairingDenied{Reason: "这台电脑现在不能确认，请改用配对码"}, ErrCodeDenied, ""},
+		{errors.New("请登录同一账号，或使用匹配码关联设备"), ErrCodeNotOnAccount, ""},
+		{securechan.ErrHostIDMismatch, ErrCodeWrongHost, ""},
+		{errors.New("i/o timeout"), ErrCodeNetwork, ""},
+	} {
+		code, msg, target := classify(tc.err)
+		if code != tc.code || target != tc.target || strings.Contains(msg, "配对码") || strings.Contains(msg, "匹配码") {
+			t.Errorf("%v: got %q %q %q, want %q %q", tc.err, code, msg, target, tc.code, tc.target)
 		}
 	}
 }

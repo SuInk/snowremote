@@ -20,6 +20,32 @@ class AppUpdaterTest {
         assertFalse(AppUpdater.isNewerVersion("0.2.15-beta.1", "0.2.15"))
     }
 
+    @Test fun packageMigrationDoesNotOfferADowngrade() {
+        assertTrue(AppUpdater.shouldOffer("v0.2.28", "0.2.28", true))
+        assertFalse(AppUpdater.shouldOffer("0.2.28", "0.2.28", false))
+        assertFalse(AppUpdater.shouldOffer("0.2.23", "0.2.28", true))
+        assertFalse(AppUpdater.shouldOffer("", "", true))
+    }
+
+    @Test fun differentOrUnreadablePackageCannotUseTheInstaller() {
+        val current = "com.snowremote.app"
+        assertTrue(AppUpdater.requiresWebsite("com.anyremote.app", current))
+        assertTrue(AppUpdater.requiresWebsite(current, "net.sr0oq.snowremote"))
+        assertTrue(AppUpdater.requiresWebsite(current, null))
+        assertFalse(AppUpdater.requiresWebsite(current, current))
+    }
+
+    @Test fun updateSurvivesRestartButNotAChangedInstallation() {
+        val offer = AppUpdater.parseReleasesPayload(json, """{"stable":{"version":"0.2.29","available":["/download/android"],"androidPackage":"com.snowremote.app","notes":["修复连接"]}}""")!!
+        val cached = AppUpdater.CachedUpdate("com.snowremote.app", "0.2.28", offer, false)
+        val serializer = AppUpdater.CachedUpdate.serializer()
+        val restored = json.decodeFromString(serializer, json.encodeToString(serializer, cached))
+        assertEquals(cached, restored)
+        assertTrue(restored.appliesTo("com.snowremote.app", "0.2.28"))
+        assertFalse(restored.appliesTo("com.snowremote.app", "0.2.29"))
+        assertFalse(restored.appliesTo("com.anyremote.app", "0.2.28"))
+    }
+
     @Test fun parsesAndroidReleaseFromFeed() {
         val payload = """
             {

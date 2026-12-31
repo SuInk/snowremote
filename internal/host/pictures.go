@@ -67,6 +67,8 @@ func (c *clientConn) wayOf(way int32) picturePath {
 
 // compareWays times both ways as long as there are pictures, for picturePath to go by.
 func (c *clientConn) compareWays(ctx context.Context) {
+	from, _, _ := net.SplitHostPort(c.ws.RemoteAddr().String())
+	standby := tailnet.IsTailnetHost(from)
 	tick := time.NewTicker(transport.AskEvery)
 	defer tick.Stop()
 	for {
@@ -86,7 +88,7 @@ func (c *clientConn) compareWays(ctx context.Context) {
 		// Both at once: what holds up both, as the Wi-Fi they share, tells nothing between them.
 		peer.Ask()
 		udp.Ask()
-		if a, b := peer.Look(), udp.Look(); c.ways.compare(time.Now(), [2]any{peer, udp}, a, b) {
+		if a, b := peer.Look(), udp.Look(); c.ways.compare(time.Now(), [2]any{peer, udp}, a, b, standby) {
 			way, _ := c.picturePath()
 			log.Printf("[pictures] now over %s: %s %s, %s %s", wayNames[way], wayNames[wayWebRTC], a, wayNames[wayUDP], b)
 		}

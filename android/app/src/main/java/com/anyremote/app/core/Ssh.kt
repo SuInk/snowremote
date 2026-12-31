@@ -164,8 +164,33 @@ class SshModel(private val core: Core?, private val scope: CoroutineScope) {
 }
 
 /// One SSH terminal: connecting (with the questions that takes), connected, or ended.
+@Serializable
+internal data class SshStats(
+    val ok: Boolean = false, val error: String = "", val usage: Boolean = false,
+    val cpu: Double = -1.0, val mem_used: Long = 0, val mem_total: Long = 0,
+    val disk_used: Long = 0, val disk_total: Long = 0, val rx_rate: Double = 0.0, val tx_rate: Double = 0.0,
+) {
+    fun summary(): String {
+        if (!ok) return "读不到服务器状态：$error"
+        if (!usage) return "只有 Linux 和 Mac 服务器能显示资源占用"
+        fun percent(value: Double) = if (!value.isFinite() || value < 0) "—" else "${value.toInt().coerceAtMost(100)}%"
+        fun fraction(used: Long, total: Long) = if (total > 0) percent(used * 100.0 / total) else "—"
+        fun rate(bytes: Double) = when {
+            bytes >= 1048576 -> "%.1f MB/s".format(bytes / 1048576)
+            bytes >= 1024 -> "%.1f KB/s".format(bytes / 1024)
+            else -> "${bytes.toInt().coerceAtLeast(0)} B/s"
+        }
+        return "CPU ${percent(cpu)}   内存 ${fraction(mem_used, mem_total)}   磁盘 ${fraction(disk_used, disk_total)}   ↓ ${rate(rx_rate)}   ↑ ${rate(tx_rate)}"
+    }
+}
+
 class SshSession(val host: SshHost, private val core: Core, private val scope: CoroutineScope) {
     enum class Phase { WAITING, CONNECTING, CONNECTED, RECONNECTING, CLOSED, FAILED }
+
+    internal suspend fun stats(): SshStats = withContext(Dispatchers.IO) {
+        runCatching { sshJson.decodeFromString(SshStats.serializer(), core.sshStatsJSON()) }
+            .getOrElse { SshStats(error = "请稍后重试") }
+    }
 
     sealed interface Ask {
         data class Password(val message: String) : Ask

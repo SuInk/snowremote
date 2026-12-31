@@ -46,7 +46,7 @@ struct NetworkStatus {
 
     private var channel: String? {
         guard let st = stats, let via = st.via, !via.isEmpty else { return nil }
-        let ways = ["relay": "跨网中继", "direct": "直连", "tailnet-direct": "Tailscale 直连", "tailnet-relay": "Tailscale 中继",
+        let ways = ["relay": "跨网中继", "direct": via == "webrtc" ? "P2P 直连" : "直连", "tailnet-direct": "Tailscale 直连", "tailnet-relay": "Tailscale 中继",
                     "tailnet": "Tailscale", "wireguard": "WireGuard"]
         let s = (via == "websocket" ? "TCP " : "UDP ") + (ways[st.route ?? ""] ?? "")
         return st.sealed == true || via == "webrtc" ? s : s + "（未加密）" // WebRTC encrypts by itself
@@ -139,7 +139,7 @@ extension NetworkStatus {
     }
 }
 
-/// The short numbers in the picture's top left corner; touches go through to the picture.
+/// Keep the text legible on both light and dark desktops.
 struct NetworkStatusCorner: View {
     let rows: [NetworkStatus.Row]
 
@@ -149,13 +149,13 @@ struct NetworkStatusCorner: View {
                 Text(r.value).foregroundStyle(r.level.color(.white.opacity(0.92)))
             }
         }
-        .font(.system(size: 11, weight: .medium).monospacedDigit())
+        .font(.system(size: 10, weight: .medium).monospacedDigit())
         .lineLimit(1)
-        .padding(.horizontal, 8)
-        .padding(.vertical, 6)
-        .barGlass(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .shadow(color: .black.opacity(0.85), radius: 1)
+        .padding(.horizontal, 6)
+        .padding(.vertical, 4)
+        .background(.black.opacity(0.30), in: RoundedRectangle(cornerRadius: 7))
         .padding(6)
-        .allowsHitTesting(false)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("network-status-corner")
     }
@@ -175,6 +175,19 @@ struct NetworkStatusDot: View {
     }
 }
 
+/// Save a fraction of the available travel so rotation and split view keep the panel on screen.
+struct NetworkPanelPosition {
+    let travel: CGSize
+    init(pane: CGSize, panel: CGSize) {
+        travel = CGSize(width: max(0, pane.width - panel.width), height: max(0, pane.height - panel.height))
+    }
+
+    func offset(x: Double, y: Double, drag: CGSize) -> CGSize {
+        CGSize(width: min(travel.width, max(0, x * travel.width + drag.width)),
+               height: min(travel.height, max(0, y * travel.height + drag.height)))
+    }
+}
+
 /// The corner: all the short numbers when they are to stay, else the slow ones for a moment, then a dot
 /// while it is slow.
 struct NetworkStatusOverlay: View {
@@ -182,18 +195,42 @@ struct NetworkStatusOverlay: View {
     @ObservedObject var session: StreamSession
     let pinned: Bool
     @State private var notice = SlowNotice()
+    @AppStorage("networkPanelX") private var x = 0.0
+    @AppStorage("networkPanelY") private var y = 0.0
+    @State private var panel = CGSize.zero
+    @GestureState private var drag = CGSize.zero
+    @State private var details = false
     private let tick = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
     var body: some View {
         let status = NetworkStatus(model: model, session: session)
         let rows = pinned ? status.short : notice.told ? status.slow : []
-        ZStack(alignment: .topLeading) {
+        GeometryReader { pane in
+            let position = NetworkPanelPosition(pane: pane.size, panel: panel)
             if !rows.isEmpty {
-                NetworkStatusCorner(rows: rows).transition(.opacity)
+                NetworkStatusCorner(rows: rows)
+                    .onGeometryChange(for: CGSize.self) { $0.size } action: { panel = $0 }
+                    .opacity(drag == .zero ? 0.82 : 1)
+                    .contentShape(Rectangle())
+                    .gesture(DragGesture(minimumDistance: 5, coordinateSpace: .global)
+                        .updating($drag) { value, delta, _ in delta = value.translation }
+                        .onEnded { value in
+                            let end = position.offset(x: x, y: y, drag: value.translation)
+                            if position.travel.width > 0 { x = end.width / position.travel.width }
+                            if position.travel.height > 0 { y = end.height / position.travel.height }
+                        })
+                    .onTapGesture { details = true }
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityHint("轻点查看网络状态，拖动可移位置")
+                    .offset(position.offset(x: x, y: y, drag: drag))
+                    .transition(.opacity)
             } else if notice.shown, !pinned {
-                NetworkStatusDot(level: notice.level).transition(.opacity)
+                NetworkStatusDot(level: notice.level)
+                    .offset(position.offset(x: x, y: y, drag: .zero))
+                    .transition(.opacity)
             }
         }
+        .sheet(isPresented: $details) { NetworkStatusSheet(session: session) }
         .animation(.easeOut(duration: 0.2), value: rows.isEmpty)
         .animation(.easeOut(duration: 0.2), value: notice.shown)
         .onReceive(tick) { notice.see(NetworkStatus(model: model, session: session).worst, at: $0) }
@@ -213,7 +250,7 @@ struct NetworkStatusSheet: View {
                 Section {
                     Toggle("一直显示在画面上", isOn: $pinned)
                 } footer: {
-                    Text("没打开时，网络变慢才显示几秒")
+                    Text("拖动浮窗可调整位置，轻点可查看详情。关闭常显后，网络变慢时才短暂显示。")
                 }
                 ForEach(Array(NetworkStatus(model: model, session: session).groups.enumerated()), id: \.offset) { _, rows in
                     Section {

@@ -39,7 +39,7 @@ struct AnyRemoteApp: App {
                         model.incomingFiles = [url]
                         return
                     }
-                    if url.scheme == "anyremote", url.host == "auth" { // the email pages' 打开 AnyRemote
+                    if (url.scheme == "snowremote" || url.scheme == "anyremote"), url.host == "auth" {
                         if url.path.hasPrefix("/email") { model.openedEmailLink() }
                         return
                     }

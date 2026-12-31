@@ -13,6 +13,9 @@ import com.anyremote.app.core.AppModel
 import com.anyremote.app.core.RemoteAppLink
 import com.anyremote.app.core.appLinks
 import com.anyremote.app.core.chat
+import com.anyremote.app.core.ChatNotifications
+import com.anyremote.app.core.ComputerPlace
+import com.anyremote.app.core.tools
 import com.anyremote.app.core.files
 import com.anyremote.app.stream.PictureInPicture
 import com.anyremote.app.stream.streamEvents
@@ -74,11 +77,29 @@ class MainActivity : ComponentActivity() {
     /// files from the share sheet go to the computer. Other anyremote:// links just bring the app forward.
     private fun handleLink(intent: Intent?) {
         intent ?: return
+        ChatNotifications.consume(this, intent)?.let { host ->
+            setIntent(Intent(Intent.ACTION_MAIN))
+            if (model.connection.connected && model.connection.host.hostId == host) {
+                model.streaming = null
+                model.tools.chatSheet = true
+            } else {
+                model.computers.first.firstOrNull { it.id == host }?.let {
+                    model.streaming = null
+                    model.open(ComputerPlace.CHAT, it)
+                }
+            }
+            return
+        }
         // A sign-in's answer: anyremote://auth/<github|apple|discord|vercel|passkey>?…
         val uri = intent.data
-        if (intent.action == Intent.ACTION_VIEW && uri?.scheme == "anyremote" && uri.host == "auth") {
+        if (intent.action == Intent.ACTION_VIEW && uri != null && uri.scheme in setOf("anyremote", "snowremote") && uri.host == "auth") {
             val link = intent.dataString.orEmpty()
             when (val provider = uri.pathSegments.firstOrNull().orEmpty()) {
+                "email" -> if (!model.account.signedIn) {
+                    model.emailSignInRequested = true
+                    model.showSignInSheet = true
+                    model.account.loadProviders(force = true)
+                }
                 "github" -> model.account.finishGitHub(link)
                 "apple" -> model.account.finishApple(link)
                 "discord", "vercel", "passkey" -> model.account.finishLink(provider, link)

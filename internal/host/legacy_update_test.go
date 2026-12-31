@@ -31,7 +31,7 @@ func TestLegacyUpdatePrompt(t *testing.T) {
 		return err
 	}
 	var denied *clientconn.ErrPairingDenied
-	if err := dial(true, false); !errors.As(err, &denied) || !strings.Contains(denied.Reason, "太旧") || !strings.Contains(denied.Reason, "TestFlight") {
+	if err := dial(true, false); !errors.As(err, &denied) || !strings.Contains(denied.Reason, "太旧") || !strings.Contains(denied.Reason, "snowremote.com") || strings.Contains(denied.Reason, "TestFlight") || strings.Contains(denied.Reason, "AnyRemote") {
 		t.Fatalf("missing upgrade message: %v", err)
 	}
 	for _, tc := range []struct{ ask, peek bool }{{false, false}, {true, true}} {

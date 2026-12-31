@@ -104,6 +104,12 @@ type Server struct {
 	disconnected map[string]time.Time // under clientsMu: require a fresh manual connection from these devices
 	connLog      *connLog
 
+	// Equal remote writes are redundant only while the system clipboard hasn't changed.
+	clipWriteMu     sync.Mutex
+	clipWriteHash   [32]byte
+	clipWriteChange int64
+	clipWriteImage  bool
+
 	receivedMu sync.Mutex
 	onReceived func(ReceivedFile) // OnFileReceived
 	onText     func(deviceID, deviceName, text string, chat bool)
@@ -346,7 +352,7 @@ func (s *Server) askPairing(req PairingRequest, alive func() bool) (bool, string
 		fn = s.approver
 		if fn == nil {
 			s.pairMu.Unlock()
-			return false, "这台电脑现在不能确认，请改用配对码"
+			return false, "这台电脑现在不能确认，请在电脑上打开 SnowRemote 并允许连接后重试"
 		}
 		if s.pairAsking {
 			if req.DeviceID != "" && s.pairAskID == req.DeviceID && s.pairAskCancel != nil {
@@ -1578,7 +1584,7 @@ func (c *clientConn) performHandshake() bool {
 		// pairing denial verbatim, but replace auth_failed with sign-in advice.
 		if hello.AskApproval && !hello.Peek && (hello.Intent == "" || hello.Intent == protocol.ConnectManual) &&
 			c.srv.isAccountOnly() && !c.srv.canAsk() {
-			c.sendSyncError(env.RequestID, protocol.ErrCodePairingDenied, "AnyRemote 太旧，请先更新再连接。iPhone 和 iPad 请在 TestFlight 中更新 AnyRemote，更新后显示为 SnowRemote。")
+			c.sendSyncError(env.RequestID, protocol.ErrCodePairingDenied, "这台设备上的 SnowRemote 太旧，请前往 https://snowremote.com/#download 安装最新版后重新连接。")
 			return false
 		}
 		if firstTime { // A Tailscale identity alone cannot authorize a new device.
@@ -2078,15 +2084,8 @@ func (c *clientConn) dispatch(env protocol.Envelope) {
 	case protocol.MsgClipboardSync:
 		var cp protocol.ClipboardPayload
 		if json.Unmarshal(env.Payload, &cp) == nil && c.srv.ClipboardSharing() {
-			switch {
-			case cp.Text != "" && len(cp.Text) <= protocol.MaxClipboardText:
-				if c.srv.plat.WriteClipboard(cp.Text) == nil {
-					c.srv.textReceived(c, cp.Text, cp.Chat)
-				}
-			case len(cp.ImagePNG) > 0 && len(cp.ImagePNG) <= protocol.MaxClipboardImage:
-				if ic, ok := c.srv.plat.(platform.ImageClipboard); ok {
-					_ = ic.WriteClipboardImage(cp.ImagePNG)
-				}
+			if c.srv.applyClipboard(cp) && cp.Text != "" {
+				c.srv.textReceived(c, cp.Text, cp.Chat)
 			}
 		}
 

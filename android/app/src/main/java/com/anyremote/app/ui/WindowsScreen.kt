@@ -428,7 +428,7 @@ internal fun SeenAppRow(model: AppModel, c: Computer, app: SeenApp, query: Strin
             )
             .padding(horizontal = 16.dp, vertical = 8.dp).alpha(if (c.reach == Computer.Reach.OFFLINE) 0.55f else 1f),
     ) {
-        AppIcon(model, app.id, app.name, 40.dp)
+        AppIcon(model, app.id, app.name, 40.dp, hostId = c.id)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(found(query, app.name), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -612,8 +612,16 @@ fun Thumbnail(image: Bitmap?, dimmed: Boolean, placeholder: @Composable () -> Un
 }
 
 @Composable
-fun AppIcon(model: AppModel, appId: String, name: String, size: Dp) {
-    val bmp = model.icons[appId]
+fun AppIcon(model: AppModel, appId: String, name: String, size: Dp, hostId: String = "") {
+    val bmp = if (hostId.isEmpty() || hostId == model.connection.host.hostId) model.icons[appId] else {
+        var saved by remember(hostId, appId) { mutableStateOf<android.graphics.Bitmap?>(null) }
+        androidx.compose.runtime.LaunchedEffect(hostId, appId) {
+            saved = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                model.core?.savedIconPath(hostId, appId)?.takeIf { it.isNotEmpty() }?.let { android.graphics.BitmapFactory.decodeFile(it) }
+            }
+        }
+        saved
+    }
     if (bmp != null) {
         Image(bmp.asImageBitmap(), name, modifier = Modifier.size(size))
     } else {

@@ -423,7 +423,7 @@ struct ComputerList: View {
                               queryEmpty: q.isEmpty, duplicateNames: Set(names))
         // The same list in 编辑: a tick and a handle come onto the cards, and nothing moves.
         let deviceList = List {
-            if embedded, q.isEmpty, !searching, !arranging, !active {
+            if embedded, q.isEmpty, !searching, !arranging {
                 if let invite = updates.migrationReminder {
                     Section { TestFlightMigrationCard(invite: invite).cardRow() }
                 } else if let release = updates.reminder {
@@ -641,6 +641,21 @@ private struct CurrentConnectionRow: View {
     var body: some View {
         VStack(spacing: 2) {
             card
+            if model.connection.phase == .connected, let issue = model.desktopIssue {
+                VStack(alignment: .leading, spacing: 8) {
+                    Label(issue, systemImage: "exclamationmark.triangle")
+                        .font(.footnote).fixedSize(horizontal: false, vertical: true)
+                    HStack {
+                        if let h = model.snapshot?.host, h.screenLocked, h.canUnlock {
+                            Button("解锁") { model.unlockNow() }
+                        }
+                        Button("重试打开桌面") { model.retryDesktop() }
+                        Button("工作台") { model.go(to: .windows) }
+                    }.buttonStyle(.bordered).controlSize(.small)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 8)
+            }
             // Beside the card, not in it: a button inside a button's label can't be tapped.
             if model.stuck, model.connection.phase != .connected {
                 FeedbackLink("比平时慢，还在试。反馈给我们") { feedback = true }
@@ -696,6 +711,7 @@ private struct CurrentConnectionRow: View {
 
     /// The app was trying by itself: a tap tries for the person, who may be asked for at the computer.
     private func takeOver(_ s: ConnectionState) {
+        if s.phase == .connected { model.refreshState(); return }
         guard model.dialingByItself else { return }
         let id = s.host.hostID.isEmpty ? model.dialing.id : s.host.hostID
         let lists = model.computers
@@ -709,6 +725,8 @@ private struct CurrentConnectionRow: View {
             } else if s.phase == .connected, let snap = model.snapshot,
                       let d = model.preferredDisplay(snap.displays) {
                 model.streaming = .desktop(d)
+            } else if s.phase == .connected {
+                model.retryDesktop()
             }
     }
 
@@ -1035,19 +1053,20 @@ private struct ComputerRow: View {
         // The first computer this phone finds: what to do with it. Where it is, its picture says.
         if !model.retainedHost(computer.id), model.saved.isEmpty, !computer.onAccount, computer.found { return say("点一下连接", "Tap to connect") }
         var parts: [String] = []
-        switch computer.reach {
-        case .lan: parts.append("局域网")
-        case .relay: parts.append(say("跨网中继","Relay"))
-        case .tailscale: parts.append("Tailscale")
-        case .looking:
-            parts.append(model.retainedHost(computer.id) ? say("已连接", "Connected") : "正在查找…")
-        case .offline:
-            if model.retainedHost(computer.id) {
-                parts.append(say("已连接", "Connected"))
-            } else if let s = computer.saved {
-                parts.append("上次连接 " + s.lastConnected.formatted(.relative(presentation: .named)))
-            } else {
-                parts.append("离线")
+        if model.retainedHost(computer.id) {
+            parts.append(say("已连接", "Connected"))
+        } else {
+            switch computer.reach {
+            case .lan: parts.append("局域网")
+            case .relay: parts.append(say("跨网中继", "Relay"))
+            case .tailscale: parts.append("Tailscale")
+            case .looking: parts.append("正在查找…")
+            case .offline:
+                if let s = computer.saved {
+                    parts.append("上次连接 " + s.lastConnected.formatted(.relative(presentation: .named)))
+                } else {
+                    parts.append("离线")
+                }
             }
         }
         if let n = computer.nearby, !n.hasGUI { parts.append("仅终端") }

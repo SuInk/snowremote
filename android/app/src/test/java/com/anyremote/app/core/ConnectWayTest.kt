@@ -14,6 +14,23 @@ class ConnectWayTest {
     private val screen = FoundService(VNC, "miku", listOf("192.168.1.9"), 5900)
     private val shell = FoundService(SSH, "miku", listOf("192.168.1.9"), 22)
 
+    @Test fun routeUsesP2PWhileSignalingStaysOnRelay() {
+        val vpn = ConnectionState(phase = "connected", endpoint = "100.64.0.2:24946", route = "tailnet", tailnetPath = "derp")
+        assertEquals("Tailscale 中继", vpn.routeLabel())
+        assertTrue(vpn.throughRelay)
+        val p2p = vpn.copy(p2p = true)
+        assertEquals("P2P 直连", p2p.routeLabel())
+        assertEquals("P2P", p2p.routeLabel(short = true))
+        assertFalse(p2p.throughRelay)
+        assertEquals("P2P 直连", p2p.copy(tailnetPath = "direct").routeLabel())
+        assertEquals("Tailscale", vpn.copy(tailnetPath = "direct").routeLabel())
+        assertEquals("Tailscale", vpn.copy(route = "").routeLabel())
+        val relay = vpn.copy(route = "relay")
+        assertEquals("跨网中继", relay.routeLabel())
+        assertTrue(relay.throughRelay)
+        assertEquals("P2P 直连", relay.copy(p2p = true).routeLabel())
+    }
+
     @Test fun autoIsAnyRemoteUnlessOnlyTheSystemsOwnAnswers() {
         assertEquals(ANYREMOTE, ConnectWay.use(AUTO, true, listOf(VNC, SSH)))
         assertEquals(VNC, ConnectWay.use(AUTO, false, listOf(SSH, VNC)))

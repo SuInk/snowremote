@@ -1,8 +1,10 @@
 package host
 
 import (
+	"crypto/sha256"
 	"errors"
 
+	"anyremote/internal/platform"
 	"anyremote/internal/protocol"
 )
 
@@ -13,6 +15,43 @@ import (
 type sentText struct {
 	text   string
 	change int64 // the clipboard's change count then
+}
+
+// applyClipboard returns whether to deliver a text event. Explicit messages
+// still arrive for intentional repeats, without putting the same item on the
+// clipboard again. The platform hides our own writes but exposes their change ID.
+func (s *Server) applyClipboard(cp protocol.ClipboardPayload) bool {
+	image := cp.Text == ""
+	var hash [32]byte
+	if image {
+		if len(cp.ImagePNG) == 0 || len(cp.ImagePNG) > protocol.MaxClipboardImage {
+			return false
+		}
+		hash = sha256.Sum256(cp.ImagePNG)
+	} else {
+		if len(cp.Text) > protocol.MaxClipboardText {
+			return false
+		}
+		hash = sha256.Sum256([]byte(cp.Text))
+	}
+	s.clipWriteMu.Lock()
+	defer s.clipWriteMu.Unlock()
+	if hash == s.clipWriteHash && image == s.clipWriteImage && s.clipWriteChange > 0 {
+		if _, change, _ := s.plat.ReadClipboard(s.clipWriteChange); change == s.clipWriteChange {
+			return cp.Chat && !image
+		}
+	}
+	if image {
+		ic, ok := s.plat.(platform.ImageClipboard)
+		if !ok || ic.WriteClipboardImage(cp.ImagePNG) != nil {
+			return false
+		}
+	} else if s.plat.WriteClipboard(cp.Text) != nil {
+		return false
+	}
+	s.clipWriteHash, s.clipWriteImage = hash, image
+	_, s.clipWriteChange, _ = s.plat.ReadClipboard(-1)
+	return !image
 }
 
 // OnTextReceived is told of text a device put on this computer's clipboard; not of this computer's own app's.

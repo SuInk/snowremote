@@ -44,7 +44,7 @@ func TestWayPicker(t *testing.T) {
 		for _, p := range c.phases {
 			began = now
 			for range p.secs * 4 {
-				if w.compare(now, [2]any{1, 2}, p.direct, p.other) {
+				if w.compare(now, [2]any{1, 2}, p.direct, p.other, false) {
 					moves, last = moves+1, now
 				}
 				now = now.Add(transport.AskEvery)
@@ -63,7 +63,7 @@ func TestWayPicker(t *testing.T) {
 		if i/40%2 == 1 {
 			a, b = b, a
 		}
-		if w.compare(now, [2]any{1, 2}, a, b) {
+		if w.compare(now, [2]any{1, 2}, a, b, false) {
 			moves++
 		}
 		now = now.Add(transport.AskEvery)
@@ -72,7 +72,7 @@ func TestWayPicker(t *testing.T) {
 		t.Errorf("%d moves in ten minutes", moves)
 	}
 	// Another connection begins with the direct way.
-	w.compare(now, [2]any{3, 2}, ms(20), ms(20))
+	w.compare(now, [2]any{3, 2}, ms(20), ms(20), false)
 	if w.second() {
 		t.Error("a new direct way isn't tried")
 	}
@@ -80,12 +80,41 @@ func TestWayPicker(t *testing.T) {
 	w, moves = wayPicker{}, 0
 	r := rand.New(rand.NewSource(1))
 	for range 4 * 600 {
-		if w.compare(now, [2]any{1, 2}, ms(30+r.Intn(60)), ms(30+r.Intn(60))) {
+		if w.compare(now, [2]any{1, 2}, ms(30+r.Intn(60)), ms(30+r.Intn(60)), false) {
 			moves++
 		}
 		now = now.Add(transport.AskEvery)
 	}
 	if moves > 0 {
 		t.Errorf("%d moves between equals", moves)
+	}
+}
+
+func TestTailnetStandby(t *testing.T) {
+	var w wayPicker
+	now := time.Unix(1000, 0)
+	direct := transport.Look{N: 30, RTT: 120 * time.Millisecond}
+	tunnel := transport.Look{N: 30, RTT: 10 * time.Millisecond}
+	check := func(d transport.Look) bool {
+		now = now.Add(transport.AskEvery)
+		return w.compare(now, [2]any{1, 2}, d, tunnel, true)
+	}
+	for range 100 {
+		if check(direct) {
+			t.Fatal("faster tunnel displaced healthy P2P")
+		}
+	}
+	stalled := direct
+	stalled.Missed = waySilent
+	if !check(stalled) || !w.second() {
+		t.Fatal("stalled P2P did not fall back")
+	}
+	for range int(wayHold/transport.AskEvery) - 1 {
+		if check(direct) {
+			t.Fatal("resumed before cooldown")
+		}
+	}
+	if !check(direct) || w.second() {
+		t.Fatal("stayed on the tunnel after P2P recovered")
 	}
 }

@@ -6,6 +6,31 @@ final class ConnectWayTests: XCTestCase {
     private let screen = FoundService(way: .vnc, name: "miku", host: "miku.local", addrs: ["192.168.1.9", "fe80::1%en0"], port: 5900)
     private let shell = FoundService(way: .ssh, name: "miku", host: "miku.local", addrs: ["192.168.1.9"], port: 22)
 
+    func testRouteUsesP2PWhileSignalingStaysOnRelay() {
+        var s = ConnectionState()
+        s.phase = .connected
+        s.endpoint = "100.64.0.2:24946"
+        s.route = "tailnet"
+        s.tailnetPath = "derp"
+        XCTAssertEqual(s.routeLabel(), "Tailscale 中继")
+        XCTAssertTrue(s.throughRelay)
+        s.p2p = true
+        XCTAssertEqual(s.routeLabel(), "P2P 直连")
+        XCTAssertEqual(s.routeLabel(short: true), "P2P")
+        XCTAssertFalse(s.throughRelay)
+        s.tailnetPath = "direct"
+        XCTAssertEqual(s.routeLabel(), "P2P 直连")
+        s.p2p = false
+        XCTAssertEqual(s.routeLabel(), "Tailscale")
+        s.route = ""
+        XCTAssertEqual(s.routeLabel(), "Tailscale")
+        s.route = "relay"
+        XCTAssertEqual(s.routeLabel(), "跨网中继")
+        XCTAssertTrue(s.throughRelay)
+        s.p2p = true
+        XCTAssertEqual(s.routeLabel(), "P2P 直连")
+    }
+
     func testAutoIsAnyRemoteUnlessOnlyTheSystemsOwnAnswers() {
         XCTAssertEqual(ConnectWay.use(.auto, answers: true, services: [.vnc, .ssh]), .anyremote)
         XCTAssertEqual(ConnectWay.use(.auto, answers: false, services: [.ssh, .vnc]), .vnc)

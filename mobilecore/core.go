@@ -55,7 +55,7 @@ const (
 	EventAppList      = "app_list"      // protocol.AppList: the computer's installed apps (RequestAppList)
 	EventWindowGone   = "window_gone"   // protocol.WindowGone: the window watched was closed, or is back
 	EventArranging    = "arranging"     // protocol.Arranging: the computer moves windows into place, and takes no input meanwhile
-	EventNotice       = "notice"        // {"code","message"}: the computer couldn't switch desktop or open an app
+	EventNotice       = "notice"        // {"code","message"}: the computer could not start a stream, switch desktop or open an app
 	EventThumbnail    = "thumbnail"     // {"window_id", "path"}: a window's still, saved as JPEG at path
 	EventTermExit     = "term_exit"     // protocol.TermExitNotice: a terminal's program ended
 	EventUnlock       = "unlock"        // UnlockEvent: unlocking the computer's screen started, worked or failed
@@ -101,6 +101,8 @@ type StateEvent struct {
 	P2P          bool              `json:"p2p"`
 	ErrorCode    string            `json:"error_code,omitempty"`
 	ErrorMessage string            `json:"error_message,omitempty"`
+	// UpdateTarget distinguishes an incompatible computer from an outdated controller.
+	UpdateTarget string `json:"update_target,omitempty"`
 	// Checking, while connected: the app is back from the background and the computer hasn't
 	// answered yet, so the connection may be gone.
 	Checking bool `json:"checking,omitempty"`
@@ -190,9 +192,13 @@ type Core struct {
 	seq         uint64 // bumped by every Connect and Disconnect; stale dials drop their result
 	dialCancel  context.CancelFunc
 	state       StateEvent
+	watching    bool
+	pictureVia  string // last nonempty frame report while watching
 	scanner     *discovery.Scanner
 	savedRoutes map[string]savedRoute
 	scanStop    context.CancelFunc
+	clipPullSeq uint64
+	clipPullAt  time.Time
 	scanLeft    time.Time // when StopDiscovery was last called (resume.go)
 
 	unlockMu         sync.Mutex
@@ -600,6 +606,9 @@ func (c *Core) dial(ctx context.Context, seq uint64, endpoint string, cands []st
 			},
 			OnStreamStats: func(st protocol.StreamStats) {
 				if c.current(seq) {
+					if st.FPS > 0 && st.Via != "" {
+						c.syncP2P(seq, st.Via)
+					}
 					c.trail.Saw(expect, st.AppVersion)
 					c.emit(EventStreamStats, st)
 				}
@@ -640,7 +649,7 @@ func (c *Core) dial(ctx context.Context, seq uint64, endpoint string, cands []st
 				}
 			},
 			OnError: func(code, message string) {
-				if c.current(seq) && (code == "space_failed" || code == "launch_failed") {
+				if c.current(seq) && (code == "space_failed" || code == "launch_failed" || code == "stream_start_failed") {
 					c.emit(EventNotice, map[string]string{"code": code, "message": message})
 				}
 			},
@@ -669,16 +678,8 @@ func (c *Core) dial(ctx context.Context, seq uint64, endpoint string, cands []st
 					c.trail.Direct(r)
 				}
 			},
-			OnRTCState: func(connected bool) {
-				c.mu.Lock()
-				if c.seq != seq || c.state.Phase != PhaseConnected {
-					c.mu.Unlock()
-					return
-				}
-				c.state.P2P = connected
-				s := c.state
-				c.mu.Unlock()
-				c.emit(EventState, s)
+			OnRTCState: func(bool) {
+				c.syncP2P(seq, "")
 			},
 			OnDisconnect: func(err error) {
 				<-ready
@@ -687,7 +688,7 @@ func (c *Core) dial(ctx context.Context, seq uint64, endpoint string, cands []st
 				}
 				s := StateEvent{Phase: PhaseFailed, Endpoint: endpoint, Host: c.host()}
 				if errors.Is(err, clientconn.ErrHostDisconnected) {
-					s.ErrorCode, s.ErrorMessage = classify(err)
+					s.ErrorCode, s.ErrorMessage, s.UpdateTarget = classify(err)
 				} else {
 					if err != nil {
 						log.Printf("[mobilecore] connection to %s lost: %v", endpoint, err) // no words for the user
@@ -711,7 +712,7 @@ func (c *Core) dial(ctx context.Context, seq uint64, endpoint string, cands []st
 	if err != nil {
 		log.Printf("[mobilecore] connect %s: %v", endpoint, err)
 		c.trail.Tried(endpoint, time.Since(began), err)
-		code, msg := classify(err)
+		code, msg, updateTarget := classify(err)
 		// Another computer has this address now (or pretends to): the one picked may be at the others.
 		if rest := without(cands, endpoint); code == ErrCodeWrongHost && len(rest) > 0 {
 			c.race(ctx, seq, rest, expect, "", nil)
@@ -748,7 +749,7 @@ func (c *Core) dial(ctx context.Context, seq uint64, endpoint string, cands []st
 			}
 			endpoint, code, msg = refusedAt, ErrCodeDenied, "Tailscale 连不通；局域网里，电脑还没允许这部手机"
 		}
-		c.failConnection(seq, StateEvent{Phase: PhaseFailed, Endpoint: endpoint, Host: snap.Host, ErrorCode: code, ErrorMessage: msg})
+		c.failConnection(seq, StateEvent{Phase: PhaseFailed, Endpoint: endpoint, Host: snap.Host, ErrorCode: code, ErrorMessage: msg, UpdateTarget: updateTarget})
 		return
 	}
 	log.Printf("[mobilecore] signed in to %s after %d ms", endpoint, time.Since(began).Milliseconds())
@@ -760,6 +761,7 @@ func (c *Core) dial(ctx context.Context, seq uint64, endpoint string, cands []st
 		return
 	}
 	c.cli = cli
+	c.watching, c.pictureVia = false, ""
 	c.typingTo = snap.Host.HostID
 	c.mu.Unlock()
 	c.termMu.Lock()
@@ -783,6 +785,7 @@ func (c *Core) dial(ctx context.Context, seq uint64, endpoint string, cands []st
 	withRoute(&st, cli)
 	c.emit(EventPointerShape, protocol.PointerShape{}) // the last computer's; an older one never sends its own
 	c.setState(st)
+	c.syncP2P(seq, "") // WebRTC can finish while the initial state is being published.
 	if st.TailnetEndpoint != "" {
 		go c.learnMagicDNS(ctx, seq, snap.Host.HostID, st.TailnetEndpoint)
 	}
@@ -793,33 +796,38 @@ func (c *Core) dial(ctx context.Context, seq uint64, endpoint string, cands []st
 }
 
 // classify turns a failed dial into an error code and words for the user.
-func classify(err error) (code, message string) {
+func classify(err error) (code, message, updateTarget string) {
 	var denied *clientconn.ErrPairingDenied
 	msg := err.Error()
 	switch {
 	case errors.Is(err, clientconn.ErrGroupSyncPending):
-		return ErrCodeNetwork, err.Error()
+		return ErrCodeNetwork, err.Error(), ""
 	case errors.Is(err, clientconn.ErrHostDisconnected):
-		return ErrCodeHostDisconnected, clientconn.ErrHostDisconnected.Error()
+		return ErrCodeHostDisconnected, clientconn.ErrHostDisconnected.Error(), ""
 	case errors.Is(err, clientconn.ErrSelfConnect):
-		return ErrCodeSelf, "这是本机自己，不能连接并控制本机"
+		return ErrCodeSelf, "这是本机自己，不能连接并控制本机", ""
 	case errors.Is(err, securechan.ErrLegacy):
-		return ErrCodeUpgradeRequired, "请升级远端电脑上的 SnowRemote，再重新连接。"
+		return ErrCodeUpgradeRequired, "请在远端电脑上从官网下载并安装最新版 SnowRemote，再重新连接。", "host"
 	case errors.Is(err, clientconn.ErrHandshakeSealed):
-		return ErrCodeDenied, "未能验证配对码，请核对后重试"
+		return ErrCodeDenied, "连接安全校验未通过，请检查电脑和手机上的 SnowRemote 是否已更新。", ""
 	case errors.Is(err, securechan.ErrHostIDMismatch):
-		return ErrCodeWrongHost, "这个地址上不是你要连的那台电脑，已停止连接"
+		return ErrCodeWrongHost, "这个地址上不是你要连的那台电脑，已停止连接", ""
 	case errors.As(err, &denied) && (strings.Contains(denied.Reason, "SnowRemote 太旧") || strings.Contains(denied.Reason, "AnyRemote 太旧")):
-		return ErrCodeUpgradeRequired, denied.Reason
+		if strings.Contains(denied.Reason, "电脑") {
+			return ErrCodeUpgradeRequired, denied.Reason, "host"
+		}
+		return ErrCodeUpgradeRequired, denied.Reason, "client"
+	case errors.As(err, &denied) && (strings.Contains(denied.Reason, "配对码") || strings.Contains(denied.Reason, "匹配码")):
+		return ErrCodeDenied, "电脑未授权连接。请确认两端登录同一账号，或更新电脑端后在同一局域网内重新连接。", ""
 	case errors.As(err, &denied) && denied.Reason != "":
-		return ErrCodeDenied, denied.Reason
-	case errors.Is(err, clientconn.ErrPINRequired), strings.Contains(msg, "Tailscale"), strings.Contains(msg, "请先用匹配码"), strings.Contains(msg, "同一账号"), strings.Contains(msg, "SnowRemote 账号"), strings.Contains(msg, "AnyRemote 账号"):
-		return ErrCodeNotOnAccount, "请登录同一账号，或使用匹配码关联设备"
+		return ErrCodeDenied, denied.Reason, ""
+	case errors.Is(err, clientconn.ErrPINRequired), strings.Contains(msg, "Tailscale"), strings.Contains(msg, "匹配码"), strings.Contains(msg, "配对码"), strings.Contains(msg, "同一账号"), strings.Contains(msg, "SnowRemote 账号"), strings.Contains(msg, "AnyRemote 账号"):
+		return ErrCodeNotOnAccount, "请登录同一账号，或在同一局域网内重新连接并在电脑上点「允许」。若没有弹窗，请更新电脑端。", ""
 	}
 	if plain := clientconn.DescribeDialError(err); plain != "" {
-		return ErrCodeNetwork, plain
+		return ErrCodeNetwork, plain, ""
 	}
-	return ErrCodeNetwork, "无法连接电脑：" + msg
+	return ErrCodeNetwork, "无法连接电脑：" + msg, ""
 }
 
 // overlay: ep is reached through one of this app's own networks (Tailscale or WireGuard), where a
@@ -1377,6 +1385,42 @@ func (c *Core) pumpFrames(frames chan protocol.VideoFrame) {
 	}
 }
 
+// While streaming, show the path carrying pictures. A connected WebRTC
+// peer may be idle during fallback. Ignore late reports after StopStream.
+func (c *Core) syncP2P(seq uint64, via string) {
+	c.mu.Lock()
+	if c.seq != seq || c.state.Phase != PhaseConnected || c.cli == nil {
+		c.mu.Unlock()
+		return
+	}
+	if c.watching && via != "" {
+		c.pictureVia = via
+	}
+	up := c.cli.IsRTCConnected() && (c.pictureVia == "" || c.pictureVia == "webrtc")
+	if c.state.P2P == up {
+		c.mu.Unlock()
+		return
+	}
+	c.state.P2P = up
+	s := c.state
+	c.mu.Unlock()
+	c.emit(EventState, s)
+}
+
+func (c *Core) watchPictures(on bool) *clientconn.Client {
+	c.mu.Lock()
+	cli, seq := c.cli, c.seq
+	c.watching = on
+	if !on {
+		c.pictureVia = ""
+	}
+	c.mu.Unlock()
+	if !on {
+		c.syncP2P(seq, "")
+	}
+	return cli
+}
+
 // StartStream starts sending a window's pictures as H.264 video (JPEG from older computers): at
 // most fps a second and maxWidth pixels wide, quality 1–100, adapting to the network when
 // adaptive is set. FrameSink gets codec 4 (HEVC) or 2 (H.264), Annex-B, or 1 (JPEG).
@@ -1399,7 +1443,7 @@ func (c *Core) startStream(windowID int64, fps, maxWidth, quality int, adaptive,
 	v.seq, v.wait = 0, true // the new stream starts with a keyframe
 	codec := c.codec
 	c.videoMu.Unlock()
-	if cli := c.client(); cli != nil {
+	if cli := c.watchPictures(true); cli != nil {
 		if codec == "" {
 			codec = "hevc"
 		}
@@ -1430,7 +1474,7 @@ func (c *Core) UpdateStream(windowID int64, fps, maxWidth, quality int, adaptive
 
 // StopStream stops sending pictures.
 func (c *Core) StopStream() {
-	if cli := c.client(); cli != nil {
+	if cli := c.watchPictures(false); cli != nil {
 		_ = cli.StopWindowStream()
 	}
 }
@@ -1438,7 +1482,7 @@ func (c *Core) StopStream() {
 // StopStreamAway stops the picture as the app goes to the background: the computer keeps its
 // phone-shaped screen a while longer, for coming back to.
 func (c *Core) StopStreamAway() {
-	if cli := c.client(); cli != nil {
+	if cli := c.watchPictures(false); cli != nil {
 		_ = cli.StopStreamsAway()
 	}
 }
@@ -1686,9 +1730,16 @@ func (c *Core) SendClipboard(text string) error {
 
 // RequestClipboard asks for what is copied on the computer; it comes as EventClipboard.
 func (c *Core) RequestClipboard() {
-	if cli := c.client(); cli != nil {
-		_ = cli.RequestClipboard()
+	// Foregrounding, connecting and opening chat can all request the same snapshot.
+	c.mu.Lock()
+	cli := c.cli
+	if cli == nil || (c.clipPullSeq == c.seq && time.Since(c.clipPullAt) < time.Second) {
+		c.mu.Unlock()
+		return
 	}
+	c.clipPullSeq, c.clipPullAt = c.seq, time.Now()
+	c.mu.Unlock()
+	_ = cli.RequestClipboard()
 }
 
 // RequestAppList asks for the computer's installed apps; they come as EventAppList, from computers

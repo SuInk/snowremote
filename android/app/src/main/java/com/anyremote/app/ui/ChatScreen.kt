@@ -103,8 +103,20 @@ fun ChatScreen(model: AppModel) {
     var selected by remember { mutableStateOf(emptySet<Long>()) }
     var deletingSelected by remember { mutableStateOf(false) }
     val selectable = items.filter { it.state != ChatItem.State.SENDING }
-    LaunchedEffect(connected) {
-        if (connected) chat.opened()
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val notifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    LaunchedEffect(Unit) {
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            val prefs = context.getSharedPreferences("anyremote", android.content.Context.MODE_PRIVATE)
+            if (!prefs.getBoolean("chatPermissionAsked", false) &&
+                context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                prefs.edit().putBoolean("chatPermissionAsked", true).apply()
+                notifications.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+    }
+    LaunchedEffect(connected, model.active, chat.currentHost()) {
+        if (connected && model.active) chat.opened()
     }
     LaunchedEffect(items.lastOrNull()?.id) { if (items.isNotEmpty() && !selecting) list.animateScrollToItem(items.size - 1) }
     Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
@@ -389,6 +401,10 @@ private fun Composer(model: AppModel, connected: Boolean) {
             DropdownMenu(expanded = attach, onDismissRequest = { attach = false }) {
                 DropdownMenuItem(text = { Text("照片或视频") }, onClick = { attach = false; photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) })
                 DropdownMenuItem(text = { Text("文件") }, onClick = { attach = false; files.launch("*/*") })
+                DropdownMenuItem(text = { Text("发送剪贴板") }, onClick = {
+                    attach = false
+                    if (!chat.sendClipboard()) model.alert = "剪贴板中没有可发送的内容"
+                })
             }
         }
         OutlinedTextField(

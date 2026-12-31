@@ -1464,6 +1464,11 @@ func (c *Client) startWebRTCUpgrade() {
 	c.rtc, c.rtcAt, c.rtcUp = peer, time.Now(), false
 	c.rtcMu.Unlock()
 	if old != nil {
+		// A replaced peer's own disconnect callback is ignored. Clear
+		// the old direct status while its replacement is negotiating.
+		if cb := c.callbacks(); old.IsConnected() && cb.OnRTCState != nil {
+			cb.OnRTCState(false)
+		}
 		go func() { _ = old.Close() }()
 	}
 	select {

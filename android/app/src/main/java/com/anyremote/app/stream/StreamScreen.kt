@@ -535,7 +535,7 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                     onResized = { mainResized = it },
                     onLeave = { model.streaming = null },
                     onReady = { ready = it },
-                    network = networkStatus(), networkPinned = networkPinned,
+                    network = networkStatus(), networkPinned = networkPinned, onNetworkDetails = { networkShown = true },
                     input = mainInput, pip = pip,
                 )
                 if (!small) split?.let { s ->
@@ -1381,6 +1381,7 @@ private fun ColumnScope.StreamPane(
     followStarts: Int = 0,
     network: NetworkStatus? = null,
     networkPinned: Boolean = false,
+    onNetworkDetails: () -> Unit = {},
     pip: PictureInPicture? = null,
     peer: SplitComputer? = null,
 ) {
@@ -1441,7 +1442,7 @@ private fun ColumnScope.StreamPane(
     var wide by remember(target.windowId) { mutableStateOf(false) }
     fun maxW() = if (pip?.on == true) minOf(PictureInPicture.MAX_WIDTH, q.maxWidth) else if (wide && q == StreamQuality.AUTO) MAX_W_ZOOMED else q.maxWidth
     // Metered or through a relay: no more than usual. 省流量 never asks for more.
-    fun boost() = q != StreamQuality.SAVER && !model.meteredNetwork && model.connection.tailnetPath != "derp"
+    fun boost() = q != StreamQuality.SAVER && !model.meteredNetwork && !model.connection.throughRelay
     fun fps(): Long {
         if (!boost()) return q.fps
         @Suppress("DEPRECATION")
@@ -1494,6 +1495,19 @@ private fun ColumnScope.StreamPane(
     }
     // Back after a drop (the phone was away, the network changed): the computer knows nothing of this
     // picture any more. The second pane follows the first (below).
+    // A second pane on the same computer follows the primary pane's restart.
+    if (!alongside || peer != null) {
+        var paused by remember(core, target.windowId) { mutableStateOf(false) }
+        LaunchedEffect(core, target.windowId, model.active, small, connected) {
+            if (!model.active && !small && !paused && connected) {
+                paused = true
+                core?.stopStreamAway()
+            } else if ((model.active || small) && paused && connected) {
+                paused = false
+                push(restart = true)
+            }
+        }
+    }
     val firstConnect = remember(target.windowId) { model.connects }
     if (!alongside) LaunchedEffect(model.connects) {
         if (model.connects == firstConnect) return@LaunchedEffect
@@ -1753,6 +1767,7 @@ private fun ColumnScope.StreamPane(
     val touchGestures = Modifier.pointerInput(target.windowId) {
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false)
+            if (down.isConsumed) return@awaitEachGesture // a control over the picture
             val first = firstMove(down, longPressMs, touchSlop)
             when (first) {
                 "tap" -> {
@@ -1875,6 +1890,7 @@ private fun ColumnScope.StreamPane(
     val pointerGestures = Modifier.pointerInput(target.windowId) {
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false)
+            if (down.isConsumed) return@awaitEachGesture // a control over the picture
             val first = firstMove(down, longPressMs, touchSlop)
             when (first) {
                 "tap" -> if (!input.stoppedFling) {
@@ -2006,7 +2022,7 @@ private fun ColumnScope.StreamPane(
             .pointerInput(target.windowId) {
                 // Touching a pane makes it the one keys and typing go to.
                 awaitEachGesture {
-                    awaitFirstDown(requireUnconsumed = false)
+                    if (awaitFirstDown(requireUnconsumed = false).isConsumed) return@awaitEachGesture
                     input.touchDown()
                     activate()
                 }
@@ -2077,7 +2093,7 @@ private fun ColumnScope.StreamPane(
             }
         }
         if (network != null && !lockShown && (videoSize != IntSize.Zero || jpeg != null)) {
-            NetworkStatusOverlay(network, networkPinned, Modifier.align(Alignment.TopStart))
+            NetworkStatusOverlay(network, networkPinned, Modifier.align(Alignment.TopStart), onNetworkDetails)
         }
         // The window's name, small, over the top of the picture.
         Text(

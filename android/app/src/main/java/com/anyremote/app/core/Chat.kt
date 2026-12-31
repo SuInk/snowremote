@@ -74,8 +74,10 @@ data class ChatLog(val items: List<ChatItem> = emptyList(), private val nextId: 
     fun sent(hostId: String, text: String): ChatLog = copy(lastText = lastText + (hostId to text))
 
     /// What the computer copied; null when it is nothing new.
-    fun arrived(hostId: String, text: String, at: Long): ChatLog? {
-        if (text.isBlank() || lastText[hostId] == text) return null
+    fun arrived(hostId: String, text: String, at: Long, explicit: Boolean = false, pulled: Boolean = false): ChatLog? {
+        if (hostId.isEmpty() || text.isBlank()) return null
+        if (!explicit && pulled) return sent(hostId, text)
+        if (!explicit && lastText[hostId] == text) return null
         return sent(hostId, text).add(ChatItem(0, hostId, ChatItem.Kind.CLIP, at, text = text, state = ChatItem.State.DONE)).first
     }
 
@@ -108,10 +110,22 @@ class ChatModel private constructor(private val model: AppModel) {
 
     init {
         model.onEvent(Mobilecore.EventClipboard) { payload ->
-            val text = runCatching { json.parseToJsonElement(payload).jsonObject["text"]?.jsonPrimitive?.content }.getOrNull()
-            val next = log.arrived(currentHost(), text.orEmpty(), System.currentTimeMillis()) ?: return@onEvent
-            log = next
-            if (!model.tools.chatSheet && System.currentTimeMillis() > quietUntil) unread = true
+            val clip = runCatching { json.parseToJsonElement(payload).jsonObject }.getOrNull() ?: return@onEvent
+            val explicit = clip["chat"]?.jsonPrimitive?.content == "true"
+            val host = currentHost()
+            val now = System.currentTimeMillis()
+            val pulled = now < model.clipboard.pullUntil
+            log = log.arrived(host, clip["text"]?.jsonPrimitive?.content.orEmpty(), now, explicit, pulled) ?: return@onEvent
+            if (model.tools.chatSheet && model.active) return@onEvent
+            if (explicit) {
+                unread = true
+                val name = model.connection.host.hostname
+                if (model.active) {
+                    showNotice(if (name.isEmpty()) "收到一条新消息" else "$name 发来一条消息")
+                } else {
+                    ChatNotifications.post(app, host, name, file = false)
+                }
+            } else if (!pulled && now > quietUntil) unread = true
         }
         // Called before AppModel takes the state in: model.connection is still the one before.
         model.onEvent(Mobilecore.EventState) { payload ->
@@ -138,6 +152,7 @@ class ChatModel private constructor(private val model: AppModel) {
         val offer = field("id")
         val name = field("name")
         val from = model.connection.host.hostname
+        val sender = currentHost()
         val (next, id) = log.add(ChatItem(0, currentHost(), ChatItem.Kind.GOT, System.currentTimeMillis(), name = name, size = o["size"]?.jsonPrimitive?.long ?: 0))
         log = next
         taking[offer] = id
@@ -153,7 +168,12 @@ class ChatModel private constructor(private val model: AppModel) {
             r.onSuccess { (kept, picture) ->
                 log = log.update(id) { it.copy(state = ChatItem.State.DONE, local = kept.uri, savedAs = kept.where, picture = picture) }
             }.onFailure { fail(id, it.message ?: "接收失败") }
-            if (model.tools.chatSheet) return@launch // it is there to see
+            if (model.tools.chatSheet && model.active && currentHost() == sender) return@launch
+            if (!model.active || currentHost() != sender) {
+                if (r.isSuccess) ChatNotifications.post(app, sender, from, file = true)
+                if (currentHost() == sender) unread = true
+                return@launch
+            }
             unread = true
             val now = System.currentTimeMillis()
             if (r.isSuccess) {
@@ -161,7 +181,13 @@ class ChatModel private constructor(private val model: AppModel) {
                 gotAt = now
             }
             val line = if (r.isSuccess) gotLine(from, name, gotCount) else "没收下 $from 发来的 $name"
-            gotNotice = line
+            showNotice(line)
+        }
+    }
+
+    private fun showNotice(line: String) {
+        gotNotice = line
+        model.viewModelScope.launch {
             delay(5000)
             if (gotNotice == line) gotNotice = null
         }
@@ -171,21 +197,22 @@ class ChatModel private constructor(private val model: AppModel) {
 
     /// 聊天 came on screen.
     fun opened() {
+        ChatNotifications.clear(app, currentHost())
         unread = false
         quietUntil = System.currentTimeMillis() + 3000
         model.clipboard.requestFromComputer()
     }
 
-    /// Puts text on the computer's clipboard.
-    fun sendText(text: String) {
+    /// An explicit chat message may notify the computer. Clipboard sync must stay quiet.
+    fun sendText(text: String, clipboardOnly: Boolean = false) {
         val core = model.core ?: return
         if (text.isBlank()) return
         val host = currentHost()
         val (next, id) = log.sent(host, text).add(ChatItem(0, host, ChatItem.Kind.TEXT, System.currentTimeMillis(), text = text))
         log = next
         model.viewModelScope.launch {
-            val r = withContext(Dispatchers.IO) { runCatching { core.sendClipboard(text) } }
-            if (r.isSuccess) model.clipboard.noteOwn(text)
+            val r = withContext(Dispatchers.IO) { runCatching { if (clipboardOnly) core.sendClipboard(text) else core.sendChatText(text) } }
+            if (r.isSuccess) model.clipboard.noteOwn(host, text)
             log = log.update(id) {
                 r.fold({ _ -> it.copy(state = ChatItem.State.DONE) }, { e -> it.copy(state = ChatItem.State.FAILED, error = e.message ?: "发送失败") })
             }
@@ -244,7 +271,7 @@ class ChatModel private constructor(private val model: AppModel) {
         }
         val text = if (clip.itemCount > 0) clip.getItemAt(0).coerceToText(app)?.toString().orEmpty() else ""
         if (text.isBlank()) return false
-        sendText(text)
+        sendText(text, clipboardOnly = true)
         return true
     }
 

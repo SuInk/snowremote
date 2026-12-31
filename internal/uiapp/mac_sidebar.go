@@ -310,7 +310,7 @@ func (a *App) renderSidebarSettings(c *ui.Context) {
 			words string // what searching finds it by, besides its name
 		}
 		places := map[string]place{
-			"account":  {"laptopcomputer.and.iphone", svgDevices, tr("账号 登录 设备互联 设备组 匹配码 关联设备 控制服务器 在线设备 局域网 连接记录 有设备连上、收到消息或文件时通知 本机地址 剪贴板 隐私屏保 手机麦克风 虚拟显示器") + " Tailscale Headscale WireGuard SnowRemote AnyRemote " + tr("自己的网络")},
+			"account":  {"laptopcomputer.and.iphone", svgDevices, tr("账号 登录 设备互联 设备组 匹配码 关联设备 控制服务器 在线设备 局域网 连接记录 有设备连上、收到消息或文件时通知 本机地址 剪贴板 隐私屏保 手机麦克风 虚拟显示器") + " Tailscale Headscale WireGuard SnowRemote " + tr("自己的网络")},
 			"general":  {"gearshape", svgGear, tr("被控制 远程控制 权限 保持唤醒 合盖 开机时打开 菜单栏 关闭窗口 语言") + " " + thisComputerName()},
 			"mcp":      {"apple.terminal", svgTerminal, "Codex Claude Code SSH AI " + tr("终端")},
 			"messages": {"bell", svgMegaphone, tr("反馈")},

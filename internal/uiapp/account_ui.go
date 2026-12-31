@@ -72,6 +72,15 @@ func (a *App) accountService() string {
 	return defaultAccountService
 }
 
+// Keep the configured issuer for login and self-hosted policies.
+func (a *App) legalSite() string {
+	base := strings.TrimRight(a.accountService(), "/")
+	if base == defaultAccountService {
+		return "https://snowremote.com"
+	}
+	return base
+}
+
 func accountPlatform() string {
 	switch runtime.GOOS {
 	case "darwin":

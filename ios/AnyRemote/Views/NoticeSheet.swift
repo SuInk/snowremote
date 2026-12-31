@@ -1,4 +1,5 @@
 import SwiftUI
+import MarketplaceKit
 
 /// What the phone has to say, in a panel from the bottom: every notice with nothing to choose looks
 /// like this, and a computer that couldn't be connected to (FailureSheet) the same.
@@ -22,6 +23,52 @@ struct NoticeSheet: View {
             .modifier(PanelContent(height: $height))
         }
         .modifier(BottomPanel(height: height))
+    }
+}
+
+private struct DesktopDownloadLink: View {
+    var body: some View {
+        Link(destination: URL(string: "https://snowremote.com/#download")!) {
+            Label(say("前往官网下载电脑端", "Download the desktop app"), systemImage: "arrow.up.right.square")
+        }
+    }
+}
+
+private struct ClientUpdateLink: View {
+    @State private var url: URL?
+
+    var body: some View {
+        VStack(alignment: .leading) {
+            if let url {
+                let title = url == AppStoreRelease.downloadURL ? say("前往官网下载", "Visit the download page")
+                    : url == AppStoreRelease.storeURL ? say("前往 App Store 更新", "Update in the App Store")
+                    : say("打开 TestFlight", "Open TestFlight")
+                Link(title, destination: url)
+            }
+        }
+        .task {
+            let channel = try? await AppDistributor.current
+            url = AppStoreRelease.updateURL(for: channel, bundleID: Bundle.main.bundleIdentifier)
+        }
+    }
+}
+
+/// Address entry already has a sheet open. Show the same guidance here.
+struct AddressConnectionFailure: View {
+    @EnvironmentObject private var model: AppModel
+
+    var body: some View {
+        let failure = ConnectFailure(model.connection, signedOut: model.signedOut, onTailscale: model.onTailscale)
+        if failure.offerDesktopUpdate || failure.offerClientUpdate {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(failure.reason).foregroundStyle(.red)
+                if !failure.tip.isEmpty { Text(failure.tip) }
+                if failure.offerDesktopUpdate { DesktopDownloadLink() }
+                if failure.offerClientUpdate { ClientUpdateLink() }
+            }
+        } else {
+            Text(model.connection.errorMessage).foregroundStyle(.red)
+        }
     }
 }
 
@@ -50,6 +97,12 @@ struct FailureSheet: View {
                 if !failure.reason.isEmpty { Text(failure.reason).padding(.top, note.isEmpty ? 14 : 8) }
                 if !failure.tip.isEmpty {
                     Text(failure.tip).font(.subheadline).foregroundStyle(.secondary).padding(.top, 8)
+                }
+                if failure.offerDesktopUpdate {
+                    DesktopDownloadLink().font(.subheadline.weight(.semibold)).padding(.top, 12)
+                }
+                if failure.offerClientUpdate {
+                    ClientUpdateLink().font(.subheadline.weight(.semibold)).padding(.top, 12)
                 }
                 if failure.offerSignIn {
                     Button {
@@ -126,11 +179,21 @@ struct AskingSheet: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 Text(say("在电脑上点「允许」", "Click Allow on the computer")).font(.title2.weight(.bold))
-                Text(say("电脑上显示的也是这六个数字", "It shows the same six digits")).foregroundStyle(.secondary).padding(.top, 8)
+                Text(say("请先核对两端显示的数字是否一致，无需输入。", "Check that the digits match on both devices. No typing is needed.")).foregroundStyle(.secondary).padding(.top, 8)
                 Text(model.connection.approvalCode.isEmpty ? "······" : model.connection.approvalCode)
                     .font(.system(size: 44, weight: .semibold).monospacedDigit())
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 24)
+                DisclosureGroup(say("电脑上没有弹窗？", "No prompt on the computer?")) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(say("先解锁电脑，打开 SnowRemote。若仍没有弹窗，请更新电脑端再重新连接。", "Unlock the computer and open SnowRemote. If the prompt still doesn’t appear, update SnowRemote on the computer and reconnect."))
+                        DesktopDownloadLink()
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.top, 6)
+                }
+                .font(.subheadline)
+                .padding(.bottom, 16)
                 Button { model.asking = false; model.disconnect() } label: {
                     Text(say("取消连接", "Cancel")).font(.headline).frame(maxWidth: .infinity, minHeight: 40)
                 }

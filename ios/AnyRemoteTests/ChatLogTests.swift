@@ -82,6 +82,20 @@ final class ChatLogTests: XCTestCase {
         XCTAssertTrue(AppModel.takesClip("c", sync: true, d))
     }
 
+    @MainActor func testClipboardDoesNotReplayAcrossHostsOrEchoOwnSend() throws {
+        let suite = UUID().uuidString
+        let d = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { d.removePersistentDomain(forName: suite) }
+        XCTAssertTrue(AppModel.takesClip("first", sync: true, d, host: "A"))
+        XCTAssertTrue(AppModel.takesClip("second", sync: true, d, host: "B"))
+        XCTAssertFalse(AppModel.takesClip("first", sync: true, d, host: "A"))
+        XCTAssertFalse(AppModel.takesClip("second", sync: true, d, host: "C"))
+        AppModel.noteOwnClip("mine", host: "A", d)
+        XCTAssertFalse(AppModel.takesClip("mine", sync: true, d, host: "A"))
+        XCTAssertTrue(AppModel.takesClip("new", sync: true, d, host: "A"))
+        XCTAssertTrue(AppModel.takesClip("first", sync: true, d, host: "A"))
+    }
+
     @MainActor func testExplicitMessagesBypassClipboardSuppressionAndKeepIntentionalRepeats() {
         let chat = ChatModel()
         chat.connected("a")

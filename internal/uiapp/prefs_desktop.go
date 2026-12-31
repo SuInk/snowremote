@@ -141,7 +141,7 @@ func (a *App) activityRow(c *ui.Context) {
 
 func (a *App) privacyPolicyRow(c *ui.Context) {
 	if prefsLinkRow(c, "prefs-privacy-policy", tr("隐私政策"), "") {
-		c.OpenURL(strings.TrimRight(a.accountService(), "/") + "/privacy")
+		c.OpenURL(a.legalSite() + "/privacy")
 	}
 }
 

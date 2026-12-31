@@ -17,6 +17,24 @@ class ChatLogTest {
         assertNotNull(next.arrived("a", "hi", 5)) // copied anew on the computer
     }
 
+    @Test fun clipboardRefreshCannotRepeatAcrossHostsOrEchoAnOwnSend() {
+        assertEquals(false, shouldWriteClipboard("A", "A", "B", true))
+        assertEquals(false, shouldWriteClipboard("B", null, "B", true))
+        assertEquals(false, shouldWriteClipboard("A", "A", "A", true))
+        assertEquals(false, shouldWriteClipboard("C", "A", "B", false))
+        assertEquals(true, shouldWriteClipboard("C", "A", "B", true))
+    }
+
+    @Test fun repeatedChatMessagesAreDistinctAndClipboardPullsAreSilent() {
+        val pulled = ChatLog().arrived("a", "same", 1, pulled = true)!!
+        assertEquals(0, pulled.items.size)
+        assertNull(pulled.arrived("a", "same", 2))
+        val first = pulled.arrived("a", "same", 3, explicit = true, pulled = true)!!
+        val second = first.arrived("a", "same", 4, explicit = true)!!
+        assertEquals(2, second.of("a").size)
+        assertNull(second.arrived("a", "same", 5))
+    }
+
     @Test fun `each computer has its own conversation`() {
         val log = ChatLog().arrived("a", "x", 1)!!.arrived("b", "x", 2)!!
         assertEquals(1, log.of("a").size)

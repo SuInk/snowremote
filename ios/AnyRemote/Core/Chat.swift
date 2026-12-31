@@ -153,7 +153,7 @@ final class ChatModel: ObservableObject {
         let item = log.add(ChatItem(hostID: host, kind: .text, text: text))
         do {
             try core.sendChatText(text)
-            AppModel.noteOwnClip(text)
+            AppModel.noteOwnClip(text, host: host)
             log.update(item) { $0.status = .done }
         } catch {
             log.update(item) { $0.status = .failed(error.localizedDescription) }

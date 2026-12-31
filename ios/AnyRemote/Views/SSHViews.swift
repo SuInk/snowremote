@@ -463,7 +463,7 @@ struct SSHHostEditor: View {
                         } else if snowRemoteBusy {
                             Text("正在连接电脑…")
                         } else if triedSnowRemote, model.connection.phase == .failed {
-                            Text(model.connection.errorMessage).foregroundStyle(.red)
+                            AddressConnectionFailure()
                         } else {
                             Text("连接成功后会自动记住该电脑。")
                         }

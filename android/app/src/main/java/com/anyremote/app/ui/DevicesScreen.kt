@@ -114,6 +114,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -384,6 +385,20 @@ fun ComputerList(
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 8.dp),
     ) {
+            if (query.isEmpty() && !arranging && model.tab == AppModel.Tab.DEVICES) {
+                model.updater.reminder?.let { release ->
+                    Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.secondaryContainer,
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f).clickable { model.updater.openDialog() }.padding(16.dp)) {
+                                Text("SnowRemote ${release.version}", fontWeight = FontWeight.SemiBold)
+                                Text(if (model.updater.websiteOnly) "包名不同，请前往官网下载" else "查看更新说明", style = MaterialTheme.typography.bodySmall)
+                            }
+                            TextButton(onClick = { model.updater.skipCurrent() }) { Text("跳过此版本") }
+                        }
+                    }
+                }
+            }
             if (query.isEmpty()) AnnouncementCard(model.announcements)
             LaunchedEffect(mine.map { it.id }) {
                 val stale = mine.map { it.id }.filter { it in ignoredMap }
@@ -719,12 +734,15 @@ private fun ComputerRow(model: AppModel, c: Computer, currentId: String, ask: (G
                     if (edit != null && sameName) Text("  " + c.id.take(4).uppercase(), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Spacer(Modifier.height(3.dp))
+                LaunchedEffect(c.id, isCurrent, conn.connected) {
+                    if (isCurrent && conn.connected) model.core?.measureLatency()
+                }
                 val sub = when {
                     isCurrent && conn.approvalCode.isNotEmpty() -> "在电脑上点允许，核对数字 ${conn.approvalCode}"
                     isCurrent && conn.connecting -> model.connectingText
                     c.id in model.tools.waking && !isCurrent -> "正在唤醒…"
-                    isCurrent -> model.route()
-                    model.retainedHost(c.id) && (c.reach == Computer.Reach.OFFLINE || c.reach == Computer.Reach.LOOKING) -> say("已连接", "Connected")
+                    isCurrent -> model.route() + (model.rttMs?.let { " · $it ms" } ?: "")
+                    model.retainedHost(c.id) -> say("已连接", "Connected")
                     else -> c.reachText
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1030,6 +1048,35 @@ private fun FailureLabel(text: String, color: Color = MaterialTheme.colorScheme.
     }
 }
 
+@Composable
+private fun DownloadLink(target: ConnectFailure.Download) {
+    val uri = LocalUriHandler.current
+    val context = LocalContext.current
+    val label = when (target) {
+        ConnectFailure.Download.DESKTOP -> say("前往官网下载电脑端", "Download the desktop app")
+        ConnectFailure.Download.ANDROID -> say("前往官网下载安卓版", "Download for Android")
+    }
+    TextButton(onClick = {
+        try {
+            uri.openUri("https://snowremote.com/#download")
+        } catch (_: IllegalArgumentException) {
+            android.widget.Toast.makeText(context, "https://snowremote.com/#download", android.widget.Toast.LENGTH_LONG).show()
+        }
+    }) { Text(label) }
+}
+
+@Composable
+internal fun AddressConnectionFailure(model: AppModel) {
+    val f = ConnectFailure.of(model.connection, !model.account.signedIn && !model.group.joined, model.onTailscale)
+    Column {
+        Text(if (f.download != null) f.reason else model.connection.errorMessage, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+        f.download?.let {
+            if (f.tip.isNotEmpty()) Text(f.tip, style = MaterialTheme.typography.bodySmall)
+            DownloadLink(it)
+        }
+    }
+}
+
 /// The computer is asking its person whether to let this phone in: the digits both show, and nothing
 /// else to do on the phone. Closed, the digits are still on the computer's card.
 @OptIn(ExperimentalMaterial3Api::class)
@@ -1040,11 +1087,19 @@ internal fun AskingSheet(model: AppModel) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).navigationBarsPadding().padding(bottom = 16.dp)) {
             Text(say("在电脑上点「允许」", "Click Allow on the computer"), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(8.dp))
-            Text(say("电脑上显示的也是这六个数字", "It shows the same six digits"), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(say("请先核对两端显示的数字是否一致，无需输入。", "Check that the digits match on both devices. No typing is needed."), color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text(
                 model.connection.approvalCode, style = MaterialTheme.typography.displayMedium, fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.align(Alignment.CenterHorizontally).padding(vertical = 24.dp),
             )
+            var help by remember(model.connection.approvalCode) { mutableStateOf(false) }
+            TextButton(onClick = { help = !help }) {
+                Text(if (help) say("收起帮助", "Hide help") else say("电脑上没有弹窗？", "No prompt on the computer?"))
+            }
+            if (help) {
+                Text(say("先解锁电脑，打开 SnowRemote。若仍没有弹窗，请更新电脑端再重新连接。", "Unlock the computer and open SnowRemote. If the prompt still doesn’t appear, update SnowRemote on the computer and reconnect."), style = MaterialTheme.typography.bodyMedium)
+                DownloadLink(ConnectFailure.Download.DESKTOP)
+            }
             FilledTonalButton(onClick = { model.asking = false; model.disconnect() }, modifier = Modifier.fillMaxWidth().height(48.dp)) { Text(say("取消连接", "Cancel")) }
         }
     }
@@ -1074,6 +1129,7 @@ internal fun FailureSheet(model: AppModel, name: String, f: ConnectFailure, clos
                 Spacer(Modifier.height(8.dp))
                 Text(f.tip, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
+            f.download?.let { DownloadLink(it) }
             Spacer(Modifier.height(24.dp))
             if (f.offerSignIn) {
                 val acctName = model.account.profile.name.ifEmpty { "SnowRemote" }
