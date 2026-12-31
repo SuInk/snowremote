@@ -5,11 +5,12 @@ import (
 	"net"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
-	"sync/atomic"
 	"time"
 
+	"anyremote/internal/auth"
 	"anyremote/internal/devicegroup"
 	"anyremote/internal/protocol"
 	"anyremote/internal/securechan"
@@ -18,10 +19,8 @@ import (
 )
 
 const (
-	// overlayHeadStart gives LAN addresses a brief Happy-Eyeballs head start before waking
-	// Tailscale/WireGuard; if all LAN addresses fail sooner (e.g. ENETUNREACH on cellular),
-	// overlay dialing starts immediately without waiting.
-	overlayHeadStart   = 120 * time.Millisecond
+	// Give fast direct routes a chance to avoid opening a second tunnel.
+	relayDelay         = 150 * time.Millisecond
 	lanRaceTimeout     = 1500 * time.Millisecond
 	overlayRaceTimeout = 10 * time.Second
 	tailnetWaitTimeout = 20 * time.Second
@@ -147,18 +146,43 @@ func RaceEndpoints(ctx context.Context, rawCands []string) (winnerEP string, con
 // RacePreferred gives a previous direct winner a short lead among addresses
 // of the same class. A remembered tailnet never holds up a local connection.
 func RacePreferred(ctx context.Context, rawCands []string, preferred string) (winnerEP string, conn net.Conn, viaTailnet bool) {
+	ep, pre := RaceTransport(ctx, rawCands, RaceOptions{Preferred: preferred})
+	if pre == nil {
+		return ep, nil, false
+	}
+	return ep, pre.tcp, pre.via
+}
+
+// RaceOptions identifies a saved computer. Resolve can return a refreshed
+// numeric address while the already known addresses are dialing.
+type RaceOptions struct {
+	Preferred      string
+	ExpectedHostID string
+	Store          *auth.Store
+	Resolve        func(context.Context) string
+}
+
+// RaceTransport lets an online group relay compete with direct connections to
+// the same known computer. Only the winner proceeds to end-to-end authentication.
+// Without a pinned group route, keep the lightweight TCP-only race.
+func RaceTransport(ctx context.Context, rawCands []string, opts RaceOptions) (string, *Prepared) {
+	preferred, store := opts.Preferred, opts.Store
+	pinned := securechan.IsHostID(opts.ExpectedHostID)
+	if !pinned {
+		opts.Resolve = nil
+	}
 	cands := DedupeEndpoints(rawCands)
 	if len(cands) == 0 {
-		return "", nil, false
+		return "", nil
 	}
-	if len(cands) == 1 {
+	if len(cands) == 1 && opts.Resolve == nil {
 		addr, ok := DialAddr(cands[0])
 		if ok && needsTailnetWait(addr) {
 			wctx, cancel := context.WithTimeout(ctx, tailnetWaitTimeout)
 			tailnet.WaitRunning(wctx)
 			cancel()
 		}
-		return cands[0], nil, false
+		return cands[0], nil
 	}
 
 	type candInfo struct {
@@ -166,25 +190,25 @@ func RacePreferred(ctx context.Context, rawCands []string, preferred string) (wi
 		addr    string
 		overlay bool
 	}
+	var relay string
 	// The system VPN has no in-process node. A preferred Tailscale route
 	// should lead old VPN addresses without holding up LAN candidates.
 	preferredHost, _, _ := net.SplitHostPort(preferred)
 	preferVPN := tailnet.IsTailnetHost(preferredHost)
 	items := make([]candInfo, 0, len(cands))
-	localCount := 0
 	var first *candInfo
 	for _, ep := range cands {
 		addr, ok := DialAddr(ep)
 		if !ok {
+			if store != nil && pinned && devicegroup.Target(ep) == opts.ExpectedHostID {
+				relay = ep
+			}
 			continue
 		}
 		ov := isOverlayAddr(addr)
-		if preferVPN {
+		if preferVPN || opts.Resolve != nil {
 			host, _, _ := net.SplitHostPort(addr)
 			ov = ov || tailnet.IsTailnetHost(host)
-		}
-		if !ov {
-			localCount++
 		}
 		item := candInfo{ep: ep, addr: addr, overlay: ov}
 		if ep == preferred {
@@ -192,57 +216,61 @@ func RacePreferred(ctx context.Context, rawCands []string, preferred string) (wi
 		}
 		items = append(items, item)
 	}
+	if opts.Resolve != nil {
+		items = append(items, candInfo{overlay: true}) // address arrives during the race
+	}
 	if len(items) == 0 {
-		return cands[0], nil, false
+		return cands[0], nil
 	}
 
 	raceCtx, cancelRace := context.WithCancel(ctx)
 	defer cancelRace()
 
-	lanDone := make(chan struct{})
-	var lanRem atomic.Int32
-	if localCount == 0 {
-		close(lanDone)
-	} else {
-		lanRem.Store(int32(localCount))
+	// An unbuffered handoff transfers ownership to exactly one caller. A
+	// simultaneous second success sees cancellation and closes its socket.
+	results := make(chan *Prepared)
+	finish := func(p *Prepared) {
+		select {
+		case results <- p:
+		case <-raceCtx.Done():
+			p.Close()
+		}
 	}
-
-	type dialWin struct {
-		ep         string
-		conn       net.Conn
-		viaTailnet bool
-	}
-	resCh := make(chan dialWin, len(items))
-	var claimed atomic.Bool
 	preferredDone := make(chan struct{})
+	startRelay := make(chan struct{})
+	if relay != "" {
+		go func() {
+			select {
+			case <-raceCtx.Done():
+				return
+			case <-startRelay:
+			case <-time.After(relayDelay):
+			}
+			p := &Prepared{endpoint: relay}
+			p.err = p.open(raceCtx, store, 0, 0)
+			finish(p)
+		}()
+	}
 
 	for _, it := range items {
 		go func(it candInfo) {
-			if it.overlay && localCount > 0 {
-				timer := time.NewTimer(overlayHeadStart)
-				select {
-				case <-raceCtx.Done():
-					timer.Stop()
-					resCh <- dialWin{}
+			if it.ep == "" {
+				ep := opts.Resolve(raceCtx)
+				addr, ok := DialAddr(ep)
+				if ep == "" || !ok || slices.Contains(cands, ep) {
+					finish(nil)
 					return
-				case <-lanDone:
-					timer.Stop()
-				case <-timer.C:
 				}
-			}
-			if first != nil && first.overlay == it.overlay {
+				it.ep, it.addr = ep, addr
+			} else if first != nil && first.overlay == it.overlay {
 				if first.ep == it.ep {
 					defer close(preferredDone)
 				} else {
-					timer := time.NewTimer(50 * time.Millisecond)
 					select {
 					case <-raceCtx.Done():
-						timer.Stop()
-						resCh <- dialWin{}
 						return
 					case <-preferredDone:
-						timer.Stop()
-					case <-timer.C:
+					case <-time.After(50 * time.Millisecond):
 					}
 				}
 			}
@@ -251,54 +279,71 @@ func RacePreferred(ctx context.Context, rawCands []string, preferred string) (wi
 				tailnet.WaitRunning(wctx)
 				wcancel()
 				if raceCtx.Err() != nil {
-					resCh <- dialWin{}
 					return
 				}
 			}
 
 			timeout := lanRaceTimeout
-			if it.overlay {
+			host, _, _ := net.SplitHostPort(it.addr)
+			if it.overlay || (relay != "" && tailnet.IsTailnetHost(host)) {
 				timeout = overlayRaceTimeout
 			}
 			dctx, dcancel := context.WithTimeout(raceCtx, timeout)
 			c, viaNode, err := tailnet.Dial(dctx, "tcp", it.addr)
 			dcancel()
 			if err != nil {
-				if !it.overlay && localCount > 0 && lanRem.Add(-1) == 0 {
-					close(lanDone)
+				finish(nil)
+				return
+			}
+			p := &Prepared{endpoint: it.ep, tcp: c, via: viaNode}
+			// A TCP listener alone is not enough to displace a working relay.
+			if relay != "" {
+				wait, _ := Patience(it.ep, true, true)
+				if err := p.open(raceCtx, store, wait, 0); err != nil {
+					p.Close()
+					finish(nil)
+					return
 				}
-				resCh <- dialWin{}
-				return
 			}
-			if claimed.CompareAndSwap(false, true) {
-				cancelRace()
-				resCh <- dialWin{ep: it.ep, conn: c, viaTailnet: viaNode}
-				return
-			}
-			_ = c.Close()
-			resCh <- dialWin{}
+			finish(p)
 		}(it)
 	}
 
-	for range items {
-		if w := <-resCh; w.conn != nil {
-			return w.ep, w.conn, w.viaTailnet
+	var relayFailure *Prepared
+	for remaining := len(items); remaining > 0 || (relay != "" && relayFailure == nil); {
+		select {
+		case <-ctx.Done():
+			return "", nil
+		case p := <-results:
+			if p == nil {
+				remaining--
+				if remaining == 0 {
+					close(startRelay)
+				}
+			} else if p.err != nil {
+				// Do not retry the same failed relay when all direct paths fail.
+				relayFailure = p
+			} else {
+				return p.endpoint, p
+			}
 		}
 	}
-
+	if relayFailure != nil {
+		return relay, relayFailure
+	}
 	for _, ep := range cands {
-		if devicegroup.Target(ep) != "" {
-			return ep, nil, false
+		if target := devicegroup.Target(ep); target != "" && (!pinned || target == opts.ExpectedHostID) {
+			return ep, nil
 		}
 	}
 	// None answered the quick race: fall back to an overlay address first (which may need the full
 	// handshake timeout over a distant DERP relay), otherwise the first candidate.
 	for _, it := range items {
-		if it.overlay {
-			return it.ep, nil, false
+		if it.overlay && it.ep != "" {
+			return it.ep, nil
 		}
 	}
-	return moreTime(cands), nil, false
+	return moreTime(cands), nil
 }
 
 // moreTime is the address to go on with when none answered and this app's own networks reach none: one of

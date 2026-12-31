@@ -78,7 +78,7 @@ func TestPairedPhoneRetriesLocalAddress(t *testing.T) {
 	c.SetAskToConnect(true)
 	seq, ctx := c.begin()
 	ep := fmt.Sprintf("%s:%d", home, local.Port())
-	go c.dial(ctx, seq, fmt.Sprintf("127.0.0.1:%d", away.Port()), []string{ep}, "", "", nil, false)
+	go c.dial(ctx, seq, fmt.Sprintf("127.0.0.1:%d", away.Port()), []string{ep}, "", "", nil)
 	for end := time.Now().Add(20 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
 		if p := r.last().Phase; p == PhaseConnected || p == PhaseFailed {
 			break

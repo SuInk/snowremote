@@ -46,7 +46,7 @@ func TestRefusedThenNoTailscale(t *testing.T) {
 			c.SetAskToConnect(tapped)
 			seq, dctx := c.begin()
 			lan := fmt.Sprintf("127.0.0.1:%d", srv.Port())
-			go c.dial(dctx, seq, gone, nil, "", lan, nil, false)
+			go c.dial(dctx, seq, gone, nil, "", lan, nil)
 			for end := time.Now().Add(20 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
 				if p := r.last().Phase; p == PhaseConnected || p == PhaseFailed {
 					break

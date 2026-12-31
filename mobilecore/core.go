@@ -335,6 +335,8 @@ func (c *Core) ConnectPreferred(endpoints, preferred string) {
 	c.mu.Unlock()
 	if !c.askToConnect.Load() {
 		cands = clientconn.ResumeEndpoints(cands, expect, c.group)
+	} else if c.group != nil && securechan.IsHostID(expect) {
+		cands = c.group.WithRelay(cands, expect)
 	}
 	if len(cands) == 0 {
 		ep := c.sessions.Endpoint(expect)
@@ -355,18 +357,14 @@ func (c *Core) ConnectPreferred(endpoints, preferred string) {
 		preferred = ""
 	}
 	if c.sessions.Has(expect) {
-		go c.dial(ctx, seq, cands[0], cands, expect, "", nil, false)
+		go c.dial(ctx, seq, cands[0], cands, expect, "", nil)
 		return
 	}
 	c.mu.Lock()
 	route := c.savedRoutes[expect]
 	c.mu.Unlock()
-	go func() {
-		candidates, first := route.candidates(ctx, cands, preferred, tailnet.ResolveMagicDNS)
-		if ctx.Err() == nil {
-			c.race(ctx, seq, candidates, expect, first)
-		}
-	}()
+	cands, resolve := route.candidates(cands, tailnet.ResolveMagicDNS)
+	go c.race(ctx, seq, cands, expect, preferred, resolve)
 }
 
 func warmCandidate(cands []string, preferred string) string {
@@ -390,10 +388,8 @@ func warmCandidate(cands []string, preferred string) string {
 	return first
 }
 
-// race dials the first of cands to answer.
-func (c *Core) race(ctx context.Context, seq uint64, cands []string, expect, preferred string) {
-	// Happy-Eyeballs race across LAN and Tailscale/WireGuard candidates, keeping the winning
-	// TCP connection open so WebSocket + E2EE handshake starts immediately with no second dial.
+// race hands the first ready transport to the only application handshake.
+func (c *Core) race(ctx context.Context, seq uint64, cands []string, expect, preferred string, resolve func(context.Context) string) {
 	began := time.Now()
 	// Foreground auto-connect also comes through here. Warm one tailnet
 	// address in parallel with LAN even if the last session only used DERP.
@@ -402,10 +398,12 @@ func (c *Core) race(ctx context.Context, seq uint64, cands []string, expect, pre
 			go tailnet.WarmDirect(ctx, addr)
 		}
 	}
-	ep, preConn, preVia := clientconn.RacePreferred(ctx, cands, preferred)
+	ep, preConn := clientconn.RaceTransport(ctx, cands, clientconn.RaceOptions{
+		Preferred: preferred, ExpectedHostID: expect, Store: c.store, Resolve: resolve,
+	})
 	if !c.current(seq) {
 		if preConn != nil {
-			_ = preConn.Close()
+			preConn.Close()
 		}
 		return
 	}
@@ -413,7 +411,7 @@ func (c *Core) race(ctx context.Context, seq uint64, cands []string, expect, pre
 	if preConn == nil {
 		c.trail.NoAnswer(cands, time.Since(began))
 	}
-	c.dial(ctx, seq, ep, cands, expect, "", preConn, preVia)
+	c.dial(ctx, seq, ep, cands, expect, "", preConn)
 }
 
 // ConnectReport is how the last connection went, in lines the person reads before they go with a
@@ -532,7 +530,7 @@ const refusedWait = 8 * time.Second
 
 // dial connects to endpoint. refusedAt is the computer's address on the local network when it refused the
 // device there, and endpoint is the try over Tailscale that follows.
-func (c *Core) dial(ctx context.Context, seq uint64, endpoint string, cands []string, expect, refusedAt string, preConn net.Conn, preVia bool) {
+func (c *Core) dial(ctx context.Context, seq uint64, endpoint string, cands []string, expect, refusedAt string, preConn *clientconn.Prepared) {
 	var cli *clientconn.Client
 	fallback := tailnetFallback(cands, endpoint)
 	picked := c.askToConnect.Load()
@@ -559,13 +557,12 @@ func (c *Core) dial(ctx context.Context, seq uint64, endpoint string, cands []st
 				c.setState(StateEvent{Phase: PhaseConnecting, Endpoint: endpoint, Host: h, ApprovalCode: code})
 			}
 		},
-		Endpoint:            endpoint,
-		Store:               c.store,
-		PIN:                 c.pinCode(),
-		ICEServers:          stunServers,
-		PreDialedConn:       preConn,
-		PreDialedViaTailnet: preVia,
-		RTTOnAsk:            true,
+		Endpoint:   endpoint,
+		Store:      c.store,
+		PIN:        c.pinCode(),
+		ICEServers: stunServers,
+		Prepared:   preConn,
+		RTTOnAsk:   true,
 		Callbacks: clientconn.Callbacks{
 			OnSnapshot: func(s protocol.StateSnapshot) {
 				if c.current(seq) {
@@ -717,7 +714,7 @@ func (c *Core) dial(ctx context.Context, seq uint64, endpoint string, cands []st
 		code, msg := classify(err)
 		// Another computer has this address now (or pretends to): the one picked may be at the others.
 		if rest := without(cands, endpoint); code == ErrCodeWrongHost && len(rest) > 0 {
-			c.race(ctx, seq, rest, expect, "")
+			c.race(ctx, seq, rest, expect, "", nil)
 			return
 		}
 		// Refused by the computer (the phone is on none of its accounts), or not reached at all
@@ -729,7 +726,7 @@ func (c *Core) dial(ctx context.Context, seq uint64, endpoint string, cands []st
 				refused = endpoint
 				c.setState(StateEvent{Phase: PhaseConnecting, Endpoint: fallback, Host: snap.Host})
 			}
-			c.dial(ctx, seq, fallback, nil, expect, refused, nil, false)
+			c.dial(ctx, seq, fallback, nil, expect, refused, nil)
 			return
 		}
 		// Refused at an address that isn't its local one (the Tailscale app on both, say): there a
@@ -737,7 +734,7 @@ func (c *Core) dial(ctx context.Context, seq uint64, endpoint string, cands []st
 		if at := lanAddress(refusedAt, cands, endpoint); at != "" && code == ErrCodeNotOnAccount && c.askToConnect.Load() {
 			log.Printf("[mobilecore] refused at %s; asking at %s", endpoint, at)
 			c.setState(StateEvent{Phase: PhaseConnecting, Endpoint: at})
-			c.dial(ctx, seq, at, nil, expect, "", nil, false)
+			c.dial(ctx, seq, at, nil, expect, "", nil)
 			return
 		}
 		// The computer is there on the local network and only Tailscale doesn't get through: that is no
@@ -746,7 +743,7 @@ func (c *Core) dial(ctx context.Context, seq uint64, endpoint string, cands []st
 			if c.askToConnect.Load() {
 				log.Printf("[mobilecore] Tailscale doesn't get through; asking at %s", refusedAt)
 				c.setState(StateEvent{Phase: PhaseConnecting, Endpoint: refusedAt})
-				c.dial(ctx, seq, refusedAt, nil, expect, "", nil, false)
+				c.dial(ctx, seq, refusedAt, nil, expect, "", nil)
 				return
 			}
 			endpoint, code, msg = refusedAt, ErrCodeDenied, "Tailscale 连不通；局域网里，电脑还没允许这部手机"

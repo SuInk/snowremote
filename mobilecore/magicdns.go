@@ -6,9 +6,7 @@ import (
 	"net/netip"
 	"slices"
 	"strings"
-	"time"
 
-	"anyremote/internal/clientconn"
 	"anyremote/internal/discovery"
 	"anyremote/internal/securechan"
 	"anyremote/internal/tailnet"
@@ -73,27 +71,16 @@ func (c *Core) learnMagicDNS(ctx context.Context, seq uint64, hostID, endpoint s
 
 type resolveName func(context.Context, string, string) string
 
-func (s savedRoute) candidates(ctx context.Context, cands []string, preferred string, resolve resolveName) ([]string, string) {
+// Start with the last known address. The refreshed one can join the same
+// race without holding up LAN, Tailscale or the group relay on a DNS miss.
+func (s savedRoute) candidates(cands []string, resolve resolveName) ([]string, func(context.Context) string) {
 	if s.MagicDNS == "" {
-		return cands, preferred
+		return cands, nil
 	}
-	// A missing VPN mustn't make a local connection wait for a DNS timeout.
-	for _, ep := range cands {
-		if !nodeEndpoint(ep) {
-			var cancel context.CancelFunc
-			ctx, cancel = context.WithTimeout(ctx, 120*time.Millisecond)
-			defer cancel()
-			break
-		}
+	if !slices.Contains(cands, s.TailnetEndpoint) {
+		cands = append(cands, s.TailnetEndpoint)
 	}
-	resolved := resolve(ctx, s.MagicDNS, s.TailnetEndpoint)
-	if resolved == "" {
-		if !slices.Contains(cands, s.TailnetEndpoint) {
-			cands = append(cands, s.TailnetEndpoint)
-		}
-		return cands, preferred
+	return cands, func(ctx context.Context) string {
+		return resolve(ctx, s.MagicDNS, s.TailnetEndpoint)
 	}
-	// A failed or stale DNS result still leaves the last working address in the race.
-	cands = clientconn.DedupeEndpoints(append(append([]string{resolved}, cands...), s.TailnetEndpoint))
-	return cands, resolved
 }
