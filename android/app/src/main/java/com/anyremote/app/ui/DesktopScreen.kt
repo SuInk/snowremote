@@ -2,6 +2,7 @@ package com.anyremote.app.ui
 
 import android.content.Context
 import androidx.activity.compose.BackHandler
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -103,17 +104,34 @@ import kotlinx.serialization.json.putJsonArray
 
 private enum class DesktopPanel { MOUSE, KEYS }
 
-/// A VNC or RDP server's whole screen on black: tap to click, hold for a right click, drag to drag,
+/// A VNC or RDP server's whole screen on black: tap to click, hold for a right click,
+/// swipe to pan when magnified (hold first to drag remotely),
 /// and a row of keys with the keyboard for typing. Leaving it ends the connection.
 @Composable
 fun DesktopScreen(model: AppModel, s: DesktopSession) {
+    // Never carry an IME composition, pressed modifier or viewport into a reconnect.
+    key(s.attempt) { DesktopContent(model, s) }
+}
+
+@Composable
+private fun DesktopContent(model: AppModel, s: DesktopSession) {
     BackHandler { model.ssh.close() }
+    val attempt = s.attempt
+    var manualUnlock by remember { mutableStateOf(false) }
+    LifecycleResumeEffect(attempt) {
+        attempt.resume()
+        onPauseOrDispose {
+            attempt.pause()
+            manualUnlock = false
+        }
+    }
     val h = s.host
     val ctx = LocalContext.current
     val prefs = remember(ctx) { ctx.getSharedPreferences("anyremote_ui", Context.MODE_PRIVATE) }
     val autoUnlockKey = "desktopAutoUnlock:${h.id}"
     var autoUnlock by remember(h.id) { mutableStateOf(prefs.getBoolean(autoUnlockKey, false)) }
-    var showUnlockPrompt by remember { mutableStateOf(false) }
+    var dragging by remember(s) { mutableStateOf(false) }
+    var showUnlockPrompt by remember(s) { mutableStateOf(false) }
     var keyMenu by remember { mutableStateOf(false) }
     var passwordNotice by remember { mutableStateOf<String?>(null) }
     var typing by remember { mutableStateOf(false) }
@@ -142,10 +160,15 @@ fun DesktopScreen(model: AppModel, s: DesktopSession) {
     LaunchedEffect(typing) { if (typing) panel = null }
     LaunchedEffect(panel, typing) { if (panel != DesktopPanel.KEYS && !typing) command = false }
 
-    fun fillPassword(submit: Boolean) {
-        if (s.typePassword(submit)) {
-            showUnlockPrompt = false
-            passwordNotice = if (submit) "已输入密码并回车" else "已填入密码"
+    fun fillPassword(submit: Boolean, automatic: Boolean = false, manual: String? = null) {
+        if (dragging || !attempt.beginPassword(automatic)) return
+        showUnlockPrompt = false
+        s.typePassword(submit, manual) { sent ->
+            passwordNotice = when {
+                !sent -> say("密码发送失败", "Could not send password")
+                submit -> say("已发送密码和回车", "Sent password and Enter")
+                else -> say("已发送密码", "Sent password")
+            }
         }
     }
 
@@ -156,13 +179,13 @@ fun DesktopScreen(model: AppModel, s: DesktopSession) {
         }
     }
 
-    LaunchedEffect(s.phase, s.hasPassword) {
-        if (s.phase != DesktopSession.Phase.CONNECTED) {
+    LaunchedEffect(s, s.phase, s.hasPassword, frame != null) {
+        if (s.phase != DesktopSession.Phase.CONNECTED || frame == null) {
             showUnlockPrompt = false
         } else if (h.kind == "vnc" && s.hasPassword) {
             if (autoUnlock) {
-                delay(500)
-                if (s.phase == DesktopSession.Phase.CONNECTED) fillPassword(true)
+                delay(1200)
+                if (autoUnlock && s.phase == DesktopSession.Phase.CONNECTED) fillPassword(true, automatic = true)
             } else {
                 showUnlockPrompt = true
                 delay(10_000)
@@ -172,6 +195,8 @@ fun DesktopScreen(model: AppModel, s: DesktopSession) {
     }
 
     fun send(kind: String, at: Offset? = null, button: Int = 0, key: String = "", mods: List<String> = emptyList(), txt: String = "", dx: Double = 0.0, dy: Double = 0.0) {
+        if (attempt !== s.attempt) return
+        attempt.cancelAutoUnlock()
         if (at != null && kind != "mouse_scroll") lastCursor = at
         val ev = buildJsonObject {
             put("kind", kind)
@@ -225,6 +250,9 @@ fun DesktopScreen(model: AppModel, s: DesktopSession) {
                         awaitEachGesture {
                             val down = awaitFirstDown()
                             down.consume()
+                            attempt.cancelAutoUnlock()
+                            if (s.sendingPassword) return@awaitEachGesture
+                            var panFrom: Offset? = null
                             var drag: Offset? = null
                             var pair: TwoTouches? = null
                             var twoTap = true
@@ -237,7 +265,7 @@ fun DesktopScreen(model: AppModel, s: DesktopSession) {
                                     if (pressed.isEmpty()) {
                                         val elapsed = event.changes.first().uptimeMillis - down.uptimeMillis
                                         val two = pair
-                                        if (two == null && drag == null) {
+                                        if (two == null && drag == null && panFrom == null) {
                                             click(down.position, if (elapsed >= viewConfiguration.longPressTimeoutMillis) 1 else 0)
                                         } else if (two != null && twoTap && elapsed < 500L) {
                                             click(two.middle, 1)
@@ -246,7 +274,14 @@ fun DesktopScreen(model: AppModel, s: DesktopSession) {
                                     }
                                     if (pressed.size >= 2) {
                                         // Never leave the remote button held when a drag becomes a pinch.
-                                        drag?.let { send("mouse_up", it); twoTap = false; drag = null }
+                                        drag?.let {
+                                            send("mouse_up", it)
+                                            dragging = false
+                                            twoTap = false
+                                            drag = null
+                                        }
+                                        if (panFrom != null || pressed.size > 2) twoTap = false
+                                        panFrom = null
                                         val two = pair?.takeIf { it.holds(pressed) }
                                             ?: TwoTouches(pressed, density).also { pair = it }
                                         two.feed(pressed)
@@ -260,11 +295,34 @@ fun DesktopScreen(model: AppModel, s: DesktopSession) {
                                             val (x, y) = wheel.take(-motion.x / (48f * density), -motion.y / (48f * density))
                                             if (x != 0 || y != 0) send("mouse_scroll", at, dx = x.toDouble(), dy = y.toDouble())
                                         }
-                                    } else if (pair == null) {
+                                    } else if (pair != null) {
+                                        // The remaining finger starts from its own position, never the old midpoint.
                                         val pos = pressed.first().position
-                                        if (drag == null) {
+                                        val previous = panFrom
+                                        if (previous == null) {
+                                            panFrom = pos
+                                        } else if (!twoTap || (pos - previous).getDistance() > viewConfiguration.touchSlop) {
+                                            twoTap = false
+                                            transform = transform.continuePan(box, picture, previous, pos)
+                                            panFrom = pos
+                                        }
+                                    } else {
+                                        val finger = pressed.first()
+                                        val pos = finger.position
+                                        if (drag == null && panFrom == null) {
                                             if ((pos - down.position).getDistance() <= viewConfiguration.touchSlop) continue
+                                            val held = finger.uptimeMillis - down.uptimeMillis >= viewConfiguration.longPressTimeoutMillis
+                                            if (transform.panOnSwipe(held)) panFrom = down.position
+                                        }
+                                        val previous = panFrom
+                                        if (previous != null) {
+                                            transform = transform.continuePan(box, picture, previous, pos)
+                                            panFrom = pos
+                                            continue
+                                        }
+                                        if (drag == null) {
                                             val start = transform.relative(box, picture, down.position) ?: continue
+                                            dragging = true
                                             send("mouse_down", start)
                                         }
                                         drag = transform.relative(box, picture, pos, clamp = true)
@@ -273,6 +331,7 @@ fun DesktopScreen(model: AppModel, s: DesktopSession) {
                                 }
                             } finally {
                                 drag?.let { send("mouse_up", it) }
+                                dragging = false
                             }
                         }
                     },
@@ -318,7 +377,7 @@ fun DesktopScreen(model: AppModel, s: DesktopSession) {
                                         ) {
                                             Icon(Icons.Outlined.Key, null, tint = Color.White, modifier = Modifier.size(16.dp))
                                             Spacer(Modifier.width(6.dp))
-                                            Text("点击输入密码解锁", style = MaterialTheme.typography.labelLarge, color = Color.White)
+                                            Text(say("先点密码框，再点此解锁", "Focus password field, then tap here"), style = MaterialTheme.typography.labelLarge, color = Color.White)
                                         }
                                         Spacer(Modifier.width(6.dp))
                                         IconButton(onClick = { showUnlockPrompt = false }, modifier = Modifier.size(24.dp)) {
@@ -457,29 +516,41 @@ fun DesktopScreen(model: AppModel, s: DesktopSession) {
                 ) {
                     DeskBarItem(Icons.AutoMirrored.Filled.ArrowBack, "返回", false) { model.ssh.close() }
                     DeskBarItem(Icons.Outlined.AdsClick, "鼠标", panel == DesktopPanel.MOUSE) {
+                        attempt.cancelAutoUnlock()
                         panel = if (panel == DesktopPanel.MOUSE) null else DesktopPanel.MOUSE
                     }
                     DeskBarItem(Icons.Outlined.Tune, "快捷键", panel == DesktopPanel.KEYS || command) {
+                        attempt.cancelAutoUnlock()
                         panel = if (panel == DesktopPanel.KEYS) null else DesktopPanel.KEYS
                     }
-                    if (s.hasPassword) {
+                    if (frame != null) {
                         Box {
-                            DeskBarItem(Icons.Outlined.Key, "密码", keyMenu) { keyMenu = true }
+                            DeskBarItem(Icons.Outlined.Key, say("密码", "Password"), keyMenu || s.sendingPassword) {
+                                attempt.cancelAutoUnlock()
+                                if (!s.sendingPassword && !dragging) {
+                                    if (s.hasPassword) keyMenu = true else manualUnlock = true
+                                }
+                            }
                             DropdownMenu(expanded = keyMenu, onDismissRequest = { keyMenu = false }) {
                                 DropdownMenuItem(
-                                    text = { Text("填入密码并回车") },
+                                    text = { Text(say("填入密码并回车", "Send password and Enter")) },
                                     leadingIcon = { Icon(Icons.Outlined.Key, null) },
                                     onClick = { keyMenu = false; fillPassword(true) },
                                 )
                                 DropdownMenuItem(
-                                    text = { Text("仅填入密码") },
+                                    text = { Text(say("仅填入密码", "Send password only")) },
                                     leadingIcon = { Icon(Icons.Outlined.Key, null) },
                                     onClick = { keyMenu = false; fillPassword(false) },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(say("手动输入锁屏密码", "Enter lock screen password")) },
+                                    leadingIcon = { Icon(Icons.Outlined.LockOpen, null) },
+                                    onClick = { keyMenu = false; manualUnlock = true },
                                 )
                                 if (h.kind == "vnc") {
                                     HorizontalDivider()
                                     DropdownMenuItem(
-                                        text = { Text("连接时自动解锁") },
+                                        text = { Text(say("连接时自动解锁", "Auto-unlock on connect")) },
                                         leadingIcon = { Icon(Icons.Outlined.LockOpen, null) },
                                         trailingIcon = { if (autoUnlock) Icon(Icons.Filled.Check, null, tint = MaterialTheme.colorScheme.primary) },
                                         onClick = {
@@ -493,11 +564,45 @@ fun DesktopScreen(model: AppModel, s: DesktopSession) {
                         }
                     }
                     DeskBarItem(if (typing) Icons.Outlined.KeyboardHide else Icons.Outlined.Keyboard, if (typing) "收起" else "键盘", typing) {
+                        attempt.cancelAutoUnlock()
                         typing = !typing
                     }
                 }
             }
         }
+    }
+
+    if (manualUnlock && s.phase == DesktopSession.Phase.CONNECTED) {
+        var password by remember { mutableStateOf("") }
+        fun sendManual(submit: Boolean) {
+            if (password.isEmpty()) return
+            fillPassword(submit, manual = password)
+            manualUnlock = false
+        }
+        AlertDialog(
+            onDismissRequest = { manualUnlock = false },
+            title = { Text(say("输入锁屏密码", "Enter lock screen password")) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(say("请先确认远端密码框已选中。密码仅发送一次，不会保存。",
+                        "Focus the remote password field first. The password is sent once and never saved."))
+                    OutlinedTextField(
+                        password, { password = it }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                        label = { Text(say("密码", "Password")) },
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Go),
+                        keyboardActions = KeyboardActions(onGo = { sendManual(true) }),
+                    )
+                }
+            },
+            confirmButton = {
+                Row {
+                    TextButton(onClick = { sendManual(false) }, enabled = password.isNotEmpty()) { Text(say("仅填入", "Fill only")) }
+                    TextButton(onClick = { sendManual(true) }, enabled = password.isNotEmpty()) { Text(say("填入并回车", "Fill and press Enter")) }
+                }
+            },
+            dismissButton = { TextButton(onClick = { manualUnlock = false }) { Text(say("取消", "Cancel")) } },
+        )
     }
 
     s.askPassword?.let { msg ->

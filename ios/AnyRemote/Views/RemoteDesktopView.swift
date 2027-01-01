@@ -6,10 +6,14 @@ import UIKit
 // Remote desktops: VNC (macOS 屏幕共享, x11vnc, TigerVNC, 树莓派) and RDP (Windows) servers from the
 // 服务器 list, shown whole (mobilecore/desktop.go). One is open at a time.
 
+// The mobile core owns one desktop. A close must finish before opening the next one.
+private let desktopQueue = DispatchQueue(label: "desktop.connection", qos: .userInitiated)
+
 private struct DesktopResult: Decodable {
     var ok = false
     var code = ""
     var message = ""
+    var sessionId: Int64 = 0
     var width = 0
     var height = 0
 
@@ -20,11 +24,12 @@ private struct DesktopResult: Decodable {
         ok = try c.decodeIfPresent(Bool.self, forKey: .ok) ?? false
         code = try c.decodeIfPresent(String.self, forKey: .code) ?? ""
         message = try c.decodeIfPresent(String.self, forKey: .message) ?? ""
+        sessionId = try c.decodeIfPresent(Int64.self, forKey: .sessionId) ?? 0
         width = try c.decodeIfPresent(Int.self, forKey: .width) ?? 0
         height = try c.decodeIfPresent(Int.self, forKey: .height) ?? 0
     }
 
-    enum CodingKeys: String, CodingKey { case ok, code, message, width, height }
+    enum CodingKeys: String, CodingKey { case ok, code, message, width, height, sessionId }
 }
 
 /// Takes the core's pictures for one attempt; an older attempt's are dropped.
@@ -41,6 +46,7 @@ private final class DesktopSinkBox: NSObject, MobilecoreDesktopSinkProtocol {
         guard let jpeg, let img = UIImage(data: jpeg)?.cgImage else { return }
         DispatchQueue.main.async { [weak self] in
             guard let self, let s = self.session, s.attempt == self.attempt else { return }
+            guard s.phase == .connected || s.phase == .connecting else { return }
             let first = s.frame == nil
             s.frame = img
             if first { s.onFirstFrame?(img) }
@@ -82,6 +88,10 @@ final class RemoteDesktopSession: ObservableObject, TypingTarget {
     let host: SSHHost
     private let core: MobilecoreCore?
     fileprivate var attempt = 0
+    private var sessionId: Int64 = 0
+    @Published var askingPassword = false
+    @Published var sendingPassword = false
+    @Published var sendFailed = false
 
     init(host: SSHHost, core: MobilecoreCore?) {
         self.host = host
@@ -96,23 +106,24 @@ final class RemoteDesktopSession: ObservableObject, TypingTarget {
         attempt += 1
         let n = attempt
         phase = .connecting
+        sessionId = 0
+        command = false
+        askingPassword = false
+        sendingPassword = false
+        sendFailed = false
         frame = nil
         cursor = CGPoint(x: 0.5, y: 0.5)
         wheel = ScrollRest()
         let sink = DesktopSinkBox(session: self, attempt: n)
         let id = host.id
         let passwordKey = host.desktopPasswordKey
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+        desktopQueue.async { [weak self] in
             let credential = password.isEmpty ? Keychain.get(passwordKey) ?? "" : password
             // An empty password still lets the core use credentials remembered by older builds.
             let json = core.openDesktop(id, password: credential, remember: false, sink: sink)
             let r = (try? JSONDecoder().decode(DesktopResult.self, from: Data(json.utf8))) ?? DesktopResult(code: "error", message: "连接失败")
             DispatchQueue.main.async {
-                guard let self else {
-                    if r.ok { core.closeDesktop() }
-                    return
-                }
-                guard n == self.attempt, self.phase == .connecting else { return }
+                guard let self, n == self.attempt, self.phase == .connecting else { return }
                 if r.ok {
                     if remember && !password.isEmpty {
                         if Keychain.set(passwordKey, password, deviceOnly: true) {
@@ -121,6 +132,7 @@ final class RemoteDesktopSession: ObservableObject, TypingTarget {
                             self.passwordSaveFailed = true
                         }
                     }
+                    self.sessionId = r.sessionId
                     self.phase = .connected
                 } else if r.code == "need-password" || r.code == "auth" {
                     self.phase = .needPassword(error: r.code == "auth" ? r.message : nil)
@@ -131,9 +143,24 @@ final class RemoteDesktopSession: ObservableObject, TypingTarget {
         }
     }
 
+    func enterPassword(_ password: String, submit: Bool) {
+        guard phase == .connected, frame != nil, sessionId != 0, !sendingPassword,
+              !password.isEmpty, let core else { sendFailed = true; return }
+        let id = sessionId, n = attempt
+        sendingPassword = true
+        desktopQueue.async { [weak self] in
+            let sent = core.desktopEnterPassword(id, password: password, submit: submit)
+            DispatchQueue.main.async {
+                guard let self, self.attempt == n else { return }
+                self.sendingPassword = false
+                self.sendFailed = !sent && self.phase == .connected
+            }
+        }
+    }
+
     /// Sends a protocol.InputEvent, coordinates 0–1 of the screen.
     func send(_ ev: [String: Any]) {
-        guard phase == .connected, let core,
+        guard phase == .connected, !sendingPassword, !askingPassword, let core,
               let data = try? JSONSerialization.data(withJSONObject: ev),
               let s = String(data: data, encoding: .utf8) else { return }
         core.desktopInput(s)
@@ -173,7 +200,7 @@ final class RemoteDesktopSession: ObservableObject, TypingTarget {
     func close() {
         attempt += 1
         let core = self.core
-        DispatchQueue.global(qos: .userInitiated).async { core?.closeDesktop() }
+        desktopQueue.async { core?.closeDesktop() }
     }
 }
 
@@ -195,6 +222,7 @@ private struct DesktopSurface: UIViewRepresentable {
     func makeUIView(context: Context) -> RemoteScreenUIView {
         let v = RemoteScreenUIView()
         let s = session
+        v.panZoomedDesktop = true
         v.mode = .custom // fit the server's fixed-size desktop without requesting a resize
         v.accessibilityLabel = "远程桌面"
         v.isAccessibilityElement = true
@@ -229,6 +257,8 @@ struct RemoteDesktopScreen: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.dismiss) private var dismiss
     @StateObject private var session: RemoteDesktopSession
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var unlockPassword = ""
     @State private var typing = false
     @State private var remember = false
 
@@ -262,11 +292,32 @@ struct RemoteDesktopScreen: View {
                     }
             }
         }
+        .alert(say("输入锁屏密码", "Enter lock screen password"), isPresented: $session.askingPassword) {
+            SecureField(say("密码", "Password"), text: $unlockPassword)
+                .textInputAutocapitalization(.never).autocorrectionDisabled()
+            Button(say("仅填入", "Fill only")) { sendUnlock(false) }.disabled(unlockPassword.isEmpty)
+            Button(say("填入并回车", "Fill and press Enter")) { sendUnlock(true) }.disabled(unlockPassword.isEmpty)
+            Button(say("取消", "Cancel"), role: .cancel) { unlockPassword = "" }
+        } message: {
+            Text(say("请先确认远端密码框已选中。密码仅发送一次，不会保存。",
+                     "Focus the remote password field first. The password is sent once and never saved."))
+        }
+        .alert(say("密码发送失败", "Could not send password"), isPresented: $session.sendFailed) {
+            Button(say("好", "OK"), role: .cancel) {}
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active { session.askingPassword = false; unlockPassword = "" }
+        }
         .alert("已连接，但密码未能保存到钥匙串", isPresented: $session.passwordSaveFailed) {
             Button("好", role: .cancel) {}
         }
         .onChange(of: session.phase) { _, phase in
-            if phase != .connected { typing = false; session.command = false }
+            if phase != .connected {
+                typing = false
+                session.command = false
+                session.askingPassword = false
+                unlockPassword = ""
+            }
         }
         .onAppear {
             session.onFirstFrame = { [weak model, id = host.id] img in
@@ -280,6 +331,12 @@ struct RemoteDesktopScreen: View {
             }
             session.close()
         }
+    }
+
+    private func sendUnlock(_ submit: Bool) {
+        defer { unlockPassword = "" }
+        guard scenePhase == .active else { return }
+        session.enterPassword(unlockPassword, submit: submit)
     }
 
     @ViewBuilder private var overlay: some View {

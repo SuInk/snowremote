@@ -1671,6 +1671,12 @@ struct DesktopControls: ToolbarStyling {
                       rightClick: { session.click(at: session.cursor, button: 1) },
                       doubleClick: { for _ in 0..<2 { session.click(at: session.cursor) } },
                       wheel: { session.send(["kind": "mouse_scroll", "delta_y": $0]) },
+                      enterPassword: {
+                          guard !session.sendingPassword else { return }
+                          typing = false
+                          session.command = false
+                          session.askingPassword = true
+                      },
                       extraKeys: [StreamKey(label: "Ctrl+Alt+Del", name: "delete", modifiers: ["ctrl", "alt"])],
                       back: {
                           Button(action: back) { BarIcon(symbol: "chevron.left") }
@@ -1796,6 +1802,7 @@ private struct StreamToolbar<Back: View, Face: View, ExtraButton: View, ExtraRow
     let rightClick: () -> Void
     let doubleClick: () -> Void
     var wheel: ((Int) -> Void)? = nil
+    var enterPassword: (() -> Void)? = nil
     var extraKeys: [StreamKey] = []
     @ViewBuilder let back: () -> Back
     @ViewBuilder let appFace: () -> Face
@@ -2295,6 +2302,14 @@ private struct StreamToolbar<Back: View, Face: View, ExtraButton: View, ExtraRow
         HStack(spacing: 8) {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
+                    if let enterPassword {
+                        Button(action: enterPassword) {
+                            Label(say("锁屏密码", "Password"), systemImage: "key")
+                                .font(.subheadline.weight(.medium)).lineLimit(1)
+                        }
+                        .modifier(NativeToggleButtonStyle(on: false))
+                        .buttonBorderShape(.capsule)
+                    }
                     ForEach(keys, id: \.label) { k in
                         let held = k.isCommand && command
                         Button { press(k) } label: {

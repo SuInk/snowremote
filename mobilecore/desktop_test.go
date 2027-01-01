@@ -51,6 +51,7 @@ func TestOpenDesktopVNC(t *testing.T) {
 		OK            bool
 		Code          string
 		Width, Height int
+		SessionID     int64
 	}
 	open := func(pw string, remember bool, sink DesktopSink) result {
 		var r result
@@ -64,7 +65,8 @@ func TestOpenDesktopVNC(t *testing.T) {
 		t.Fatalf("bad password: %+v", r)
 	}
 	sink := &deskSink{frames: make(chan []byte, 1), closed: make(chan string, 1)}
-	if r := open("pw", true, sink); !r.OK || r.Width != 40 || r.Height != 20 {
+	r := open("pw", true, sink)
+	if !r.OK || r.SessionID == 0 || r.Width != 40 || r.Height != 20 {
 		t.Fatalf("open: %+v", r)
 	}
 	select {
@@ -98,15 +100,47 @@ func TestOpenDesktopVNC(t *testing.T) {
 		t.Errorf("keys %x, want %x", got, wantK)
 	}
 
+	if c.DesktopEnterPassword(r.SessionID-1, "demo", true) || c.DesktopEnterPassword(r.SessionID, "a\nb", false) {
+		t.Fatal("accepted stale or multiline password")
+	}
+	if !c.DesktopEnterPassword(r.SessionID, "X!", false) {
+		t.Fatal("manual password send failed")
+	}
+	wantK = append(wantK, 'X', '!')
+
+	// Simulate Android's in-memory credential on the local test server.
+	c.deskMu.Lock()
+	gen := r.SessionID
+	c.deskPassword = "aa中!"
+	c.deskMu.Unlock()
+	if c.DesktopTypePassword(gen-1, true) {
+		t.Fatal("accepted password request for a stale desktop")
+	}
+	if !c.DesktopTypePassword(gen, false) || !c.DesktopTypePassword(gen, true) {
+		t.Fatal("password send failed")
+	}
+	for range 2 {
+		wantK = append(wantK, 'a', 'a', 0x01000000|'中', '!')
+	}
+	wantK = append(wantK, 0xff0d)
+	deadline = time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) && len(srv.Keys()) < len(wantK) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if !reflect.DeepEqual(srv.Keys(), wantK) {
+		t.Error("unexpected password key sequence")
+	}
+
 	// Remembered: opens without the password.
 	c.CloseDesktop()
 	if msg := <-sink.closed; msg != "" {
 		t.Errorf("closed by CloseDesktop: %q", msg)
 	}
-	if r := open("", false, nil); !r.OK {
+	r = open("", false, nil)
+	if !r.OK {
 		t.Fatalf("remembered: %+v", r)
 	}
-	if runtime.GOOS != "android" && c.DesktopTypePassword(true) {
+	if runtime.GOOS != "android" && c.DesktopTypePassword(r.SessionID, true) {
 		t.Fatal("remembered VNC password available for typing after login")
 	}
 	c.CloseDesktop()
@@ -135,6 +169,7 @@ func TestOpenDesktopRDP(t *testing.T) {
 		OK            bool
 		Code          string
 		Width, Height int
+		SessionID     int64
 	}
 	open := func(pw string, sink DesktopSink) result {
 		var r result
@@ -148,10 +183,11 @@ func TestOpenDesktopRDP(t *testing.T) {
 		t.Fatalf("bad password: %+v", r)
 	}
 	sink := &deskSink{frames: make(chan []byte, 1), closed: make(chan string, 1)}
-	if r := open("pw", sink); !r.OK || r.Width != 64 || r.Height != 48 {
+	r := open("pw", sink)
+	if !r.OK || r.Width != 64 || r.Height != 48 {
 		t.Fatalf("open: %+v", r)
 	}
-	if runtime.GOOS != "android" && c.DesktopTypePassword(false) {
+	if runtime.GOOS != "android" && c.DesktopTypePassword(r.SessionID, false) {
 		t.Fatal("RDP password available for typing after login")
 	}
 	select {

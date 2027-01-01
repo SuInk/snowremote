@@ -9,6 +9,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -24,7 +25,32 @@ private val deskJson = Json { ignoreUnknownKeys = true }
 private val deskThread = Executors.newSingleThreadExecutor { Thread(it, "desktop").apply { isDaemon = true } }.asCoroutineDispatcher()
 
 @Serializable
-private data class DeskResult(val ok: Boolean = false, val code: String = "", val message: String = "", val width: Int = 0, val height: Int = 0, val hasPassword: Boolean = false)
+private data class DeskResult(val ok: Boolean = false, val code: String = "", val message: String = "", val width: Int = 0, val height: Int = 0, val hasPassword: Boolean = false, val sessionId: Long = 0)
+
+/** One attempt owns its pending unlock. A pause or user input cancels it permanently,
+ * while manual password entry remains available after resuming. */
+internal class DesktopAttempt {
+    private var resumed = false
+    private var pending = true
+    private var closed = false
+
+    fun resume() { resumed = true }
+    fun pause() {
+        resumed = false
+        cancelAutoUnlock()
+    }
+    fun close() {
+        closed = true
+        cancelAutoUnlock()
+    }
+    fun cancelAutoUnlock() { pending = false }
+
+    fun beginPassword(automatic: Boolean): Boolean {
+        if (closed || !resumed || (automatic && !pending)) return false
+        cancelAutoUnlock()
+        return true
+    }
+}
 
 /// One remote desktop (VNC or RDP), whole screen: connecting, showing, or ended.
 class DesktopSession(val host: SshHost, private val core: Core, private val scope: CoroutineScope) {
@@ -46,19 +72,28 @@ class DesktopSession(val host: SshHost, private val core: Core, private val scop
         private set
 
     private val main = Handler(Looper.getMainLooper())
-    private var generation = 0
+    internal var attempt by mutableStateOf(DesktopAttempt())
+        private set
+    private var sessionId = 0L
+    var sendingPassword by mutableStateOf(false)
+        private set
 
     fun connect(password: String = "", remember: Boolean = false) {
         askPassword = null
         failure = null
+        frame = null
+        hasPassword = false
+        sendingPassword = false
         phase = Phase.CONNECTING
-        val gen = ++generation
+        attempt.close()
+        val current = DesktopAttempt()
+        attempt = current
         val sink = object : DesktopSink {
             override fun onDesktopFrame(width: Long, height: Long, seq: Long, jpeg: ByteArray) {
-                if (gen != generation) return
+                if (current !== attempt) return
                 val bmp = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size) ?: return
                 main.post {
-                    if (gen != generation) return@post
+                    if (current !== attempt || phase == Phase.CLOSED) return@post
                     frame = bmp
                     frameVersion++
                 }
@@ -66,7 +101,10 @@ class DesktopSession(val host: SshHost, private val core: Core, private val scop
 
             override fun onDesktopClosed(message: String) {
                 main.post {
-                    if (gen != generation || phase != Phase.CONNECTED) return@post
+                    // A fast disconnect can reach main before openDesktop returns.
+                    if (current !== attempt || phase == Phase.CLOSED) return@post
+                    hasPassword = false
+                    current.close()
                     failure = message.ifEmpty { null }
                     phase = Phase.CLOSED
                 }
@@ -74,10 +112,11 @@ class DesktopSession(val host: SshHost, private val core: Core, private val scop
         }
         scope.launch {
             val out = withContext(deskThread) { core.openDesktop(host.id, password, remember, sink) }
-            if (gen != generation) return@launch
+            if (current !== attempt || phase != Phase.CONNECTING) return@launch
             val r = runCatching { deskJson.decodeFromString(DeskResult.serializer(), out) }.getOrDefault(DeskResult(code = "error", message = "连接失败"))
             when {
                 r.ok -> {
+                    sessionId = r.sessionId
                     hasPassword = r.hasPassword
                     phase = Phase.CONNECTED
                 }
@@ -93,19 +132,33 @@ class DesktopSession(val host: SshHost, private val core: Core, private val scop
         }
     }
 
-    /// Sends the active session's login password into the focused remote input field.
-    fun typePassword(submit: Boolean = true): Boolean =
-        phase == Phase.CONNECTED && core.desktopTypePassword(submit)
+    /// A manually entered password is never saved or reused for the next connection.
+    fun typePassword(submit: Boolean, manual: String?, done: (Boolean) -> Unit) {
+        if (phase != Phase.CONNECTED || frame == null || (manual == null && !hasPassword) || sendingPassword) return
+        val current = attempt
+        val id = sessionId
+        sendingPassword = true
+        scope.launch {
+            val sent = withContext(Dispatchers.IO) {
+                if (manual == null) core.desktopTypePassword(id, submit)
+                else core.desktopEnterPassword(id, manual, submit)
+            }
+            if (current !== attempt) return@launch
+            sendingPassword = false
+            if (phase == Phase.CONNECTED) done(sent)
+        }
+    }
 
     /// Sends a protocol.InputEvent (coordinates 0–1 of the screen) as JSON.
     fun input(json: String) {
-        if (phase == Phase.CONNECTED) core.desktopInput(json)
+        if (phase == Phase.CONNECTED && !sendingPassword) core.desktopInput(json)
     }
 
     fun cancelPassword() { askPassword = null }
 
     fun close() {
-        generation++
+        phase = Phase.CLOSED
+        attempt.close()
         scope.launch(deskThread) { core.closeDesktop() }
     }
 }
