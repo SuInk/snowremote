@@ -117,7 +117,7 @@ func (a *App) renderPermissionHelp(c *ui.Context) {
 	}
 	macDialog(c, &a.perms.helpOpen, tr("检查这台 Mac 的权限"),
 		tr("如果刚打开开关，请先重新启动 SnowRemote。重启会断开当前连接。"), func() {
-			ui.Text(c, tr("重启后仍无效？打开下方对应的设置，选中 SnowRemote，点「−」移除，再点「+」从「应用程序」添加当前版本。打开开关后重新启动 SnowRemote。")).FontSize(13).LineHeight(1.45)
+			ui.Text(c, tr("重启后仍无效？请确认授权的是当前运行的 SnowRemote。如果开关已打开，可单独重置对应权限，再按提示授权。")).FontSize(13).LineHeight(1.45)
 			row := func(title string, p permissionflow.Permission) {
 				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
 					ui.Text(c, title).FontSize(13).Grow(1).MinWidth(0)
@@ -125,6 +125,9 @@ func (a *App) renderPermissionHelp(c *ui.Context) {
 						if err := permissionflow.OpenSettings(p); err != nil {
 							c.Toast(tr("请手动打开「系统设置 › 隐私与安全性」"))
 						}
+					}
+					if macButton(c.Key("reset-"+string(p)), tr("重置授权…"), false).Shrink(0).Clicked() {
+						a.askPermissionReset(p)
 					}
 				})
 			}
@@ -141,6 +144,36 @@ func (a *App) renderPermissionHelp(c *ui.Context) {
 				}
 				if macButton(c.Key("perm-restart"), tr("重新启动 SnowRemote"), true).Clicked() {
 					a.relaunchSelf(0)
+				}
+			})
+		})
+}
+
+func (a *App) askPermissionReset(p permissionflow.Permission) {
+	if !a.perms.resetting {
+		a.perms.resetTarget = p
+		a.perms.resetOpen = true
+	}
+}
+
+func (a *App) renderPermissionReset(c *ui.Context) {
+	p := a.perms.resetTarget
+	if (p == permissionflow.ScreenRecording && a.permScreenOK) ||
+		(p == permissionflow.Accessibility && a.permAccessOK) {
+		a.perms.resetOpen = false
+		return
+	}
+	macDialog(c, &a.perms.resetOpen, fmt.Sprintf(tr("重置「%s」授权？"), p.Title()),
+		tr("这会清除 SnowRemote 的这项授权记录。你需要重新授权，其他权限保持不变。"), func() {
+			ui.Row(c).FillWidth().Gap(8).Children(func() {
+				ui.Spacer(c)
+				if macButton(c.Key("reset-cancel"), tr("取消"), false).Clicked() {
+					a.perms.resetOpen = false
+				}
+				if macButton(c.Key("reset-confirm"), tr("确认重置"), true).Clicked() {
+					a.perms.resetOpen = false
+					a.perms.helpOpen = false
+					a.resetStaleTCCAndGuide(p)
 				}
 			})
 		})

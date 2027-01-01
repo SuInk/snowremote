@@ -20,6 +20,9 @@ import (
 // permState tracks live OS permission status and active guide flows without blocking UI.
 type permState struct {
 	helpOpen    bool // UI thread only
+	resetOpen   bool
+	resetTarget permissionflow.Permission
+	resetting   bool
 	mu          sync.Mutex
 	guidingScr  bool
 	guidingAcc  bool
@@ -161,23 +164,36 @@ func (a *App) triggerPermissionGuides(perms ...permissionflow.Permission) {
 
 const appBundleID = "com.snowremote.app"
 
-// resetStaleTCCAndGuide clears stale ad-hoc CDHash entries in macOS TCC.db (which cause System Settings
-// switches to appear ON while still denying a newly compiled build) and triggers a clean authorization guide.
+// Only reset the service the user confirmed for this app.
+func permissionResetArgs(p permissionflow.Permission) ([]string, error) {
+	var service string
+	switch p {
+	case permissionflow.ScreenRecording:
+		service = "ScreenCapture"
+	case permissionflow.Accessibility:
+		service = "Accessibility"
+	default:
+		return nil, fmt.Errorf("unsupported permission %q", p)
+	}
+	return []string{"reset", service, appBundleID}, nil
+}
+
 func (a *App) resetStaleTCCAndGuide(p permissionflow.Permission) {
-	if runtime.GOOS != "darwin" {
+	args, err := permissionResetArgs(p)
+	if runtime.GOOS != "darwin" || err != nil || a.perms.resetting {
 		return
 	}
+	a.perms.resetting = true
 	go func() {
-		switch p {
-		case permissionflow.ScreenRecording:
-			_ = exec.Command("tccutil", "reset", "ScreenCapture", appBundleID).Run()
-		case permissionflow.Accessibility:
-			_ = exec.Command("tccutil", "reset", "Accessibility", appBundleID).Run()
-		default:
-			_ = exec.Command("tccutil", "reset", "ScreenCapture", appBundleID).Run()
-			_ = exec.Command("tccutil", "reset", "Accessibility", appBundleID).Run()
-		}
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		err := exec.CommandContext(ctx, "/usr/bin/tccutil", args...).Run()
 		a.runUI(func() {
+			a.perms.resetting = false
+			if err != nil {
+				a.pendingToast = tr("重置失败，请在系统设置中移除 SnowRemote 后重新添加。")
+				return
+			}
 			a.triggerPermissionGuide(p)
 		})
 	}()

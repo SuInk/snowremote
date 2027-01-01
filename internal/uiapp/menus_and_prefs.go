@@ -189,7 +189,7 @@ func (a *App) renderPermStatusRow(c *ui.Context, title, desc string, ok bool, p 
 				a.relaunchSelf(0)
 			}
 			if m.Item(tr("开关已打开仍无效：重置授权")).Chosen() {
-				a.resetStaleTCCAndGuide(p)
+				a.askPermissionReset(p)
 			}
 		})
 	})
