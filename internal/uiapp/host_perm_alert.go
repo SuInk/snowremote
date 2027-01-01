@@ -7,6 +7,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"anyremote/internal/permissionflow"
 	"anyremote/internal/protocol"
 )
 
@@ -57,12 +58,7 @@ func (a *App) renderHostPermAlert(c *ui.Context) {
 		if macButton(c.Key("host-perm-go"), tr("去授权…"), true).Shrink(0).Clicked() {
 			a.triggerMissingPermissionsGuide()
 		}
-		if !a.permScreenOK {
-			// macOS only tells a running app about 屏幕录制 once it is opened again.
-			if macButton(c.Key("host-perm-relaunch"), tr("已打开，重新启动"), false).Shrink(0).Tooltip(tr("打开屏幕录制后，要重新启动 SnowRemote 才生效")).Clicked() {
-				a.relaunchSelf(0)
-			}
-		}
+		a.permissionHelpButton(c)
 	})
 }
 
@@ -97,7 +93,7 @@ func renderRemotePermsNeeded(c *ui.Context, h protocol.HostInfo) {
 			if !h.AccessibilityGranted {
 				ui.Text(c, tr("辅助功能：点击和打字都用不了")).FontSize(12)
 			}
-			ui.Text(c, tr("在那台电脑上打开「系统设置 › 隐私与安全性」，在对应的项目里打开 SnowRemote；已经打开的，先关掉再重新打开。")).FontSize(12).TextColor(t.TextMuted)
+			ui.Text(c, tr("在那台 Mac 的「系统设置 › 隐私与安全性」中允许 SnowRemote。若已开启，请在那台 Mac 上重新启动 SnowRemote。")).FontSize(12).TextColor(t.TextMuted)
 		})
 	})
 }
@@ -105,4 +101,47 @@ func renderRemotePermsNeeded(c *ui.Context, h protocol.HostInfo) {
 // onThisMacPrefs: the page is 设置 › 通用, whose top card speaks of the permissions.
 func (a *App) onThisMacPrefs() bool {
 	return a.desktop && macStyle && a.page == navPreferences && desktopPrefsPage(a.prefsSub) == "general"
+}
+
+func (a *App) permissionHelpButton(c *ui.Context) {
+	if macButton(c.Key("perm-help"), tr("已开启但仍无效？"), false).Shrink(0).Clicked() {
+		a.perms.helpOpen = true
+	}
+}
+
+// Opening help never resets TCC. Let the user inspect each missing permission separately.
+func (a *App) renderPermissionHelp(c *ui.Context) {
+	if len(a.hostPermsMissing()) == 0 {
+		a.perms.helpOpen = false
+		return
+	}
+	macDialog(c, &a.perms.helpOpen, tr("检查这台 Mac 的权限"),
+		tr("如果刚打开开关，请先重新启动 SnowRemote。重启会断开当前连接。"), func() {
+			ui.Text(c, tr("重启后仍无效？打开下方对应的设置，选中 SnowRemote，点「−」移除，再点「+」从「应用程序」添加当前版本。打开开关后重新启动 SnowRemote。")).FontSize(13).LineHeight(1.45)
+			row := func(title string, p permissionflow.Permission) {
+				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+					ui.Text(c, title).FontSize(13).Grow(1).MinWidth(0)
+					if macButton(c.Key("inspect-"+title), tr("打开系统设置"), false).Shrink(0).Clicked() {
+						if err := permissionflow.OpenSettings(p); err != nil {
+							c.Toast(tr("请手动打开「系统设置 › 隐私与安全性」"))
+						}
+					}
+				})
+			}
+			if !a.permScreenOK {
+				row(screenRecordingTitle(), permissionflow.ScreenRecording)
+			}
+			if !a.permAccessOK {
+				row(accessibilityTitle(), permissionflow.Accessibility)
+			}
+			ui.Row(c).FillWidth().Gap(8).Children(func() {
+				ui.Spacer(c)
+				if macButton(c.Key("perm-close"), tr("关闭"), false).Clicked() {
+					a.perms.helpOpen = false
+				}
+				if macButton(c.Key("perm-restart"), tr("重新启动 SnowRemote"), true).Clicked() {
+					a.relaunchSelf(0)
+				}
+			})
+		})
 }

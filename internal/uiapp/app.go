@@ -294,6 +294,7 @@ type App struct {
 	// Remote Mac Auto-Unlock & Encrypted Password Vault State
 	unlockPasswordDraft   string
 	unlockSaveChecked     bool
+	unlockPreviewHost     string // lock form expanded on the device home page
 	unlockEditorOpen      bool
 	unlockInProgress      bool
 	unlockVerifyOnly      bool // the request in flight only checks and saves the password
@@ -940,6 +941,9 @@ func (a *App) drainUI() {
 
 func (a *App) View(c *ui.Context) {
 	a.drainUI()
+	if a.unlockPreviewHost != "" && (a.page != navDevices || a.mode == modeWindowStream || a.showingAllDevices() || windowHidden.Load()) {
+		a.closePreviewUnlock()
+	}
 	if a.inboxScope != "" && a.inboxScope != a.messageScope() {
 		a.refreshMessages()
 	}

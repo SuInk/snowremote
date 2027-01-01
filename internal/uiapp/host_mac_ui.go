@@ -44,6 +44,10 @@ func (a *App) renderMacPermSummary(c *ui.Context) {
 	a.renderPermStatusRow(c, screenRecordingTitle(), tr("只采集手机选中的那个窗口"), a.permScreenOK, permissionflow.ScreenRecording, true)
 	macRowDivider(c)
 	a.renderPermStatusRow(c, accessibilityTitle(), tr("把手机上的点按、滚动和键盘输入送到窗口"), a.permAccessOK, permissionflow.Accessibility, false)
+	ui.Row(c).FillWidth().Padding(4, 16, 10, 16).Children(func() {
+		ui.Spacer(c)
+		a.permissionHelpButton(c)
+	})
 }
 
 // renderMacAddrRow shows this computer's first address; a click opens out all of them.

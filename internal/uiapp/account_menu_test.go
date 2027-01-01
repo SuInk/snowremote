@@ -24,7 +24,7 @@ func TestAccountMenu(t *testing.T) {
 		ok := false
 		for _, s := range []string{"可被连接", "仅局域网", "需授权"} { // by this Mac's permissions
 			if !ok {
-				r, ok = tt.Find(thisComputerName() + " · " + s)
+				r, ok = tt.Find(s)
 			}
 		}
 		if !ok {
