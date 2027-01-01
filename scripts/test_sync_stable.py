@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 
 from cryptography.exceptions import InvalidSignature
@@ -47,7 +48,7 @@ class SyncTest(unittest.TestCase):
         sync.prepare(self.root, self.release, self.pub)
         manifest = json.loads((self.root / "stable" / "latest.json").read_text())["releases"][0]
         self.assertFalse(manifest["prerelease"])
-        self.assertEqual(len(manifest["packages"]), 11)
+        self.assertEqual(len(manifest["packages"]), 10)
         sources = {dst: src for _, _, src, dst in sync.packages("1.2.3")}
         self.assertEqual(set(sources), {
             "snowremote-macos-amd64.dmg",
@@ -58,8 +59,8 @@ class SyncTest(unittest.TestCase):
             "snowremote-linux-arm64.deb",
             "snowremote-linux-x86_64.rpm",
             "snowremote-linux-aarch64.rpm",
-            "snowremote.apk",
-            "snowremote.ipa",
+            "snowremote-android-arm64.apk",
+            "snowremote-ios-arm64.ipa",
         })
         for rule in manifest["packages"]:
             self.assertIn(rule["asset"], sources)
@@ -182,6 +183,8 @@ class SyncTest(unittest.TestCase):
             str(tools / "aapt2"), "link", "-o", str(unsigned),
             "--manifest", str(manifest), "-I", str(jars[-1]),
         ])
+        with zipfile.ZipFile(unsigned, "a") as zf:
+            zf.writestr("lib/arm64-v8a/libgojni.so", b"\x7fELF")
         subprocess.check_call([
             str(tools / "apksigner"), "sign", "--ks", str(ks), "--ks-key-alias", "rel",
             "--ks-pass", "pass:password", "--key-pass", "pass:password",

@@ -21,7 +21,7 @@ make check-all    # make check + 编译 iOS 模拟器版 & Android 调试版（�
 正式版附件仅包含无版本号固定文件名的 10 个安装包和 `latest.json`，支持通过 `releases/latest/download/` 永久直链下载。GitHub 另附两份源码。正式版和预览版的 `SHA256SUMS` 仅用于构建时校验，下载后可用 `jq -r '.releases[0].assets[] | "\(.sha256)  \(.name)"' latest.json | shasum -a 256 -c -` 核验同目录下的全部安装包。
 
 - 新桌面客户端从 `releases/latest/download/latest.json` 的 `releases[0].updates[系统-架构]` 读取对应的 MyGo 更新清单。签名压缩包与增量包按版本存入同仓库的 `desktop-updates` 预发布页，同名内容不同会停止发布。测试通道优先查询固定的 `canary` 签名清单，缺失时读取正式版。带编号的 Canary、Beta 和 RC 仅供手动下载。
-- Android 读取同一仓库的 `releases/latest/download/latest.json`，只接受正式版 `snowremote.apk` 并核对 SHA-256。iOS 的 App Store 和 TestFlight 流程保持不变。
+- Android 读取同一仓库的 `releases/latest/download/latest.json`，按设备架构匹配 `packages` 中的正式版 APK（如 `snowremote-android-arm64.apk`）并核对 SHA-256。iOS 的 App Store 和 TestFlight 流程保持不变。
 - 本地检查需要 Python 3、`cryptography`、GitHub CLI 和含 Build Tools 的 `ANDROID_HOME`。运行 `python3 scripts/test_sync_stable.py` 和 `python3 scripts/test_release_manifest.py`。运行 `python3 scripts/sync_stable.py` 可预检待同步版本，默认不上传。
 
 ## macOS 发布签名与公证

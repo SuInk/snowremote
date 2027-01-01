@@ -36,11 +36,12 @@ class AppUpdaterTest {
 
     private val payload = """
         {"schema":1,"releases":[{"tag":"v1.0.4","prerelease":false,"notes":"修复连接",
-        "packages":[{"os":"android","asset":"snowremote.apk","sha256":"${"a".repeat(64)}"}]}]}
+        "assets":[{"name":"snowremote-android-arm64.apk","url":"https://github.com/SuInk/snowremote/releases/download/v1.0.4/snowremote-android-arm64.apk","size":13277814,"sha256":"${"a".repeat(64)}"}],
+        "packages":[{"os":"android","arch":"arm64","format":"apk","asset":"snowremote-android-arm64.apk","sha256":"${"a".repeat(64)}"}]}]}
     """.trimIndent()
 
     @Test fun updateSurvivesRestartButNotAChangedInstallation() {
-        val offer = AppUpdater.parseReleasesPayload(json, payload)!!
+        val offer = AppUpdater.parseReleasesPayload(json, payload, listOf("arm64"))!!
         val cached = AppUpdater.CachedUpdate("com.snowremote.app", "0.2.28", offer, false)
         val serializer = AppUpdater.CachedUpdate.serializer()
         val restored = json.decodeFromString(serializer, json.encodeToString(serializer, cached))
@@ -50,13 +51,29 @@ class AppUpdaterTest {
         assertFalse(restored.appliesTo("com.anyremote.app", "0.2.28"))
     }
 
-    @Test fun acceptsOnlyStableApkFromSnowRemote() {
-        val release = AppUpdater.parseReleasesPayload(json, payload)!!
-        assertEquals("https://github.com/SuInk/snowremote/releases/download/v1.0.4/snowremote.apk", release.apkUrl)
+    @Test fun matchesDeviceArchitectureAndRejectsDebugOrMismatchedApk() {
+        val release = AppUpdater.parseReleasesPayload(json, payload, listOf("arm64"))!!
+        assertEquals("https://github.com/SuInk/snowremote/releases/download/v1.0.4/snowremote-android-arm64.apk", release.apkUrl)
+        assertEquals("13.3 MB", release.sizeLabel)
         assertEquals(listOf("修复连接"), release.notes)
         assertEquals("a".repeat(64), release.sha256)
-        assertNull(AppUpdater.parseReleasesPayload(json, payload.replace("false", "true")))
-        assertNull(AppUpdater.parseReleasesPayload(json, payload.replace("snowremote.apk", "debug.apk")))
+        assertNull(AppUpdater.parseReleasesPayload(json, payload, listOf("amd64")))
+        assertNull(AppUpdater.parseReleasesPayload(json, payload.replace("false", "true"), listOf("arm64")))
+        assertNull(AppUpdater.parseReleasesPayload(json, payload.replace("snowremote-android-arm64.apk", "snowremote-android-debug-1.0.4.apk"), listOf("arm64")))
+        assertNull(AppUpdater.parseReleasesPayload(json, payload.replace("snowremote-android-arm64.apk", "../evil.apk"), listOf("arm64")))
+
+        val multiArch = """
+            {"schema":1,"releases":[{"tag":"v1.0.5","prerelease":false,"notes":"多架构",
+            "packages":[
+              {"os":"android","arch":"amd64","format":"apk","asset":"snowremote-android-amd64.apk","sha256":"${"b".repeat(64)}"},
+              {"os":"android","arch":"arm64","format":"apk","asset":"snowremote-android-arm64.apk","sha256":"${"c".repeat(64)}"}
+            ]}]}
+        """.trimIndent()
+        assertEquals(
+            "https://github.com/SuInk/snowremote/releases/download/v1.0.5/snowremote-android-amd64.apk",
+            AppUpdater.parseReleasesPayload(json, multiArch, listOf("amd64"))?.apkUrl,
+        )
+        assertEquals(listOf("arm64", "amd64"), AppUpdater.deviceArches(arrayOf("arm64-v8a", "armeabi-v7a", "x86_64")))
     }
 
     @Test fun verifiesDownloadedBytes() {
