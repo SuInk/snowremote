@@ -1,4 +1,12 @@
 {
+  "定制工具栏": "Customize Toolbar",
+  "恢复默认": "Restore Defaults",
+  "屏幕": "Screen",
+  "左移": "Move Left",
+  "右移": "Move Right",
+  "添加到工具栏": "Add to Toolbar",
+  "从工具栏移除": "Remove from Toolbar",
+  "150%（滚轮平移）": "150% (scroll to pan)",
   "知道了": "Got it",
   "升级后请检查旧版 AnyRemote": "Check for an older copy of AnyRemote",
   "单独安装 SnowRemote 不会自动卸载 AnyRemote。请先用 SnowRemote 确认设备和连接正常。如果仍有独立安装的旧版，请退出并卸载旧版 AnyRemote。请保留 SnowRemote 和应用数据。": "Installing SnowRemote separately leaves AnyRemote in place. First check your devices and connect with SnowRemote. If a separate copy of AnyRemote is still installed, quit and uninstall it. Keep SnowRemote and your app data.",

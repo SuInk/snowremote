@@ -11,6 +11,18 @@ class PictureTransformTest {
     private val picture = PictureTransform.fit(view, IntSize(1600, 1280))
     private val start = PictureTransform()
 
+    @Test fun fixedVncDesktopFillsPhoneAndKeepsTouchCoordinates() {
+        val phone = IntSize(360, 720)
+        val fit = PictureTransform.fit(phone, IntSize(1600, 900))
+        val scale = PictureTransform.fillScale(phone, fit)
+        assertEquals(720f, fit.height * scale, 0.01f)
+        val full = PictureTransform(scale)
+        assertEquals(Offset(0.5f, 0.5f), full.relative(phone, fit, Offset(180f, 360f)))
+        val edge = full.change(phone, fit, Offset.Zero, Offset(2000f, 0f), 1f)
+        assertEquals(0f, edge.relative(phone, fit, Offset(0f, 360f), clamp = true)!!.x, 0.001f)
+        assertEquals(1f, PictureTransform.fillScale(phone, Size.Zero))
+    }
+
     @Test fun swipePansMagnifiedWideDesktopButHoldingStillDragsRemotely() {
         val portrait = IntSize(400, 800)
         val wide = PictureTransform.fit(portrait, IntSize(1600, 900))

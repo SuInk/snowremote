@@ -989,7 +989,7 @@ private fun PictureAndBar(over: Boolean, modifier: Modifier, picture: @Composabl
 }
 
 /// What holding a button of that row does: opens 定制工具栏.
-private val LocalRowHeld = compositionLocalOf<(() -> Unit)?> { null }
+internal val LocalRowHeld = compositionLocalOf<(() -> Unit)?> { null }
 
 /// The words of that row are turned with the picture.
 private val LocalBarTurned = compositionLocalOf { false }
@@ -1000,7 +1000,7 @@ private val ROW_HEIGHT = 56.dp
 /// A button of the row under a remote screen, in a cell this wide, its name under it (label, where the
 /// one read out is longer); main: the filled one.
 @Composable
-private fun RowButton(
+internal fun RowButton(
     cell: Dp?, icon: ImageVector, name: String, label: String = name, on: Boolean = false, main: Boolean = false,
     face: (@Composable (on: Boolean) -> Unit)? = null,
     onClick: () -> Unit,
@@ -1289,7 +1289,7 @@ internal fun SizeDialog(now: ScreenSize, onDismiss: () -> Unit, onPick: (ScreenS
 /// One of a few, by name.
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
-private fun <T> Segments(all: List<T>, picked: T, title: (T) -> String, onPick: (T) -> Unit) =
+internal fun <T> Segments(all: List<T>, picked: T, title: (T) -> String, onPick: (T) -> Unit) =
     androidx.compose.material3.SingleChoiceSegmentedButtonRow(Modifier.widthIn(max = 420.dp).fillMaxWidth()) {
         all.forEachIndexed { i, one ->
             SegmentedButton(

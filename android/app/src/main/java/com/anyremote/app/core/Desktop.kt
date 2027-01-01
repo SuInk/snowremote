@@ -78,6 +78,21 @@ class DesktopSession(val host: SshHost, private val core: Core, private val scop
     var sendingPassword by mutableStateOf(false)
         private set
 
+    private var started = false
+    internal var requested = 0 to 0
+
+    fun startOnce(initial: Pair<Int, Int>) {
+        if (started) return
+        started = true
+        requested = initial
+        connect()
+    }
+
+    suspend fun resize(size: Pair<Int, Int>): String {
+        val id = sessionId
+        return withContext(Dispatchers.IO) { core.resizeDesktop(id, size.first.toLong(), size.second.toLong()) }
+    }
+
     fun connect(password: String = "", remember: Boolean = false) {
         askPassword = null
         failure = null
@@ -110,8 +125,9 @@ class DesktopSession(val host: SshHost, private val core: Core, private val scop
                 }
             }
         }
+        val (w, h) = requested
         scope.launch {
-            val out = withContext(deskThread) { core.openDesktop(host.id, password, remember, sink) }
+            val out = withContext(deskThread) { core.openDesktopSized(host.id, password, remember, sink, w.toLong(), h.toLong()) }
             if (current !== attempt || phase != Phase.CONNECTING) return@launch
             val r = runCatching { deskJson.decodeFromString(DeskResult.serializer(), out) }.getOrDefault(DeskResult(code = "error", message = "连接失败"))
             when {

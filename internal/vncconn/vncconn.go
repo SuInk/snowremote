@@ -67,6 +67,7 @@ type Conn struct {
 	Name string
 
 	mu      sync.Mutex
+	layout  desktopLayout
 	fb      *image.RGBA
 	zr      *bufio.Reader // ZRLE's one zlib stream, for the whole session
 	zfeed   chan []byte
@@ -207,7 +208,7 @@ func (v *Conn) handshake(o Options) error {
 	v.fb = image.NewRGBA(image.Rect(0, 0, int(si.W), int(si.H)))
 	// 32-bit true colour, little-endian, red in the low byte… as R,G,B in bytes 0..2: shifts 0,8,16.
 	pf := []byte{0, 0, 0, 0, 32, 24, 0, 1, 0, 255, 0, 255, 0, 255, 0, 8, 16, 0, 0, 0}
-	enc := []int32{encZRLE, encCopyRect, encRaw, encDesktopSize}
+	enc := []int32{encZRLE, encCopyRect, encRaw, encExtendedDesktopSize, encDesktopSize}
 	msg := []byte{2, 0}
 	msg = binary.BigEndian.AppendUint16(msg, uint16(len(enc)))
 	for _, e := range enc {
@@ -454,9 +455,17 @@ func (v *Conn) readUpdate() (image.Rectangle, bool, error) {
 			err = v.readCopyRect(r)
 		case encZRLE:
 			err = v.readZRLE(r)
+		case encExtendedDesktopSize:
+			changed, err := v.extendedSize(rh.X, rh.Y, rh.W, rh.H)
+			if err != nil {
+				return dirty, resized, err
+			}
+			resized = resized || changed
+			continue
 		case encDesktopSize:
 			resized = true
 			v.mu.Lock()
+			v.layout = desktopLayout{}
 			v.fb = image.NewRGBA(image.Rect(0, 0, int(rh.W), int(rh.H)))
 			v.mu.Unlock()
 			r = image.Rect(0, 0, int(rh.W), int(rh.H))

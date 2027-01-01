@@ -33,6 +33,11 @@ internal data class PictureTransform(val scale: Float = 1f, val offset: Offset =
     }
 
     companion object {
+        fun fillScale(view: IntSize, picture: Size): Float {
+            if (picture.width <= 0 || picture.height <= 0) return 1f
+            return maxOf(view.width / picture.width, view.height / picture.height).coerceIn(1f, 5f)
+        }
+
         fun fit(view: IntSize, frame: IntSize): Size {
             if (frame.width <= 0 || frame.height <= 0) return Size.Zero
             val k = minOf(view.width.toFloat() / frame.width, view.height.toFloat() / frame.height)

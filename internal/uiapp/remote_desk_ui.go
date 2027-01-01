@@ -37,7 +37,7 @@ type remoteDesk struct {
 	shown *image.RGBA // the pixels bmp has, left alone until the next picture
 	input chan deskAction
 
-	zoomed          bool
+	zoom            float32
 	panX, panY      float32
 	asking, sending bool
 	password        string
@@ -214,7 +214,7 @@ func (d *remoteDesk) endInput() {
 	}
 	d.button, d.compose = 0, ""
 	d.asking, d.sending, d.password = false, false, ""
-	d.zoomed, d.panX, d.panY = false, 0, 0
+	d.zoom, d.panX, d.panY = 0, 0, 0
 	d.wheelX, d.wheelY = 0, 0
 }
 
@@ -329,10 +329,10 @@ func (a *App) renderRemoteDesk(c *ui.Context, h sshconn.Host) {
 
 // Use the same bounds for display, hit testing and the input method caret.
 func (d *remoteDesk) picture(w, h float32, fw, fh int) ui.Rect {
-	if !d.zoomed || fw <= 0 || fh <= 0 || w <= 0 || h <= 0 {
+	if d.zoom <= 1 || fw <= 0 || fh <= 0 || w <= 0 || h <= 0 {
 		return ui.Rect{W: w, H: h}
 	}
-	scale := 2 * min(w/float32(fw), h/float32(fh))
+	scale := d.zoom * min(w/float32(fw), h/float32(fh))
 	pw, ph := float32(fw)*scale, float32(fh)*scale
 	mx, my := max(0, (pw-w)/2), max(0, (ph-h)/2)
 	d.panX, d.panY = min(mx, max(-mx, d.panX)), min(my, max(-my, d.panY))
@@ -364,7 +364,7 @@ func (a *App) renderDeskStage(c *ui.Context, h sshconn.Host, d *remoteDesk) {
 			})
 			return
 		}
-		if d.zoomed {
+		if d.zoom > 1 {
 			ui.Image(c, d.bmp).Absolute().Left(pic.X).Top(pic.Y).Size(pic.W, pic.H).Fit(ui.Contain)
 		} else {
 			ui.Image(c, d.bmp).Fit(ui.Contain).Fill()
@@ -417,7 +417,7 @@ func (a *App) deskInput(d *remoteDesk, ev ui.InputEvent, w, h float32, fw, fh in
 		d.button = 0
 		return true
 	case ui.InputScroll:
-		if d.zoomed {
+		if d.zoom > 1 {
 			dx, dy := ev.DX, ev.DY
 			if ev.Mods&ui.Shift != 0 && dx == 0 {
 				dx, dy = dy, 0
@@ -480,30 +480,16 @@ func wheelNotches(rest *float64, px float64) float64 {
 
 // buildDeskMenu is what an open desktop's ⋯ menu has besides the server's own items.
 func (a *App) buildDeskMenu(m *ui.Menu, d *remoteDesk, readClipboard func() string) {
-	if d.asking || d.sending || d.button != 0 || d.bmp == nil {
+	m.Submenu(tr("定制工具栏"), a.customizeDeskTools)
+	if !d.readyForTools() {
+		m.Separator()
 		return
 	}
-	zoom := tr("放大两倍（滚轮平移）")
-	if d.zoomed {
-		zoom = tr("适应窗口")
-	}
-	if m.Item(zoom).Chosen() {
-		d.zoomed, d.panX, d.panY, d.focus = !d.zoomed, 0, 0, true
-		d.wheelX, d.wheelY = 0, 0
-	}
+	m.Submenu(tr("屏幕"), d.screenMenu)
 	if m.Item(tr("输入锁屏密码")).Chosen() {
 		d.asking, d.compose = true, ""
 	}
-	key := func(k string, mods ...string) {
-		d.send(protocol.InputEvent{Kind: protocol.InputKeyShortcut, Key: k, Modifiers: mods})
-		d.focus = true
-	}
-	if m.Item(tr("发送 Ctrl+Alt+Del")).Chosen() {
-		key("delete", "ctrl", "alt")
-	}
-	if m.Item(tr("按 Windows 键")).Chosen() {
-		key("win")
-	}
+	d.shortcutsMenu(m)
 	if m.Item(tr("把本机剪贴板的文字打进去")).Chosen() {
 		if text := readClipboard(); text != "" {
 			d.send(protocol.InputEvent{Kind: protocol.InputIMEText, Text: text})

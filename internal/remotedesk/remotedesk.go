@@ -22,6 +22,9 @@ import (
 
 // Session is one open remote desktop.
 type Session interface {
+	CanResize() bool
+	Resize(w, h int) error
+	ResizeDenied() bool
 	Size() (w, h int)
 	// Snapshot shows f the screen as it is, held still while f runs.
 	Snapshot(f func(*image.RGBA))
@@ -378,3 +381,11 @@ func runeKeysym(r rune) uint32 {
 	}
 	return 0x01000000 | uint32(r)
 }
+
+// Resize changes the remote framebuffer, independently of local magnification.
+func (d *vncDesktop) CanResize() bool       { return d.v.CanResize() }
+func (d *vncDesktop) Resize(w, h int) error { return d.v.Resize(w, h) }
+func (d *vncDesktop) ResizeDenied() bool    { return d.v.ResizeDenied() }
+func (d *rdpDesktop) CanResize() bool       { return d.c.CanResize() }
+func (d *rdpDesktop) Resize(w, h int) error { return d.c.Resize(w, h) }
+func (d *rdpDesktop) ResizeDenied() bool    { return false }

@@ -24,6 +24,8 @@ const (
 
 // UserSettings persists all display, input, shortcut, and network preferences across launches.
 type UserSettings struct {
+	// nil uses the default VNC/RDP toolbar. An empty list leaves only More.
+	DeskTools []string `json:"desk_tools"`
 	// Display & Encoding
 	Preset           qualityPreset `json:"preset"`
 	CustomFPS        int           `json:"custom_fps"`
