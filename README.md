@@ -12,11 +12,11 @@ Claude Code 或 Codex 等你确认时，拿出手机就能继续。
 
 <sub>macOS · Windows · Linux · iPhone · iPad · Android</sub>
 
-[![Release](https://img.shields.io/github/v/release/SuInk/anyremote-releases?color=159f6c)](https://github.com/SuInk/anyremote-releases/releases/latest)
+[![Release](https://img.shields.io/github/v/release/SuInk/snowremote?color=159f6c)](https://github.com/SuInk/snowremote/releases/latest)
 [![Go](https://img.shields.io/badge/Go-1.27.5%2B-00ADD8)](https://go.dev/)
 [![License](https://img.shields.io/badge/License-Limited%20Redistribution-informational)](./LICENSE)
 
-[官网](https://snowremote.com) · [下载与安装](#下载与安装) · [正式版](https://github.com/SuInk/anyremote-releases/releases/latest) · [从源码构建](./docs/build.md) · [更新日志](https://snowremote.com/#changelog)
+[官网](https://snowremote.com) · [下载与安装](#下载与安装) · [正式版](https://github.com/SuInk/snowremote/releases/latest) · [从源码构建](./docs/build.md) · [更新日志](https://snowremote.com/#changelog)
 
 </div>
 
@@ -66,18 +66,18 @@ Claude Code 或 Codex 等你确认时，拿出手机就能继续。
 | **iPhone / iPad** | [**TestFlight**](https://snowremote.com/download/ios) · [侧载版 `.ipa`](https://snowremote.com/download/ios-ipa) | iOS / iPadOS 18.0+；见下方侧载说明 |
 
 > [!TIP]
-> 全部历史版本、免安装压缩包与 `SHA256SUMS` 校验文件可在 [GitHub Releases](https://github.com/SuInk/anyremote-releases/releases/latest) 查看。
+> 全部历史版本、免安装压缩包与 `SHA256SUMS` 校验文件可在 [GitHub Releases](https://github.com/SuInk/snowremote/releases/latest) 查看。
 
 ### 各平台安装要点
 
 - **macOS（被控必看）**：打开 `.dmg` 拖入「应用程序」后，若这台 Mac 需要**被手机或其他电脑控制**，首次打开请按提示在 **系统设置 › 隐私与安全性** 中开启 **屏幕录制** 与 **辅助功能** 两个开关（不开启则无法采集画面或注入键鼠）。
   - 也可在终端免图形引导一键安装到 `/Applications`：
     ```sh
-    curl -fsSL https://dl.snowremote.com/anyremote/latest/install.sh | sh
+    curl -fsSL https://github.com/SuInk/snowremote/releases/latest/download/install.sh | sh
     ```
 - **Windows**：双击 `setup.exe` 完成安装（首次弹出系统防火墙窗口请勾选允许），或在 PowerShell 中一键静默安装：
   ```powershell
-  irm https://dl.snowremote.com/anyremote/latest/install.ps1 | iex
+  irm https://github.com/SuInk/snowremote/releases/latest/download/install.ps1 | iex
   ```
 - **Linux 桌面版**：
   ```sh
@@ -88,7 +88,7 @@ Claude Code 或 Codex 等你确认时，拿出手机就能继续。
   sudo dnf install ./snowremote-*.x86_64.rpm     # ARM64 用 ./snowremote-*.aarch64.rpm
 
   # 或免 root 一键安装到当前用户目录 (~/.local/snowremote.app)
-  curl -fsSL https://dl.snowremote.com/anyremote/latest/install.sh | sh
+  curl -fsSL https://github.com/SuInk/snowremote/releases/latest/download/install.sh | sh
   ```
   Linux 支持 **X11（Xorg）**。使用 Wayland 时，在已登录的桌面会话中启动被控端。Sway 需要 `grim` 和 `wtype`。GNOME 和 KDE Plasma 通过系统远程桌面门户共享画面，KDE 可将双屏作为一个桌面共享，按本机提示允许远程交互和剪贴板访问。详见 [Wayland 依赖、授权与验证范围](docs/wayland.md)。
 - **iPhone / iPad（`.ipa` 侧载）**：下载 [`.ipa`](https://snowremote.com/download/ios-ipa) 后，可用 [AltStore](https://altstore.io/)、[SideStore](https://sidestore.io/) 或 [Sideloadly](https://sideloadly.io/)（免费 Apple ID 即可自签安装）安装；若手头有装了 Xcode 的 Mac，也可插线在仓库根目录执行 `make install-iphone` 直接编译装机。

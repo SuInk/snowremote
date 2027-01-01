@@ -5,39 +5,23 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"net/http"
 	"runtime"
-	"strings"
 	"sync"
 	"time"
 )
 
-// Updates come from the GitHub releases of SuInk/anyremote-releases (updates
-// in mygo.json): a public repository that holds only the signed builds, as
-// magpie's magpie-releases does, so the source can stay private and
-// publishing stays apart from it. GitHub's downloads are slow or time out
-// from some networks, mainland China among them. dl.snowremote.com is a mirror of them on Cloudflare
-// (deploy/update-mirror): the app tries it first and goes to GitHub when it
-// fails. The mirror only passes the files on, and the updater checks them
-// against the key built into the app, so a mirror can't make the app install
-// anything that wasn't signed for it.
-const (
-	updateMirror  = "https://dl.snowremote.com/anyremote"
-	updateRelease = "https://github.com/SuInk/anyremote-releases/releases/"
-)
+const updateRelease = "https://github.com/SuInk/snowremote/releases/"
 
-// mirrorSource is an UpdateSource that reads from the mirror first, then
-// from GitHub.
-type mirrorSource struct {
-	mirror, release string
-	client          *http.Client
-	stall           time.Duration // a body that sends nothing for this long is given up
+type releaseSource struct {
+	release string
+	client  *http.Client
+	stall   time.Duration // a body that sends nothing for this long is given up
 }
 
-func newMirrorSource() *mirrorSource {
-	return &mirrorSource{
-		mirror: updateMirror, release: updateRelease, stall: time.Minute,
+func newReleaseSource() *releaseSource {
+	return &releaseSource{
+		release: updateRelease, stall: time.Minute,
 		client: &http.Client{Transport: &http.Transport{
 			Proxy:                 http.ProxyFromEnvironment,
 			TLSHandshakeTimeout:   15 * time.Second,
@@ -47,70 +31,38 @@ func newMirrorSource() *mirrorSource {
 	}
 }
 
-// Manifest reads the latest release's manifest of this platform; for the
-// 测试版 channel (pre), that of the release tagged canary, whose manifest
-// scripts/release-mac.sh replaces with that of every release it publishes,
-// test build or not: it names the newest one of either.
-func (s *mirrorSource) Manifest(ctx context.Context, pre bool) (io.ReadCloser, error) {
+// Only signed manifests enter the updater. Numbered CI prereleases are
+// manual downloads. Without a signed canary, offer the stable build.
+func (s *releaseSource) Manifest(ctx context.Context, pre bool) (io.ReadCloser, error) {
 	name := "update-" + runtime.GOOS + "-" + runtime.GOARCH + ".json"
 	if pre {
-		return s.first(ctx, s.mirror+"/"+canaryTag+"/"+name, s.release+"download/"+canaryTag+"/"+name)
-	}
-	return s.first(ctx, s.mirror+"/latest/"+name, s.release+"latest/download/"+name)
-}
-
-// canaryTag is the release whose manifest the 测试版 channel reads.
-const canaryTag = "canary"
-
-// Open reads a file the manifest names: https://github.com/SuInk/anyremote-releases/releases/download/<tag>/<name>,
-// which the mirror serves as <mirror>/download/<tag>/<name>.
-func (s *mirrorSource) Open(ctx context.Context, rawURL string) (io.ReadCloser, error) {
-	body, _, err := s.openRange(ctx, rawURL, 0, 0)
-	return body, err
-}
-
-func (s *mirrorSource) openRange(ctx context.Context, rawURL string, offset, size int64) (io.ReadCloser, bool, error) {
-	urls := []string{rawURL}
-	if rest, ok := strings.CutPrefix(rawURL, s.release+"download/"); ok && strings.Count(rest, "/") == 1 {
-		urls = []string{s.mirror + "/download/" + rest, rawURL}
-	}
-	return s.firstRange(ctx, offset, size, urls...)
-}
-
-func (s *mirrorSource) first(ctx context.Context, urls ...string) (io.ReadCloser, error) {
-	body, _, err := s.firstRange(ctx, 0, 0, urls...)
-	return body, err
-}
-
-func (s *mirrorSource) firstRange(ctx context.Context, offset, size int64, urls ...string) (io.ReadCloser, bool, error) {
-	var errs []error
-	for _, u := range urls {
-		body, partial, err := s.request(ctx, u, offset, size)
-		// Retry this origin once without Range if it rejected the offset or
-		// sent inconsistent bounds. A 200 already contains the whole file.
-		if offset > 0 && errors.Is(err, errBadUpdateRange) {
-			body, partial, err = s.request(ctx, u, 0, 0)
+		if body, err := s.get(ctx, s.release+"download/canary/"+name); err == nil {
+			return body, nil
 		}
-		if err == nil {
-			return body, partial, nil
-		}
-		if ctx.Err() != nil {
-			return nil, false, ctx.Err()
-		}
-		log.Printf("updates: %v", err)
-		errs = append(errs, err)
 	}
-	return nil, false, errors.Join(errs...)
+	return s.get(ctx, s.release+"latest/download/"+name)
 }
 
-func (s *mirrorSource) get(ctx context.Context, rawURL string) (io.ReadCloser, error) {
+func (s *releaseSource) Open(ctx context.Context, rawURL string) (io.ReadCloser, error) {
+	return s.get(ctx, rawURL)
+}
+
+func (s *releaseSource) openRange(ctx context.Context, rawURL string, offset, size int64) (io.ReadCloser, bool, error) {
+	body, partial, err := s.request(ctx, rawURL, offset, size)
+	if offset > 0 && errors.Is(err, errBadUpdateRange) {
+		return s.request(ctx, rawURL, 0, 0)
+	}
+	return body, partial, err
+}
+
+func (s *releaseSource) get(ctx context.Context, rawURL string) (io.ReadCloser, error) {
 	body, _, err := s.request(ctx, rawURL, 0, 0)
 	return body, err
 }
 
 var errBadUpdateRange = errors.New("invalid update range")
 
-func (s *mirrorSource) request(ctx context.Context, rawURL string, offset, size int64) (io.ReadCloser, bool, error) {
+func (s *releaseSource) request(ctx context.Context, rawURL string, offset, size int64) (io.ReadCloser, bool, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {

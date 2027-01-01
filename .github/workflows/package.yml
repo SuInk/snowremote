@@ -3,7 +3,8 @@ name: Package clients
 on:
   push:
     branches: [main]
-    tags: ['v*']
+    # Stable releases are imported by sync-stable.yml. CI packages stay prereleases.
+    tags: ['v*-beta.*', 'v*-rc.*']
     paths:
       - '.github/workflows/package.yml'
       - 'Makefile'
@@ -245,7 +246,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ needs.build-version.outputs.value }}
           PACKAGE_VERSION: ${{ needs.build-version.outputs.package_version }}
-          RELEASE_CHANNEL: ${{ needs.build-version.outputs.channel }}
           IS_CANARY: ${{ needs.build-version.outputs.canary }}
         run: |
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
@@ -253,31 +253,10 @@ jobs:
             exit 0
           fi
           python3 scripts/release-notes.py > "$RUNNER_TEMP/NOTES.md"
-          if [[ "$RELEASE_CHANNEL" == "release" ]]; then
-            gh release create "$RELEASE_TAG" --verify-tag \
-              --title "SnowRemote $RELEASE_TAG" \
-              --latest \
-              --notes-file "$RUNNER_TEMP/NOTES.md" packages/latest.json packages/SHA256SUMS packages/snowremote*
-          else
-            TITLE="SnowRemote $RELEASE_TAG"
-            if [[ "$IS_CANARY" == "true" ]]; then TITLE="SnowRemote $RELEASE_TAG (Canary)"; fi
-            gh release create "$RELEASE_TAG" --target "$GITHUB_SHA" \
-              --title "$TITLE" \
-              --prerelease \
-              --latest=false \
-              --notes-file "$RUNNER_TEMP/NOTES.md" packages/latest.json packages/SHA256SUMS packages/snowremote*
-          fi
-      - name: Prune superseded canary releases
-        if: needs.build-version.outputs.channel == 'release'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ needs.build-version.outputs.value }}
-        run: |
-          # 更新器只看最近 30 条 Release，不清理的话 Canary 会把正式版挤出去。只删 Canary，手动发布的 Beta/RC 保留。
-          gh release list --repo "${GITHUB_REPOSITORY}" --limit 1000 --json tagName --jq '.[].tagName' |
-            { grep -E '^v[0-9]+\.[0-9]+\.[0-9]+-canary\.[0-9]+$' || true; } |
-            while read -r tag; do
-              if [[ "$(printf '%s\n%s\n' "${tag%%-*}" "${RELEASE_TAG}" | sort -V | tail -n 1)" == "${RELEASE_TAG}" ]]; then
-                gh release delete "${tag}" --repo "${GITHUB_REPOSITORY}" --cleanup-tag --yes || echo "::warning::failed to delete ${tag}"
-              fi
-            done
+          TITLE="SnowRemote $RELEASE_TAG"
+          if [[ "$IS_CANARY" == "true" ]]; then TITLE="SnowRemote $RELEASE_TAG (Canary)"; fi
+          gh release create "$RELEASE_TAG" --target "$GITHUB_SHA" \
+            --title "$TITLE" \
+            --prerelease \
+            --latest=false \
+            --notes-file "$RUNNER_TEMP/NOTES.md" packages/latest.json packages/SHA256SUMS packages/snowremote*

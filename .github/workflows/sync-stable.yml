@@ -1,0 +1,47 @@
+name: Sync signed stable release
+
+on:
+  schedule:
+    - cron: '12,42 * * * *'
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/sync-stable.yml'
+      - 'scripts/sync_stable.py'
+      - 'scripts/test_sync_stable.py'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/sync-stable.yml'
+      - 'scripts/sync_stable.py'
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: /usr/bin/python3 scripts/test_sync_stable.py
+      - run: python3 scripts/test_release_manifest.py
+
+  sync:
+    needs: test
+    if: github.repository == 'SuInk/snowremote' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    concurrency: sync-signed-stable
+    permissions:
+      contents: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify signed assets and publish only a newer stable release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: /usr/bin/python3 scripts/sync_stable.py --publish

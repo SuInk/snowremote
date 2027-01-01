@@ -22,18 +22,19 @@ import kotlinx.serialization.json.jsonPrimitive
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
-import java.net.URLEncoder
+import java.security.MessageDigest
 
 @Serializable
 data class AppRelease(
     val version: String,
     val apkUrl: String,
+    val sha256: String,
     val sizeLabel: String?,
     val notes: List<String>,
     val packageName: String,
 )
 
-/// Checks https://snowremote.com/download/releases.json for newer Android APK releases, downloads the
+/// Checks the stable GitHub release for Android updates, downloads the
 /// APK into cache/updates/ with live progress, and hands it to Android's package installer.
 class AppUpdater(private val context: Context, private val scope: CoroutineScope) {
     private val prefs = context.getSharedPreferences("anyremote", Context.MODE_PRIVATE)
@@ -157,12 +158,6 @@ class AppUpdater(private val context: Context, private val scope: CoroutineScope
         if (downloading || websiteOnly) return
         val dir = File(context.cacheDir, "updates").apply { mkdirs() }
         val target = File(dir, "snowremote-${rel.version}.apk")
-        // Reuse an already downloaded APK of the exact same version.
-        if (target.exists() && target.length() > 100_000L) {
-            readyApk = target
-            triggerInstall(target)
-            return
-        }
         // Clean older cached APKs.
         dir.listFiles()?.forEach { if (it.name != target.name) it.delete() }
 
@@ -177,6 +172,7 @@ class AppUpdater(private val context: Context, private val scope: CoroutineScope
             val part = File(dir, "snowremote-${rel.version}.apk.part")
             val result = withContext(Dispatchers.IO) {
                 runCatching {
+                    if (target.isFile && matchesDigest(target, rel.sha256)) return@runCatching target
                     val conn = (URL(rel.apkUrl).openConnection() as HttpURLConnection).apply {
                         instanceFollowRedirects = true
                         connectTimeout = 12_000
@@ -211,6 +207,7 @@ class AppUpdater(private val context: Context, private val scope: CoroutineScope
                             }
                         }
                         if (part.length() < 100_000L) error("安装包不完整")
+                        check(matchesDigest(part, rel.sha256)) { "安装包校验失败" }
                         if (target.exists()) target.delete()
                         if (!part.renameTo(target)) error("保存安装包失败")
                         target
@@ -301,8 +298,8 @@ class AppUpdater(private val context: Context, private val scope: CoroutineScope
         const val WEBSITE_URL = "https://snowremote.com/#download"
         internal fun requiresWebsite(installed: String, target: String?): Boolean =
             target.isNullOrBlank() || installed != target
-        const val FEED_URL = "https://snowremote.com/download/releases.json"
-        const val MIRROR_BASE = "https://dl.snowremote.com/anyremote"
+        private const val RELEASES = "https://github.com/SuInk/snowremote/releases"
+        const val FEED_URL = "$RELEASES/latest/download/latest.json"
         private const val KEY_AVAILABLE = "androidAvailableUpdate"
         private const val KEY_LAST_CHECK = "androidUpdateLastCheckMs"
         private const val KEY_SKIPPED = "androidUpdateSkippedVer"
@@ -325,25 +322,35 @@ class AppUpdater(private val context: Context, private val scope: CoroutineScope
 
         internal fun parseReleasesPayload(json: Json, body: String): AppRelease? {
             val root = json.parseToJsonElement(body).jsonObject
-            val stable = root["stable"]?.jsonObject ?: error("缺少正式版信息")
-            val version = stable["version"]?.jsonPrimitive?.content?.trim().orEmpty()
-            require(parseVersionParts(version).isNotEmpty() && "available" in stable) { "更新信息不完整" }
-            val available = stable["available"]?.jsonArray?.mapNotNull { it.jsonPrimitive.content }.orEmpty()
-            if ("/download/android" !in available) return null
-            val sizes = stable["sizes"]?.jsonObject
-            val sizeLabel = sizes?.get("/download/android")?.jsonPrimitive?.content?.takeIf { it.isNotBlank() }
-            val revs = stable["revs"]?.jsonObject
-            val rev = revs?.get("/download/android")?.jsonPrimitive?.content?.takeIf { it.isNotBlank() }
-            val notes = stable["notes"]?.jsonArray?.mapNotNull { it.jsonPrimitive.content.takeIf(String::isNotBlank) }.orEmpty()
-            val files = stable["files"]?.jsonObject
-            val fileName = files?.get("/download/android")?.jsonPrimitive?.content?.takeIf { it.isNotBlank() }
-                ?: defaultApkFilename(version)
-            val base = "$MIRROR_BASE/download/v$version/$fileName"
-            val apkUrl = if (rev != null) "$base?rev=${URLEncoder.encode(rev, "UTF-8")}" else base
-            // Older feeds don't carry an application ID. Always verify the downloaded manifest too.
-            val packageName = stable["androidPackage"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() }
-                ?: if (defaultApkFilename(version) == "anyremote.apk") "com.anyremote.app" else "com.snowremote.app"
-            return AppRelease(version = version, apkUrl = apkUrl, sizeLabel = sizeLabel, notes = notes, packageName = packageName)
+            require(root["schema"]?.jsonPrimitive?.content == "1")
+            val stable = root["releases"]?.jsonArray?.singleOrNull()?.jsonObject ?: error("缺少正式版信息")
+            if (stable["prerelease"]?.jsonPrimitive?.content != "false") return null
+            val tag = stable["tag"]?.jsonPrimitive?.content ?: error("缺少版本号")
+            require(Regex("""v[0-9]+[.][0-9]+[.][0-9]+""").matches(tag))
+            val apk = stable["packages"]?.jsonArray?.map { it.jsonObject }?.firstOrNull {
+                it["os"]?.jsonPrimitive?.content == "android" && it["asset"]?.jsonPrimitive?.content == "snowremote.apk"
+            } ?: return null
+            val digest = apk["sha256"]?.jsonPrimitive?.content.orEmpty()
+            require(Regex("[0-9a-f]{64}").matches(digest))
+            val notes = stable["notes"]?.jsonPrimitive?.content.orEmpty().lines().filter { it.isNotBlank() }
+            val bytes = stable["assets"]?.jsonArray?.firstOrNull {
+                it.jsonObject["name"]?.jsonPrimitive?.content == "snowremote.apk"
+            }?.jsonObject?.get("size")?.jsonPrimitive?.content?.toLongOrNull()
+            return AppRelease(tag.removePrefix("v"), "$RELEASES/download/$tag/snowremote.apk", digest,
+                bytes?.let { "%.1f MB".format(it / 1_000_000.0) }, notes, "com.snowremote.app")
+        }
+
+        internal fun matchesDigest(file: File, expected: String): Boolean {
+            val digest = MessageDigest.getInstance("SHA-256")
+            file.inputStream().buffered().use { input ->
+                val buffer = ByteArray(64 * 1024)
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    digest.update(buffer, 0, count)
+                }
+            }
+            return digest.digest().joinToString("") { "%02x".format(it) } == expected
         }
 
         // A package migration can keep the same version, but a stale feed must not suggest a downgrade.
@@ -363,15 +370,6 @@ class AppUpdater(private val context: Context, private val scope: CoroutineScope
                 if (rv != cv) return rv > cv
             }
             return false
-        }
-
-        internal fun defaultApkFilename(version: String): String {
-            val parts = parseVersionParts(version)
-            val maj = parts.getOrElse(0) { 0 }
-            val min = parts.getOrElse(1) { 0 }
-            val pat = parts.getOrElse(2) { 0 }
-            val legacy = maj == 0 && (min < 2 || (min == 2 && pat <= 23))
-            return if (legacy) "anyremote.apk" else "snowremote.apk"
         }
 
         private fun parseVersionParts(raw: String): List<Int> {

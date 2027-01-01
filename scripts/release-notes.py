@@ -60,7 +60,7 @@ def main():
     is_canary = os.environ.get("IS_CANARY") == "true" or "-canary." in tag
     url = f"https://github.com/{repo}"
     if is_canary:
-        print("Canary 预览版：`main` 每次合并自动构建，未经人工验证，发正式版时删除。\n")
+        print("Canary 预览版：`main` 每次合并自动构建，供手动测试，不进入正式更新渠道。\n")
     print(Path(".github/release-notes.md").read_text(encoding="utf-8").rstrip())
     print()
     print(download_table(url, tag, ver, is_canary))

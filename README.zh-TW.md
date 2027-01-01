@@ -12,11 +12,11 @@ SnowRemote 是一款跨平台遠端桌面與終端工具。只看單一應用視
 
 <sub>macOS · Windows · Linux · iPhone · iPad · Android</sub>
 
-[![Release](https://img.shields.io/github/v/release/SuInk/anyremote-releases?color=159f6c)](https://github.com/SuInk/anyremote-releases/releases/latest)
+[![Release](https://img.shields.io/github/v/release/SuInk/snowremote?color=159f6c)](https://github.com/SuInk/snowremote/releases/latest)
 [![Go](https://img.shields.io/badge/Go-1.27.5%2B-00ADD8)](https://go.dev/)
 [![License](https://img.shields.io/badge/License-Limited%20Redistribution-informational)](./LICENSE)
 
-[官網](https://snowremote.com/zh-TW/) · [下載與安裝](#下載與安裝) · [正式版](https://github.com/SuInk/anyremote-releases/releases/latest) · [從原始碼建置](./docs/build.md) · [更新日誌](https://snowremote.com/zh-TW/#changelog)
+[官網](https://snowremote.com/zh-TW/) · [下載與安裝](#下載與安裝) · [正式版](https://github.com/SuInk/snowremote/releases/latest) · [從原始碼建置](./docs/build.md) · [更新日誌](https://snowremote.com/zh-TW/#changelog)
 
 </div>
 
@@ -65,18 +65,18 @@ SnowRemote 是一款跨平台遠端桌面與終端工具。只看單一應用視
 | **iPhone / iPad** | [**TestFlight**](https://snowremote.com/download/ios) · [側載版 `.ipa`](https://snowremote.com/download/ios-ipa) | iOS / iPadOS 18.0+；見下方側載說明 |
 
 > [!TIP]
-> 完整歷史版本、免安裝壓縮檔與 `SHA256SUMS` 校驗檔可在 [GitHub Releases](https://github.com/SuInk/anyremote-releases/releases/latest) 查看。
+> 完整歷史版本、免安裝壓縮檔與 `SHA256SUMS` 校驗檔可在 [GitHub Releases](https://github.com/SuInk/snowremote/releases/latest) 查看。
 
 ### 各平台安裝重點
 
 - **macOS（被控必看）**：開啟 `.dmg` 拖入「應用程式」後，若這台 Mac 需要**被手機或其他電腦控制**，首次開啟請依提示在 **系統設定 › 隱私權與安全性** 開啟 **螢幕錄製** 與 **輔助使用**。
   - 也可在終端一鍵安裝到 `/Applications`：
     ```sh
-    curl -fsSL https://dl.snowremote.com/anyremote/latest/install.sh | sh
+    curl -fsSL https://github.com/SuInk/snowremote/releases/latest/download/install.sh | sh
     ```
 - **Windows**：雙擊 `setup.exe` 安裝（首次跳出防火牆視窗請勾選允許），或在 PowerShell 一鍵靜默安裝：
   ```powershell
-  irm https://dl.snowremote.com/anyremote/latest/install.ps1 | iex
+  irm https://github.com/SuInk/snowremote/releases/latest/download/install.ps1 | iex
   ```
 - **Linux 桌面版**：
   ```sh
@@ -87,7 +87,7 @@ SnowRemote 是一款跨平台遠端桌面與終端工具。只看單一應用視
   sudo dnf install ./snowremote-*.x86_64.rpm     # ARM64 用 ./snowremote-*.aarch64.rpm
 
   # 或免 root 一鍵安裝至目前使用者目錄 (~/.local/snowremote.app)
-  curl -fsSL https://dl.snowremote.com/anyremote/latest/install.sh | sh
+  curl -fsSL https://github.com/SuInk/snowremote/releases/latest/download/install.sh | sh
   ```
   Linux 支援 **X11（Xorg）**。使用 Wayland 時，在已登入的桌面工作階段內啟動被控端。Sway 需要 `grim` 和 `wtype`。GNOME 與 KDE Plasma 透過系統入口網站分享畫面，KDE 可將雙螢幕合併為一個桌面分享，請依本機提示允許遠端操作與剪貼簿存取。詳見 [Wayland 設定與測試範圍](docs/wayland.md)。
 - **iPhone / iPad（`.ipa` 側載）**：下載 [`.ipa`](https://snowremote.com/download/ios-ipa) 後，可用 [AltStore](https://altstore.io/)、[SideStore](https://sidestore.io/) 或 [Sideloadly](https://sideloadly.io/)（免費 Apple ID 即可自簽安裝）安裝；若有安裝 Xcode 的 Mac，也可插線在專案根目錄執行 `make install-iphone` 直接編譯安裝。

@@ -12,11 +12,21 @@ make check-all    # make check + 编译 iOS 模拟器版 & Android 调试版（�
 ./bin/snowremote  # 启动本机桌面客户端（默认内嵌本机被控服务）
 ```
 
+## 正式版自动同步
+
+[Sync signed stable release](../.github/workflows/sync-stable.yml) 每小时第 12、42 分钟检查一次 `SuInk/anyremote-releases` 的最新正式版，也可在 Actions 手动运行。签名发布仍在原渠道完成，以便旧客户端继续升级。同步任务无需私钥。它只导入高于本仓库 Latest 的正式版，跳过预发布和已发布版本。
+
+任务校验 GitHub 摘要、`SHA256SUMS`、六个平台架构的更新包签名和 Android 正式签名，改写下载地址并生成 `latest.json`。上传草稿后再次核对所有附件，全部一致才发布为 [Latest](https://github.com/SuInk/snowremote/releases/latest)。已有草稿可重跑补齐，摘要冲突时请检查草稿。同步标签记录官方发布时主分支的快照，安装包来自原签名发布，未从标签重新编译。
+
+- 新桌面客户端读取 `releases/latest/download/update-<系统>-<架构>.json`。测试通道优先查询固定的 `canary` 签名清单，缺失时读取正式版。带编号的 Canary、Beta 和 RC 仅供手动下载。
+- Android 读取同一仓库的 `releases/latest/download/latest.json`，只接受正式版 `snowremote.apk` 并核对 SHA-256。iOS 的 App Store 和 TestFlight 流程保持不变。
+- 本地检查需要 Python 3、`cryptography`、GitHub CLI 和含 Build Tools 的 `ANDROID_HOME`。运行 `python3 scripts/test_sync_stable.py` 和 `python3 scripts/test_release_manifest.py`。运行 `python3 scripts/sync_stable.py` 可预检待同步版本，默认不上传。
+
 ## macOS 发布签名与公证
 
 本机执行 `./scripts/package-ci.sh macos "$PWD/dist/signed"`，输出目录需要为空。脚本自动选用钥匙串里唯一有效的 Developer ID Application。存在多张证书时，用 `MACOS_SIGN_IDENTITY` 指定证书全名或 SHA-1 指纹。
 
-主分支只编译 macOS 客户端。推送与 `mygo.json` 版本匹配的 `v主版本.次版本.修订号` 标签时，独立的 macOS 任务使用 GitHub 环境 `macos-release`。该环境仅允许发布标签，保存加密凭据 `MACOS_CERT_P12_BASE64`、`MACOS_CERT_PASSWORD` 和变量 `MACOS_CERT_SHA256`（大写十六进制，无分隔符）。更换证书时同步更新这三项。凭据缺失、证书不匹配或签名校验失败会中止发布。
+主分支构建临时签名的 macOS 预览包。推送与 `mygo.json` 基础版本匹配的 Beta 或 RC 标签时，独立的 macOS 任务使用 GitHub 环境 `macos-release`。该环境仅允许发布标签，保存加密凭据 `MACOS_CERT_P12_BASE64`、`MACOS_CERT_PASSWORD` 和变量 `MACOS_CERT_SHA256`（大写十六进制，无分隔符）。更换证书时同步更新这三项。凭据缺失、证书不匹配或签名校验失败会中止发布。
 
 macOS 版本标签打包时，脚本还会核对两个架构的应用标识和开发团队。更换同一团队的证书无需修改这项检查。如果要迁移团队或应用标识，请先验证旧版升级后的录屏与控制权限，并准备重新授权指引。
 

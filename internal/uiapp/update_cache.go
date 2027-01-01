@@ -129,9 +129,9 @@ func (s *cachedUpdateSource) Open(ctx context.Context, url string) (io.ReadClose
 		}
 		f.Close()
 	}
-	// Only the production mirror supports resuming. Bind unfinished bytes to
+	// Only the release source supports resuming. Bind unfinished bytes to
 	// the signed content, never just the URL (canary URLs can be reused).
-	mirror, resumable := s.UpdateSource.(*mirrorSource)
+	mirror, resumable := s.UpdateSource.(*releaseSource)
 	pattern := ".partial-"
 	if resumable {
 		pattern += fmt.Sprintf("%x-", sha256.Sum256([]byte(item.signature)))
