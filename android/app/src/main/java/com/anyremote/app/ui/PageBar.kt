@@ -51,7 +51,11 @@ import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.ui.graphics.SolidColor
@@ -116,12 +120,16 @@ fun rememberPageBar(): PageBarState = remember { PageBarState() }
 @Composable
 internal fun PageHeader(title: String, actions: @Composable RowScope.() -> Unit = {}) {
     Row(
-        Modifier.fillMaxWidth().statusBarsPadding().heightIn(min = 58.dp).padding(horizontal = 16.dp)
+        Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background).statusBarsPadding().heightIn(min = 58.dp).padding(horizontal = 16.dp)
             .scrollable(rememberScrollableState { 0f }, Orientation.Vertical),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(title, modifier = Modifier.weight(1f), fontSize = 30.sp, lineHeight = 36.sp,
-            fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        BasicText(
+            title, modifier = Modifier.weight(1f).padding(end = 8.dp).semantics { heading() },
+            style = MaterialTheme.typography.headlineMedium.copy(color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold),
+            autoSize = TextAutoSize.StepBased(minFontSize = 18.sp, maxFontSize = 30.sp, stepSize = 1.sp),
+            maxLines = 1, overflow = TextOverflow.Ellipsis,
+        )
         actions()
     }
 }
@@ -133,7 +141,7 @@ fun SearchTopBar(state: PageBarState, hint: String, onSelect: (() -> Unit)? = nu
     val keyboard = LocalFocusManager.current
     val colors = MaterialTheme.colorScheme
     LaunchedEffect(Unit) { focus.requestFocus() }
-    Row(Modifier.fillMaxWidth().statusBarsPadding().heightIn(min = 58.dp).padding(start = 16.dp, end = 4.dp),
+    Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background).statusBarsPadding().heightIn(min = 58.dp).padding(start = 16.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically) {
         BasicTextField(
             value = state.query, onValueChange = { state.query = it }, singleLine = true,
