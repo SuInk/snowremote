@@ -1324,9 +1324,9 @@ func (s *Server) UnlockWithPassword(password string, verifyOnly bool) protocol.U
 		}
 	}
 	if verifyOnly {
-		msg := "Mac 登录密码已加密保存"
+		msg := "登录密码已加密保存"
 		if verified {
-			msg = "Mac 密码校验通过，已开启自动解锁"
+			msg = "密码校验通过，已开启自动解锁"
 		}
 		return protocol.UnlockHostResult{
 			Success:      true,
@@ -1335,9 +1335,12 @@ func (s *Server) UnlockWithPassword(password string, verifyOnly bool) protocol.U
 			Message:      msg,
 		}
 	}
-	msg := "已点亮屏幕并成功解锁 Mac"
+	msg := "已解锁"
 	if lock.ScreenLocked {
-		msg = "解锁指令已发送，Mac 仍处于锁屏状态"
+		msg = "密码错误，请重试"
+		if verified {
+			msg = "未能解锁，请重试"
+		}
 	}
 	return protocol.UnlockHostResult{
 		Success:      !lock.ScreenLocked,
@@ -2768,7 +2771,7 @@ func (c *clientConn) handleUnlockHost(req protocol.UnlockHostRequest, reqID stri
 			return
 		}
 		res := c.srv.UnlockWithPassword(password, req.VerifyOnly)
-		if strings.Contains(res.Message, "密码不正确") {
+		if strings.Contains(res.Message, "密码不正确") || strings.Contains(res.Message, "密码错误") {
 			// The login password changed since: the kept one is no use.
 			c.srv.auth.DropEscrowedPassword(deviceID)
 			res.EscrowGone = true

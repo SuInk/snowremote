@@ -38,12 +38,13 @@ func TestUnlockLeavesDevicePageAlone(t *testing.T) {
 	defer app.cleanup()
 	tt := ui.NewTesterWith(app.View, 1280, 820, ui.TesterOptions{Dark: true})
 	trustOn(t, app, ep, "886644")
-	app.connectToEndpoint(ep)
-	// Listed as found on the network, as discovery would.
+	// Listed as found on the network before dialing so onConnected selects Studio reliably.
 	h := protocol.HostInfo{HostID: srv.HostInfo().HostID, Hostname: "Studio", HasGUI: true}
+	app.discovered = []discovery.DiscoveredHost{{Host: h, Endpoint: ep, Source: "tailscale", LastSeen: time.Now().Add(time.Hour)}}
+	app.connectToEndpoint(ep)
 	if !pump(t, tt, 5*time.Second, func() bool {
 		app.discovered = []discovery.DiscoveredHost{{Host: h, Endpoint: ep, Source: "tailscale", LastSeen: time.Now().Add(time.Hour)}}
-		app.page = navDevices
+		app.page, app.deviceSel = navDevices, "pc:"+h.HostID
 		return app.conn != nil && tt.HasText("进入桌面") && tt.HasText("屏幕预览")
 	}) {
 		t.Fatalf("not connected: %v", tt.Texts())
@@ -95,14 +96,24 @@ func TestUnlockLeavesDevicePageAlone(t *testing.T) {
 	}) {
 		t.Fatalf("not locked: %v", tt.Texts())
 	}
-	const failed = "Mac 仍处于锁屏状态"
+	saveSnap(t, tt, "unlock_1b_initial_locked.png")
+	const wrongPwd = "密码错误，请重试"
+	app.handleUnlockResult(protocol.UnlockHostResult{ScreenLocked: true, Message: "Mac 登录密码不正确，请核对当前账户密码后重试"})
+	tt.Frame()
+	if !tt.HasText(wrongPwd) {
+		t.Fatalf("expected normalized wrong-password message %q, got %v", wrongPwd, tt.Texts())
+	}
+	saveSnap(t, tt, "unlock_2_password.png")
+
+	const failed = "未能解锁，请重试"
 	for _, saved := range []bool{false, true} {
 		if saved {
 			if err := app.authStore.SaveUnlockCredential(app.snapshot.Host.HostID, "Mac", "x", false); err != nil {
 				t.Fatal(err)
 			}
+			app.unlockEditorOpen = false
 		}
-		app.handleUnlockResult(protocol.UnlockHostResult{ScreenLocked: true, Message: failed})
+		app.handleUnlockResult(protocol.UnlockHostResult{ScreenLocked: true, Message: "Mac 仍处于锁屏状态"})
 		tt.Frame()
 		n := 0
 		for _, s := range tt.Texts() {
@@ -114,9 +125,6 @@ func TestUnlockLeavesDevicePageAlone(t *testing.T) {
 			t.Fatalf("the failure shows %d times (saved %v): %v", n, saved, tt.Texts())
 		}
 		same("a failed unlock")
-		if !saved {
-			saveSnap(t, tt, "unlock_2_password.png")
-		}
 	}
 	saveSnap(t, tt, "unlock_2_failed.png")
 	app.unlockInProgress = true

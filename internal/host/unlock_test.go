@@ -184,7 +184,7 @@ func TestEncryptedUnlockVaultAndEndToEndAutoUnlock(t *testing.T) {
 	}
 	select {
 	case res := <-unlockResCh:
-		if res.Success || !res.ScreenLocked || !strings.Contains(res.Message, "密码不正确") {
+		if res.Success || !res.ScreenLocked || (!strings.Contains(res.Message, "密码不正确") && !strings.Contains(res.Message, "密码错误")) {
 			t.Fatalf("unexpected result for wrong password: %+v", res)
 		}
 	case <-time.After(3 * time.Second):
