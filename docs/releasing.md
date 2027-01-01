@@ -51,3 +51,15 @@ python3 scripts/verify-ios-ipa.py "$out/snowremote.ipa" sideload "$version" "$bu
 运行 `gh workflow run sync-stable.yml -R SuInk/snowremote --ref main` 或等待定时同步。确认公开 Latest、latest.json、六份桌面更新和十个安装包匹配。逐个平台检查官网实际下载、版本号、架构和校验值。核对 Win7 独立入口未被覆盖。
 
 记录提交、正式版链接、各平台验证、两条 TestFlight 进度和未覆盖场景。失败时保留签名包和日志，从失败步骤继续。CI 构建只复用同一运行 ID 的产物，缺失或过期时全量重跑。已公开的版本有误时递增版本修复，避免覆盖用户已下载的文件。
+
+## GitHub 发布页与更新摘要
+
+按 [AGENTS.md](../AGENTS.md) 的发布说明规则准备[版本文稿](../.github/release-notes/v1.0.5.md)。先合并文稿，再发布签名源。签名源正文继续供官网和应用内更新使用。公开 GitHub 页面由同步任务读取同名文稿生成，下载表取自正式包映射。没有独立文稿时，保留签名源正文并补充安装和升级指引。
+
+在仓库根目录预览，替换为本次和上一正式版的标签。运行脚本需要安装 cryptography。
+
+```sh
+PYTHONPATH=scripts python3 -c 'import sync_stable as s; print(s.release_notes({"tag_name":"v1.0.5", "body":""}, "v1.0.4"))'
+```
+
+同步任务只为新建的正式版草稿生成说明。重试时核对已有草稿，已发布页面如需勘误，只修改说明并复核附件摘要，不重打标签或替换附件。
