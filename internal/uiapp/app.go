@@ -893,7 +893,7 @@ func (a *App) refreshPermissionsUI() {
 			return p.ScreenRecording, p.Accessibility
 		}
 	}
-	scrOK, accOK := checkLocalMacPermissions(hostPermFn)
+	scrOK, accOK := a.perms.checkLocalMacPermissions(hostPermFn)
 	prevScr := a.permScreenOK
 	prevAcc := a.permAccessOK
 	a.permScreenOK = scrOK

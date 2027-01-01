@@ -19,16 +19,21 @@ import (
 
 // permState tracks live OS permission status and active guide flows without blocking UI.
 type permState struct {
-	helpOpen    bool // UI thread only
-	resetOpen   bool
-	resetTarget permissionflow.Permission
-	resetting   bool
-	mu          sync.Mutex
-	guidingScr  bool
-	guidingAcc  bool
-	promptedAcc bool
-	guideCancel context.CancelFunc
-	asked       map[permissionflow.Permission]bool // sent to 系统设置 for it, in this run
+	helpOpen                   bool // UI thread only
+	signature                  string
+	checkingSignature          bool
+	resetResult                string
+	screenStatus, accessStatus permissionflow.Status
+	screenFailed, accessFailed bool
+	resetOpen                  bool
+	resetTarget                permissionflow.Permission
+	resetting                  bool
+	mu                         sync.Mutex
+	guidingScr                 bool
+	guidingAcc                 bool
+	promptedAcc                bool
+	guideCancel                context.CancelFunc
+	asked                      map[permissionflow.Permission]bool // sent to 系统设置 for it, in this run
 }
 
 // permAsked: the user was sent to grant p since SnowRemote opened.
@@ -38,12 +43,14 @@ func (a *App) permAsked(p permissionflow.Permission) bool {
 	return a.perms.asked[p]
 }
 
-func checkLocalMacPermissions(localHostPerms func() (scr, acc bool)) (scrOK, accOK bool) {
+func (ps *permState) checkLocalMacPermissions(localHostPerms func() (scr, acc bool)) (scrOK, accOK bool) {
 	if runtime.GOOS != "darwin" {
 		return true, true
 	}
 	stScr, err1 := permissionflow.Check(permissionflow.ScreenRecording)
 	stAcc, err2 := permissionflow.Check(permissionflow.Accessibility)
+	ps.screenStatus, ps.accessStatus = stScr, stAcc
+	ps.screenFailed, ps.accessFailed = err1 != nil, err2 != nil
 	scrOK = err1 == nil && stScr == permissionflow.Granted
 	accOK = err2 == nil && stAcc == permissionflow.Granted
 
@@ -155,7 +162,19 @@ func (a *App) triggerPermissionGuides(perms ...permissionflow.Permission) {
 			st3, err := permissionflow.Guide(ctx, p, permissionflow.GuideOptions{})
 			setGuiding(p, false)
 			a.runUI(a.refreshPermissionsUI)
-			if ctx.Err() != nil || err != nil || st3 != permissionflow.Granted {
+			if ctx.Err() != nil {
+				return
+			}
+			if err != nil {
+				// Keep the manual route available if the floating guide cannot start.
+				if openErr := permissionflow.OpenSettings(p); openErr != nil {
+					a.runUI(func() {
+						a.pendingToast = fmt.Sprintf(tr("请手动打开「系统设置 › 隐私与安全性 › %s」"), p.Title())
+					})
+				}
+				return
+			}
+			if st3 != permissionflow.Granted {
 				return
 			}
 		}
@@ -184,16 +203,19 @@ func (a *App) resetStaleTCCAndGuide(p permissionflow.Permission) {
 		return
 	}
 	a.perms.resetting = true
+	a.perms.resetResult = ""
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		err := exec.CommandContext(ctx, "/usr/bin/tccutil", args...).Run()
+		code, err := permissionCommand("/usr/bin/tccutil", args...)
 		a.runUI(func() {
 			a.perms.resetting = false
+			result := p.Title() + " · " + commandStatus("tccutil", code, err)
 			if err != nil {
-				a.pendingToast = tr("重置失败，请在系统设置中移除 SnowRemote 后重新添加。")
+				a.perms.resetResult = result + " · " + tr("重置失败，请在系统设置中移除 SnowRemote 后重新添加。")
+				a.pendingToast = a.perms.resetResult
 				return
 			}
+			a.perms.resetResult = result + " · " + tr("已重置，请重新授权")
+			a.pendingToast = a.perms.resetResult
 			a.triggerPermissionGuide(p)
 		})
 	}()
