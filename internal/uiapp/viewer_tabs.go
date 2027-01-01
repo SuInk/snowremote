@@ -124,6 +124,8 @@ func (a *App) keepViewerStill() {
 // into those it gave.
 func copyFrame(frame any) any {
 	switch f := frame.(type) {
+	case *jpegFrame:
+		return copyFrame(f.RGBA)
 	case *image.RGBA:
 		cp := *f
 		cp.Pix = slices.Clone(f.Pix)
@@ -135,7 +137,7 @@ func copyFrame(frame any) any {
 		}
 		return &cp
 	}
-	return frame // a JPEG's: decoded anew each time
+	return frame
 }
 
 // viewerSource is win as the computer has it now; false when it has it no more.

@@ -233,3 +233,27 @@ func TestViewerTabs(t *testing.T) {
 		t.Fatalf("%d tabs", len(app.viewerTabs))
 	}
 }
+
+func TestJPEGFrameReuse(t *testing.T) {
+	a := &App{}
+	img := image.NewRGBA(image.Rect(0, 0, 17, 13))
+	img.SetRGBA(1, 2, color.RGBA{R: 200, A: 255})
+	a.showJPEG(img)
+	first := a.streamFrame.(*jpegFrame)
+	saved := copyFrame(first).(*image.RGBA)
+	img.SetRGBA(1, 2, color.RGBA{G: 150, A: 255})
+	a.showJPEG(img)
+	if a.streamFrame != first || first.RGBAAt(1, 2).G != 150 || saved.RGBAAt(1, 2).R != 200 {
+		t.Fatal("JPEG update must reuse the live buffer and preserve the saved tab")
+	}
+	a.showJPEG(image.NewGray(image.Rect(1, 1, 5, 4)))
+	if w, h := a.streamBitmap.Size(); w != 4 || h != 3 || a.streamFrame == first {
+		t.Fatal("JPEG resize kept the old buffer")
+	}
+	hardware := image.NewRGBA(img.Bounds())
+	a.streamFrame = hardware
+	a.showJPEG(img)
+	if hardware.RGBAAt(1, 2).G != 0 {
+		t.Fatal("JPEG update overwrote a decoder-owned buffer")
+	}
+}

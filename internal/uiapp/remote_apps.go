@@ -196,6 +196,7 @@ func (a *App) startPeek(sc sideComputer) {
 			a.runUI(func() {
 				if p := a.peekCurrent(id, gen); p != nil {
 					p.cli, p.listed = nil, false
+					p.thumbState = thumbState{}
 					p.failedAt, p.untrusted = time.Now(), untrusted
 				}
 			})
@@ -216,6 +217,7 @@ func (a *App) startPeek(sc sideComputer) {
 				OnSnapshot: func(s protocol.StateSnapshot) {
 					a.runUI(func() {
 						if p := a.peekCurrent(id, gen); p != nil {
+							p.pruneThumbnails(s, nil)
 							p.snap, p.listed = s, true
 						}
 					})
@@ -227,7 +229,7 @@ func (a *App) startPeek(sc sideComputer) {
 					}
 					bmp := ui.NewBitmap(img)
 					a.runUI(func() {
-						if p := a.peekCurrent(id, gen); p != nil {
+						if p := a.peekCurrent(id, gen); p != nil && p.thumbSeen[th.WindowID] {
 							if p.thumbs == nil {
 								p.thumbs = map[uint32]*ui.Bitmap{}
 							}
