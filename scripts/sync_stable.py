@@ -65,17 +65,49 @@ def verify_assets(directory, assets):
         raise ValueError("Release assets differ from GitHub digests")
 
 
+ANDROID_CERT_SHA256 = "c9be0ccca28b2260da40f5cbdbcb32403ba784ed818fc0aac0ce4e67e0421774"
+
+
+def android_build_tools(sdk_root):
+    sdk = Path(sdk_root) / "build-tools"
+    candidates = [
+        p for p in sdk.iterdir()
+        if p.is_dir() and (p / "apksigner").is_file() and ((p / "aapt2").is_file() or (p / "aapt").is_file())
+    ]
+    if not candidates:
+        raise ValueError(f"No Android build-tools with apksigner and aapt2/aapt under {sdk}")
+    return max(candidates, key=lambda p: (tuple(int(n) for n in re.findall(r"\d+", p.name)), p.name))
+
+
+def check_apk_certs(certs, expected=None):
+    if expected is None:
+        expected = ANDROID_CERT_SHA256
+    digests = []
+    for line in certs.splitlines():
+        if line.lstrip().lower().startswith("source stamp"):
+            continue
+        m = re.match(r"^.*?\bcertificate sha-256 digest:\s*([0-9a-f:]+)\s*$", line, re.I)
+        if m:
+            digests.append(m.group(1).replace(":", "").lower())
+    if not digests or set(digests) != {expected.lower()}:
+        raise ValueError(f"Unexpected Android signing certificate: {certs.strip()!r}")
+
+
+def check_apk_badging(badging, v):
+    package = next((line for line in badging.splitlines() if line.startswith("package:")), "")
+    tokens = set(package.split())
+    if "name='com.snowremote.app'" not in tokens or f"versionName='{v}'" not in tokens:
+        raise ValueError(f"Unexpected Android package or version: {package!r}")
+
+
 def verify_android(directory, v):
-    sdk = Path(os.environ["ANDROID_HOME"]) / "build-tools"
-    tools = sorted(p for p in sdk.iterdir() if (p / "apksigner").exists())[-1]
+    tools = android_build_tools(os.environ["ANDROID_HOME"])
     apk = directory / "snowremote.apk"
     certs = subprocess.check_output([tools / "apksigner", "verify", "--print-certs", apk], text=True)
-    fingerprint = "c9be0ccca28b2260da40f5cbdbcb32403ba784ed818fc0aac0ce4e67e0421774"
-    if f"Signer #1 certificate SHA-256 digest: {fingerprint}" not in certs.splitlines():
-        raise ValueError("Unexpected Android signing certificate")
-    package = subprocess.check_output([tools / "aapt", "dump", "badging", apk], text=True).splitlines()[0]
-    if not package.startswith("package: name='com.snowremote.app' ") or f"versionName='{v}'" not in package:
-        raise ValueError("Unexpected Android package or version")
+    check_apk_certs(certs)
+    aapt = tools / ("aapt2" if (tools / "aapt2").is_file() else "aapt")
+    badging = subprocess.check_output([aapt, "dump", "badging", apk], text=True)
+    check_apk_badging(badging, v)
 
 
 def prepare(directory, release, key):
@@ -262,12 +294,13 @@ def publish(directory, release):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--publish", action="store_true")
+    parser.add_argument("--verify", action="store_true", help="Verify upstream latest even if already synced")
     parser.add_argument("--assets", type=Path, help="Verify an existing copy of the upstream assets")
     args = parser.parse_args()
     release = latest(SOURCE)
     tag = release["tag_name"]
     dest = latest(DEST)
-    if not needs_sync(tag, dest):
+    if not args.verify and not args.assets and not needs_sync(tag, dest):
         print("Already current")
         return
     with tempfile.TemporaryDirectory() as tmp:

@@ -1,5 +1,9 @@
 import base64
+import hashlib
 import json
+import os
+import shutil
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -106,6 +110,94 @@ class SyncTest(unittest.TestCase):
         bad_assets = current_legacy["assets"] + [dict(name="unexpected.exe", digest="sha256:00")]
         with self.assertRaises(ValueError):
             sync.verify_replaceable(self.root, "1.2.3", bad_assets)
+
+    def test_android_cert_and_badging_parsers(self):
+        fp = sync.ANDROID_CERT_SHA256
+        sync.check_apk_certs(f"Signer #1 certificate DN: CN=AnyRemote\nSigner #1 certificate SHA-256 digest: {fp}\n")
+        colon_upper = ":".join(fp[i:i + 2] for i in range(0, len(fp), 2)).upper()
+        sync.check_apk_certs(
+            f"Signer (minSdkVersion=26, maxSdkVersion=32) certificate SHA-256 digest: {fp}\r\n"
+            f"Signer (minSdkVersion=33, maxSdkVersion=2147483647) certificate SHA-256 digest: {colon_upper}\r\n"
+        )
+        with self.assertRaises(ValueError):
+            sync.check_apk_certs("Verifies\n")
+        with self.assertRaises(ValueError):
+            sync.check_apk_certs(
+                f"Signer #1 certificate SHA-256 digest: {fp}\n"
+                f"Signer #2 certificate SHA-256 digest: {'0' * 64}\n"
+            )
+
+        sync.check_apk_badging(
+            "WARNING: some notice\npackage: name='com.snowremote.app' versionCode='1000004' versionName='1.0.4'\n",
+            "1.0.4",
+        )
+        with self.assertRaises(ValueError):
+            sync.check_apk_badging("package: name='com.anyremote.app' versionName='1.0.4'\n", "1.0.4")
+        with self.assertRaises(ValueError):
+            sync.check_apk_badging("package: name='com.snowremote.app' versionName='1.0.3'\n", "1.0.4")
+
+    def test_android_build_tools_version_sorting(self):
+        sdk = self.root / "sdk"
+        for ver in ("9.0.0", "35.0.0", "36.0.0", "36.1.0"):
+            d = sdk / "build-tools" / ver
+            d.mkdir(parents=True)
+            (d / "apksigner").write_text("")
+            (d / "aapt2").write_text("")
+        ignored = sdk / "build-tools" / "debian"
+        ignored.mkdir(parents=True)
+        (ignored / "apksigner").write_text("")
+        self.assertEqual(sync.android_build_tools(sdk).name, "36.1.0")
+
+    def test_real_apksigner_roundtrip(self):
+        sdk_root = os.environ.get("ANDROID_HOME")
+        keytool = shutil.which("keytool")
+        if not sdk_root or not Path(sdk_root, "build-tools").is_dir() or not keytool:
+            self.skipTest("ANDROID_HOME or keytool not available")
+        tools = sync.android_build_tools(sdk_root)
+        jars = sorted(Path(sdk_root, "platforms").glob("android-*/android.jar"))
+        if not jars or not (tools / "aapt2").is_file():
+            self.skipTest("Android platform jar or aapt2 not available")
+        ks = self.root / "test.jks"
+        subprocess.check_call([
+            keytool, "-genkeypair", "-keystore", str(ks), "-storepass", "password",
+            "-keypass", "password", "-alias", "rel", "-keyalg", "RSA", "-keysize", "2048",
+            "-validity", "1", "-dname", "CN=Test",
+        ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        der = subprocess.check_output([
+            keytool, "-exportcert", "-keystore", str(ks), "-storepass", "password", "-alias", "rel",
+        ])
+        expected = hashlib.sha256(der).hexdigest()
+        manifest = self.root / "AndroidManifest.xml"
+        manifest.write_text(
+            '<manifest xmlns:android="http://schemas.android.com/apk/res/android" '
+            'package="com.snowremote.app" android:versionCode="1002003" android:versionName="1.2.3">'
+            '<uses-sdk android:minSdkVersion="26" android:targetSdkVersion="36"/>'
+            '</manifest>'
+        )
+        unsigned = self.root / "unsigned.apk"
+        apk_dir = self.root / "apk_dir"
+        apk_dir.mkdir()
+        signed = apk_dir / "snowremote.apk"
+        subprocess.check_call([
+            str(tools / "aapt2"), "link", "-o", str(unsigned),
+            "--manifest", str(manifest), "-I", str(jars[-1]),
+        ])
+        subprocess.check_call([
+            str(tools / "apksigner"), "sign", "--ks", str(ks), "--ks-key-alias", "rel",
+            "--ks-pass", "pass:password", "--key-pass", "pass:password",
+            "--v1-signing-enabled", "false", "--out", str(signed), str(unsigned),
+        ])
+        orig_fp = sync.ANDROID_CERT_SHA256
+        try:
+            sync.ANDROID_CERT_SHA256 = expected
+            sync.verify_android(apk_dir, "1.2.3")
+            with self.assertRaises(ValueError):
+                sync.verify_android(apk_dir, "1.2.4")
+            sync.ANDROID_CERT_SHA256 = "0" * 64
+            with self.assertRaises(ValueError):
+                sync.verify_android(apk_dir, "1.2.3")
+        finally:
+            sync.ANDROID_CERT_SHA256 = orig_fp
 
     def test_versions(self):
         self.assertGreater(sync.version("v1.0.10"), sync.version("v1.0.9"))
