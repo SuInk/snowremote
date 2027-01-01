@@ -3226,6 +3226,34 @@ public func ar_space_count() -> Int32 {
     Int32(Spaces.perDisplay().map { $0.all.count }.max() ?? 1)
 }
 
+/// 1-based index of the active Space on the primary/largest-space-count display.
+@_cdecl("ar_current_space")
+public func ar_current_space() -> Int32 {
+    let per = Spaces.perDisplay()
+    guard let best = per.max(by: { $0.all.count < $1.all.count }),
+          let idx = best.all.firstIndex(of: best.current) else { return 1 }
+    return Int32(idx + 1)
+}
+
+/// Jumps directly to a 1-based virtual desktop index.
+/// 0 done, 1 out of range, -1 nothing changed (shortcut disabled).
+@_cdecl("ar_switch_space_to")
+public func ar_switch_space_to(_ target: Int32) -> Int32 {
+    let targetIdx = Int(target) - 1
+    guard targetIdx >= 0 else { return 1 }
+    let per = Spaces.perDisplay()
+    guard let best = per.max(by: { $0.all.count < $1.all.count }),
+          best.all.indices.contains(targetIdx),
+          let curIdx = best.all.firstIndex(of: best.current) else { return 1 }
+    let delta = targetIdx - curIdx
+    if delta == 0 { return 0 }
+    let step = delta > 0 ? 1 : -1
+    for _ in 0..<abs(delta) {
+        if !Spaces.step(step) { return -1 }
+    }
+    return 0
+}
+
 /// Goes to the desktop on the left (-1) or right (1), or shows all windows (0, Mission Control).
 /// 0 done, 1 there is no desktop that way, -1 nothing changed (the shortcut is off on this Mac).
 @_cdecl("ar_switch_space")

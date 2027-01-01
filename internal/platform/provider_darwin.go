@@ -48,7 +48,9 @@ type darwinProvider struct {
 	focusWindow         func(windowID uint32) int32
 	closeWindow         func(windowID uint32) int32
 	spaceCount          func() int32
+	currentSpace        func() int32
 	switchSpace         func(way int32) int32 // nil, like listAppsJSON: an older library
+	switchSpaceTo       func(index int32) int32
 	listAppsJSON        func() uintptr
 	resizeWindow        func(windowID uint32, width, height float64) int32
 	moveWindow          func(windowID uint32, x, y float64) int32
@@ -165,6 +167,12 @@ func NewProvider() (Provider, error) {
 	}
 	if _, err := purego.Dlsym(cachedLib, "ar_space_count"); err == nil {
 		purego.RegisterLibFunc(&p.spaceCount, cachedLib, "ar_space_count")
+	}
+	if _, err := purego.Dlsym(cachedLib, "ar_current_space"); err == nil {
+		purego.RegisterLibFunc(&p.currentSpace, cachedLib, "ar_current_space")
+	}
+	if _, err := purego.Dlsym(cachedLib, "ar_switch_space_to"); err == nil {
+		purego.RegisterLibFunc(&p.switchSpaceTo, cachedLib, "ar_switch_space_to")
 	}
 	if _, err := purego.Dlsym(cachedLib, "ar_switch_space"); err == nil {
 		purego.RegisterLibFunc(&p.switchSpace, cachedLib, "ar_switch_space")
@@ -564,6 +572,26 @@ func (p *darwinProvider) SpaceCount() int {
 		return 1
 	}
 	return max(1, int(p.spaceCount()))
+}
+
+func (p *darwinProvider) CurrentSpace() int {
+	if p.currentSpace == nil {
+		return 0
+	}
+	return max(1, int(p.currentSpace()))
+}
+
+func (p *darwinProvider) SwitchSpaceTo(index int) error {
+	if p.switchSpaceTo == nil {
+		return errors.New("这台电脑不支持切换桌面")
+	}
+	switch p.switchSpaceTo(int32(index)) {
+	case 0:
+		return nil
+	case 1:
+		return errors.New("目标桌面不存在")
+	}
+	return errors.New("没切换成功：电脑的「系统设置 → 键盘 → 键盘快捷键 → 调度中心」里要打开左右切换空间")
 }
 
 // SwitchSpace: see SpaceSwitcher.

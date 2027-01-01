@@ -190,8 +190,9 @@ type HostInfo struct {
 	InputAck bool `json:"input_ack,omitempty"`
 	// Spaces: the computer switches between its desktops (SwitchSpaceRequest).
 	Spaces bool `json:"spaces,omitempty"`
-	// Virtual desktops, not displays. Only snapshots include this count.
-	SpaceCount int `json:"space_count,omitempty"`
+	// Virtual desktops, not displays. Only snapshots include these fields.
+	SpaceCount   int `json:"space_count,omitempty"`
+	CurrentSpace int `json:"current_space,omitempty"`
 	// AppList: the computer lists its installed apps (MsgListApps).
 	AppList bool `json:"app_list,omitempty"`
 	// CloseWindow: the computer closes windows (CloseWindowRequest).
@@ -651,9 +652,11 @@ type SystemStats struct {
 	Uptime    uint64  `json:"uptime,omitempty"` // seconds
 }
 
-// SwitchSpaceRequest goes to the desktop on the left (-1) or right (1), or shows all windows (0).
+// SwitchSpaceRequest goes to the desktop on the left (-1) or right (1), shows all windows (0),
+// or jumps directly to a 1-based virtual desktop index when Index > 0.
 type SwitchSpaceRequest struct {
-	Way int `json:"way"`
+	Way   int `json:"way"`
+	Index int `json:"index,omitempty"`
 }
 
 type FocusWindowRequest struct {

@@ -1396,10 +1396,10 @@ private struct StreamControls<Back: View>: ToolbarStyling {
         let desktop = session.target.isDesktop
         let displays = model.screens(model.snapshot?.displays ?? [])
         let host = model.snapshot?.host
-        let spaces = desktop && host?.spaces == true
+        let spaces = host?.spaces == true
         let hostOS = host?.os
         let resizable = desktop && (hostOS == "darwin" || hostOS == "windows" || hostOS == "linux")
-        return VStack(spacing: 0) {
+        return ScrollView(.vertical, showsIndicators: false) { VStack(spacing: 0) {
             segments("显示方式", resizable ? PortraitMode.allCases : PortraitMode.general, $session.mode) { $0.title }.padding(.vertical, 8)
             if resizable, session.mode == .custom {
                 detailRow("分辨率", session.size.title) { over = .size }
@@ -1430,16 +1430,40 @@ private struct StreamControls<Back: View>: ToolbarStyling {
             }
             if spaces, let host {
                 let overview = host.os == "linux" ? "显示桌面" : "所有窗口"
-                settingRow(host.canStepSpace ? "\(host.spaceCount) 个桌面" : "桌面", last: displays.count < 2) {
+                let hasList = host.canStepSpace && host.currentSpace > 0
+                settingRow(overview, last: !host.canStepSpace && displays.count < 2 && (desktop || displays.isEmpty)) {
                     HStack(spacing: 8) {
-                        if host.canStepSpace {
+                        if host.canStepSpace && !hasList {
                             spaceButton("切到左边的桌面", -1) { Image(systemName: "chevron.left") }
                         }
                         spaceButton(overview, 0) { Text(overview).font(.subheadline) }
-                        if host.canStepSpace {
+                        if host.canStepSpace && !hasList {
                             spaceButton("切到右边的桌面", 1) { Image(systemName: "chevron.right") }
                         }
                     }
+                }
+                if hasList {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(1...host.spaceCount, id: \.self) { i in
+                                let active = i == host.currentSpace
+                                Button {
+                                    if !active { model.switchSpaceTo(i) }
+                                } label: {
+                                    Text("桌面 \(i)")
+                                        .font(.subheadline.weight(active ? .semibold : .regular))
+                                        .foregroundStyle(active ? .white : .white.opacity(0.85))
+                                        .padding(.horizontal, 12)
+                                        .padding(.vertical, 7)
+                                        .background(active ? Color.accentColor : Color.white.opacity(0.12), in: Capsule())
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityAddTraits(active ? .isSelected : [])
+                            }
+                        }
+                        .padding(.vertical, 8)
+                    }
+                    if displays.count > 1 || (!desktop && !displays.isEmpty) { Divider() }
                 }
             }
             if displays.count > 1 {
@@ -1453,7 +1477,8 @@ private struct StreamControls<Back: View>: ToolbarStyling {
             } else if !desktop, let d = displays.first {
                 screenRow("整个桌面", here: false) { model.streaming = .desktop(d) }
             }
-        }
+        } }
+        .frame(maxHeight: listHeight + 120)
         .environment(\.colorScheme, .dark)
         .onAppear { if spaces { model.refreshState() } }
     }

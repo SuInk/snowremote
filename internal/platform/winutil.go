@@ -51,6 +51,26 @@ func winSpaceCount(ids []byte) int {
 	return len(ids) / 16
 }
 
+// winCurrentSpace returns the 1-based index of current (16-byte GUID) in ids, or 1 if not found.
+func winCurrentSpace(ids, current []byte) int {
+	if len(ids)%16 != 0 || len(current) != 16 {
+		return 1
+	}
+	for i := 0; i+16 <= len(ids); i += 16 {
+		match := true
+		for j := 0; j < 16; j++ {
+			if ids[i+j] != current[j] {
+				match = false
+				break
+			}
+		}
+		if match {
+			return i/16 + 1
+		}
+	}
+	return 1
+}
+
 func winSpaceShortcut(way int) []winKey {
 	if way == 0 {
 		return []winKey{{vk: vkLWin}, {vk: vkTab}, {vk: vkTab, up: true}, {vk: vkLWin, up: true}}

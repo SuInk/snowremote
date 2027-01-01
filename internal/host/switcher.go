@@ -92,7 +92,17 @@ func (c *clientConn) switchSpace(req protocol.SwitchSpaceRequest, reqID string) 
 		c.sendError(reqID, "space_failed", "这台电脑不支持切换桌面")
 		return
 	}
-	if err := sw.SwitchSpace(max(-1, min(1, req.Way))); err != nil {
+	var err error
+	if req.Index > 0 {
+		if si, ok := c.srv.plat.(platform.SpaceIndexer); ok {
+			err = si.SwitchSpaceTo(req.Index)
+		} else {
+			err = sw.SwitchSpace(max(-1, min(1, req.Way)))
+		}
+	} else {
+		err = sw.SwitchSpace(max(-1, min(1, req.Way)))
+	}
+	if err != nil {
 		c.sendError(reqID, "space_failed", err.Error())
 		return
 	}

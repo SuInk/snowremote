@@ -69,6 +69,35 @@ func (p *linuxProvider) SpaceCount() int {
 	return 1
 }
 
+func (p *linuxProvider) CurrentSpace() int {
+	if p.wl != nil {
+		return 0
+	}
+	x, err := p.session()
+	if err != nil {
+		return 1
+	}
+	if cProp := x.prop32(x.root, "_NET_CURRENT_DESKTOP"); len(cProp) > 0 {
+		return int(cProp[0]) + 1
+	}
+	return 1
+}
+
+func (p *linuxProvider) SwitchSpaceTo(index int) error {
+	if p.wl != nil {
+		return errors.New("Wayland 模式暂不支持切换桌面")
+	}
+	x, err := p.session()
+	if err != nil {
+		return err
+	}
+	nProp := x.prop32(x.root, "_NET_NUMBER_OF_DESKTOPS")
+	if len(nProp) == 0 || index < 1 || index > int(nProp[0]) {
+		return errors.New("目标桌面不存在")
+	}
+	return x.clientMessage(x.root, "_NET_CURRENT_DESKTOP", []uint32{uint32(index - 1), uint32(xproto.TimeCurrentTime)})
+}
+
 // SwitchSpace switches virtual desktops (workspaces) on X11 via EWMH _NET_CURRENT_DESKTOP.
 // way: -1 left, 1 right, 0 toggle desktop/overview.
 func (p *linuxProvider) SwitchSpace(way int) error {
