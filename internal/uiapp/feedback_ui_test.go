@@ -89,3 +89,29 @@ func TestFeedbackPage(t *testing.T) {
 		t.Fatalf("the form keeps %q", app.fbMessage)
 	}
 }
+
+func TestFeedbackLogChoice(t *testing.T) {
+	app, err := New(Options{ConfigDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer app.cleanup()
+	defer english.Store(english.Load())
+	app.page, app.prefsSub = navPreferences, "feedback"
+	tt := ui.NewTesterWith(app.View, 420, 820, ui.TesterOptions{})
+	for _, label := range []string{"提交诊断日志", "Include diagnostic logs"} {
+		english.Store(label == "Include diagnostic logs")
+		tt.Frame()
+		if !tt.HasText(label) || !tt.HasText(tr("在 GitHub 提交公开 Issue")) || app.fbWithReport {
+			t.Fatalf("missing or enabled %q: %v", label, tt.Texts())
+		}
+		app.fbWithReport = true
+		app.fbMessage = "test"
+		if app.feedbackText() == app.fbMessage {
+			t.Fatal("missing runtime diagnostics")
+		}
+		app.prefsSub = ""
+		tt.Frame()
+		app.prefsSub = "feedback"
+	}
+}

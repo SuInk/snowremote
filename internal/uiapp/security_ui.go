@@ -166,7 +166,6 @@ func (a *App) renderMacThisMacPrefs(c *ui.Context) {
 			if activeRDP() {
 				rows = append(rows, a.rdpRow)
 			}
-			rows = append(rows, a.notifyRow)
 			if a.lanRowShows() {
 				rows = append(rows, a.lanFirewallRow)
 			}
@@ -196,8 +195,8 @@ func (a *App) renderMacThisMacPrefs(c *ui.Context) {
 		a.renderTailnetAdd(c)
 	case "wireguard":
 		a.renderWireGuardSection(c)
-	case "messages":
-		a.renderMessages(c)
+	case "notifications":
+		a.renderNotificationSettings(c)
 	case "feedback":
 		a.renderFeedbackPrefs(c)
 	default:
@@ -255,14 +254,8 @@ func (a *App) renderPhonePrefs(c *ui.Context) {
 			case "connlog":
 				value = a.connLogSummary()
 			}
-			if key == "messages" && a.unreadMessages() > 0 {
-				value = fmt.Sprintf(tr("%d 条未读"), a.unreadMessages())
-			}
 			if row("prefs-row-"+key, prefsSubTitles()[key], value) {
 				a.prefsSub = key
-				if key == "messages" {
-					a.refreshMessages()
-				}
 			}
 		}
 	}
@@ -333,7 +326,7 @@ func (a *App) renderControlPrefs(c *ui.Context) {
 func prefsSubTitles() map[string]string {
 	return map[string]string{"mcp": "MCP", "general": tr("通用"), "host": tr("权限和共享"), "control": tr("声音和服务器"),
 		"tailscale": "Tailscale", "wireguard": "WireGuard", "creds": tr("凭证"), "connlog": tr("连接记录"),
-		"tailnet-account": tr("Tailscale 账号"), "tailnet-add": tr("自建服务器"), "messages": tr("消息中心"), "feedback": tr("反馈")}
+		"tailnet-account": tr("Tailscale 账号"), "tailnet-add": tr("自建服务器"), "notifications": tr("通知设置"), "feedback": tr("反馈")}
 }
 
 // prefsGroup is a titled run of 设置's pages.
@@ -355,7 +348,7 @@ func prefsGroups() []prefsGroup {
 		{controlled, []string{"host", "connlog"}},
 		{tr("控制别的电脑"), []string{"control", "creds"}},
 		{tr("网络"), []string{"tailscale", "wireguard"}},
-		{"", []string{"messages", "feedback"}},
+		{"", []string{"notifications", "feedback"}},
 	}
 }
 
@@ -447,15 +440,25 @@ func (a *App) lidRow(c *ui.Context) {
 	})
 }
 
-// notifyRow is one switch for a device that connects and a file that arrives.
-func (a *App) notifyRow(c *ui.Context) {
-	macSettingRow(c, tr("有设备连上、收到消息或文件时通知"), "", func() {
-		on := !a.settings.ConnectNotifyOff || !a.settings.FileNotifyOff
-		if macSwitch(c.Key("gen-notify"), &on).Label(tr("有设备连上、收到消息或文件时通知")).Changed() {
-			a.settings.ConnectNotifyOff, a.settings.FileNotifyOff = !on, !on
-			a.saveSettings()
+func (a *App) renderNotificationSettings(c *ui.Context) {
+	row := func(key, label string, off *bool) func(*ui.Context) {
+		return func(c *ui.Context) {
+			macSettingRow(c, label, "", func() {
+				on := !*off
+				if macSwitch(c.Key(key), &on).Label(label).Changed() {
+					*off = !on
+					a.saveSettings()
+				}
+			})
 		}
-	})
+	}
+	prefsRows(c,
+		row("notify-connect", tr("有设备连接时通知"), &a.settings.ConnectNotifyOff),
+		row("notify-message", tr("收到消息时通知"), &a.settings.MessageNotifyOff),
+		row("notify-file", tr("收到文件时通知"), &a.settings.FileNotifyOff),
+		row("notify-announcement", tr("有新公告时通知"), &a.settings.AnnouncementNotifyOff),
+		row("notify-reply", tr("收到反馈回复时通知"), &a.settings.ReplyNotifyOff),
+	)
 }
 
 // turnedOffRows are the switches no longer offered: on for everyone, except who turned one off before.

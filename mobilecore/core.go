@@ -419,9 +419,7 @@ func (c *Core) race(ctx context.Context, seq uint64, cands []string, expect, pre
 	c.dial(ctx, seq, ep, cands, expect, "", preConn)
 }
 
-// ConnectReport is how the last connection went, in lines the person reads before they go with a
-// feedback: the ways tried, how long and what came of each. It holds no address, name or ID.
-// "" when nothing was tried since the app started.
+// ConnectReport returns the latest connection history for optional feedback logs, or "" before any attempt.
 func (c *Core) ConnectReport() string {
 	return c.trail.Report(func(s string) string { return s }, tailnet.Current().State == tailnet.StateRunning)
 }

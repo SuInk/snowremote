@@ -29,6 +29,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
+import com.anyremote.app.core.say
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -53,23 +55,24 @@ internal fun FeedbackLink(text: String = "仍有问题？反馈给我们", modif
 @Composable
 fun StuckFeedback(model: AppModel, text: String, modifier: Modifier = Modifier, color: Color = MaterialTheme.colorScheme.onSurfaceVariant) {
     var open by remember { mutableStateOf(false) }
-    if (open) FeedbackPage(model, message = "一直在连接，连不上电脑。", report = remember { model.connectReport }) { open = false }
+    if (open) FeedbackPage(model, report = remember { model.connectReport }) { open = false }
     FeedbackLink(text, modifier, color) { open = true }
 }
 
-/// 设置 › 反馈, as on the iPhone; or 反馈 about a connection, with its first words and how it went filled in.
+/// A non-null report marks feedback opened from a connection failure.
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun FeedbackPage(model: AppModel, message: String = "", report: String = "", close: () -> Unit) {
-    val aboutConnection = message.isNotEmpty()
+internal fun FeedbackPage(model: AppModel, report: String? = null, close: () -> Unit) {
+    val uri = LocalUriHandler.current
+    val aboutConnection = report != null
     val prefs = LocalContext.current.getSharedPreferences("anyremote", android.content.Context.MODE_PRIVATE)
-    // One that couldn't be sent waits here; it isn't mixed with one about a connection just now.
-    val draft = remember { if (aboutConnection) null else FeedbackDraft.decode(prefs.getString(FeedbackDraft.KEY, null)) }
-    var kind by remember { mutableIntStateOf(draft?.kind?.coerceIn(kinds.indices) ?: 0) }
-    var message by remember { mutableStateOf(draft?.message ?: message) }
-    var contact by remember { mutableStateOf(draft?.contact.orEmpty()) }
-    val went = draft?.report ?: report
-    var withReport by remember { mutableStateOf(true) }
+    var draft by remember { mutableStateOf(if (aboutConnection) null else FeedbackDraft.decode(prefs.getString(FeedbackDraft.KEY, null))) }
+    var ownsDraft by remember { mutableStateOf(false) }
+    var kind by remember { mutableIntStateOf(0) }
+    var message by remember { mutableStateOf("") }
+    var contact by remember { mutableStateOf("") }
+    var went by remember { mutableStateOf(report.orEmpty()) }
+    var withReport by remember { mutableStateOf(false) }
     var sending by remember { mutableStateOf(false) }
     /// What came of it: "" sent, else why not.
     var result by remember { mutableStateOf<String?>(null) }
@@ -86,21 +89,27 @@ internal fun FeedbackPage(model: AppModel, message: String = "", report: String 
         val token = model.announcements.feedbackToken(model.messageIdentity)
         if (token == null) { result = "无法保存回复凭证，请稍后重试"; return }
         sending = true
-        val sent = if (withReport) went else ""
+        val trail = if (withReport) went.ifEmpty { model.connectReport } else ""
+        val sent = if (withReport) "Android API ${android.os.Build.VERSION.SDK_INT}\n$trail" else ""
+        val submitted = FeedbackDraft(kind, message.trim(), contact, trail)
         scope.launch {
             val r = sendFeedback(
                 mapOf(
                     "inbox_token" to token,
-                    "category" to kinds[kind].first, "message" to feedbackText(message.trim(), sent), "contact" to contact.trim(), "platform" to "android",
+                    "category" to kinds[submitted.kind].first, "message" to feedbackText(submitted.message, sent), "contact" to submitted.contact.trim(), "platform" to "android",
                     "version" to version, "device_id" to model.deviceId,
                     "account_id" to if (signedIn) model.account.status?.accountId.orEmpty() else "",
                 ),
             ).orEmpty()
             when (r) {
-                "" -> prefs.edit().remove(FeedbackDraft.KEY).apply()
-                NO_NETWORK -> prefs.edit().putString(FeedbackDraft.KEY, FeedbackDraft(kind, message.trim(), contact, sent).encoded()).apply()
+                "" -> if (ownsDraft) prefs.edit().remove(FeedbackDraft.KEY).apply()
+                NO_NETWORK -> {
+                    prefs.edit().putString(FeedbackDraft.KEY, submitted.encoded()).apply()
+                    draft = null
+                    ownsDraft = true
+                }
             }
-            result = if (r == NO_NETWORK) "现在没有网络。这条反馈已经存在手机里，有网后到「设置 › 反馈」里再点「提交反馈」。" else r
+            result = if (r == NO_NETWORK) "现在没有网络。这条反馈已经存在手机里，有网后到「设置 › 反馈」里点「恢复草稿」后重新提交。" else r
             sending = false
         }
     }
@@ -109,6 +118,19 @@ internal fun FeedbackPage(model: AppModel, message: String = "", report: String 
         else TextButton(onClick = ::submit, enabled = message.isNotBlank()) { Text("提交反馈", fontWeight = FontWeight.SemiBold) }
     }) {
         item {
+            draft?.let { saved ->
+                if (message.isEmpty() && contact.isEmpty() && !sending) {
+                    TextButton(onClick = {
+                        kind = saved.kind.coerceIn(kinds.indices)
+                        message = saved.message
+                        contact = saved.contact
+                        went = saved.report
+                        withReport = false
+                        ownsDraft = true
+                        draft = null
+                    }) { Text(say("恢复草稿", "Restore draft")) }
+                }
+            }
             SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
                 kinds.forEachIndexed { i, k ->
                     SegmentedButton(selected = kind == i, onClick = { kind = i }, shape = SegmentedButtonDefaults.itemShape(i, kinds.size)) { Text(k.second) }
@@ -128,20 +150,23 @@ internal fun FeedbackPage(model: AppModel, message: String = "", report: String 
             }
             Note("会附带版本、平台和设备 ID（登录后还有账号 ID）")
         }
-        if (went.isNotEmpty()) item {
+        item {
             Group("") {
                 Column(Modifier.padding(16.dp)) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.fillMaxWidth().toggleable(withReport, role = Role.Switch) { withReport = it },
+                        modifier = Modifier.fillMaxWidth().toggleable(withReport, enabled = !sending, role = Role.Switch) { withReport = it },
                     ) {
-                        Text("附上这次连接的经过", modifier = Modifier.weight(1f))
-                        Switch(checked = withReport, onCheckedChange = null)
+                        Text(say("提交诊断日志", "Include diagnostic logs"), modifier = Modifier.weight(1f))
+                        Switch(checked = withReport, enabled = !sending, onCheckedChange = null)
                     }
-                    if (withReport) Text(went, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 10.dp))
                 }
             }
-            Note("不含电脑名、地址和屏幕内容")
+        }
+        item {
+            TextButton(onClick = { uri.openUri("https://github.com/SuInk/snowremote/issues/new") }) {
+                Text(say("在 GitHub 提交公开 Issue", "Open a public issue on GitHub"))
+            }
         }
     }
     result?.let { r ->

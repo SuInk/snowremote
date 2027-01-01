@@ -65,6 +65,7 @@ const (
 	navFiles    // the computer's folders (mac_files.go)
 	navAccount
 	navDeviceGroup // paired devices (group_ui.go)
+	navMessages
 )
 
 // App holds the pure mobile-first UI state of SnowRemote:
@@ -851,7 +852,9 @@ func (a *App) startEmbeddedHost() {
 	srv.SetClipboardSharing(!a.settings.ClipboardShareOff)
 	srv.SetPortMapping(!a.settings.PortMappingOff)
 	srv.SetPrivacyLook(a.privacyLook())
-	srv.OnDeviceConnected(a.noteDeviceConnected)
+	srv.OnDeviceConnected(func(r host.ConnRecord) {
+		a.runUI(func() { a.noteDeviceConnected(r) })
+	})
 	srv.OnFileReceived(a.noteFileReceived)
 	srv.OnTextReceived(a.noteTextReceived)
 	srv.OnDeviceOnline(a.noteDeviceOnline)
@@ -940,6 +943,9 @@ func (a *App) View(c *ui.Context) {
 	}
 	if a.split != nil {
 		a.split.drainUI()
+	}
+	if a.page != navPreferences || a.prefsSub != "feedback" {
+		a.fbReport, a.fbWithReport = "", false
 	}
 	if a.page != navPreferences || a.prefsSub != "mcp" {
 		a.mcpPrefs = nil
@@ -1130,6 +1136,8 @@ func (a *App) renderPage(c *ui.Context) {
 		a.renderHostSharingPage(c)
 	case navTerminals:
 		a.renderPhoneWorkspace(c)
+	case navMessages:
+		a.renderMessageCenter(c)
 	case navPreferences:
 		a.renderPreferencesPage(c)
 	case navAccount:

@@ -43,6 +43,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
+import com.anyremote.app.core.say
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -110,7 +111,7 @@ internal fun MessageCenter(model: AppModel, close: () -> Unit) {
     val messages = model.announcements
     var selected by remember(model.messageIdentity) { mutableStateOf<Announcement?>(null) }
     LaunchedEffect(Unit) { model.refreshMessages() }
-    SubPage("消息中心", close, action = {
+    SubPage(say("消息中心", "Messages"), close, action = {
         TextButton(onClick = messages::markAllRead, enabled = messages.unread > 0) { Text("全部已读") }
     }) {
         item {

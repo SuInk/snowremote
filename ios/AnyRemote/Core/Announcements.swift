@@ -44,8 +44,9 @@ struct Announcement: Codable, Equatable, Identifiable {
     }
 
     /// The newest of list (newest first) neither closed nor over.
-    static func shown(_ list: [Announcement], closed: [String], now: Date) -> Announcement? {
+    static func shown(_ list: [Announcement], closed: Set<String>, now: Date, announcements: Bool = true, replies: Bool = true) -> Announcement? {
         list.first { a in
+            guard a.isReply == true ? replies : announcements else { return false }
             let end = a.expiresAt ?? 0
             return !closed.contains(a.id) && (end == 0 || end > Int64(now.timeIntervalSince1970))
         }
@@ -56,6 +57,18 @@ struct Announcement: Codable, Equatable, Identifiable {
 @MainActor
 final class AnnouncementsModel: ObservableObject {
     @Published private(set) var shown: Announcement?
+    @Published var announceAlerts = UserDefaults.standard.object(forKey: "notifyAnnouncements") as? Bool ?? true {
+        didSet {
+            UserDefaults.standard.set(announceAlerts, forKey: "notifyAnnouncements")
+            update()
+        }
+    }
+    @Published var replyAlerts = UserDefaults.standard.object(forKey: "notifyFeedbackReplies") as? Bool ?? true {
+        didSet {
+            UserDefaults.standard.set(replyAlerts, forKey: "notifyFeedbackReplies")
+            update()
+        }
+    }
     @Published private(set) var list: [Announcement] = []
     @Published private(set) var unread = 0
     @Published private(set) var failed = false
@@ -147,7 +160,7 @@ final class AnnouncementsModel: ObservableObject {
     private func update() {
         let now = Date(), read = Set(closed)
         list.removeAll { ($0.expiresAt ?? 0) > 0 && Double($0.expiresAt ?? 0) <= now.timeIntervalSince1970 }
-        shown = list.first { !read.contains($0.id) }
+        shown = Announcement.shown(list, closed: read, now: now, announcements: announceAlerts, replies: replyAlerts)
         unread = list.filter { !read.contains($0.id) }.count
     }
 }

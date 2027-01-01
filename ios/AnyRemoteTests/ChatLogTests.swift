@@ -5,6 +5,19 @@ import XCTest
 final class ChatLogTests: XCTestCase {
     private func text(_ host: String, _ s: String) -> ChatItem { ChatItem(hostID: host, kind: .text, text: s) }
 
+    func testNotificationPreferencesAreIndependent() throws {
+        let name = "Notifications-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let keys = [ChatNotifications.connectKey, ChatNotifications.messageKey, ChatNotifications.fileKey]
+        XCTAssertEqual(keys.map { ChatNotifications.enabled($0, defaults: defaults) }, [false, true, true])
+        for mask in 0..<8 {
+            let choices = keys.indices.map { mask & (1 << $0) != 0 }
+            for (key, value) in zip(keys, choices) { defaults.set(value, forKey: key) }
+            XCTAssertEqual(keys.map { ChatNotifications.enabled($0, defaults: defaults) }, choices)
+        }
+    }
+
     func testTextJustSentDoesNotComeBackAsAnArrival() {
         var log = ChatLog()
         log.sent("a", "hi")

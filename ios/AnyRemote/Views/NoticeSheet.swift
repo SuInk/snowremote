@@ -165,7 +165,7 @@ struct FailureSheet: View {
             let _ = { host.name = name }()
             SSHHostEditor(host: host, allowSnowRemote: true)
         }
-        .connectFeedback($feedback, "连不上电脑。")
+        .connectFeedback($feedback)
     }
 }
 

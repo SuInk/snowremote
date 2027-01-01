@@ -7,6 +7,13 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class AnnouncementsTest {
+    @Test fun alertCategories() {
+        val list = listOf(Announcement("reply", isReply = true), Announcement("news"))
+        assertEquals("news", shownAnnouncement(list, emptyList(), 100, replies = false)?.id)
+        assertEquals("reply", shownAnnouncement(list, emptyList(), 100, announcements = false)?.id)
+        assertNull(shownAnnouncement(list, emptyList(), 100, announcements = false, replies = false))
+    }
+
     @Test fun newestNotClosedNorOver() {
         val list = json.decodeFromString(
             AnnouncementList.serializer(),

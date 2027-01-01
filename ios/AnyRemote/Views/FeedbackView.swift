@@ -38,21 +38,20 @@ struct FeedbackLink: View {
 }
 
 extension View {
-    /// 反馈 about the connection, with how it went filled in.
-    func connectFeedback(_ shown: Binding<Bool>, _ message: String) -> some View {
-        modifier(ConnectFeedback(shown: shown, message: message))
+    /// Open feedback with optional connection diagnostics.
+    func connectFeedback(_ shown: Binding<Bool>) -> some View {
+        modifier(ConnectFeedback(shown: shown))
     }
 }
 
 private struct ConnectFeedback: ViewModifier {
     @EnvironmentObject private var model: AppModel
     @Binding var shown: Bool
-    let message: String
 
     func body(content: Content) -> some View {
         content.sheet(isPresented: $shown) {
             NavigationStack {
-                FeedbackView(message: message, report: model.connectReport)
+                FeedbackView(report: model.connectReport)
                     .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { shown = false } } }
             }
         }
@@ -70,18 +69,19 @@ struct FeedbackView: View {
     @State private var errorText: String?
     /// How the connection went, when it is about one ("" otherwise), and whether it goes along.
     @State private var report = ""
-    @State private var withReport = true
+    @State private var withReport = false
+    @State private var draft: FeedbackDraft?
+    @State private var ownsDraft = false
     private let aboutConnection: Bool
 
-    init(message: String = "", report: String = "") {
-        _message = State(initialValue: message)
-        _report = State(initialValue: report)
-        aboutConnection = !message.isEmpty
+    init(report: String? = nil) {
+        _report = State(initialValue: report ?? "")
+        aboutConnection = report != nil
     }
 
     /// What is sent: the person's words, then how the connection went.
     nonisolated static func text(_ message: String, report: String) -> String {
-        report.isEmpty ? message : message + "\n\n—— 连接经过 ——\n" + report
+        report.isEmpty ? message : message + "\n\n—— 诊断日志 ——\n" + report
     }
 
     /// Whoever comes from a connection that failed isn't held up for an address: the report says what happened.
@@ -99,6 +99,17 @@ struct FeedbackView: View {
     var body: some View {
         Form {
             Section {
+                if let saved = draft, message.isEmpty, contact.isEmpty, !sending {
+                    Button(say("恢复草稿", "Restore draft")) {
+                        category = min(max(saved.category, 0), 2)
+                        message = saved.message
+                        contact = saved.contact
+                        report = saved.report
+                        withReport = false
+                        ownsDraft = true
+                        draft = nil
+                    }
+                }
                 Picker("类型", selection: $category) {
                     ForEach(0..<categories.count, id: \.self) { i in
                         Text(categories[i]).tag(i)
@@ -131,13 +142,9 @@ struct FeedbackView: View {
                 Text("会附带版本、平台和设备 ID（登录后还有账号 ID）")
             }
 
-            if !report.isEmpty {
-                Section {
-                    Toggle("附上这次连接的经过", isOn: $withReport)
-                    if withReport { Text(report).font(.footnote).foregroundStyle(.secondary).textSelection(.enabled) }
-                } footer: {
-                    Text("不含电脑名、地址和屏幕内容")
-                }
+            Section {
+                Toggle(say("提交诊断日志", "Include diagnostic logs"), isOn: $withReport)
+                    .disabled(sending)
             }
 
             Section {
@@ -157,13 +164,15 @@ struct FeedbackView: View {
                 }
                 .disabled(message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || sending)
             }
+
+            if let url = URL(string: "https://github.com/SuInk/snowremote/issues/new") {
+                Link(say("在 GitHub 提交公开 Issue", "Open a public issue on GitHub"), destination: url)
+            }
         }
         .navigationTitle("反馈")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
-            // One that couldn't be sent waits here; it isn't mixed with one about a connection just now.
-            guard !aboutConnection, message.isEmpty, let d = FeedbackDraft.load() else { return }
-            (category, message, contact, report) = (min(max(d.category, 0), 2), d.message, d.contact, d.report)
+            if !aboutConnection && !ownsDraft { draft = FeedbackDraft.load() }
         }
         .sheet(isPresented: $sent, onDismiss: { if aboutConnection { dismiss() } }) { NoticeSheet(title: "感谢你的反馈！回复可在本机消息中心查看。") }
         // A panel, not a line in the form: the keyboard would cover it.
@@ -185,10 +194,13 @@ struct FeedbackView: View {
             errorText = "无法保存回复凭证，请稍后重试"
             return
         }
+        let trail = withReport ? (report.isEmpty ? model.connectReport : report) : ""
+        let logs = withReport ? "iOS \(UIDevice.current.systemVersion)\n" + trail : ""
+        let submitted = FeedbackDraft(category: category, message: trimmed, contact: contact, report: trail)
         let body: [String: String] = [
             "inbox_token": inbox,
             "category": categoryKeys[category],
-            "message": Self.text(trimmed, report: withReport ? report : ""),
+            "message": Self.text(trimmed, report: logs),
             "contact": contact.trimmingCharacters(in: .whitespacesAndNewlines),
             "platform": "ios",
             "version": MeView.version,
@@ -217,7 +229,9 @@ struct FeedbackView: View {
                         contact = ""
                         category = 0
                         report = ""
-                        FeedbackDraft.save(nil)
+                        withReport = false
+                        if ownsDraft { FeedbackDraft.save(nil) }
+                        ownsDraft = false
                     } else {
                         struct Refusal: Decodable { var error: String }
                         errorText = (try? JSONDecoder().decode(Refusal.self, from: data))?.error ?? "提交失败，请稍后再试"
@@ -226,8 +240,10 @@ struct FeedbackView: View {
             } catch {
                 await MainActor.run {
                     sending = false
-                    FeedbackDraft.save(FeedbackDraft(category: category, message: trimmed, contact: contact, report: withReport ? report : ""))
-                    errorText = "现在没有网络。这条反馈已经存在手机里，有网后到「设置 › 反馈」里再点「提交反馈」。"
+                    FeedbackDraft.save(submitted)
+                    draft = nil
+                    ownsDraft = true
+                    errorText = "现在没有网络。这条反馈已经存在手机里，有网后到「设置 › 反馈」里点「恢复草稿」后重新提交。"
                 }
             }
         }

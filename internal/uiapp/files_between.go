@@ -105,6 +105,9 @@ func (a *App) gotFile(it chatItem, name string, pasted bool) {
 }
 
 func (a *App) showGotFiles(id string, g *gotFiles) {
+	if a.settings.FileNotifyOff {
+		return
+	}
 	title, body := g.text()
 	path := g.paths[len(g.paths)-1]
 	n := mygo.NewNotification(mygo.NotificationOptions{

@@ -858,6 +858,7 @@ final class AppModel: ObservableObject {
                 }
                 remember(s)
                 if was != .connected {
+                    ChatNotifications.connected()
                     chat.connected(s.host.hostID)
                     requestComputerClipboard()
                 }

@@ -3,6 +3,7 @@ package com.anyremote.app.ui
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.clickable
+import com.anyremote.app.core.NotificationKind
 import android.content.Intent
 import android.content.ClipData
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -108,7 +109,8 @@ fun ChatScreen(model: AppModel) {
     LaunchedEffect(Unit) {
         if (android.os.Build.VERSION.SDK_INT >= 33) {
             val prefs = context.getSharedPreferences("anyremote", android.content.Context.MODE_PRIVATE)
-            if (!prefs.getBoolean("chatPermissionAsked", false) &&
+            if ((NotificationKind.MESSAGE.enabled(context) || NotificationKind.FILE.enabled(context)) &&
+                !prefs.getBoolean("chatPermissionAsked", false) &&
                 context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
                 prefs.edit().putBoolean("chatPermissionAsked", true).apply()
                 notifications.launch(android.Manifest.permission.POST_NOTIFICATIONS)

@@ -83,6 +83,7 @@ struct RootView: View {
                 // the page cut short, with a blank where the keyboard was.
                 .ignoresSafeArea(.keyboard)
                 .tabItem { Label(say("电脑", "Computers"), systemImage: "laptopcomputer") }
+                .badge(announcements.unread)
                 .tag(AppModel.Tab.computers)
             WorkspaceView()
                 .tabItem { Label(say("工作台", "Workspace"), systemImage: "square.grid.2x2") }
@@ -90,7 +91,7 @@ struct RootView: View {
                 .tag(AppModel.Tab.workspace)
             MeView()
                 .tabItem { Label(say("设置", "Settings"), systemImage: "gearshape") }
-                .badge(announcements.unread + model.approvals.count)
+                .badge(model.approvals.count)
                 .tag(AppModel.Tab.me)
         }
         // The computers: a panel over whichever tab, from the capsule atop 窗口 and 终端.

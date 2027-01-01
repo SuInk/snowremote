@@ -4,7 +4,6 @@ import SwiftUI
 /// 设置: the account, then what goes for this phone whatever computer it is on. What is a computer's own
 /// (how it shows, 画质, 声音…) is in its 编辑 page.
 struct MeView: View {
-    @EnvironmentObject private var messages: AnnouncementsModel
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var updates: AppStoreUpdates
     @AppStorage(StreamPip.autoKey) private var autoPip = false
@@ -76,10 +75,10 @@ struct MeView: View {
 
                 Section {
                     NavigationLink {
-                        MessageCenterView()
+                        NotificationSettingsView()
                     } label: {
-                        Label(say("消息中心", "Messages"), systemImage: "bell")
-                    }.badge(messages.unread)
+                        Label(say("通知设置", "Notification settings"), systemImage: "bell")
+                    }
                     NavigationLink {
                         FeedbackView()
                     } label: {
@@ -2086,6 +2085,39 @@ private struct ProfileEditSheet: View {
         Task {
             defer { avatarBusy = false }
             _ = await model.setAccountAvatar(nil)
+        }
+    }
+}
+
+private struct NotificationSettingsView: View {
+    @EnvironmentObject private var inbox: AnnouncementsModel
+    @AppStorage(ChatNotifications.connectKey) private var connections = false
+    @AppStorage(ChatNotifications.messageKey) private var messages = true
+    @AppStorage(ChatNotifications.fileKey) private var files = true
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle(say("连接到电脑时通知", "When connected to a computer"), isOn: $connections)
+                Toggle(say("收到消息时通知", "When a message arrives"), isOn: $messages)
+                Toggle(say("收到文件时通知", "When a file arrives"), isOn: $files)
+            }
+            Section(say("应用内提醒", "In-app alerts")) {
+                Toggle(say("有新公告时通知", "When there’s a new announcement"), isOn: $inbox.announceAlerts)
+                Toggle(say("收到反馈回复时通知", "When someone replies to my feedback"), isOn: $inbox.replyAlerts)
+            }
+            Section {
+                if let url = URL(string: UIApplication.openNotificationSettingsURLString) {
+                    Link(say("系统通知设置", "System notification settings"), destination: url)
+                }
+            }
+        }
+        .navigationTitle(say("通知设置", "Notification settings"))
+        .navigationBarTitleDisplayMode(.inline)
+        .onChange(of: [connections, messages, files]) { old, new in
+            if zip(old, new).contains(where: { !$0.0 && $0.1 }) {
+                Task { await ChatNotifications.requestAccess() }
+            }
         }
     }
 }

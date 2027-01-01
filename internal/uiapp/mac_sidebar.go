@@ -309,27 +309,21 @@ func (a *App) renderSidebarSettings(c *ui.Context) {
 			words string // what searching finds it by, besides its name
 		}
 		places := map[string]place{
-			"account":  {"laptopcomputer.and.iphone", svgDevices, tr("账号 登录 设备互联 设备组 控制服务器 在线设备 局域网 连接记录 本机地址 剪贴板") + " Tailscale Headscale WireGuard SnowRemote " + tr("自己的网络")},
-			"general":  {"gearshape", svgGear, tr("被控制 远程控制 权限 保持唤醒 合盖 开机时打开 菜单栏 关闭窗口 语言") + " " + tr("隐私屏保") + " " + tr("手机麦克风") + " " + tr("虚拟显示器") + " " + thisComputerName()},
-			"mcp":      {"apple.terminal", svgTerminal, "Codex Claude Code SSH AI " + tr("终端")},
-			"messages": {"bell", svgMegaphone, tr("反馈") + " " + tr("有设备连上、收到消息或文件时通知")},
-			"about":    {"info.circle", svgInfo, tr("版本 检查更新 自动安装更新 测试版 反馈 意见 建议 问题 官网 官方网站 开源仓库") + " GitHub snowremote.com"},
+			"account":       {"laptopcomputer.and.iphone", svgDevices, tr("账号 登录 设备互联 设备组 控制服务器 在线设备 局域网 连接记录 本机地址 剪贴板") + " Tailscale Headscale WireGuard SnowRemote " + tr("自己的网络")},
+			"general":       {"gearshape", svgGear, tr("被控制 远程控制 权限 保持唤醒 合盖 开机时打开 菜单栏 关闭窗口 语言") + " " + tr("隐私屏保") + " " + tr("手机麦克风") + " " + tr("虚拟显示器") + " " + thisComputerName()},
+			"mcp":           {"apple.terminal", svgTerminal, "Codex Claude Code SSH AI " + tr("终端")},
+			"notifications": {"bell", svgMegaphone, tr("有设备连接时通知") + " " + tr("收到消息时通知") + " " + tr("收到文件时通知") + " " + tr("有新公告时通知") + " " + tr("收到反馈回复时通知")},
+			"about":         {"info.circle", svgInfo, tr("版本 检查更新 自动安装更新 测试版 反馈 意见 建议 问题 官网 官方网站 开源仓库") + " GitHub snowremote.com"},
 		}
 		shown := 0
 		for _, key := range desktopPrefsPages {
 			it, label := places[key], desktopPrefsTitle(key)
-			if key == "messages" {
-				label = a.messageLabel()
-			}
 			if q != "" && !strings.Contains(strings.ToLower(label+" "+it.words), q) {
 				continue
 			}
 			shown++
 			if a.sidePlace(c, "side-pref-"+key, it.sym, it.ic, label, cur == key, nil) {
 				a.prefsSub = key
-				if key == "messages" {
-					a.refreshMessages()
-				}
 			}
 		}
 		if shown == 0 {
@@ -445,7 +439,7 @@ func countAppWindows(items []appWinItem, appID string) int {
 // hairlines so multiple concurrent notices stay tidy instead of stacking mismatched boxes.
 func (a *App) renderSidebarNotices(c *ui.Context, includeExtra bool) {
 	var rows []func(*ui.Context)
-	if !(a.page == navPreferences && a.prefsSub == "messages") {
+	if a.page != navMessages {
 		if n, ok := a.shownAnnouncement(time.Now()); ok {
 			rows = append(rows, func(c *ui.Context) { a.announcementRow(c, n) })
 		}
@@ -577,6 +571,17 @@ func (a *App) renderSidebarFoot(c *ui.Context) {
 			Panel: func(p ui.Element) { p.MinWidth(232).Radius(12) },
 			Item:  func(it ui.Element) { it.Radius(7) },
 		})
+		bell := ui.ButtonBase(c.Key("side-messages")).Size(30, 30).Radius(8).Shrink(0).Center().Label(a.messageLabel()).Tooltip(a.messageLabel()).FocusRing(false)
+		sideFill(c, bell, a.page == navMessages)
+		bell.Children(func() {
+			sf(c, "bell", svgMegaphone, 15).Color(t.Text.Alpha(0.65))
+			if a.unreadMessages() > 0 {
+				ui.Box(c).Absolute().Top(3).Right(3).Size(7, 7).Radius(4).Background(macAccent(t))
+			}
+		})
+		if bell.Clicked() {
+			a.openMessages()
+		}
 		gear := ui.ButtonBase(c.Key("side-prefs")).Size(30, 30).Radius(8).Shrink(0).Center().Label(tr("设置")).Tooltip(tr("设置") + " " + keyLabel(",")).FocusRing(false)
 		sideFill(c, gear, a.page == navPreferences)
 		gear.Children(func() { sf(c, "gearshape", svgGear, 15).Color(t.Text.Alpha(0.6)) })

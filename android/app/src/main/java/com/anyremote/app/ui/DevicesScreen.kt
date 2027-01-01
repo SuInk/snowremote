@@ -37,6 +37,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.AddBox
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.ContentCopy
@@ -219,6 +220,8 @@ fun DevicesScreen(model: AppModel, arranging: Boolean, title: String = say("电�
     val pickedServers = if (arranging) servers.filter { it.id in ticked } else emptyList()
     val count = picked.size + pickedServers.size
     val done = { arrange(false); ticked = emptySet() }
+    var showMessages by remember { mutableStateOf(false) }
+    if (showMessages) MessageCenter(model) { showMessages = false }
     BackHandler(arranging) { done() }
     DisposableEffect(Unit) { onDispose { arrange(false) } }
     PullToRefresh(model) {
@@ -228,6 +231,15 @@ fun DevicesScreen(model: AppModel, arranging: Boolean, title: String = say("电�
                 if (bar.searching && !arranging) {
                     SearchTopBar(bar, hint, onSelect = if (ids.isEmpty()) null else ({ arrange(true) }))
                 } else if (!arranging) TabTopBar(title, bar, hint, sorts = false) {
+                    if (model.tab == AppModel.Tab.DEVICES) {
+                        IconButton(onClick = { showMessages = true }) {
+                            androidx.compose.material3.BadgedBox(badge = {
+                                if (model.announcements.unread > 0) androidx.compose.material3.Badge()
+                            }) {
+                                Icon(Icons.Outlined.Notifications, say("消息中心", "Messages"))
+                            }
+                        }
+                    }
                     // Grouping mode, new group, & multi-select/reorder in one clean menu, matching iOS.
                     if (ids.isNotEmpty() || model.computerGroups.isNotEmpty() || hasAuto) {
                         Box {
@@ -1157,7 +1169,7 @@ internal fun AskingSheet(model: AppModel) {
 internal fun FailureSheet(model: AppModel, name: String, f: ConnectFailure, close: () -> Unit, retry: () -> Unit) {
     var feedback by remember { mutableStateOf(false) }
     var manualAdd by remember { mutableStateOf(false) }
-    if (feedback) FeedbackPage(model, message = "连不上电脑。", report = remember { model.connectReport }) { feedback = false; close() }
+    if (feedback) FeedbackPage(model, report = remember { model.connectReport }) { feedback = false; close() }
     if (manualAdd) {
         SshHostSheet(model, com.anyremote.app.core.SshHost(name = name), allowSnowRemote = true) {
             manualAdd = false

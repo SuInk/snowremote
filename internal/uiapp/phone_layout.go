@@ -40,6 +40,8 @@ func (a *App) phoneBack() func() {
 			a.closeActiveTermWidget()
 			a.termAwait = nil
 		}
+	case a.page == navMessages:
+		return to(navDevices)
 	case a.page == navSSH:
 		return to(navTerminals)
 	case a.page == navAccount, a.page == navDeviceGroup, a.page == navHostSharing, a.page == navSSHCreds:
@@ -78,6 +80,8 @@ func (a *App) phoneTitle() string {
 		return tr("账号")
 	case navDeviceGroup:
 		return tr("设备组")
+	case navMessages:
+		return tr("消息中心")
 	case navPreferences:
 		if name, ok := prefsSubTitles()[a.prefsSub]; ok {
 			return name
@@ -101,6 +105,9 @@ func (a *App) renderPhoneBar(c *ui.Context, leftPad, rightInset float32) {
 		ui.Spacer(c)
 		switch {
 		case a.page == navDevices:
+			if toolbarIconButton(c.Key("ph-messages"), "bell", svgMegaphone, a.messageLabel(), false).Clicked() {
+				a.openMessages()
+			}
 			if toolbarIconButton(c.Key("ph-refresh"), "arrow.clockwise", svgRefresh, tr("刷新"), false).Clicked() {
 				a.remotePeekAt = nil // their screens too
 				a.peekAt = time.Time{}

@@ -402,6 +402,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                     ConnectionState.PHASE_CONNECTED -> {
                         if (was != ConnectionState.PHASE_CONNECTED) {
                             connects++
+                            ChatNotifications.connected(getApplication())
                             clipboard.requestFromComputer()
                         }
                         if (s.host.hostId != appsOf) { // another computer: not the last one's apps

@@ -105,7 +105,9 @@ struct ChatView: View {
             guard connected else { return }
             chat.opened()
             ChatNotifications.clear(model.connection.host.hostID)
-            await ChatNotifications.requestAccess()
+            if ChatNotifications.enabled(ChatNotifications.messageKey) || ChatNotifications.enabled(ChatNotifications.fileKey) {
+                await ChatNotifications.requestAccess()
+            }
         }
         .onChange(of: phase) { _, phase in
             if phase == .active, connected {

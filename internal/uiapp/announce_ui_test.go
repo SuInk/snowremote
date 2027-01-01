@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -125,6 +126,41 @@ func TestAnnouncementImageAddresses(t *testing.T) {
 	for _, addr := range []string{"http://example.com/a.png", "file:///etc/hosts", "//example.com/a.png", "a.png"} {
 		if _, err := announcementImage("https://a.invalid", addr); err == nil || err.Error() != "not an https address" {
 			t.Errorf("%s: %v", addr, err)
+		}
+	}
+}
+
+func TestInboxNotificationChoices(t *testing.T) {
+	now := time.Now()
+	list := []account.AnnouncementView{
+		{ID: "reply", IsReply: true, Notify: true, CreatedAt: now.Unix()},
+		{ID: "announcement", Notify: true, CreatedAt: now.Unix()},
+	}
+	for mask := 0; mask < 8; mask++ {
+		a := &App{configDir: t.TempDir()}
+		a.settings.MessageNotifyOff = mask&4 != 0
+		a.settings.AnnouncementNotifyOff = mask&2 != 0
+		a.settings.ReplyNotifyOff = mask&1 != 0
+		var want []string
+		if mask&1 == 0 {
+			want = append(want, "reply")
+		}
+		if mask&2 == 0 {
+			want = append(want, "announcement")
+		}
+		var got []string
+		for _, n := range a.gotAnnouncements(list, now) {
+			got = append(got, n.ID)
+		}
+		if !slices.Equal(got, want) || a.unreadMessages() != 2 {
+			t.Fatalf("mask %d: got %v, want %v and both unread", mask, got, want)
+		}
+		if n, ok := a.shownAnnouncement(now); ok != (len(want) > 0) || ok && n.ID != want[0] {
+			t.Fatalf("wrong banner for mask %d", mask)
+		}
+		a.settings.ReplyNotifyOff, a.settings.AnnouncementNotifyOff = false, false
+		if len(a.gotAnnouncements(list, now)) != 0 {
+			t.Fatal("old items notified after enabling reminders")
 		}
 	}
 }

@@ -1,6 +1,4 @@
-// Package conntrail remembers how the last connection to a computer went: which ways were tried, how
-// long each took and what came of it. It goes with a 反馈 about a connection that failed or never came
-// up, and the person sees it before it is sent, so it holds no address, name or ID.
+// Package conntrail keeps a bounded connection history for optional feedback diagnostics.
 package conntrail
 
 import (
@@ -48,12 +46,15 @@ type Trail struct {
 }
 
 type step struct {
-	way    string // of route, or "" for looking for one
-	ways   []string
-	took   time.Duration
-	result string // a word of result, translated when shown
-	detail string
-	why    string // why a connection that was up dropped
+	attempt    int
+	elapsed    time.Duration
+	candidates int
+	way        string // of route, or "" for looking for one
+	ways       []string
+	took       time.Duration
+	result     string // a word of result, translated when shown
+	detail     string
+	why        string // why a connection that was up dropped
 }
 
 // Begin starts a try at the computer key names (its ID, or its addresses). Tries at the same one
@@ -77,6 +78,7 @@ func (t *Trail) reset(key string) {
 
 func (t *Trail) add(s step) {
 	t.last = time.Now()
+	s.attempt, s.elapsed = t.tries, t.last.Sub(t.since)
 	t.steps = append(t.steps, s)
 	if len(t.steps) > keep {
 		t.steps = slices.Delete(t.steps, keepFirst, keepFirst+1)
@@ -98,7 +100,7 @@ func (t *Trail) NoAnswer(cands []string, took time.Duration) {
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.add(step{ways: ways, took: took, result: "没有回应"})
+	t.add(step{candidates: len(cands), ways: ways, took: took, result: "没有回应"})
 }
 
 // Tried records a try at endpoint that failed with err.
@@ -217,6 +219,10 @@ func (t *Trail) Report(tr func(string) string, tailscale bool) string {
 		}
 		if s.detail != "" {
 			line = append(line, s.detail)
+		}
+		line = append(line, fmt.Sprintf("try=%d +%dms duration=%dms", s.attempt, s.elapsed.Milliseconds(), s.took.Milliseconds()))
+		if s.candidates > 0 {
+			line = append(line, fmt.Sprintf("candidates=%d", s.candidates))
 		}
 		b.WriteString("\n- " + strings.Join(line, " · "))
 	}

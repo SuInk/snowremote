@@ -12,17 +12,44 @@ import android.os.Build
 import com.anyremote.app.ui.MainActivity
 import java.util.UUID
 
-/** Post only for explicit messages and files. Never include clipboard data, text or filenames. */
+internal enum class NotificationKind(val key: String, val defaultOn: Boolean) {
+    CONNECTION("notifyConnect", false),
+    MESSAGE("notifyMessage", true),
+    FILE("notifyFile", true);
+
+    fun enabled(context: Context): Boolean =
+        context.getSharedPreferences("anyremote", Context.MODE_PRIVATE).getBoolean(key, defaultOn)
+}
+
+/** Never include clipboard data, text or filenames. */
 internal object ChatNotifications {
     private const val CHANNEL = "chat"
     private const val EXTRA = "chatNotice"
     private const val ID = 3
 
+    private fun manager(context: Context, kind: NotificationKind): NotificationManager? {
+        if (!kind.enabled(context)) return null
+        if (Build.VERSION.SDK_INT >= 33 && context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return null
+        return context.getSystemService(NotificationManager::class.java).takeIf { it.areNotificationsEnabled() }
+    }
+
+    fun connected(context: Context) {
+        val manager = manager(context, NotificationKind.CONNECTION) ?: return
+        val channel = "device-connected"
+        manager.createNotificationChannel(NotificationChannel(channel, say("设备连接", "Connections"), NotificationManager.IMPORTANCE_DEFAULT))
+        val intent = Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        val tap = PendingIntent.getActivity(context, 0, intent, PendingIntent.FLAG_IMMUTABLE)
+        val note = Notification.Builder(context, channel)
+            .setSmallIcon(android.R.drawable.stat_notify_sync)
+            .setContentTitle("SnowRemote")
+            .setContentText(say("已连接到电脑", "Connected to computer"))
+            .setAutoCancel(true).setContentIntent(tap).build()
+        manager.notify(channel, ID, note)
+    }
+
     fun post(context: Context, host: String, name: String, file: Boolean) {
         if (host.isEmpty()) return
-        if (Build.VERSION.SDK_INT >= 33 && context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
-        val manager = context.getSystemService(NotificationManager::class.java)
-        if (!manager.areNotificationsEnabled()) return
+        val manager = manager(context, if (file) NotificationKind.FILE else NotificationKind.MESSAGE) ?: return
         manager.createNotificationChannel(NotificationChannel(CHANNEL, "会话", NotificationManager.IMPORTANCE_DEFAULT))
         // The exported launcher accepts only a locally issued tap, never a host from another app.
         val key = UUID.randomUUID().toString()

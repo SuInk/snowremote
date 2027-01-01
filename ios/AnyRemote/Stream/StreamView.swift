@@ -142,7 +142,7 @@ struct StreamView: View {
         }
         .preferredColorScheme(.dark)
         .modelPrompts(when: true)
-        .connectFeedback($feedback, "一直在连接，连不上电脑。")
+        .connectFeedback($feedback)
         .onAppear {
             session.pip?.setEnabled(backgroundPip)
             session.start()

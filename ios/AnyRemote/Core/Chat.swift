@@ -315,6 +315,24 @@ final class ChatModel: ObservableObject {
 /// Keep conversation contents, filenames and clipboard text out of notification history.
 enum ChatNotifications {
     static let hostKey = "chatHost"
+    static let connectKey = "notifyConnect"
+    static let messageKey = "notifyMessage"
+    static let fileKey = "notifyFile"
+    static let connectionID = "device-connected"
+
+    static func enabled(_ key: String, defaults: UserDefaults = .standard) -> Bool {
+        defaults.object(forKey: key) as? Bool ?? (key != connectKey)
+    }
+
+    static func connected() {
+        guard enabled(connectKey) else { return }
+        let content = UNMutableNotificationContent()
+        content.title = "SnowRemote"
+        content.body = say("已连接到电脑", "Connected to computer")
+        content.sound = .default
+        let request = UNNotificationRequest(identifier: connectionID, content: content, trigger: nil)
+        UNUserNotificationCenter.current().add(request, withCompletionHandler: nil)
+    }
 
     static func requestAccess() async {
         let center = UNUserNotificationCenter.current()
@@ -323,7 +341,7 @@ enum ChatNotifications {
     }
 
     static func post(host: String, name: String, file: Bool) {
-        guard !host.isEmpty else { return }
+        guard !host.isEmpty, enabled(file ? fileKey : messageKey) else { return }
         let content = UNMutableNotificationContent()
         content.title = name.isEmpty ? "SnowRemote" : name
         content.body = file ? "收到一个新文件" : "收到一条新消息"
