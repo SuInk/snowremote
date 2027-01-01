@@ -88,7 +88,7 @@ func (a *App) renderSSHCreds(c *ui.Context) {
 				})
 			}
 		})
-		muted(tr("也会用 ~/.ssh 和 ssh-agent 里的密钥"))
+		muted(tr("同时支持读取 ~/.ssh 与 ssh-agent 中的密钥"))
 		if a.sshKeyF.open {
 			a.renderSSHKeyForm(c, st)
 		}
@@ -116,10 +116,10 @@ func (a *App) renderSSHCreds(c *ui.Context) {
 				})
 			}
 			if n == 0 {
-				row("creds-pw-none", func() { muted(tr("没有记住的密码")) }, nil)
+				row("creds-pw-none", func() { muted(tr("暂无已保存的密码")) }, nil)
 			}
 		})
-		muted(tr("密码只存在这台 Mac 上"))
+		muted(tr("密码仅保存在这台 Mac 上"))
 	})
 
 	// Trusted servers.
@@ -140,7 +140,7 @@ func (a *App) renderSSHCreds(c *ui.Context) {
 				})
 			}
 			if len(known) == 0 {
-				row("creds-known-none", func() { muted(tr("还没有信任的服务器")) }, nil)
+				row("creds-known-none", func() { muted(tr("暂无信任的服务器")) }, nil)
 			}
 		})
 	})
@@ -153,9 +153,9 @@ func (a *App) renderSSHKeyForm(c *ui.Context, st *sshconn.Store) {
 	groupedCard(c, func() {
 		ui.Column(c).FillWidth().Padding(14, 16, 14, 16).Gap(10).Children(func() {
 			ui.Text(c, tr("添加密钥")).FontSize(14).FontWeight(600)
-			macField(c, ui.TextInput(c.Key("creds-f-name"), &f.name).Placeholder(tr("名字（可不填）")).Label(tr("名字")).Autocorrect(false)).Height(30).FillWidth()
-			macField(c, ui.TextArea(c.Key("creds-f-text"), &f.text).Placeholder(tr("粘贴私钥：以 -----BEGIN 开头的整段内容")).Label(tr("私钥")).Font("monospace").FontSize(11)).Height(150).FillWidth()
-			macField(c, ui.TextInput(c.Key("creds-f-pass"), &f.pass).Password().Placeholder(tr("密钥的密码（没有就不填）")).Label(tr("密钥的密码")).Autocorrect(false)).Height(30).FillWidth()
+			macField(c, ui.TextInput(c.Key("creds-f-name"), &f.name).Placeholder(tr("名称（选填）")).Label(tr("名称")).Autocorrect(false)).Height(30).FillWidth()
+			macField(c, ui.TextArea(c.Key("creds-f-text"), &f.text).Placeholder(tr("粘贴私钥：以 -----BEGIN 开头的完整内容")).Label(tr("私钥")).Font("monospace").FontSize(11)).Height(150).FillWidth()
+			macField(c, ui.TextInput(c.Key("creds-f-pass"), &f.pass).Password().Placeholder(tr("私钥口令（无口令可留空）")).Label(tr("私钥口令")).Autocorrect(false)).Height(30).FillWidth()
 			if f.err != "" {
 				ui.Text(c, f.err).FontSize(12).TextColor(t.Danger)
 			}
@@ -171,15 +171,15 @@ func (a *App) renderSSHKeyForm(c *ui.Context, st *sshconn.Store) {
 						*f = sshKeyForm{}
 						c.Toast(tr("已添加密钥"))
 					case errors.Is(err, sshconn.ErrKeyBad):
-						f.err = tr("这不是私钥：粘贴以 -----BEGIN 开头的整段内容。")
+						f.err = tr("私钥格式无效：请粘贴以 -----BEGIN 开头的完整内容。")
 					case errors.Is(err, sshconn.ErrKeyPassphrase):
-						f.err = tr("这把密钥有密码保护，填一下它的密码。")
+						f.err = tr("该私钥受口令保护，请输入私钥口令。")
 					case errors.Is(err, sshconn.ErrKeyPassphraseWrong):
-						f.err = tr("密钥的密码不对。")
+						f.err = tr("私钥口令不正确。")
 					case strings.Contains(err.Error(), "already added"):
-						f.err = tr("这把密钥已经添加过了。")
+						f.err = tr("该密钥已存在。")
 					case strings.Contains(err.Error(), "own key"):
-						f.err = tr("这就是这台电脑自己的密钥。")
+						f.err = tr("这是本机默认生成的密钥，无需重复添加。")
 					default:
 						f.err = err.Error()
 					}

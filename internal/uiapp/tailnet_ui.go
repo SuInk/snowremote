@@ -98,7 +98,7 @@ func (a *App) renderTailnetSection(c *ui.Context) {
 	ui.Column(c).FillWidth().Gap(8).Children(func() {
 		sectionHeader(c, "Tailscale", "")
 		groupedCard(c, func() {
-			a.tailnetSwitchRow(c, tr("内置 Tailscale"), tr("在外面也能连上这台电脑"))
+			a.tailnetSwitchRow(c, tr("内置 Tailscale"), tr("启用后支持跨网络远程连接这台电脑"))
 		})
 		ui.Box(c).Height(8)
 		a.renderTailnetSummary(c)
@@ -236,7 +236,7 @@ func (a *App) followTailnetLogin(c *ui.Context, st tailnet.Status) {
 // signing in to Tailscale, so devices on the same account connect automatically without auth prompts.
 func (a *App) renderTailnetAnyRemoteRemindDialog(c *ui.Context) {
 	open := a.tn.remindAnyRemote
-	macDialog(c, &open, tr("Tailscale 已登录，顺便登录 SnowRemote 吗？"),
+	macDialog(c, &open, tr("Tailscale 已登录，是否同时登录 SnowRemote？"),
 		tr("同一账号设备自动互信；跨网搭配内置 Tailscale。"), func() {
 			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 				ui.Spacer(c)
@@ -261,8 +261,8 @@ func (a *App) renderTailnetAnyRemoteRemindDialog(c *ui.Context) {
 // signing in to SnowRemote, so devices can reach each other across networks.
 func (a *App) renderAccountTailnetRemindDialog(c *ui.Context) {
 	open := a.tn.remindTailscale
-	macDialog(c, &open, tr("SnowRemote 已登录，顺便连接内置 Tailscale 吗？"),
-		tr("同一账号的设备会自动互信；出门在外需要跨网连接时，可再登录内置 Tailscale。"), func() {
+	macDialog(c, &open, tr("SnowRemote 已登录，是否同时连接内置 Tailscale？"),
+		tr("同一账号下的设备已开启自动互信；如需跨网络远程连接，请继续登录内置 Tailscale。"), func() {
 			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 				ui.Spacer(c)
 				if macButton(c.Key("acct-tailscale-remind-later"), tr("暂不"), false).Clicked() {

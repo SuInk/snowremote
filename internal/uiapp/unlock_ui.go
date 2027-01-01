@@ -417,7 +417,7 @@ func (a *App) renderSavedUnlockVaultSection(c *ui.Context) {
 		groupedCard(c, func() {
 			if len(list) == 0 {
 				ui.Row(c).FillWidth().MinHeight(48).Padding(8, 14).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, tr("还没有见过别的电脑")).FontSize(13).TextColor(t.TextMuted)
+					ui.Text(c, tr("暂无已发现或已连接过的电脑")).FontSize(13).TextColor(t.TextMuted)
 				})
 			}
 			for i, e := range list {
@@ -435,7 +435,7 @@ func (a *App) renderSavedUnlockVaultSection(c *ui.Context) {
 							st = tr("已保存")
 						}
 						if !here && !e.saved {
-							st += " · " + tr("连上后才能保存")
+							st += " · " + tr("需连接后保存")
 						}
 						ui.Text(c, st).FontSize(11.5).TextColor(t.TextMuted).SingleLine()
 					})
@@ -506,12 +506,12 @@ func (a *App) renderSavedUnlockVaultSection(c *ui.Context) {
 								a.SubmitUnlockWithDraft(true)
 							}
 						})
-						ui.Text(c, tr("密码加密存在那台电脑上，本机只留钥匙")).
+						ui.Text(c, tr("密码加密存储于远端电脑，本机仅保存解密密钥")).
 							FontSize(11).TextColor(t.TextMuted)
 					})
 				}
 			}
 		})
-		ui.Text(c, tr("密码加密存在那台电脑上，本机只留钥匙")).FontSize(12).LineHeight(1.45).TextColor(t.TextMuted)
+		ui.Text(c, tr("密码加密存储于远端电脑，本机仅保存解密密钥")).FontSize(12).LineHeight(1.45).TextColor(t.TextMuted)
 	})
 }

@@ -132,7 +132,7 @@ fun SignInScreen(model: AppModel, close: (() -> Unit)? = null, anyRemoteOnly: Bo
                 ) {
                     Icon(Icons.Outlined.Hub, null, modifier = Modifier.size(20.dp))
                     Spacer(Modifier.width(10.dp))
-                    Text(say("用 Tailscale 登录", "Sign in with Tailscale"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Text(say("登录 Tailscale", "Sign in with Tailscale"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 }
                 Row(Modifier.padding(top = 26.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     HorizontalDivider(Modifier.weight(1f))
@@ -142,7 +142,7 @@ fun SignInScreen(model: AppModel, close: (() -> Unit)? = null, anyRemoteOnly: Bo
             }
             Box(Modifier.padding(top = 14.dp).fillMaxWidth().heightIn(min = 90.dp), contentAlignment = Alignment.Center) {
                 when {
-                    ways.isEmpty() && acct.providersFailed -> TextButton(onClick = { acct.loadProviders(force = true) }) { Text("连不上账号服务，重试") }
+                    ways.isEmpty() && acct.providersFailed -> TextButton(onClick = { acct.loadProviders(force = true) }) { Text("无法连接账号服务，点击重试") }
                     acct.providers != null && (ways.isEmpty() || (model.emailSignInRequested && acct.providers?.email == true)) ->
                         PasswordSignIn(acct, model.emailSignInRequested)
                     ways.isEmpty() -> CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
@@ -168,7 +168,7 @@ fun SignInScreen(model: AppModel, close: (() -> Unit)? = null, anyRemoteOnly: Bo
                 Spacer(Modifier.height(12.dp))
                 Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.fillMaxWidth())
             }
-            TextButton(onClick = { own = true }, modifier = Modifier.padding(top = 16.dp)) { Text(say("用自己的网络（Headscale、WireGuard 等）", "Use your own network (Headscale, WireGuard…)")) }
+            TextButton(onClick = { own = true }, modifier = Modifier.padding(top = 16.dp)) { Text(say("使用自建网络（Headscale、WireGuard 等）", "Use a custom network (Headscale, WireGuard…)")) }
             Row(Modifier.padding(top = 24.dp), verticalAlignment = Alignment.CenterVertically) {
                 val faint = MaterialTheme.colorScheme.outline
                 val small = MaterialTheme.typography.labelMedium

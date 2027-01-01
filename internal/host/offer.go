@@ -20,8 +20,8 @@ import (
 const offerQuiet = 45 * time.Second
 
 var (
-	ErrDeviceAway   = errors.New("它没有连着这台电脑")
-	ErrDeviceTooOld = errors.New("它上面的 SnowRemote 要先更新")
+	ErrDeviceAway   = errors.New("目标设备当前未连接到这台电脑")
+	ErrDeviceTooOld = errors.New("目标设备上的 SnowRemote 版本过低，请先更新")
 )
 
 // offers is the file on its way to one device. They go one after another.
@@ -129,13 +129,13 @@ func (s *Server) SendFile(ctx context.Context, deviceID, path string) error {
 		case res := <-done:
 			if !res.OK {
 				if res.Error == "" {
-					res.Error = "它没收下这个文件"
+					res.Error = "目标设备未能接收该文件"
 				}
 				return errors.New(res.Error)
 			}
 			return nil
 		case <-c.closed:
-			return errors.New("连接断开了，文件没发完")
+			return errors.New("连接已断开，文件传输未完成")
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-tick.C:
@@ -143,7 +143,7 @@ func (s *Server) SendFile(ctx context.Context, deviceID, path string) error {
 			quiet := time.Since(o.lastAt)
 			o.mu.Unlock()
 			if quiet > offerQuiet {
-				return errors.New("它没有回应")
+				return errors.New("目标设备响应超时")
 			}
 		}
 	}

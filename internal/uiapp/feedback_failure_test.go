@@ -43,12 +43,12 @@ func TestFeedbackFromAFailure(t *testing.T) {
 		}
 		tt.Frame()
 		tt.Frame()
-		if a.page != navPreferences || a.prefsSub != "feedback" || a.fbMessage != "" || a.fbWithReport || !tt.HasText("提交诊断日志") || !strings.Contains(a.fbReport, "SnowRemote 没在运行") || !tt.HasText("联系方式（选填）") {
+		if a.page != navPreferences || a.prefsSub != "feedback" || a.fbMessage != "" || a.fbWithReport || !tt.HasText("提交诊断日志") || !strings.Contains(a.fbReport, "SnowRemote 未运行") || !tt.HasText("联系方式（选填）") {
 			t.Fatalf("page %v %q, message %q, report %q, %v", a.page, a.prefsSub, a.fbMessage, a.fbReport, tt.Texts())
 		}
 		a.fbWithReport = true
 		tt.Frame()
-		if tt.HasText(a.fbReport) || strings.Contains(strings.Join(tt.Texts(), " "), "SnowRemote 没在运行") {
+		if tt.HasText(a.fbReport) || strings.Contains(strings.Join(tt.Texts(), " "), "SnowRemote 未运行") {
 			t.Fatal("log preview visible")
 		}
 		a.fbMessage = "点连接后失败"

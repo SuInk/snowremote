@@ -196,7 +196,7 @@ func (a *App) startApp(app protocol.InstalledApp) {
 		a.runUI(func() {
 			if a.newUI.starting == st {
 				a.newUI.starting = nil
-				a.errorBanner = fmt.Sprintf(tr("「%s」没有打开窗口"), st.name)
+				a.errorBanner = fmt.Sprintf(tr("「%s」未打开任何窗口"), st.name)
 			}
 		})
 	}()
@@ -283,7 +283,7 @@ func (a *App) renderNewWindowSheet(c *ui.Context) {
 						}
 						ui.Text(c, app.Name).FontSize(13).SingleLine().Grow(1).MinWidth(0)
 						if len(windowsOfApp(a.snapshot, app.ID)) > 0 {
-							ui.Text(c, tr("开着")).FontSize(12).TextColor(t.TextMuted).Shrink(0)
+							ui.Text(c, tr("已打开")).FontSize(12).TextColor(t.TextMuted).Shrink(0)
 						}
 					})
 					if b.Clicked() {

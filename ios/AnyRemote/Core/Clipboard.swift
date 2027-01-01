@@ -49,22 +49,22 @@ extension AppModel {
         }
         guard Self.takesClip(text, sync: clipSync(of: host), host: host) else { return }
         UIPasteboard.general.string = text
-        if r.chat != true { clipNotice = "已拿到电脑上复制的文字" }
+        if r.chat != true { clipNotice = "已同步电脑剪贴板文本" }
     }
 
     /// Sends text handed over by a system PasteButton directly to the connected computer's clipboard.
     func sendPhoneClipboardToComputer(_ text: String?) {
         guard let core, connection.phase == .connected else { return }
         guard let text, !text.isEmpty else {
-            clipNotice = "手机剪贴板里没有文字"
+            clipNotice = "本机剪贴板无文本内容"
             return
         }
         do {
             try core.sendClipboard(text)
             Self.noteOwnClip(text, host: connection.host.hostID)
-            clipNotice = "已放到电脑剪贴板"
+            clipNotice = "已发送到电脑剪贴板"
         } catch {
-            clipNotice = "没发出去：\(error.localizedDescription)"
+            clipNotice = "发送失败：\(error.localizedDescription)"
         }
     }
 

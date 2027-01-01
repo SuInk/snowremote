@@ -32,7 +32,7 @@ func TestHostPermAlert(t *testing.T) {
 		tt.Frame()
 	}
 	frame(false, false)
-	if !tt.HasText("还没授权 「"+screenRecordingTitle()+"」和「"+accessibilityTitle()+"」") || !tt.HasText("需授权") || !tt.HasText("去授权…") {
+	if !tt.HasText("尚未授予 「"+screenRecordingTitle()+"」和「"+accessibilityTitle()+"」 权限") || !tt.HasText("需授权") || !tt.HasText("去授权…") {
 		t.Fatalf("no alert: %v", tt.Texts())
 	}
 	saveSnap(t, tt, "perm_1_missing.png")
@@ -65,7 +65,7 @@ func TestHostPermAlert(t *testing.T) {
 	frame(false, false)
 	saveSnap(t, tt, "perm_2_share_page.png")
 	frame(true, false)
-	if !tt.HasText("还没授权 「"+accessibilityTitle()+"」") || tt.HasText("已打开，重新启动") {
+	if !tt.HasText("尚未授予 「"+accessibilityTitle()+"」 权限") || tt.HasText("已打开，重新启动") {
 		t.Fatalf("accessibility only: %v", tt.Texts())
 	}
 	frame(true, true)

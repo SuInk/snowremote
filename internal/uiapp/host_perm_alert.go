@@ -44,15 +44,15 @@ func (a *App) renderHostPermAlert(c *ui.Context) {
 		missing[i] = fmt.Sprintf(tr("「%s」"), m)
 	}
 	quoted := strings.Join(missing, tr("和"))
-	msg := tr("别的设备连上这台 Mac 也看不到画面")
+	msg := tr("远程设备连接这台 Mac 后将无法查看屏幕画面")
 	if a.permScreenOK {
-		msg = tr("别的设备连上这台 Mac 也点不了、打不了字")
+		msg = tr("远程设备连接这台 Mac 后将无法进行点击与键盘输入")
 	}
 	ui.Row(c.Key("host-perm-alert")).FillWidth().Padding(10, 14).Gap(10).AlignItems(ui.Center).
 		Background(t.Danger.Alpha(0.16)).Children(func() {
 		sf(c, "exclamationmark.triangle.fill", svgShield, 18).Color(t.Danger)
 		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-			ui.Textf(c, tr("还没授权 %s"), quoted).FontSize(13.5).Bold().TextColor(t.Danger).SingleLine()
+			ui.Textf(c, tr("尚未授予 %s 权限"), quoted).FontSize(13.5).Bold().TextColor(t.Danger).SingleLine()
 			ui.Text(c, msg+tr("。在「系统设置 › 隐私与安全性」里打开 SnowRemote 的开关。")).FontSize(12).TextColor(t.Text.Alpha(0.8))
 		})
 		if macButton(c.Key("host-perm-go"), tr("去授权…"), true).Shrink(0).Clicked() {
@@ -88,10 +88,10 @@ func renderRemotePermsNeeded(c *ui.Context, h protocol.HostInfo) {
 		ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
 			ui.Textf(c, tr("%s 缺少权限"), h.Hostname).FontSize(13).Bold()
 			if !h.ScreenRecordingGranted {
-				ui.Text(c, tr("屏幕录制：看不到画面")).FontSize(12)
+				ui.Text(c, tr("屏幕录制：无法采集屏幕与窗口画面")).FontSize(12)
 			}
 			if !h.AccessibilityGranted {
-				ui.Text(c, tr("辅助功能：点击和打字都用不了")).FontSize(12)
+				ui.Text(c, tr("辅助功能：无法执行鼠标点击与键盘输入")).FontSize(12)
 			}
 			ui.Text(c, tr("在那台 Mac 的「系统设置 › 隐私与安全性」中允许 SnowRemote。若已开启，请在那台 Mac 上重新启动 SnowRemote。")).FontSize(12).TextColor(t.TextMuted)
 		})

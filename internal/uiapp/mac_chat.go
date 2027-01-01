@@ -715,7 +715,7 @@ func (a *App) renderChatItem(c *ui.Context, it chatItem, to chatTo) {
 			}
 		}
 		if it.state == chatQueued { // it can still be taken back
-			if barIcon(c, fmt.Sprintf("chat-drop-%d", it.id), "xmark", svgClose, tr("不发了"), false).AlignSelf(ui.Center).Clicked() {
+			if barIcon(c, fmt.Sprintf("chat-drop-%d", it.id), "xmark", svgClose, tr("取消发送"), false).AlignSelf(ui.Center).Clicked() {
 				a.dropQueued(it.id)
 			}
 		}
@@ -755,12 +755,12 @@ func (a *App) renderChatItem(c *ui.Context, it chatItem, to chatTo) {
 				} else {
 					chatFileCard(c, to.fits(300), it.name, humanSize(it.size), it.state == chatSending)
 				}
-				where := tr("已存到电脑的 下载/SnowRemote")
+				where := tr("已保存至电脑的 下载/SnowRemote")
 				switch {
 				case phone:
 					where = tr("已发到手机")
 				case it.saved != "":
-					where = tr("已存到电脑：") + shortHomePath(it.saved)
+					where = tr("已保存至电脑：") + shortHomePath(it.saved)
 				}
 				copyLink := func() {
 					if it.image == nil {
@@ -779,7 +779,7 @@ func (a *App) renderChatItem(c *ui.Context, it chatItem, to chatTo) {
 							if fileThere(it.saved) {
 								mygo.Shell.ShowItemInFolder(it.saved)
 							} else {
-								c.Toast(tr("文件已经不在原来的位置"))
+								c.Toast(tr("原文件已被移动或删除"))
 							}
 						}
 						copyLink()
@@ -787,7 +787,7 @@ func (a *App) renderChatItem(c *ui.Context, it chatItem, to chatTo) {
 					return
 				}
 				if to.panel > 0 && it.saved != "" {
-					where = tr("已存到电脑")
+					where = tr("已保存至电脑")
 				}
 				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 					copyLink() // on the inside: unseen, it leaves no gap at the edge
@@ -845,11 +845,11 @@ func (a *App) askClearChat(hosts []string) { a.chatDelAsk = chatDelete{open: tru
 
 func (a *App) renderChatDeleteSheet(c *ui.Context) {
 	ask := &a.chatDelAsk
-	title, text := tr("删除这条消息？"), tr("只从这台 Mac 上删，不能恢复。已发出的文件不受影响。")
+	title, text := tr("删除这条消息？"), tr("仅从这台 Mac 删除，操作不可恢复。已发送的文件不受影响。")
 	if len(ask.ids) > 0 {
 		title = fmt.Sprintf(tr("删除这 %d 条消息？"), len(ask.ids))
 	} else if len(ask.hosts) > 0 {
-		title, text = tr("清空会话？"), tr("只清空这台 Mac 上的，还没发出去的也会删掉，不能恢复。已发出的文件不受影响。")
+		title, text = tr("清空会话？"), tr("仅清空这台 Mac 上的会话记录，待发送的消息也将一并删除且不可恢复。已发送的文件不受影响。")
 	}
 	macDialog(c, &ask.open, title, text, func() {
 		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
@@ -876,9 +876,9 @@ func chatStatus(it chatItem, done string) string {
 	case chatSending:
 		return tr("正在发送…")
 	case chatQueued:
-		return tr("等它上线就发")
+		return tr("待上线后发送")
 	case chatFailed:
-		return tr("没发出去：") + it.err
+		return tr("发送失败：") + it.err
 	}
 	return done
 }
@@ -937,14 +937,14 @@ func (a *App) renderChatComposer(c *ui.Context, to chatTo) {
 		if to.phone {
 			label = tr("发给手机的文字")
 		}
-		hint := tr("发文字，或把文件拖进来")
+		hint := tr("输入消息，或拖入文件发送")
 		switch {
 		case a.chatAway(to) && to.reach == nil:
-			if hint = tr("先写着，等它上线就发"); to.panel > 0 {
-				hint = tr("等它上线就发")
+			if hint = tr("输入离线消息，设备上线后自动发送"); to.panel > 0 {
+				hint = tr("待上线后发送")
 			}
 		case to.panel > 0:
-			hint = tr("发文字或图片")
+			hint = tr("输入文字或粘贴图片")
 		}
 		svc := c.Services()
 		in := ui.TextInput(c.Key("chat-input"), &a.chatDraft).

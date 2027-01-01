@@ -194,7 +194,7 @@ func (a *App) updateRows() []func(*ui.Context) {
 	}
 	prefs := currentUpdatePrefs()
 	rows := []func(*ui.Context){func(c *ui.Context) {
-		macSettingRow(c, tr("自动安装更新"), tr("没有人在远控时才安装"), func() {
+		macSettingRow(c, tr("自动安装更新"), tr("仅在无活动远控连接时自动安装"), func() {
 			on := !prefs.ManualInstall
 			if macSwitch(c.Key("pref-update-install"), &on).Label(tr("自动安装更新")).Changed() {
 				setUpdatePrefs(func(p *updatePrefs) { p.ManualInstall = !on })
@@ -202,9 +202,9 @@ func (a *App) updateRows() []func(*ui.Context) {
 		})
 	}}
 	return append(rows, func(c *ui.Context) {
-		macSettingRow(c, tr("抢先用测试版"), tr("新功能更早，但可能不稳定"), func() {
+		macSettingRow(c, tr("接收测试版更新"), tr("提前体验新功能，稳定性可能低于正式版"), func() {
 			on := prefs.Channel == channelCanary
-			if macSwitch(c.Key("pref-update-channel"), &on).Label(tr("抢先用测试版")).Changed() {
+			if macSwitch(c.Key("pref-update-channel"), &on).Label(tr("接收测试版更新")).Changed() {
 				setUpdatePrefs(func(p *updatePrefs) {
 					p.Channel = channelCanary
 					if !on {

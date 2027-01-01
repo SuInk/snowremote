@@ -24,7 +24,7 @@ import (
 // becomes a message in the conversation on the screen.
 
 // ErrCantHear: the session's agent, or the model picked in it, takes no sound. Send text instead.
-var ErrCantHear = errors.New("这个会话听不了声音")
+var ErrCantHear = errors.New("当前会话不支持语音输入")
 
 const (
 	codexServerStart = 5 * time.Second
@@ -227,7 +227,7 @@ func (c *codexConn) currentThread() (id, model string, err error) {
 		}
 	}
 	if id == "" {
-		return "", "", errors.New("Codex 还没准备好，稍等再说一次")
+		return "", "", errors.New("Codex 尚未就绪，请稍后重试")
 	}
 	return id, model, nil
 }

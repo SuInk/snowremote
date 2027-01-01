@@ -30,7 +30,7 @@ var (
 	// ErrCanceled means the sign-in was given up, on the provider's page or in the app.
 	ErrCanceled = errors.New("已取消登录")
 	// ErrMismatch means an answer came back that this sign-in didn't ask for.
-	ErrMismatch = errors.New("登录回来的结果对不上，请重新登录")
+	ErrMismatch = errors.New("登录状态校验不一致，请重新登录")
 )
 
 // Endpoints of the providers; tests point them elsewhere.

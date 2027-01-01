@@ -194,7 +194,7 @@ func (a *App) renderGroupAskSheet(c *ui.Context) {
 		*ask = groupAsk{}
 	}
 	macDialog(c, &ask.open, title, "", func() {
-		in := macField(c, ui.TextInput(c.Key("grp-name"), &ask.draft).Placeholder(tr("比如 家里、公司")).Autocorrect(false)).FillWidth()
+		in := macField(c, ui.TextInput(c.Key("grp-name"), &ask.draft).Placeholder(tr("例如：家里、公司")).Autocorrect(false)).FillWidth()
 		if !ask.focused {
 			in.Focus()
 			ask.focused = true
@@ -207,7 +207,7 @@ func (a *App) renderGroupAskSheet(c *ui.Context) {
 			if macButton(c.Key("grp-cancel"), tr("取消"), false).Clicked() {
 				*ask = groupAsk{}
 			}
-			if macButton(c.Key("grp-ok"), tr("好"), true).Clicked() && strings.TrimSpace(ask.draft) != "" {
+			if macButton(c.Key("grp-ok"), tr("确定"), true).Clicked() && strings.TrimSpace(ask.draft) != "" {
 				done()
 			}
 		})

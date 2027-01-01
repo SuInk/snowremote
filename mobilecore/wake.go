@@ -18,7 +18,7 @@ import (
 func (c *Core) Wake(hostID, targetsJSON, relays string) (string, error) {
 	var targets []protocol.WakeTarget
 	if err := json.Unmarshal([]byte(targetsJSON), &targets); err != nil || len(targets) == 0 {
-		return "", errors.New("还不知道怎么唤醒这台电脑：先连上它一次")
+		return "", errors.New("尚未记录该电脑的唤醒信息，请先成功连接一次")
 	}
 	var eps []string
 	for _, group := range strings.Split(relays, ";") {

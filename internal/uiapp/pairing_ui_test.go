@@ -310,7 +310,7 @@ func TestPreferencesAreFew(t *testing.T) {
 	}
 	// 设备互联 merges device group, Tailscale, WireGuard, LAN incoming permissions, and connection history.
 	click("设备互联", "本机地址", "连接记录", tr("还没有设备连过这台 Mac"))
-	gone("设备互联", "有设备连接时通知", "局域网里的陌生设备可以请求连接", "共享剪贴板", "让路由器帮忙直连")
+	gone("设备互联", "有设备连接时通知", "局域网陌生设备可请求连接", "共享剪贴板", "自动端口映射（UPnP / NAT-PMP）")
 	flip := func(label string) {
 		t.Helper()
 		sw, ok := tt.AccessByRole(ui.RoleSwitch, label)
@@ -333,9 +333,9 @@ func TestPreferencesAreFew(t *testing.T) {
 		}
 	}
 	a.settings.ClipboardShareOff, a.settings.PortMappingOff = true, true // by an earlier version: it can be undone
-	click("设备互联", "共享剪贴板", "让路由器帮忙直连")
+	click("设备互联", "共享剪贴板", "自动端口映射（UPnP / NAT-PMP）")
 	flip("共享剪贴板")
-	flip("让路由器帮忙直连")
+	flip("自动端口映射（UPnP / NAT-PMP）")
 	if a.settings.ClipboardShareOff || a.settings.PortMappingOff {
 		t.Error("what an earlier version turned off can't be turned on again")
 	}
@@ -349,8 +349,8 @@ func TestPreferencesAreFew(t *testing.T) {
 	if tt.HasText("SnowRemote " + shownVersion()) {
 		t.Error("the version is at the foot of 设置's sidebar; it is in 关于")
 	}
-	click("设备互联", "登录 Tailscale", "用自建服务器", "其他网络", "WireGuard")
-	click("WireGuard", "返回 设备互联", "用你自己的网络连接，一般不用开")
+	click("设备互联", "登录 Tailscale", "使用自建服务器", "其他网络", "WireGuard")
+	click("WireGuard", "返回 设备互联", "通过自建 WireGuard 网络连接")
 	snap(t, tt, "desktop_prefs_wireguard.png")
 	click("返回 设备互联", "其他网络")
 

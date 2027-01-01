@@ -76,14 +76,14 @@ enum PortraitMode: String, CaseIterable, Identifiable {
     }
 
     func detail(desktop: Bool) -> String {
-        desktop && self == .reflow ? "电脑屏幕临时变成\(Self.onPad ? " iPad " : "手机")的形状，看得更大，退出时自动还原" : detail
+        desktop && self == .reflow ? "将远端屏幕临时适配为\(Self.onPad ? " iPad " : "手机")屏幕比例，退出时自动还原" : detail
     }
 
     var detail: String {
         switch self {
-        case .reflow: return "把电脑上的窗口变成\(Self.onPad ? " iPad " : "手机")屏幕的形状，退出时自动还原"
-        case .custom: return "电脑屏幕临时变成你选的大小"
-        case .fitWidth: return Self.onPad ? "看到整个窗口，双指放大看细节" : "竖着看全貌，双指放大看细节"
+        case .reflow: return "将远端窗口临时适配为\(Self.onPad ? " iPad " : "手机")屏幕比例，退出时自动还原"
+        case .custom: return "将远端屏幕临时调整为指定分辨率"
+        case .fitWidth: return "保持远端原始比例显示完整画面，支持双指缩放"
         }
     }
 }
@@ -104,10 +104,10 @@ enum StreamQuality: String, CaseIterable, Identifiable {
 
     var detail: String {
         switch self {
-        case .auto: return "Wi‑Fi 下最清晰，用流量时省着用"
-        case .hd: return "彩色小字也不发虚，流量最多"
-        case .smooth: return "优先保证不卡"
-        case .saver: return "画面粗一些，流量最少"
+        case .auto: return "根据当前网络质量自动平衡画质与带宽"
+        case .hd: return "原生高分辨率精细画质，带宽占用最高"
+        case .smooth: return "优先保障高帧率与低延迟响应"
+        case .saver: return "降低分辨率以大幅节省移动数据流量"
         }
     }
 

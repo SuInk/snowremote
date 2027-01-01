@@ -11,13 +11,13 @@ func DescribeDialError(err error) string {
 	msg := err.Error()
 	switch {
 	case strings.Contains(msg, "connection refused"):
-		return "连不上：电脑上的 SnowRemote 没在运行"
+		return "连接失败：远端电脑未运行 SnowRemote"
 	case strings.HasSuffix(msg, "EOF"), strings.Contains(msg, "connection reset"), strings.Contains(msg, "broken pipe"):
-		return "连不上：电脑上的 SnowRemote 可能正在重启"
+		return "连接失败：远端电脑上的 SnowRemote 可能正在重启"
 	case strings.Contains(msg, "i/o timeout"), strings.Contains(msg, "no route to host"),
 		strings.Contains(msg, "host is down"), strings.Contains(msg, "network is unreachable"),
 		strings.Contains(msg, "deadline exceeded"):
-		return "连不上：无法连接电脑"
+		return "连接失败：无法连接到远端电脑"
 	}
 	return ""
 }

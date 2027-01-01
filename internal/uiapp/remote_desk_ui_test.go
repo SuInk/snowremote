@@ -41,7 +41,7 @@ func TestVNCDesktopOnTheMac(t *testing.T) {
 	a.sshPassword = "bad"
 	tt.Frame()
 	_ = tt.Click("连接")
-	if !pump(t, tt, 5*time.Second, func() bool { return tt.HasText("用户名或密码不对，再试一次。") }) {
+	if !pump(t, tt, 5*time.Second, func() bool { return tt.HasText("用户名或密码错误，请重试。") }) {
 		t.Fatalf("a wrong password was not said so: %v", tt.Texts())
 	}
 	a.sshPassword, a.sshRemember = "pw", true

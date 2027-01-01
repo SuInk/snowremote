@@ -45,7 +45,7 @@ func adminApp(t *testing.T) (*App, *ui.Tester) {
 
 // TestAdminAsk: the question of the first time turns it on, or is closed, and doesn't come back.
 func TestAdminAsk(t *testing.T) {
-	const asks = "要让远程也能操作管理员窗口吗？"
+	const asks = "允许远程控制管理员窗口与锁屏？"
 	for _, yes := range []bool{true, false} {
 		f := &fakeAdmin{}
 		f.state.Store(int32(platform.AdminOff))
@@ -92,7 +92,7 @@ func TestAdminSetting(t *testing.T) {
 	}
 	f.state.Store(int32(platform.AdminBroken))
 	app.admin.read = time.Time{}
-	if !pump(t, tt, 3*time.Second, func() bool { return tt.HasText("没有生效。再打开一次，重新授权。") }) {
+	if !pump(t, tt, 3*time.Second, func() bool { return tt.HasText("授权未生效，请重新开启并确认授权。") }) {
 		t.Error("it doesn't say that it broke")
 	}
 	f.state.Store(int32(platform.AdminUnsupported))

@@ -68,7 +68,7 @@ class FileSender private constructor(private val model: AppModel) {
         if (uris.isEmpty()) return
         if (!model.connection.connected) {
             pending = pending + uris
-            if (!model.connection.connecting) model.alert = "先连接一台电脑，连上后会把文件发过去"
+            if (!model.connection.connecting) model.alert = "请先连接电脑，连接成功后将自动发送文件"
             return
         }
         send(uris, model.streaming?.takeIf { it.appId.isNotEmpty() }?.windowId)
@@ -79,11 +79,11 @@ class FileSender private constructor(private val model: AppModel) {
     fun send(uris: List<Uri>, pasteInto: Long?, done: ((List<String>) -> Unit)? = null) {
         val core = model.core
         if (core == null || !model.connection.connected) {
-            model.alert = "先连接一台电脑，再发送文件"
+            model.alert = "请先连接电脑再发送文件"
             return
         }
         if (busy) {
-            if (done != null) model.alert = "上一个文件还没发完，等它发完再试"
+            if (done != null) model.alert = "正在发送其他文件，请稍候再试"
             else pending = pending + uris
             return
         }
@@ -148,7 +148,7 @@ internal fun <T> withCopy(app: Application, uri: Uri, id: String, name: String, 
         dir.mkdirs()
         val tmp = File(dir, name)
         app.contentResolver.openInputStream(uri)?.use { input -> tmp.outputStream().use { input.copyTo(it) } }
-            ?: error("读不到这个文件")
+            ?: error("无法读取该文件")
         Result.success(f(tmp))
     } catch (e: Exception) {
         Result.failure(e)

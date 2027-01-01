@@ -20,7 +20,7 @@ fun mimeOf(name: String): String =
 /// for that, in the app's own folder. A name taken there gets a number.
 fun keepFile(context: Context, file: File): KeptFile {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-        val dir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: error("手机存储用不了")
+        val dir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: error("手机存储不可用")
         val to = freeFile(dir, file.name)
         file.copyTo(to)
         return KeptFile(FileProvider.getUriForFile(context, context.packageName + ".files", to), "已收到")
@@ -32,15 +32,15 @@ fun keepFile(context: Context, file: File): KeptFile {
         put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/SnowRemote")
         put(MediaStore.Downloads.IS_PENDING, 1)
     }
-    val uri = cr.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: error("存不进手机的下载文件夹")
+    val uri = cr.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: error("无法保存到系统「下载」文件夹")
     try {
-        (cr.openOutputStream(uri) ?: error("存不进手机的下载文件夹")).use { out -> file.inputStream().use { it.copyTo(out) } }
+        (cr.openOutputStream(uri) ?: error("无法保存到系统「下载」文件夹")).use { out -> file.inputStream().use { it.copyTo(out) } }
         cr.update(uri, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null)
     } catch (e: Exception) {
         cr.delete(uri, null, null)
         throw e
     }
-    return KeptFile(uri, "已存到手机的 下载/SnowRemote")
+    return KeptFile(uri, "已保存至「下载/SnowRemote」")
 }
 
 /// name in dir, or "name (2)" and so on when that is taken.

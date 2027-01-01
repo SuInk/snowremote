@@ -42,9 +42,9 @@ struct SSHStatsStrip: View {
     var body: some View {
         Group {
             if !stats.ok {
-                Text("读不到服务器状态：\(stats.error ?? "")").lineLimit(1)
+                Text("无法读取服务器状态：\(stats.error ?? "")").lineLimit(1)
             } else if !stats.usage {
-                Text("只有 Linux 和 Mac 服务器能显示资源占用")
+                Text("仅支持显示 Linux 和 macOS 服务器的资源占用")
             } else {
                 HStack(spacing: 12) {
                     meter("CPU", stats.cpu < 0 ? nil : stats.cpu / 100)

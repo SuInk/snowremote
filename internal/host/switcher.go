@@ -119,7 +119,7 @@ func (c *clientConn) closeWindow(req protocol.CloseWindowRequest, reqID string) 
 		return
 	}
 	if err := cl.CloseWindow(req.WindowID); err != nil {
-		c.sendError(reqID, "close_failed", "这个窗口关不掉")
+		c.sendError(reqID, "close_failed", "无法关闭该窗口")
 		return
 	}
 	open := func() bool {
@@ -132,7 +132,7 @@ func (c *clientConn) closeWindow(req protocol.CloseWindowRequest, reqID string) 
 		stays = open()
 	}
 	if stays {
-		c.sendError(reqID, "close_failed", "窗口还没关，它可能在问要不要保存，打开看看")
+		c.sendError(reqID, "close_failed", "窗口尚未关闭，应用可能正在等待保存确认，请打开窗口查看")
 	}
 	snap, _ := protocol.NewEnvelope(protocol.MsgStateSnapshot, "", c.srv.Snapshot())
 	_ = c.sendEnvelope(snap)

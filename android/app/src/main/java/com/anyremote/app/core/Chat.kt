@@ -180,7 +180,7 @@ class ChatModel private constructor(private val model: AppModel) {
                 gotCount = if (now - gotAt < 60_000) gotCount + 1 else 1
                 gotAt = now
             }
-            val line = if (r.isSuccess) gotLine(from, name, gotCount) else "没收下 $from 发来的 $name"
+            val line = if (r.isSuccess) gotLine(from, name, gotCount) else "接收 $from 发来的 $name 失败"
             showNotice(line)
         }
     }
@@ -223,7 +223,7 @@ class ChatModel private constructor(private val model: AppModel) {
     fun sendFiles(uris: List<Uri>) {
         val core = model.core ?: return
         if (!model.connection.connected) {
-            model.alert = "先连接一台电脑，再发送文件"
+            model.alert = "请先连接电脑再发送文件"
             return
         }
         val host = currentHost()
@@ -236,7 +236,7 @@ class ChatModel private constructor(private val model: AppModel) {
                 sending.withLock {
                     // Another computer was picked while it waited: it isn't for that one.
                     if (!model.connection.connected || currentHost() != host) {
-                        fail(id, "连接断了")
+                        fail(id, "连接已断开")
                         return@withLock
                     }
                     val upload = UUID.randomUUID().toString()

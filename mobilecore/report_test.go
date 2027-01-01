@@ -32,7 +32,7 @@ func TestConnectReportAfterFailure(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	got := c.ConnectReport()
-	if !strings.Contains(got, "没在运行") {
+	if !strings.Contains(got, "未运行") {
 		t.Fatalf("it doesn't say what came of the try: %q", got)
 	}
 	if _, port, _ := net.SplitHostPort(addr); strings.Contains(got, "127.0.0.1") || strings.Contains(got, port) {

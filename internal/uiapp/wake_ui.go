@@ -60,7 +60,7 @@ func (a *App) wakeComputer(hostID, name string) {
 		a.runUI(func() {
 			if err != nil {
 				delete(a.waking, hostID)
-				a.pendingToast = fmt.Sprintf(tr("唤醒「%s」失败：%s"), name, err.Error())
+				a.pendingToast = fmt.Sprintf(tr("唤醒「%s」失败：%s"), name, tr(err.Error()))
 			}
 		})
 	}()

@@ -481,7 +481,7 @@ struct TerminalScreen: View {
     }
 
     private var endedNote: some View {
-        Label("这个终端已经结束", systemImage: "info.circle")
+        Label("该终端会话已结束", systemImage: "info.circle")
             .font(.footnote.weight(.medium))
             .foregroundStyle(.white)
             .padding(.horizontal, 14).padding(.vertical, 8)

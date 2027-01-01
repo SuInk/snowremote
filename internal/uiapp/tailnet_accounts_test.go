@@ -109,14 +109,14 @@ func TestDesktopTailnetAccount(t *testing.T) {
 	snap(t, tt, "desktop_tailnet_signout_ask.png")
 	click("退出")
 	ran("remove 1")
-	see("登录 Tailscale", "用自建服务器")
+	see("登录 Tailscale", "使用自建服务器")
 	if a.settings.TailnetLogin != "" || a.prefsSub != "account" {
 		t.Fatalf("remembers %q on %q", a.settings.TailnetLogin, a.prefsSub)
 	}
 	snap(t, tt, "desktop_tailnet_out.png")
 
-	click("用自建服务器")
-	see("自建服务器", "填 Headscale 的地址，手机和电脑要填同一个。")
+	click("使用自建服务器")
+	see("自建服务器", "请输入 Headscale 控制服务器地址，电脑与移动端需填写同一地址。")
 	a.tn.ctrlDraft = "hs2.example.com/"
 	tt.Frame()
 	snap(t, tt, "desktop_tailnet_add.png")

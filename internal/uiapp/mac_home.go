@@ -524,7 +524,7 @@ func (a *App) renderHomeSideConn(c *ui.Context, d sideDevice) {
 func (a *App) renderHomeSideStats(c *ui.Context, d sideDevice, w float32) {
 	t := c.Theme()
 	if !a.showsStats(d) {
-		msg := tr("它上线后这里显示实时性能")
+		msg := tr("设备上线后可查看实时性能")
 		if d.kind == devPC && a.conn != nil && a.sideConnected(d.pc) {
 			msg = tr("这台电脑暂不支持性能监控")
 		}
@@ -547,7 +547,7 @@ func (a *App) renderHomeSideFiles(c *ui.Context, d sideDevice) {
 	if !connected {
 		ui.Column(c.Key("home-side-files-away")).Grow(1).Basis(0).FillWidth().Center().Padding(0, 20).Gap(8).Children(func() {
 			sf(c, "folder", svgFolder, 22).Color(t.TextMuted)
-			ui.Text(c, tr("它上线后才能看它的文件")).FontSize(12.5).TextColor(t.TextMuted).TextAlign(ui.Center)
+			ui.Text(c, tr("设备上线后可浏览文件")).FontSize(12.5).TextColor(t.TextMuted).TextAlign(ui.Center)
 		})
 		return
 	}
@@ -562,7 +562,7 @@ func (a *App) renderHomeSidePorts(c *ui.Context, d sideDevice) {
 	if !connected {
 		ui.Column(c.Key("home-side-ports-away")).Grow(1).Basis(0).FillWidth().Center().Padding(0, 20).Gap(8).Children(func() {
 			sf(c, "arrow.left.arrow.right", svgArrows, 22).Color(t.TextMuted)
-			ui.Text(c, tr("先连上一台电脑")).FontSize(12.5).TextColor(t.TextMuted).TextAlign(ui.Center)
+			ui.Text(c, tr("请先连接电脑")).FontSize(12.5).TextColor(t.TextMuted).TextAlign(ui.Center)
 		})
 		return
 	}
@@ -853,7 +853,7 @@ func (a *App) renderHomeTerminalsSection(c *ui.Context, d sideDevice, tiles []ho
 	connected := d.kind == devPC && a.conn != nil && a.sideConnected(d.pc)
 	title := tr("活动终端")
 	if !connected {
-		title = tr("上次开着的终端")
+		title = tr("上次打开的终端")
 	}
 	ui.Column(c.Key("home-tiles")).Width(w).Gap(10).Padding(2, 0, 0, 0).Children(func() {
 		ui.Row(c).FillWidth().Height(28).Gap(8).AlignItems(ui.Center).Children(func() {

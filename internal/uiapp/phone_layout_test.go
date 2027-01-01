@@ -116,9 +116,9 @@ func TestNarrowWindowLikePhone(t *testing.T) {
 	// Not connected, it is still listed: one click connects and is back in it, not in the list.
 	id := a.snapshot.Sessions[0].SessionID
 	a.disconnectRemote()
-	until("the terminal from last time", func() bool { return tt.HasText("添加应用") && tt.HasText("上次开着") && tt.HasText("连接") })
+	until("the terminal from last time", func() bool { return tt.HasText("添加应用") && tt.HasText("上次打开") && tt.HasText("连接") })
 	snap(t, tt, "phone_terminals_last.png")
-	click("上次开着")
+	click("上次打开")
 	until("back in the terminal", func() bool { return a.termConn != nil && a.activeTermID == id && tt.HasText("执行") })
 	click("返回")
 	until("the list again", func() bool { return !a.phoneTermOpen() && listed() })
@@ -131,10 +131,10 @@ func TestNarrowWindowLikePhone(t *testing.T) {
 	until("a stale terminal", func() bool { return tt.HasText("旧终端") })
 	click("旧终端")
 	until("saying it ended", func() bool {
-		return a.conn != nil && tt.HasText("「旧终端」已经结束了，可以新建一个。") && !a.phoneTermOpen()
+		return a.conn != nil && tt.HasText("终端「旧终端」已结束，请新建终端会话。") && !a.phoneTermOpen()
 	})
 	a.errorBanner = ""
-	until("the strip gone", func() bool { return !tt.HasText("已经结束了") })
+	until("the strip gone", func() bool { return !tt.HasText("已结束，请新建") })
 
 	until("工作台 shows apps and connected state", func() bool { return tt.HasText("添加应用") && tt.HasText("已连接") })
 	snap(t, tt, "phone_windows.png")

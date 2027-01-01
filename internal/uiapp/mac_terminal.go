@@ -279,7 +279,7 @@ func (a *App) askKillTerm(s protocol.TermSessionInfo) {
 
 func (a *App) renderTermEndSheet(c *ui.Context) {
 	ask := &a.termEnd
-	macDialog(c, &ask.open, fmt.Sprintf(tr("结束「%s」？"), ask.name), tr("里面正在运行的程序也会停下。"), func() {
+	macDialog(c, &ask.open, fmt.Sprintf(tr("结束「%s」？"), ask.name), tr("该终端内正在运行的进程将一并终止。"), func() {
 		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Spacer(c)
 			if macButton(c.Key("termend-cancel"), tr("取消"), false).Clicked() {

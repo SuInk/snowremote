@@ -416,7 +416,7 @@ func (a *App) renderDesktopWindowsHome(c *ui.Context, q string) {
 					rest = append(rest, it)
 				}
 			}
-			section(hc.id+"-you", tr("等你处理"), hc, waiting, nil)
+			section(hc.id+"-you", tr("待处理"), hc, waiting, nil)
 			if launch == nil && len(wins)+len(others) == 0 {
 				launch = func() {}
 			}
@@ -481,7 +481,7 @@ func (a *App) buildHomeAppsMenu(m *ui.Menu, comps []homeComputer) {
 		}
 	}
 	m.Separator()
-	m.Item(tr("其他应用打开后才能添加")).Disabled(true)
+	m.Item(tr("启动其他应用后可在此添加")).Disabled(true)
 }
 
 // tileGrid lays n tiles out in rows, three across in a usual window.

@@ -137,7 +137,7 @@ class DesktopSession(val host: SshHost, private val core: Core, private val scop
                     phase = Phase.CONNECTED
                 }
                 r.code == "need-password" || r.code == "auth" -> {
-                    askPassword = if (r.code == "auth") r.message + "，再输一次" else r.message
+                    askPassword = if (r.code == "auth") r.message + "，请重新输入" else r.message
                     phase = Phase.FAILED
                 }
                 else -> {

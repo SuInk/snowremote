@@ -69,14 +69,14 @@ func (c *Core) ForwardPort(remotePort int) string {
 
 func (c *Core) forwardPort(remotePort int) (int, error) {
 	if remotePort < 1 || remotePort > 65535 {
-		return 0, fmt.Errorf("端口 %d 不对", remotePort)
+		return 0, fmt.Errorf("端口号 %d 无效", remotePort)
 	}
 	c.mu.Lock()
 	host := c.state.Host
 	connected := c.state.Phase == PhaseConnected && c.cli != nil
 	c.mu.Unlock()
 	if !connected || host.HostID == "" {
-		return 0, errors.New("先连上一台电脑")
+		return 0, errors.New("请先连接电脑")
 	}
 
 	c.fwd.mu.Lock()
@@ -191,12 +191,12 @@ func (c *Core) clientFor(hostID string) (*clientconn.Client, error) {
 		c.mu.Unlock()
 		if cli != nil && st.Phase == PhaseConnected {
 			if st.Host.HostID != hostID {
-				return nil, errors.New("现在连着的是另一台电脑")
+				return nil, errors.New("当前已连接到另一台电脑")
 			}
 			return cli, nil
 		}
 		if time.Now().After(deadline) {
-			return nil, errors.New("没连上电脑")
+			return nil, errors.New("未连接到电脑")
 		}
 		time.Sleep(250 * time.Millisecond)
 	}

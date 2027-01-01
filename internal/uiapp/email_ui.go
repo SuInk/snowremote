@@ -63,7 +63,7 @@ func (a *App) openEmailSignIn() {
 	a.acctSignupMode = false
 	a.openSignIn()
 	a.signInMore = true
-	a.acctErr, a.acctNote = "", tr("邮箱已确认，输入密码登录吧")
+	a.acctErr, a.acctNote = "", tr("邮箱已验证，请输入密码登录")
 }
 
 func (a *App) setEmailMode(m string) {
@@ -120,7 +120,7 @@ func (a *App) submitEmail() {
 		}, func(err error) {
 			if errors.Is(err, account.ErrEmailUnverified) {
 				a.emailUnverified, a.emailSentTo = true, email
-				a.acctErr = tr("邮箱还没验证：打开验证邮件里的链接后再登录。")
+				a.acctErr = tr("邮箱尚未验证：请先打开验证邮件中的链接后再登录。")
 				return
 			}
 			if err == nil {
@@ -196,13 +196,13 @@ func macOr2(mac, phone ui.Color) ui.Color {
 func (a *App) emailTitle() (title, note string) {
 	switch {
 	case a.emailSent == "verify":
-		return tr("查收验证邮件"), fmt.Sprintf(tr("验证邮件已发到 %s，点邮件里的链接后再登录。"), a.emailSentTo)
+		return tr("查收验证邮件"), fmt.Sprintf(tr("验证邮件已发送至 %s，请点击邮件中的验证链接后再登录。"), a.emailSentTo)
 	case a.emailSent == "reset":
-		return tr("查收邮件"), fmt.Sprintf(tr("重设密码的链接已发到 %s，去邮箱打开链接设置新密码。"), a.emailSentTo)
+		return tr("查收邮件"), fmt.Sprintf(tr("密码重置链接已发送至 %s，请打开邮件中的链接设置新密码。"), a.emailSentTo)
 	case a.emailMode == "register":
-		return tr("用邮箱注册"), tr("注册后去邮箱点验证链接，验证过才能登录。")
+		return tr("用邮箱注册"), tr("注册后请前往邮箱点击验证链接，完成验证后即可登录。")
 	case a.emailMode == "forgot":
-		return tr("重设密码"), tr("填写注册时的邮箱，我们会发一个设置新密码的链接。")
+		return tr("重设密码"), tr("输入注册时使用的邮箱，我们将向该邮箱发送密码重置链接。")
 	}
 	return tr("登录 SnowRemote"), tr("同一账号设备自动互信；跨网搭配内置 Tailscale")
 }

@@ -62,7 +62,7 @@ fun ComputerToolsHost(model: AppModel) {
     tools.confirming?.let { a ->
         AlertDialog(
             onDismissRequest = { tools.confirming = null },
-            title = { Text("让「$name」${a.title}？") },
+            title = { Text("确认对「$name」执行「${a.title}」？") },
             text = { Text(a.confirm.orEmpty()) },
             confirmButton = { TextButton(onClick = { tools.confirming = null; tools.power(a) }) { Text(a.title, color = MaterialTheme.colorScheme.error) } },
             dismissButton = { TextButton(onClick = { tools.confirming = null }) { Text("取消") } },

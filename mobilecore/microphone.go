@@ -40,10 +40,10 @@ func (c *Core) startMicrophone(hostID string, rate int) (*Microphone, error) {
 	cli, enabled, id := c.cli, c.state.Host.Microphone, c.state.Host.HostID
 	c.mu.Unlock()
 	if hostID != "" && hostID != id {
-		return nil, errors.New("连接已切换，请重新确认传音")
+		return nil, errors.New("连接已切换，请重新开启麦克风")
 	}
 	if cli == nil || !enabled {
-		return nil, errors.New("这台电脑还不能用手机当麦克风，请更新它的 SnowRemote")
+		return nil, errors.New("远端电脑当前版本不支持远程麦克风，请先更新电脑端 SnowRemote")
 	}
 	m := &Microphone{cli: cli, stream: rand.Text(), frames: make(chan []byte, 4), done: make(chan struct{})}
 	route, err := cli.SendMicrophone(protocol.MicrophonePacket{Action: "start", Stream: m.stream, ID: rand.Text(), Rate: rate})

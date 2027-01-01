@@ -1536,9 +1536,9 @@ func (a *App) renderUnlockSetupSheet(c *ui.Context) {
 	}
 	t := c.Theme()
 	h := a.snapshot.Host
-	note := tr("密码加密存在那台电脑上，本机只留钥匙")
+	note := tr("密码加密存储于远端电脑，本机仅保存解密密钥")
 	if h.LoginUser != "" {
-		note = fmt.Sprintf(tr("输入「%s」的登录密码。密码加密存在那台电脑上，本机只留钥匙。"), h.LoginUser)
+		note = fmt.Sprintf(tr("输入「%s」的登录密码。密码加密存储于远端电脑，本机仅保存解密密钥。"), h.LoginUser)
 	}
 	macDialog(c, &a.unlockSheetOpen, tr("免密自动解锁"), note, func() {
 		if a.unlockBannerIsErr && a.unlockBannerMsg != "" {
@@ -1598,10 +1598,10 @@ func (a *App) renderPreviewFootStrip(c *ui.Context, d sideDevice, w float32, con
 		return
 	}
 	ui.Row(c).Width(w).Gap(8).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, tr("把文件拖到画面上，就能发过去")).FontSize(12.5).TextColor(t.TextMuted).Grow(1).MinWidth(0).SingleLine()
+		ui.Text(c, tr("将文件拖入画面即可发送至远端电脑")).FontSize(12.5).TextColor(t.TextMuted).Grow(1).MinWidth(0).SingleLine()
 		if barButton(c, "dev-foot-clip", "doc.on.clipboard", svgClipboard, tr("发送剪贴板"), "").Clicked() {
 			a.PushClipboardToRemote()
-			c.Toast(tr("已把本机剪贴板发到电脑"))
+			c.Toast(tr("已发送本机剪贴板至远端电脑"))
 		}
 	})
 }

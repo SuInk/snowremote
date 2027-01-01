@@ -88,17 +88,17 @@ extension AppModel {
         let priv = keys.first.map(String.init) ?? ""
         let pub = keys.count > 1 ? String(keys[1]) : ""
         return """
-        # 这部手机的公钥：\(pub)
-        # 把它加到电脑或服务器 WireGuard 配置的 [Peer] 里。
+        # 本机公钥：\(pub)
+        # 请将其添加到对端（电脑或服务器）WireGuard 配置的 [Peer] 中。
         [Interface]
         PrivateKey = \(priv)
         Address = 10.8.0.3/24
 
         # 我的电脑
         [Peer]
-        PublicKey = 电脑或服务器的公钥
+        PublicKey = 对端公钥
         AllowedIPs = 10.8.0.0/24
-        Endpoint = 电脑或服务器的地址:51820
+        Endpoint = 对端地址:51820
         PersistentKeepalive = 25
 
         """
@@ -132,7 +132,7 @@ struct WireGuardSection: View {
                 if st.running {
                     ForEach(st.peers ?? []) { p in
                         LabeledContent {
-                            Text(p.online ? "在线" : (p.lastHandshake ?? 0) > 0 ? "不久前" : "没握手")
+                            Text(p.online ? "在线" : (p.lastHandshake ?? 0) > 0 ? "近期活跃" : "未握手")
                                 .font(.footnote)
                                 .foregroundStyle(p.online ? Color.green : Color.secondary)
                         } label: {
@@ -160,7 +160,7 @@ struct WireGuardSection: View {
     @ViewBuilder private func statusRow(_ st: WireGuardStatus) -> some View {
         switch st.state {
         case "running":
-            Label("已连上 · \(st.addresses?.first ?? "")", systemImage: "checkmark.circle.fill")
+            Label("已连接 · \(st.addresses?.first ?? "")", systemImage: "checkmark.circle.fill")
                 .foregroundStyle(.green)
             if let key = st.publicKey {
                 Button {
@@ -176,14 +176,14 @@ struct WireGuardSection: View {
                 .tint(.primary)
             }
         case "error":
-            Text(st.error ?? "出错了").foregroundStyle(.red).font(.footnote)
+            Text(st.error ?? "连接出错").foregroundStyle(.red).font(.footnote)
         case "starting":
             HStack(spacing: 8) {
                 ProgressView()
                 Text("正在启动…").foregroundStyle(.secondary)
             }
         default:
-            Text(model.wireguardConfig.isEmpty ? "还没有配置" : "已关闭").foregroundStyle(.secondary)
+            Text(model.wireguardConfig.isEmpty ? "尚未配置" : "已关闭").foregroundStyle(.secondary)
         }
     }
 }
@@ -237,7 +237,7 @@ struct WireGuardEditor: View {
                         Label("导入 .conf 文件", systemImage: "square.and.arrow.down")
                     }
                     Spacer()
-                    Button("用模板") { text = AppModel.wireguardTemplate() }
+                    Button("填入模板") { text = AppModel.wireguardTemplate() }
                 }
             }
             .fileImporter(isPresented: $importing, allowedContentTypes: [.data, .plainText]) { result in

@@ -146,7 +146,7 @@ struct SSHCredentialsView: View {
 
             Section {
                 if creds.passwords.isEmpty {
-                    Text("没有记住的密码").foregroundStyle(Color.secondary)
+                    Text("暂无已保存的密码").foregroundStyle(Color.secondary)
                 }
                 ForEach(creds.passwords) { p in
                     NavigationLink {
@@ -170,9 +170,9 @@ struct SSHCredentialsView: View {
                     }
                 }
             } header: {
-                Text("服务器的密码")
+                Text("服务器密码")
             } footer: {
-                if !creds.passwords.isEmpty { Text("只存在这台手机上；点击可修改密码，左滑可以删除。") }
+                if !creds.passwords.isEmpty { Text("密码仅保存在本机钥匙串中；轻点可修改，左滑可删除。") }
             }
 
             Section {
@@ -196,7 +196,7 @@ struct SSHCredentialsView: View {
             } header: {
                 Text("SSH 密钥")
             } footer: {
-                Text("把公钥加到服务器的 ~/.ssh/authorized_keys，登录就不用密码。")
+                Text("将公钥添加到服务器的 ~/.ssh/authorized_keys 即可免密登录。")
             }
 
             Section {
@@ -229,7 +229,7 @@ struct SSHCredentialsView: View {
                 loadComputers()
             }
         } message: { _ in
-            Text("以后不能自动解锁这台电脑。")
+            Text("删除后将无法自动解锁该电脑。")
         }
         .alert(
             "删除「\(forgetting?.label ?? "")」的密码？",
@@ -395,7 +395,7 @@ private struct TrustedServers: View {
         List {
             Section {
                 if creds.known.isEmpty {
-                    Text("还没有信任的服务器").foregroundStyle(Color.secondary)
+                    Text("暂无信任的服务器").foregroundStyle(Color.secondary)
                 }
                 ForEach(creds.known) { s in
                     VStack(alignment: .leading, spacing: 2) {
@@ -438,7 +438,7 @@ private struct SSHKeyDetail: View {
             } header: {
                 Text("公钥")
             } footer: {
-                Text("把这一行加到服务器的 ~/.ssh/authorized_keys 里，就能用这把密钥登录。")
+                Text("将以上公钥添加到服务器的 ~/.ssh/authorized_keys 即可使用此密钥登录。")
             }
             Section {
                 LabeledContent("类型", value: key.type)
@@ -471,7 +471,7 @@ private struct SSHAddKeySheet: View {
         NavigationStack {
             Form {
                 Section {
-                    TextField("名字（可不填）", text: $name)
+                    TextField("名称（选填）", text: $name)
                 }
                 Section {
                     TextEditor(text: $text)
@@ -492,10 +492,10 @@ private struct SSHAddKeySheet: View {
                 } header: {
                     Text("私钥")
                 } footer: {
-                    Text("以 -----BEGIN 开头的整段内容，比如电脑上的 ~/.ssh/id_ed25519。")
+                    Text("粘贴以 -----BEGIN 开头的完整私钥内容（如 ~/.ssh/id_ed25519）。")
                 }
                 Section {
-                    SecureField("密钥的密码（没有就不填）", text: $passphrase)
+                    SecureField("私钥口令（无口令可留空）", text: $passphrase)
                 }
                 if let error {
                     Section { Text(error).foregroundStyle(Color.red) }
@@ -526,7 +526,7 @@ private struct SSHAddKeySheet: View {
                     text = s
                     if name.isEmpty { name = url.lastPathComponent }
                 } else {
-                    error = "读不了这个文件"
+                    error = "无法读取该文件"
                 }
             }
         }

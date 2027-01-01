@@ -347,8 +347,8 @@ private struct MyDevicesView: View {
                         HeadscaleSignInView()
                     } label: {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("用自建服务器")
-                            Text("自己用 Headscale 搭的").font(.footnote).foregroundStyle(Color.secondary)
+                            Text("使用自建服务器")
+                            Text("自建 Headscale 控制服务器").font(.footnote).foregroundStyle(Color.secondary)
                         }
                     }
                     .disabled(model.tailnetLeaving)
@@ -764,7 +764,7 @@ private struct SignedInView: View {
                         Text("账号会立即删除，不能恢复。\(max(1, model.account?.devices.count ?? 1)) 台设备都会退出登录。")
                     }
             } footer: {
-                Text("删除账号和里面的所有内容，不能恢复。")
+                Text("永久删除账号及所有关联数据，操作不可恢复。")
             }
         }
         .easyRefresh { await model.refreshAccount(showError: true) }
@@ -844,7 +844,7 @@ private struct AccountDevicesSection: View {
                         }
                         Spacer(minLength: 8)
                         if !d.isSelf {
-                            Button("踢出", role: .destructive) { kicking = d }
+                            Button("移除", role: .destructive) { kicking = d }
                                 .buttonStyle(.borderless)
                                 .font(.subheadline)
                                 .disabled(model.accountBusy)
@@ -852,7 +852,7 @@ private struct AccountDevicesSection: View {
                     }
                     .swipeActions {
                         if !d.isSelf {
-                            Button("踢出登录", role: .destructive) { kicking = d }
+                            Button("移除设备", role: .destructive) { kicking = d }
                         }
                     }
                 }
@@ -861,10 +861,10 @@ private struct AccountDevicesSection: View {
             } footer: {
                 Text("SnowRemote 账号用于设备自动互信；跨网连接请在「设备互联」使用内置 Tailscale 或 WireGuard。")
             }
-            .alert("踢出「\(kicking.map { let t = model.title($0); return t.isEmpty ? "设备" : t } ?? "")」？",
+            .alert("从账号移除「\(kicking.map { let t = model.title($0); return t.isEmpty ? "设备" : t } ?? "")」？",
                    isPresented: Binding(get: { kicking != nil }, set: { if !$0 { kicking = nil } })) {
                 Button("取消", role: .cancel) {}
-                Button("踢出登录", role: .destructive) {
+                Button("移除", role: .destructive) {
                     if let d = kicking { Task { await model.removeFromAccount(d) } }
                 }
             } message: {
@@ -972,7 +972,7 @@ private struct SignInMethodsSection: View {
             if adding {
                 Text(say("绑定另一账号的登录方式，验证后可选择是否合并。", "Choose how you sign in to your other account. After verification, you can decide whether to merge."))
             } else {
-                Text(ids.count <= 1 ? say("绑定后，用哪个登录都是这个账号", "All linked methods sign in to this account.") : say("左滑解绑，至少留一种", "Swipe left to unlink. Keep at least one sign-in method."))
+                Text(ids.count <= 1 ? say("已绑定的任意登录方式均可登录此账号", "All linked methods sign in to this account.") : say("左滑可解绑，至少需保留一种登录方式", "Swipe left to unlink. Keep at least one sign-in method."))
             }
         }
         .task { await model.fetchAccountProviders() }
@@ -1170,7 +1170,7 @@ private struct ApprovalRow: View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(approval.deviceName.isEmpty ? "新设备" : approval.deviceName)
-                Text("核对那台设备上的数字").font(.footnote).foregroundStyle(.secondary)
+                Text("请核对请求设备上的验证码").font(.footnote).foregroundStyle(.secondary)
             }
             Spacer()
             Text(approval.code)
@@ -1193,7 +1193,7 @@ private struct ChangePasswordSheet: View {
         NavigationStack {
             Form {
                 Section {
-                    SecureField("现在的密码", text: $old).textContentType(.password)
+                    SecureField("当前密码", text: $old).textContentType(.password)
                     SecureField("新密码（至少 8 位）", text: $new).textContentType(.newPassword)
                 } footer: {
                     if let err = model.accountError { Text(err).foregroundStyle(.red) }
@@ -1325,7 +1325,7 @@ struct SignInForm: View {
         if !sentTo.isEmpty { email = sentTo }
         sent = nil
         password = ""
-        note = "邮箱已确认，输入密码登录吧"
+        note = "邮箱已验证，请输入密码登录"
     }
 
     @ViewBuilder private var formSections: some View {
@@ -1364,7 +1364,7 @@ struct SignInForm: View {
                         .textContentType(mode == .signIn ? .password : .newPassword)
                 }
                 if mode == .register {
-                    SecureField("再输一次", text: $password2).textContentType(.newPassword)
+                    SecureField("再次输入密码", text: $password2).textContentType(.newPassword)
                 }
             } else {
                 TextField("用户名", text: $username)
@@ -1374,7 +1374,7 @@ struct SignInForm: View {
                 SecureField(mode == .signIn ? "密码" : "密码（至少 8 位）", text: $password)
                     .textContentType(mode == .signIn ? .password : .newPassword)
                 if mode != .signIn {
-                    SecureField("再输一次", text: $password2)
+                    SecureField("再次输入密码", text: $password2)
                         .textContentType(.newPassword)
                 }
             }
@@ -1455,16 +1455,16 @@ struct SignInForm: View {
 
     @ViewBuilder private var footer: some View {
         if let err = model.accountError {
-            Text(model.accountErrorKind == .unverified ? "邮箱还没验证：打开验证邮件里的链接后再登录。" : err).foregroundStyle(.red)
+            Text(model.accountErrorKind == .unverified ? "邮箱尚未验证：请先打开验证邮件中的链接后再登录。" : err).foregroundStyle(.red)
         } else if mode != .signIn, !password2.isEmpty, password != password2 {
-            Text("两次输入的密码不一样").foregroundStyle(.red)
+            Text("两次输入的密码不一致").foregroundStyle(.red)
         } else if let note {
             Text(note).foregroundStyle(.green)
         } else if currentWay == .email {
             switch mode {
             case .signIn: Text("登录同一账号的设备可直接连接")
-            case .register: Text("注册后去邮箱点验证链接，验证过才能登录。")
-            case .reset: Text("填写注册时的邮箱，我们会发一个设置新密码的链接。")
+            case .register: Text("注册后请前往邮箱点击验证链接，完成验证后即可登录。")
+            case .reset: Text("输入注册时使用的邮箱，我们将向该邮箱发送密码重置链接。")
             }
         } else {
             switch mode {
@@ -1493,8 +1493,8 @@ struct SignInForm: View {
                     .font(.system(size: 40))
                     .foregroundStyle(.tint)
                 Text(kind == "verify" ? "查收验证邮件" : "查收邮件").font(.title3.weight(.semibold))
-                Text(kind == "verify" ? "验证邮件已发到 \(sentTo)，点邮件里的链接后再登录。"
-                    : "重设密码的链接已发到 \(sentTo)，去邮箱打开链接设置新密码。")
+                Text(kind == "verify" ? "验证邮件已发送至 \(sentTo)，请点击邮件中的验证链接后再登录。"
+                    : "密码重置链接已发送至 \(sentTo)，请打开邮件中的链接设置新密码。")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -1734,7 +1734,7 @@ private struct SignInHome: View {
 
                 Group {
                     if ways.isEmpty, model.accountProvidersState == .failed {
-                        Button("连不上账号服务，重试") {
+                        Button("无法连接账号服务，点击重试") {
                             Task { await model.retryAccountProviders() }
                         }
                         .font(.subheadline)
@@ -1797,7 +1797,7 @@ private struct SignInHome: View {
                 NavigationLink {
                     OwnNetworksView()
                 } label: {
-                    Text(say("用自己的网络（Headscale、WireGuard 等）", "Use your own network (Headscale, WireGuard…)"))
+                    Text(say("使用自建网络（Headscale、WireGuard 等）", "Use self-hosted network (Headscale, WireGuard…)"))
                         .font(.subheadline)
                 }
                 .padding(.top, 26)
@@ -1851,7 +1851,7 @@ struct ApprovalAlert: ViewModifier {
 
     func body(content: Content) -> some View {
         content.alert(
-            "「\(current?.deviceName.isEmpty == false ? current!.deviceName : "新设备")」想加入你的账号",
+            "「\(current?.deviceName.isEmpty == false ? current!.deviceName : "新设备")」请求加入账号",
             isPresented: Binding(get: { current != nil }, set: { if !$0, let c = current { dismissed.insert(c.id) } })
         ) {
             if let a = current {
@@ -1860,7 +1860,7 @@ struct ApprovalAlert: ViewModifier {
                 Button("稍后", role: .cancel) { dismissed.insert(a.id) }
             }
         } message: {
-            Text("先确认那台设备上显示的也是 \(current?.code ?? "")。")
+            Text("请先确认对方设备上显示的验证码同样为 \(current?.code ?? "")。")
         }
     }
 }
@@ -2072,7 +2072,7 @@ private struct ProfileEditSheet: View {
             // Photos are often HEIC, which the core can't read: hand it a JPEG.
             guard let data = try? await item.loadTransferable(type: Data.self),
                   let jpeg = UIImage(data: data)?.jpegData(compressionQuality: 0.9) else {
-                photoError = "读不到这张照片，请换一张试试"
+                photoError = "无法读取所选图片，请更换其他图片重试"
                 return
             }
             _ = await model.setAccountAvatar(jpeg)
@@ -2098,13 +2098,13 @@ private struct NotificationSettingsView: View {
     var body: some View {
         Form {
             Section {
-                Toggle(say("连接到电脑时通知", "When connected to a computer"), isOn: $connections)
-                Toggle(say("收到消息时通知", "When a message arrives"), isOn: $messages)
-                Toggle(say("收到文件时通知", "When a file arrives"), isOn: $files)
+                Toggle(say("连接到电脑时通知", "Connection alerts"), isOn: $connections)
+                Toggle(say("收到消息时通知", "New messages"), isOn: $messages)
+                Toggle(say("收到文件时通知", "Incoming files"), isOn: $files)
             }
             Section(say("应用内提醒", "In-app alerts")) {
-                Toggle(say("有新公告时通知", "When there’s a new announcement"), isOn: $inbox.announceAlerts)
-                Toggle(say("收到反馈回复时通知", "When someone replies to my feedback"), isOn: $inbox.replyAlerts)
+                Toggle(say("有新公告时通知", "New announcements"), isOn: $inbox.announceAlerts)
+                Toggle(say("收到反馈回复时通知", "Feedback replies"), isOn: $inbox.replyAlerts)
             }
             Section {
                 if let url = URL(string: UIApplication.openNotificationSettingsURLString) {

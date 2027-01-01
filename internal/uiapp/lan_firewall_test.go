@@ -33,7 +33,7 @@ func (f *fakeFirewall) install(t *testing.T) {
 // TestLANFirewallAsk: the question adds the rule or is closed, doesn't come back, waits for the one
 // about administrators' windows, and goes away by itself once nothing is in the way.
 func TestLANFirewallAsk(t *testing.T) {
-	const asks = "让同一网络里的设备能连上这台电脑？"
+	const asks = "允许同一局域网内的设备连接这台电脑？"
 	for _, yes := range []bool{true, false} {
 		f := &fakeFirewall{}
 		f.state.Store(int32(platform.LANBlocked))
@@ -84,7 +84,7 @@ func TestLANFirewallAsk(t *testing.T) {
 
 // TestLANFirewallSetting: 设置 says so while the firewall is in the way, and only then.
 func TestLANFirewallSetting(t *testing.T) {
-	const title = "被 Windows 防火墙挡住了"
+	const title = "已受 Windows 防火墙拦截"
 	f := &fakeFirewall{}
 	f.state.Store(int32(platform.LANClosed))
 	f.install(t)

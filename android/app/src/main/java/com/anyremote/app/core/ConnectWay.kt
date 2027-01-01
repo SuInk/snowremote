@@ -12,7 +12,7 @@ import androidx.compose.runtime.setValue
 /// How a computer is connected to: SnowRemote on it, or what the system itself has. The iPhone app's is
 /// the same (ConnectWay.swift).
 enum class ConnectWay(val id: String, val title: String) {
-    AUTO("", "自动"), ANYREMOTE("anyremote", "SnowRemote"), VNC("vnc", "屏幕共享（VNC）"), SSH("ssh", "SSH（只有终端）");
+    AUTO("", "自动"), ANYREMOTE("anyremote", "SnowRemote"), VNC("vnc", "屏幕共享（VNC）"), SSH("ssh", "SSH（仅终端）");
 
     companion object {
         fun of(id: String?): ConnectWay = entries.firstOrNull { it.id == id } ?: AUTO

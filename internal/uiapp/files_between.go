@@ -41,9 +41,9 @@ func (g *gotFiles) add(path string, now time.Time) {
 func (g *gotFiles) text() (title, body string) {
 	last := filepath.Base(g.paths[len(g.paths)-1])
 	if n := len(g.paths); n > 1 {
-		return fmt.Sprintf(tr("%s 发来 %d 个文件"), g.name, n), fmt.Sprintf(tr("%s 等，点一下在文件夹中显示"), last)
+		return fmt.Sprintf(tr("%s 发来 %d 个文件"), g.name, n), fmt.Sprintf(tr("%s 等，点击在文件夹中显示"), last)
 	}
-	return fmt.Sprintf(tr("%s 发来一个文件"), g.name), fmt.Sprintf(tr("%s，点一下在文件夹中显示"), last)
+	return fmt.Sprintf(tr("%s 发来一个文件"), g.name), fmt.Sprintf(tr("%s，点击在文件夹中显示"), last)
 }
 
 // noteFileReceived is told by the host of a file a device sends.
@@ -144,7 +144,7 @@ func (a *App) takeOffer(cli *clientconn.Client, id, name string, o protocol.File
 	}
 	a.runUI(func() {
 		if err != nil {
-			a.pendingToast = fmt.Sprintf(tr("%s 发来的文件没收下：%s"), name, tr(err.Error()))
+			a.pendingToast = fmt.Sprintf(tr("接收 %s 发来的文件失败：%s"), name, tr(err.Error()))
 			return
 		}
 		a.gotFile(it, name, false)

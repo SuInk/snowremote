@@ -336,16 +336,16 @@ fun cardsPlaced(rows: List<Pair<String?, List<String>>>, id: String, group: Stri
 class DeletePlan(picked: List<Computer>, current: String, passwords: Set<String> = emptySet()) {
     val computers = picked.filter { (it.saved != null || it.onAccount) && it.id != current }
     val title = if (computers.isEmpty()) "没有可删除的电脑" else "删除 ${computers.size} 台电脑？"
-    val note = if (computers.isEmpty()) "正连着或没存在手机里的电脑不能删。" else (if (computers.any { it.id in passwords }) PASSWORD_TOO else "") +
-        (if (computers.any { it.onAccount }) "会同时从当前账号或设备组中移除。" else "下次要重新连接。") +
-        (picked.size - computers.size).let { if (it > 0) "另有 $it 台正连着或没存在手机里，不删。" else "" }
+    val note = if (computers.isEmpty()) "当前已连接或未保存在本机的电脑无法删除。" else (if (computers.any { it.id in passwords }) PASSWORD_TOO else "") +
+        (if (computers.any { it.onAccount }) "会同时从当前账号或设备组中移除。" else "删除后下次访问需重新连接。") +
+        (picked.size - computers.size).let { if (it > 0) "另有 $it 台处于连接中或未保存在本机，已跳过。" else "" }
 
     companion object {
-        private const val PASSWORD_TOO = "开机密码也会删掉。"
+        private const val PASSWORD_TOO = "已保存的登录密码也将一并删除。"
 
         /// What is said before one computer is deleted.
         fun note(c: Computer, password: Boolean) =
-            (if (password) PASSWORD_TOO else "") + if (c.onAccount) "会同时从当前账号或设备组中移除。" else "下次要重新连接。"
+            (if (password) PASSWORD_TOO else "") + if (c.onAccount) "会同时从当前账号或设备组中移除。" else "删除后下次访问需重新连接。"
     }
 }
 
@@ -433,7 +433,7 @@ data class ConnectFailure(
                 say("请确认电脑和本机上的 SnowRemote 都已更新，再重新连接。", "Check that SnowRemote is up to date on both devices, then reconnect."),
                 answered = true, download = Download.DESKTOP,
             )
-            listOf("被允许", "不能确认", "还没在", "还没允许", "匹配码", "配对码", "同一账号").any { it in message } -> approvalRequired()
+            listOf("被允许", "不能确认", "还没在", "还没允许", "尚未获", "匹配码", "配对码", "同一账号").any { it in message } -> approvalRequired()
             "没有人点允许" in message -> ConnectFailure(
                 say("授权超时", "Approval timed out"),
                 say("电脑未在规定时间内确认连接。请重新连接并在电脑上点「允许」。", "No one approved the request in time. Reconnect and click Allow on the computer."),
@@ -443,7 +443,7 @@ data class ConnectFailure(
                 val noCooldown = "太旧" in message || "版本" in message
                 ConnectFailure(
                     say("连接失败", "Connection failed"), message,
-                    if (noCooldown) "" else say("登录同一账号后可直接连接；若仅在电脑弹窗确认，请过半分钟再点「重新连接」。", "Sign in to the same account to connect right away, or wait half a minute to ask again."),
+                    if (noCooldown) "" else say("登录同一账号后可直接连接；若使用局域网弹窗确认，请等待 30 秒后点「重新连接」。", "Sign in to the same account to connect directly, or wait 30 seconds before trying again."),
                     offerSignIn = !noCooldown, answered = true,
                 )
             }
@@ -454,7 +454,7 @@ data class ConnectFailure(
                 // Older cores only sent the message.
                 if (s.updateTarget == "host" || (s.updateTarget.isEmpty() && "电脑" in s.errorMessage)) {
                     ConnectFailure(
-                        say("请更新电脑端", "Update the computer"),
+                        say("请更新电脑端", "Update desktop app"),
                         say("请在这台电脑上安装最新版 SnowRemote，然后重新连接。", "Install the latest SnowRemote on this computer, then reconnect."),
                         say("在电脑上访问 snowremote.com 下载，无需删除已保存的设备。", "Visit snowremote.com on the computer. You can keep your saved devices."),
                         answered = true, download = Download.DESKTOP,
@@ -473,15 +473,15 @@ data class ConnectFailure(
             )
             Mobilecore.ErrCodeNotOnAccount -> approvalRequired()
             Mobilecore.ErrCodeWrongHost -> ConnectFailure(
-                say("不是这台", "Not this one"), say("这个地址上不是你要连的电脑，已停止连接。", "Another computer answered at this address, so it stopped."),
-                say("电脑重装过的话，删掉它再重新添加。", "If you reinstalled the computer, delete it here and add it again."),
+                say("主机身份不匹配", "Host identity mismatch"), say("该地址响应的设备与目标电脑身份不符，已中止连接。", "A different computer responded at this address. Connection stopped."),
+                say("若该电脑近期重装过系统或客户端，请将其移除后重新添加。", "If SnowRemote was reinstalled on that computer, remove it here and add it again."),
                 offerFeedback = true,
             )
             Mobilecore.ErrCodeDenied -> denied(s.errorMessage)
-            Mobilecore.ErrCodeSelf -> ConnectFailure(say("连接失败", "Connection failed"), say(s.errorMessage.removePrefix("连不上：").removePrefix("连接失败："), "That is this phone."), "")
+            Mobilecore.ErrCodeSelf -> ConnectFailure(say("连接失败", "Connection failed"), say(s.errorMessage.removePrefix("连不上：").removePrefix("连接失败："), "Cannot connect to this device itself."), "")
             else -> {
                 val t = s.errorMessage.removePrefix("连不上：").removePrefix("连接失败：")
-                val reachedHost = "没在运行" in t
+                val reachedHost = "没在运行" in t || "未运行" in t
                 if (s.errorCode == Mobilecore.ErrCodeNetwork && s.endpoint.isEmpty()) {
                     ConnectFailure(
                         say("未找到可用地址", "No reachable address"),

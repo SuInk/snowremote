@@ -103,7 +103,7 @@ final class AppleAuth: NSObject, ASAuthorizationControllerDelegate, ASAuthorizat
         let code = cred?.authorizationCode.flatMap { String(data: $0, encoding: .utf8) } ?? ""
         Task { @MainActor in
             if token.isEmpty {
-                self.finish(.failure(NSError(domain: "AnyRemote", code: 0, userInfo: [NSLocalizedDescriptionKey: "Apple 没有给出登录凭证，请重试"])))
+                self.finish(.failure(NSError(domain: "AnyRemote", code: 0, userInfo: [NSLocalizedDescriptionKey: "未获取到 Apple 登录凭证，请重试"])))
             } else {
                 self.finish(.success((token, code)))
             }

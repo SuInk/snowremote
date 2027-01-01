@@ -99,7 +99,7 @@ func (a *App) computerSections() []computerSection {
 func (a *App) buildDeviceSortMenu(m *ui.Menu) {
 	cur := a.deviceSort()
 	for _, ch := range []sortChoice{
-		{sortRecent, tr("最近用过")}, {sortByName, tr("名称")}, {sortOnline, tr("在线的在前")}, {sortByHand, tr("自己拖动排")},
+		{sortRecent, tr("最近使用")}, {sortByName, tr("名称")}, {sortOnline, tr("在线优先")}, {sortByHand, tr("手动排序")},
 	} {
 		if m.Item(ch.label).Checked(ch.id == cur).Chosen() {
 			a.settings.DeviceSort = ch.id

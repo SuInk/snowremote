@@ -496,7 +496,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                         privacyFailures++
                         say(msg, "The privacy screen is off. The desktop is visible on the computer.")
                     }
-                    "launch_failed" -> "没打开：$msg"
+                    "launch_failed" -> "启动失败：$msg"
                     "stream_start_failed" -> "已连接，画面启动失败。$msg"
                     else -> msg
                 }
@@ -621,7 +621,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     /// named: what to call it on this phone, once connected; "" its own name.
     fun connectTo(address: String, named: String = ""): String? {
         val ep = Mobilecore.addressEndpoint(address)
-        if (ep.isEmpty()) return "这不像一个地址，应该像 10.147.17.20 这样"
+        if (ep.isEmpty()) return "地址格式无效，示例：10.147.17.20"
         streaming = null
         connect(ep, ask = true)
         wantedName = named.trim()
@@ -760,7 +760,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             // Discovery may have dropped the computer while approval was pending.
             connectPrompt = ConnectPrompt(name, f) { connect(s.endpoint, id, ask = true) }
         } else {
-            alert = "连接失败 $name：${f.reason}" + if (f.tip.isEmpty()) "" else "\n${f.tip}"
+            alert = "无法连接 $name：${f.reason}" + if (f.tip.isEmpty()) "" else "\n${f.tip}"
         }
     }
 
@@ -1089,7 +1089,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         wantedTerminal = null
         tab = Tab.TERMINALS
         val t = s.sessions.firstOrNull { it.sessionId == want.id && it.running }
-        if (t != null) openTerminal(t) else alert = "「${want.name}」已经结束了，可以新建一个。"
+        if (t != null) openTerminal(t) else alert = "终端「${want.name}」已结束，请新建终端会话。"
     }
 
     private fun openCreated(s: StateSnapshot) {

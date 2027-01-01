@@ -72,7 +72,7 @@ class AppLinks private constructor(private val model: AppModel) {
             model.switchTo(computer)
         } else {
             pending = null
-            model.alert = "没找到${link.hostName.ifEmpty { "这台电脑" }}，先在「电脑」里连上它"
+            model.alert = "未找到${link.hostName.ifEmpty { "该电脑" }}，请先在「电脑」页连接该设备"
         }
     }
 
@@ -91,7 +91,7 @@ class AppLinks private constructor(private val model: AppModel) {
             ?: if (p.launched || model.installedApps.any { it.id == p.link.appId }) AppEntry(id = p.link.appId, name = p.link.appName) else null
         if (entry == null) {
             pending = null
-            model.alert = "电脑上没有 ${p.link.appName}"
+            model.alert = "远端电脑未安装 ${p.link.appName}"
             return
         }
         val w = entry.windows.sortedBy { if (it.focused) 0 else if (it.minimized) 2 else 1 }.firstOrNull()
@@ -108,7 +108,7 @@ class AppLinks private constructor(private val model: AppModel) {
             }
             System.currentTimeMillis() - p.since > 25_000 -> {
                 pending = null
-                model.alert = "${p.link.appName} 没有打开窗口"
+                model.alert = "${p.link.appName} 未打开任何窗口"
             }
             else -> model.viewModelScope.launch { delay(800); model.refreshState() }
         }

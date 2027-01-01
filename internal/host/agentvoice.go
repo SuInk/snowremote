@@ -38,9 +38,9 @@ func (c *clientConn) agentVoice(req protocol.AgentVoice) {
 		return
 	}
 	res := protocol.AgentVoiceResult{ID: req.ID}
-	err := errors.New("没有这个终端")
+	err := errors.New("未找到该终端会话")
 	if len(req.Audio) > protocol.MaxVoiceBytes {
-		err = errors.New("录音太长，分几段说")
+		err = errors.New("录音时长超出限制，请分段录制")
 	} else if sess, ok := c.srv.pty.Get(req.SessionID); ok {
 		if len(req.Audio) > 0 {
 			err = sess.SendVoice(req.Audio, "."+req.Format)
@@ -63,11 +63,11 @@ func (s *Server) windowVoice(req protocol.AgentVoice) protocol.AgentVoiceResult 
 	res := protocol.AgentVoiceResult{ID: req.ID}
 	text := ptymgr.PromptText(req.Text)
 	if text == "" {
-		res.Error = "没听到说话"
+		res.Error = "未检测到语音内容"
 		return res
 	}
 	if l := s.plat.LockStatus(); l.ScreenLocked || l.Secure {
-		res.Error = "电脑锁着，先解锁"
+		res.Error = "电脑当前处于锁屏状态，请先解锁"
 		return res
 	}
 	target := platform.TypingUnknown
@@ -84,10 +84,10 @@ func (s *Server) windowVoice(req protocol.AgentVoice) protocol.AgentVoiceResult 
 	mode := s.windowVoiceMode(req.WindowID)
 	switch {
 	case target == platform.TypingPassword:
-		res.Error = "光标在密码框里，没有填"
+		res.Error = "当前焦点位于密码输入框，已跳过填入"
 		return res
 	case target == platform.TypingNowhere:
-		res.Error = "光标不在输入框里，先点一下输入框"
+		res.Error = "当前焦点不在输入框内，请先点击目标输入框"
 		return res
 	case target == platform.TypingUnknown && !req.Force && mode == "":
 		res.Unsure = true
@@ -109,7 +109,7 @@ func (s *Server) windowVoice(req protocol.AgentVoice) protocol.AgentVoiceResult 
 		}
 	}
 	if err := s.plat.InjectInput(ev); err != nil {
-		res.Error = "没能填进去：" + err.Error()
+		res.Error = "文本输入失败：" + err.Error()
 		return res
 	}
 	res.OK, res.Submitted = true, ev.Submit != protocol.SubmitNone

@@ -60,7 +60,7 @@ fun WireGuardGroup(wg: WireGuardModel) {
                     Text("已开启 · ${st.addresses?.firstOrNull().orEmpty()}", color = Color(0xFF30D158), modifier = Modifier.padding(16.dp, 12.dp))
                     st.publicKey?.let { key ->
                         Divider()
-                        Row2("本机公钥（点一下拷贝）", key.take(10) + "…") { clipboard.setText(AnnotatedString(key)) }
+                        Row2("本机公钥（点击复制）", key.take(10) + "…") { clipboard.setText(AnnotatedString(key)) }
                     }
                     st.peers.orEmpty().forEach { p ->
                         Divider()
@@ -70,15 +70,15 @@ fun WireGuardGroup(wg: WireGuardModel) {
                                 Text(p.allowedIPs?.firstOrNull().orEmpty(), style = small, color = quiet, fontFamily = FontFamily.Monospace)
                             }
                             Text(
-                                if (p.online) "在线" else if ((p.lastHandshake ?: 0) > 0) "不久前" else "没握手",
+                                if (p.online) "在线" else if ((p.lastHandshake ?: 0) > 0) "不久前" else "未握手",
                                 style = small, color = if (p.online) Color(0xFF30D158) else quiet,
                             )
                         }
                     }
                 }
-                "error" -> Text(st.error ?: "出错了", color = MaterialTheme.colorScheme.error, style = small, modifier = Modifier.padding(16.dp))
+                "error" -> Text(st.error ?: "连接出错", color = MaterialTheme.colorScheme.error, style = small, modifier = Modifier.padding(16.dp))
                 "starting" -> Text("正在启动…", color = quiet, modifier = Modifier.padding(16.dp))
-                else -> Text(if (wg.config.isBlank()) "还没有配置" else "已关闭", color = quiet, modifier = Modifier.padding(16.dp))
+                else -> Text(if (wg.config.isBlank()) "尚未配置" else "已关闭", color = quiet, modifier = Modifier.padding(16.dp))
             }
             Divider()
             Row2(if (wg.config.isBlank()) "添加配置…" else "编辑配置…", "", color = MaterialTheme.colorScheme.primary) { editing = true }
@@ -106,7 +106,7 @@ private fun WireGuardEditor(wg: WireGuardModel, close: () -> Unit) {
                 check(n < b.size)
                 String(b, 0, n)
             }
-        }.onSuccess { text = it; error = null }.onFailure { error = "读不到这个文件" }
+        }.onSuccess { text = it; error = null }.onFailure { error = "无法读取该文件" }
     }
     Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         Scaffold(topBar = {
@@ -120,7 +120,7 @@ private fun WireGuardEditor(wg: WireGuardModel, close: () -> Unit) {
                 Row(Modifier.horizontalScroll(rememberScrollState())) {
                     TextButton(onClick = { clipboard.getText()?.text?.let { text = it } }) { Text("粘贴") }
                     TextButton(onClick = { import.launch("*/*") }) { Text("导入 .conf 文件") }
-                    TextButton(onClick = { text = WireGuardModel.template() }) { Text("用模板") }
+                    TextButton(onClick = { text = WireGuardModel.template() }) { Text("填入模板") }
                 }
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(4.dp)) }
                 OutlinedTextField(

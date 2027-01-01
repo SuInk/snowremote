@@ -98,9 +98,9 @@ fun RemoteFilesScreen(model: AppModel) {
         BackHandler(enabled = folder != null && folder.parent.isNotEmpty() && folder.path != folder.home) { rf.load(folder!!.parent) }
         Scaffold(
             topBar = {
-                if (bar.searching) SearchTopBar(bar, "搜索这个文件夹") else ComputerPageBar("电脑文件", model.connection.host.hostname, close) {
-                    IconButton(onClick = { bar.searching = true }) { Icon(Icons.Outlined.Search, "搜索这个文件夹") }
-                    IconButton(onClick = { pick.launch("*/*") }, enabled = folder != null && rf.transfer == null) { Icon(Icons.Outlined.FileUpload, "上传到这个文件夹") }
+                if (bar.searching) SearchTopBar(bar, "搜索当前文件夹") else ComputerPageBar("电脑文件", model.connection.host.hostname, close) {
+                    IconButton(onClick = { bar.searching = true }) { Icon(Icons.Outlined.Search, "搜索当前文件夹") }
+                    IconButton(onClick = { pick.launch("*/*") }, enabled = folder != null && rf.transfer == null) { Icon(Icons.Outlined.FileUpload, "上传至当前文件夹") }
                     Box {
                         IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreHoriz, "更多") }
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
@@ -139,7 +139,7 @@ fun RemoteFilesScreen(model: AppModel) {
                 PathBar(folder, model.lists.fileSort, { model.lists.fileSort = it }) { rf.load(it) }
                 val shown = folder.shown(model.lists.fileSort, showHidden, bar.q)
                 LazyColumn(contentPadding = PaddingValues(bottom = 24.dp), modifier = Modifier.fillMaxSize()) {
-                    if (shown.isEmpty()) item(key = "empty") { Text(if (bar.q.isEmpty()) "空文件夹" else "这个文件夹里没有「${bar.q}」", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 32.dp, vertical = 16.dp)) }
+                    if (shown.isEmpty()) item(key = "empty") { Text(if (bar.q.isEmpty()) "空文件夹" else "当前文件夹内未找到「${bar.q}」", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 32.dp, vertical = 16.dp)) }
                     itemsIndexed(shown, key = { _, it -> "f:" + it.name }) { i, f ->
                         CardPart(i == 0, i == shown.size - 1) {
                             FileRow(f, enabled = f.dir || rf.transfer == null) { if (f.dir) rf.load(folder.child(f.name)) else rf.download(f) }
@@ -153,7 +153,7 @@ fun RemoteFilesScreen(model: AppModel) {
                 onDismissRequest = { rf.dismissDownloaded() },
                 title = { Text("已下载") },
                 text = { Text("${f.name}（${humanSize(f.length())}）") },
-                confirmButton = { TextButton(onClick = { saveAs.launch(f.name) }) { Text("存到手机") } },
+                confirmButton = { TextButton(onClick = { saveAs.launch(f.name) }) { Text("保存到本机") } },
                 dismissButton = {
                     TextButton(onClick = {
                         val uri = FileProvider.getUriForFile(context, context.packageName + ".files", f)

@@ -74,11 +74,11 @@ func (c *Core) SaveSSHHost(hostJSON string) (string, error) {
 	if err != nil {
 		switch {
 		case errors.Is(err, sshconn.ErrBadAddr):
-			return "", errors.New("地址写得不对。IPv6 带端口时要写成 [2001:db8::1]:2222")
+			return "", errors.New("地址格式无效。IPv6 携带端口时请使用 [2001:db8::1]:2222 格式")
 		case in.Addr == "":
-			return "", errors.New("填一下服务器地址")
+			return "", errors.New("请输入服务器地址")
 		case in.User == "":
-			return "", errors.New("填一下用户名")
+			return "", errors.New("请输入用户名")
 		}
 		return "", err
 	}
@@ -152,14 +152,14 @@ func (c *Core) OpenSSH(id, password, trust string, remember bool, cols, rows int
 	}
 	h, ok := st.Host(id)
 	if !ok {
-		return res(sshResult{Code: "error", Message: "没有这台服务器"})
+		return res(sshResult{Code: "error", Message: "未找到该服务器"})
 	}
 	c.CloseSSH()
 	c.sshMu.Lock()
 	c.sshGen++
 	gen := c.sshGen
 	c.sshMu.Unlock()
-	texts := sshconn.LinkTexts{Lost: "连接断开了。", Back: "已重新连接。这是新的终端，之前运行的程序不在这里。"}
+	texts := sshconn.LinkTexts{Lost: "连接已断开。", Back: "已重新连接。当前为新建终端会话，此前运行的进程未保留。"}
 	s, err := st.DialLink(context.Background(), h, sshconn.Options{Password: password, Trust: trust, Remember: remember, Cols: cols, Rows: rows}, texts, func(ls sshconn.LinkState) {
 		if sink == nil {
 			return
@@ -216,19 +216,19 @@ func sshFailure(h sshconn.Host, err error) sshResult {
 	var changed *sshconn.HostKeyChangedError
 	switch {
 	case errors.Is(err, sshconn.ErrNeedPassword):
-		return sshResult{Code: "need-password", Message: "输入 " + h.Target() + " 的密码"}
+		return sshResult{Code: "need-password", Message: "请输入 " + h.Target() + " 的密码"}
 	case errors.Is(err, sshconn.ErrAuth):
-		msg := "服务器没有接受这台手机的密钥：把公钥加到服务器的 ~/.ssh/authorized_keys，或在「凭证」里添加它认的密钥"
+		msg := "服务器拒绝了本机密钥：请将公钥添加到服务器的 ~/.ssh/authorized_keys，或在「凭证」中导入对应私钥"
 		if h.Auth == "password" {
-			msg = "密码不对"
+			msg = "密码错误"
 		}
 		return sshResult{Code: "auth", Message: msg}
 	case errors.As(err, &unknown):
-		return sshResult{Code: "unknown-host", Fingerprint: unknown.Fingerprint, Message: "第一次连接这台服务器，核对一下它的指纹"}
+		return sshResult{Code: "unknown-host", Fingerprint: unknown.Fingerprint, Message: "首次连接此服务器，请核对服务器指纹"}
 	case errors.As(err, &changed):
-		return sshResult{Code: "host-changed", Fingerprint: changed.Now, Message: "这台服务器的指纹变了。如果你没有重装过它，可能有人在中间冒充，不要继续"}
+		return sshResult{Code: "host-changed", Fingerprint: changed.Now, Message: "该服务器指纹已变更。若服务器未曾重装，可能存在中间人风险，请勿继续连接"}
 	}
-	return sshResult{Code: "error", Message: "连不上 " + h.Target() + "：" + err.Error()}
+	return sshResult{Code: "error", Message: "无法连接 " + h.Target() + "：" + err.Error()}
 }
 
 // WakeSSH is for when the app comes to the front, or the user asks to reconnect now: a try to
@@ -256,7 +256,7 @@ func ParseSSHCommand(text string) string {
 	case err == nil:
 		r.OK, r.Addr, r.Port, r.User, r.KeyFile = true, t.Addr, t.Port, t.User, t.KeyFile
 	case errors.Is(err, sshconn.ErrJump):
-		r.Message = "这条命令要经过跳板机，暂不支持"
+		r.Message = "暂不支持包含跳板机（ProxyJump）的 SSH 命令"
 	}
 	raw, _ := json.Marshal(r)
 	return string(raw)
@@ -285,13 +285,13 @@ func (c *Core) SendSSHVoiceText(text string) error {
 		return r
 	}, text)), " ")
 	if clean == "" {
-		return errors.New("没听到说话")
+		return errors.New("未检测到语音内容")
 	}
 	c.sshMu.Lock()
 	s, paste := c.sshS, c.sshPaste
 	c.sshMu.Unlock()
 	if s == nil {
-		return errors.New("SSH 终端没有连接")
+		return errors.New("SSH 终端未连接")
 	}
 	if paste {
 		if _, err := s.Write([]byte("\x1b[200~" + clean + "\x1b[201~")); err != nil {
@@ -399,15 +399,15 @@ func (c *Core) AddSSHKey(name, privateKey, passphrase string) (string, error) {
 	k, err := st.AddKey(name, privateKey, passphrase)
 	switch {
 	case errors.Is(err, sshconn.ErrKeyBad):
-		return "", errors.New("这不是私钥：粘贴以 -----BEGIN 开头的整段内容")
+		return "", errors.New("私钥格式无效：请粘贴以 -----BEGIN 开头的完整内容")
 	case errors.Is(err, sshconn.ErrKeyPassphrase):
-		return "", errors.New("这把密钥有密码保护，填一下它的密码")
+		return "", errors.New("该私钥受口令保护，请输入私钥口令")
 	case errors.Is(err, sshconn.ErrKeyPassphraseWrong):
-		return "", errors.New("密钥的密码不对")
+		return "", errors.New("私钥口令不正确")
 	case err != nil && strings.Contains(err.Error(), "already added"):
-		return "", errors.New("这把密钥已经添加过了")
+		return "", errors.New("该密钥已存在")
 	case err != nil && strings.Contains(err.Error(), "own key"):
-		return "", errors.New("这就是这台手机自己的密钥")
+		return "", errors.New("这是本机默认生成的密钥，无需重复添加")
 	case err != nil:
 		return "", err
 	}

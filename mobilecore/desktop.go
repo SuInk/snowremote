@@ -64,7 +64,7 @@ func (c *Core) OpenDesktopSized(id, password string, remember bool, sink Desktop
 	}
 	h, ok := st.Host(id)
 	if !ok {
-		return res(result{Code: "error", Message: "没有这台服务器"})
+		return res(result{Code: "error", Message: "未找到该服务器"})
 	}
 	if password == "" {
 		password, _ = st.Password(h.ID)
@@ -82,21 +82,21 @@ func (c *Core) OpenDesktopSized(id, password string, remember bool, sink Desktop
 		who := h.Label()
 		switch {
 		case errors.Is(err, remotedesk.ErrNeedPassword):
-			return res(result{Code: "need-password", Message: "输入 " + who + " 的密码"})
+			return res(result{Code: "need-password", Message: "请输入 " + who + " 的密码"})
 		case errors.Is(err, remotedesk.ErrAuth):
-			msg := "用户名或密码不对"
+			msg := "用户名或密码错误"
 			if h.User == "" {
-				msg = "密码不对"
+				msg = "密码错误"
 			}
 			return res(result{Code: "auth", Message: msg})
 		case errors.Is(err, remotedesk.ErrNoSecurity):
-			return res(result{Code: "error", Message: who + " 要求的登录方式还不支持"})
+			return res(result{Code: "error", Message: "暂不支持 " + who + " 所要求的认证方式"})
 		case errors.Is(err, remotedesk.ErrOldSecurity):
-			return res(result{Code: "error", Message: who + " 只支持旧的 RDP 加密：在 Windows 的远程桌面设置里打开「要求使用网络级别身份验证」"})
+			return res(result{Code: "error", Message: who + " 仅支持旧版 RDP 加密，请在 Windows 远程桌面设置中启用「要求使用网络级别身份验证」"})
 		case errors.Is(err, remotedesk.ErrNotDesktop):
 			return res(result{Code: "error", Message: who + " 是 SSH 服务器"})
 		}
-		return res(result{Code: "error", Message: "连不上 " + h.Target() + "：" + err.Error()})
+		return res(result{Code: "error", Message: "无法连接 " + h.Target() + "：" + err.Error()})
 	}
 	if remember && password != "" {
 		_ = st.SetPassword(h.ID, password)
@@ -130,7 +130,7 @@ func (c *Core) OpenDesktopSized(id, password string, remember bool, sink Desktop
 		if sink != nil {
 			msg := ""
 			if mine && err != nil {
-				msg = "连接断了：" + err.Error()
+				msg = "连接已断开：" + err.Error()
 			}
 			sink.OnDesktopClosed(msg)
 		}

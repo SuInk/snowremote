@@ -236,7 +236,7 @@ func TestChatWithPhone(t *testing.T) {
 	until("still there", func() bool { return !a.phoneControlling(myPhone{id: phone.id}) })
 	write("到了说一声")
 	a.sendChatFiles(a.phoneChat(myPhone{id: phone.id}), []string{src})
-	until("not waiting", func() bool { return tt.HasText("等它上线就发") })
+	until("not waiting", func() bool { return tt.HasText("待上线后发送") })
 	saveSnap(t, tt, "phone_chat_away.png")
 	cli = phone.connect(t, srv.Port())
 	defer cli.Close()

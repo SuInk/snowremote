@@ -148,18 +148,18 @@ fun UnlockSheet(model: AppModel) {
                     modifier = Modifier.fillMaxWidth().lockShake(refused).focusRequester(focus),
                 )
                 val note = error?.let(::unlockSay) ?: if (u.status?.wrongPassword == true) say(
-                    "保存的密码不对了（可能在电脑上改过密码），请重新输入。",
+                    "已保存的密码验证未通过（电脑密码可能已更改），请重新输入。",
                     "The saved password didn't work (it may have changed on the computer). Enter it again.",
                 ) else null
                 Text(
-                    note ?: say("加密后只发给这台电脑", "Sent encrypted only to this computer"),
+                    note ?: say("密码经端到端加密后仅发送至该电脑", "Sent end-to-end encrypted only to this computer"),
                     color = if (note != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.bodySmall,
                 )
                 SwitchRow(say("记住密码", "Remember password"), save, true) { save = it }
                 SwitchRow(say("电脑锁屏时自动解锁", "Auto-unlock when locked"), auto, save) { auto = it }
                 Text(
-                    say("密码加密存在电脑上，手机只留钥匙", "Encrypted on the computer; your phone only keeps the key"),
+                    say("密码加密存储于远端电脑，本机仅保存解密密钥", "Encrypted on the computer; this device only stores the decryption key"),
                     color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall,
                 )
             }
@@ -196,7 +196,7 @@ fun LockBanner(model: AppModel, modifier: Modifier = Modifier) {
             Column {
                 Text(if (disconnected) say("Windows 会话已断开", "Windows session disconnected") else phase.title, fontWeight = FontWeight.SemiBold)
                 Text(
-                    if (phase == LockPhase.OPENED) say("可以看到和操作窗口了", "You can now view and control windows") else detail(model, status), style = MaterialTheme.typography.bodyMedium,
+                    if (phase == LockPhase.OPENED) say("已解锁，现在可查看并操作窗口", "Unlocked. You can now view and control windows.") else detail(model, status), style = MaterialTheme.typography.bodyMedium,
                     color = if (phase == LockPhase.LOCKED && status?.phase == "failed") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
@@ -209,7 +209,7 @@ fun LockBanner(model: AppModel, modifier: Modifier = Modifier) {
                     Spacer(Modifier.width(6.dp))
                     Text(if (u.settings.saved) say("解锁", "Unlock") else say("输入密码解锁", "Enter password to unlock"))
                 }
-                if (u.settings.saved) OutlinedButton(onClick = { u.sheet = true }) { Text(say("换个密码", "Change password")) }
+                if (u.settings.saved) OutlinedButton(onClick = { u.sheet = true }) { Text(say("更换密码", "Change password")) }
             }
         }
     }
@@ -219,8 +219,8 @@ private fun detail(model: AppModel, s: UnlockStatus?): String {
     if (model.snapshot?.host?.sessionDisconnected == true) return sessionHelp()
     if (s != null && s.phase != "done" && s.message.isNotEmpty()) return unlockSay(s.message)
     val st = model.unlock.settings
-    if (st.saved) return if (st.auto) say("已开启自动解锁，点「解锁」可以立即再试一次。", "Auto-unlock is enabled. Tap Unlock to try right away.") else say("已保存这台电脑的密码，点「解锁」即可。", "Password saved for this computer. Tap Unlock to continue.")
-    return say("解锁后才能看到和操作窗口。", "Unlock to view and control windows.")
+    if (st.saved) return if (st.auto) say("已开启自动解锁，点击「解锁」可立即重试。", "Auto-unlock is enabled. Tap Unlock to try right away.") else say("已保存该电脑密码，点击「解锁」即可。", "Password saved for this computer. Tap Unlock to continue.")
+    return say("解锁电脑后可查看并操作窗口。", "Unlock to view and control windows.")
 }
 
 /// The lock over a remote screen, laid out as the desktop app's and the iPhone's (LockPage): the lock,
@@ -278,8 +278,8 @@ fun LockPage(model: AppModel, asks: Boolean) {
                     failed != null -> unlockSay(failed)
                     !canUnlock && host?.os == "windows" -> say("请在被控电脑上处理系统提示或解锁，然后在 SnowRemote 设置中开启「控制管理员窗口和锁屏」。",
                         "Unlock the PC or respond to the prompt locally, then enable “Control administrator windows and the lock screen” in SnowRemote settings.")
-                    !canUnlock -> say("在电脑上解锁后，才能看到和操作画面", "Unlock directly on the computer to view and control the screen")
-                    !typed -> say("已保存登录密码，点一下就能解锁", "Saved login password · tap once to unlock")
+                    !canUnlock -> say("需在远端电脑本地解锁后方可查看并操作画面", "Unlock directly on the computer to view and control the screen")
+                    !typed -> say("已保存登录密码，点击下方按钮即可解锁", "Saved login password · tap below to unlock")
                     s.loginUser.isEmpty() -> say("输入电脑的登录密码", "Enter the computer's login password")
                     else -> say("输入账户 ${s.loginUser} 的登录密码", "Enter login password for ${s.loginUser}")
                 },
@@ -328,11 +328,11 @@ fun LockPage(model: AppModel, asks: Boolean) {
                         modifier = Modifier.toggleable(on, role = Role.Checkbox) { if (typed) keep = it else u.setAuto(it) }.padding(end = 8.dp),
                     ) {
                         Checkbox(on, onCheckedChange = null, modifier = Modifier.padding(12.dp), colors = CheckboxDefaults.colors(uncheckedColor = dim))
-                        Text(if (typed) say("记住，下次自动解锁", "Remember & auto-unlock") else say("自动解锁", "Auto-unlock"), color = dim, style = MaterialTheme.typography.bodySmall)
+                        Text(if (typed) say("记住密码并自动解锁", "Remember & auto-unlock") else say("自动解锁", "Auto-unlock"), color = dim, style = MaterialTheme.typography.bodySmall)
                     }
                     // The saved one doesn't work: nothing to go back to.
                     if (s.saved && status?.wrongPassword != true) TextButton(onClick = { password = ""; error = null; changing = !typed }) {
-                        Text(if (typed) say("取消", "Cancel") else say("换个密码", "Change password"), color = dim, style = MaterialTheme.typography.bodySmall)
+                        Text(if (typed) say("取消", "Cancel") else say("更换密码", "Change password"), color = dim, style = MaterialTheme.typography.bodySmall)
                     }
                 }
             }
@@ -369,12 +369,12 @@ fun UnlockSettingsSection(model: AppModel) {
             )
         } else {
             ListItem(
-                leadingContent = { Icon(Icons.Outlined.Key, null) }, headlineContent = { Text(say("保存登录密码，用来解锁", "Save login password for unlocking")) },
+                leadingContent = { Icon(Icons.Outlined.Key, null) }, headlineContent = { Text(say("保存登录密码用于远程解锁", "Save login password for remote unlock")) },
                 modifier = Modifier.clickableRow { u.sheet = true },
             )
         }
         Text(
-            say("密码加密存在电脑上，手机只留钥匙", "Encrypted on the computer; your phone only keeps the key"),
+            say("密码加密存储于远端电脑，本机仅保存解密密钥", "Encrypted on the computer; this device only stores the decryption key"),
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
         )
@@ -382,7 +382,7 @@ fun UnlockSettingsSection(model: AppModel) {
     if (confirmForget) {
         AlertDialog(
             onDismissRequest = { confirmForget = false },
-            text = { Text(say("删除后不能自动解锁这台电脑了。", "This computer won't unlock automatically anymore.")) },
+            text = { Text(say("删除后将无法自动解锁该电脑。", "This computer won't unlock automatically anymore.")) },
             confirmButton = {
                 TextButton(onClick = { confirmForget = false; u.forget() }) { Text(say("删除保存的密码", "Delete saved password"), color = MaterialTheme.colorScheme.error) }
             },

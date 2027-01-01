@@ -40,7 +40,7 @@ func TestInputBlockedNotice(t *testing.T) {
 	if !pump(t, tt, 6*time.Second, func() bool { return app.streamBitmap != nil }) {
 		t.Fatal("no picture")
 	}
-	const says = "鼠标键盘暂时没反应"
+	const says = "远程输入受阻"
 	shows := func(when, by string, want bool) {
 		t.Helper()
 		pc.by.Store(by)

@@ -35,8 +35,8 @@ func TestReport(t *testing.T) {
 	tr.Tried(ts, 8*time.Second, fmt.Errorf("dial tcp %s: i/o timeout", ts))
 	tr.Tried(relay, time.Second, fmt.Errorf(`relay wss://relay.example.com/r/0123456789abcdef said "Alice's Mac" is gone: %w`, io.ErrUnexpectedEOF))
 	got := tr.Report(same, true)
-	for _, want := range []string{"还没连上", "试了 1 次", "try=1 +", "duration=300ms", "candidates=3", "Tailscale：开着", "SnowRemote：0.2.11", "- 局域网 + Tailscale + 中继 · 2.0 秒 · 没有回应",
-		"- 局域网 · 0.3 秒 · 电脑没有允许", "- Tailscale · 8.0 秒 · 没有回应", "- 中继 · 1.0 秒 · 出错 · ", "unexpected EOF"} {
+	for _, want := range []string{"尚未连接", "尝试 1 次", "try=1 +", "duration=300ms", "candidates=3", "Tailscale：已启用", "SnowRemote：0.2.11", "- 局域网 + Tailscale + 中继 · 2.0 秒 · 无响应",
+		"- 局域网 · 0.3 秒 · 远端拒绝连接", "- Tailscale · 8.0 秒 · 无响应", "- 中继 · 1.0 秒 · 出错 · ", "unexpected EOF"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("no %q in:\n%s", want, got)
 		}
@@ -77,11 +77,11 @@ func TestTriesFollowEachOther(t *testing.T) {
 		tr.Tried("192.168.1.2:7890", time.Second, refused("192.168.1.2"))
 	}
 	got := tr.Report(same, false)
-	if !strings.Contains(got, "用着的时候断开") || !strings.Contains(got, "试了 40 次") || !strings.Contains(got, "…中间 29 步略去") || strings.Count(got, "\n- ") != keep {
+	if !strings.Contains(got, "会话中途断开") || !strings.Contains(got, "尝试 40 次") || !strings.Contains(got, "…中间 29 步略去") || strings.Count(got, "\n- ") != keep {
 		t.Fatalf("after 40 tries:\n%s", got)
 	}
 	tr.Connected("192.168.1.2:7890", "a", "0.2.12", time.Second)
-	if got := tr.Report(same, false); !strings.HasPrefix(got, "连上了") || tr.Waiting() != 0 {
+	if got := tr.Report(same, false); !strings.HasPrefix(got, "已连接") || tr.Waiting() != 0 {
 		t.Fatalf("connected:\n%s", got)
 	}
 	tr.Begin("c")
@@ -93,7 +93,7 @@ func TestTriesFollowEachOther(t *testing.T) {
 		t.Fatalf("tried again much later:\n%s", got)
 	}
 	tr.Begin("b")
-	if got := tr.Report(same, false); strings.Contains(got, "\n- ") || strings.Contains(got, "0.2.12") || !strings.Contains(got, "试了 1 次") {
+	if got := tr.Report(same, false); strings.Contains(got, "\n- ") || strings.Contains(got, "0.2.12") || !strings.Contains(got, "尝试 1 次") {
 		t.Fatalf("another computer:\n%s", got)
 	}
 }
@@ -103,11 +103,11 @@ func TestReportOfTheDirectWay(t *testing.T) {
 	var tr Trail
 	tr.Begin("a")
 	tr.Connected("100.101.102.103:7890", "a", "0.2.12", time.Second)
-	if got := tr.Report(same, true); strings.Contains(got, "画面直连") {
+	if got := tr.Report(same, true); strings.Contains(got, "媒体直连") {
 		t.Errorf("nothing is known of it yet:\n%s", got)
 	}
 	tr.Direct(transport.DirectReport{Failed: true, Here: transport.NATVaries, Known: true, There: transport.NATSame, Told: true})
-	want := "画面直连：没成功 · 这台设备的网络很难直连（对称 NAT） · 电脑的网络容易直连"
+	want := "媒体直连：未建立 · 本机网络：较难直连（对称 NAT） · 远端网络：易于直连（锥形 NAT）"
 	if got := tr.Report(same, true); !strings.Contains(got, want) {
 		t.Errorf("no %q in:\n%s", want, got)
 	}
@@ -116,7 +116,7 @@ func TestReportOfTheDirectWay(t *testing.T) {
 		t.Errorf("forgotten when the connection dropped:\n%s", got)
 	}
 	tr.Begin("b")
-	if got := tr.Report(same, true); strings.Contains(got, "画面直连") {
+	if got := tr.Report(same, true); strings.Contains(got, "媒体直连") {
 		t.Errorf("another computer's:\n%s", got)
 	}
 }

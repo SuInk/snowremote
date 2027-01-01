@@ -49,12 +49,6 @@ func (s aiShown) color(t *ui.Theme) ui.Color {
 
 // sideText is the status in the sidebar's 进行中.
 func (s aiShown) sideText() string {
-	switch s {
-	case aiApproval:
-		return tr("等你确认")
-	case aiWaiting:
-		return tr("等你回复")
-	}
 	return s.text()
 }
 

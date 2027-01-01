@@ -31,10 +31,10 @@ enum PowerAction: String, CaseIterable, Identifiable {
     var confirm: String? {
         switch self {
         case .lock, .displaySleep: nil
-        case .sleep: "唤醒后才能再连上。"
-        case .restart: "有没保存的文稿时，可能会停下来问。SnowRemote 设了开机打开，重启后才能连上。"
-        case .shutdown: "要有人在电脑旁开机，才能再连上。"
-        case .logout: "有没保存的文稿时，可能会停下来问。"
+        case .sleep: "进入睡眠后需唤醒电脑才能重新连接。"
+        case .restart: "若有未保存的文稿，系统可能会暂停重启并等待确认。需开启「开机时打开」才能在重启后自动恢复可连状态。"
+        case .shutdown: "关机后若未配置远程唤醒，需在电脑旁手动开机才能再次连接。"
+        case .logout: "若有未保存的文稿，系统可能会暂停注销并等待确认。"
         }
     }
 }
@@ -76,7 +76,7 @@ struct PowerMenu: View {
 extension View {
     /// The confirmation for a PowerMenu action that ends the connection.
     func powerConfirmation(_ confirming: Binding<PowerAction?>, host: String, model: AppModel) -> some View {
-        alert(confirming.wrappedValue.map { "让「\(host)」\($0.title)？" } ?? "",
+        alert(confirming.wrappedValue.map { "确定要将「\(host)」\($0.title)吗？" } ?? "",
                            isPresented: Binding(get: { confirming.wrappedValue != nil }, set: { if !$0 { confirming.wrappedValue = nil } }),
                            presenting: confirming.wrappedValue) { a in
             Button(a.title, role: .destructive) { model.power(a) }

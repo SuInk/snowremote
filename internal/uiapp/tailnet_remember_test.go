@@ -71,7 +71,7 @@ func TestTailnetLoginRemindsAnyRemote(t *testing.T) {
 
 	tt := ui.NewTesterWith(a.View, 1120, 760, ui.TesterOptions{})
 	tt.Frame()
-	if !tt.HasText("Tailscale 已登录，顺便登录 SnowRemote 吗？") {
+	if !tt.HasText("Tailscale 已登录，是否同时登录 SnowRemote？") {
 		t.Fatalf("expected AnyRemote reminder dialog; texts: %v", tt.Texts())
 	}
 	if err := tt.Click("登录 SnowRemote"); err != nil {

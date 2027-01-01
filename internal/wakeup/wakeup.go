@@ -39,7 +39,7 @@ type Request struct {
 func Wake(r Request) (Report, error) {
 	var rep Report
 	if len(r.Targets) == 0 {
-		return rep, errors.New("还不知道怎么唤醒这台电脑：先连上它一次")
+		return rep, errors.New("尚未记录该电脑的唤醒信息，请先成功连接一次")
 	}
 	var wg sync.WaitGroup
 	wg.Add(1)
@@ -69,7 +69,7 @@ func Wake(r Request) (Report, error) {
 	rep.Relayed, rep.Via = relayed, via
 	if rep.Local == 0 && rep.Relayed == 0 {
 		if relayErr == nil {
-			relayErr = errors.New("没有能帮忙唤醒的电脑")
+			relayErr = errors.New("未找到可转发唤醒指令的在线电脑")
 		}
 		return rep, relayErr
 	}
@@ -98,7 +98,7 @@ func wakeVia(store *auth.Store, eps []string, wakeHostID string, targets []proto
 			})
 			if err == nil && snap.Host.HostID == wakeHostID {
 				_ = cli.Close() // the one to wake: it can't wake itself
-				cli, err = nil, errors.New("要唤醒的电脑自己不能帮忙")
+				cli, err = nil, errors.New("目标电脑无法唤醒自身")
 			}
 			ch <- got{cli, snap.Host.Hostname, err}
 		}(ep)
@@ -124,7 +124,7 @@ func wakeVia(store *auth.Store, eps []string, wakeHostID string, targets []proto
 			_ = g.cli.Close()
 			return n, g.name, err
 		case <-deadline:
-			return 0, "", errors.New("帮忙的电脑没有回应")
+			return 0, "", errors.New("转发唤醒指令的在线电脑无响应")
 		}
 	}
 	return 0, "", lastErr

@@ -70,7 +70,7 @@ func TestAwayComputerPages(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	want("home", "客厅 iMac", "2 小时前的画面", "上次开着", "整理照片")
+	want("home", "客厅 iMac", "2 小时前的画面", "上次打开的终端", "整理照片")
 	pointAtState(tt)
 	want("home_tip", "上次的路径：局域网 · 3 ms")
 	tt.Move(600, 740)
@@ -80,28 +80,28 @@ func TestAwayComputerPages(t *testing.T) {
 	a.settings.WakeTargets = map[string][]protocol.WakeTarget{"imac": {{}}}
 	want("home_wake", "唤醒并进入桌面", "唤醒")
 	tab("窗口")
-	want("windows", "照片", "菜谱", "点一个，会先唤醒电脑再打开它")
+	want("windows", "照片", "菜谱", "点击窗口将先唤醒电脑，上线后自动打开")
 	tab("终端")
-	want("terminals", "终端", "唤醒后接着用")
+	want("terminals", "终端", "唤醒并恢复会话")
 	a.awayTerm = "t1"
-	want("terminal", "2 小时前的内容，只能看", "$ ls 照片\n一月 二月")
+	want("terminal", "2 小时前的终端记录（只读）", "$ ls 照片\n一月 二月")
 	tab("会话")
 	want("chat", "发送")
 	a.chatDraft = "先写着"
 	tt.Frame()
 	tab("发送")
-	want("chat_queued", "先写着", "等它上线就发")
+	want("chat_queued", "先写着", "待上线后发送")
 	if got := a.chatOf("imac"); len(got) != 1 || got[0].state != chatQueued {
 		t.Fatalf("queued: %+v", got)
 	}
-	tab("不发了")
+	tab("取消发送")
 	if len(a.chatOf("imac")) != 0 {
 		t.Error("still queued")
 	}
 	tab("文件")
-	want("files", "它上线后才能看它的文件")
+	want("files", "设备上线后可浏览文件")
 	tab("主页")
-	want("home_again", "上次开着")
+	want("home_again", "上次打开的终端")
 	a.clearRecords("imac")
 	want("cleared", "客厅 iMac")
 	if tt.HasText("2 小时前的画面") {

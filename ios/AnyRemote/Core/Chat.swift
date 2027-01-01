@@ -163,7 +163,7 @@ final class ChatModel: ObservableObject {
     /// Sends photos and files to the computer's 下载/SnowRemote, one item each.
     func send(files: [URL], _ model: AppModel) {
         guard let core = model.core, model.connection.phase == .connected else {
-            model.alert = "先连接一台电脑，再发送文件"
+            model.alert = "请先连接电脑，再发送文件"
             return
         }
         let host = model.connection.host.hostID
@@ -184,7 +184,7 @@ final class ChatModel: ObservableObject {
                 self.log.update(item) { $0.picture = picture }
                 // Another computer was picked while it waited: it isn't for that one.
                 guard let model, model.connection.phase == .connected, model.connection.host.hostID == host else {
-                    self.log.update(item) { $0.status = .failed("连接断了") }
+                    self.log.update(item) { $0.status = .failed("连接已断开") }
                     return
                 }
                 let id = UUID().uuidString
@@ -269,7 +269,7 @@ final class ChatModel: ObservableObject {
                 model?.gotNotice = Self.gotLine(from: from, name: url.lastPathComponent, count: self.gotLately.count)
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
             case .failure:
-                model?.gotNotice = "没收下 \(from) 发来的 \(o.name)"
+                model?.gotNotice = "接收 \(from) 发来的 \(o.name) 失败"
             }
         }
     }

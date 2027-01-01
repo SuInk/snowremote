@@ -136,7 +136,7 @@ class AccountProfile(private val account: AccountModel, private val core: Core?,
                 // Photos can be HEIC, which the core can't read, and lie on their side: hand it an upright JPEG.
                 val jpeg = withContext(Dispatchers.IO) { runCatching { upright(app, uri) }.getOrNull() }
                 if (jpeg == null) {
-                    account.error = "读不到这张照片，请换一张试试"
+                    account.error = "无法读取该图片，请更换其他图片重试"
                     return@launch
                 }
                 val res = account.io { c.accountSetAvatar(jpeg) }

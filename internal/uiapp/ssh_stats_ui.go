@@ -75,10 +75,10 @@ func renderSSHStatsStrip(c *ui.Context, s *sshconn.Stats) {
 	ui.Row(c).FillWidth().Height(34).Shrink(0).Padding(0, 16).Gap(18).AlignItems(ui.Center).Clip().Children(func() {
 		switch {
 		case !s.OK:
-			ui.Text(c, tr("读不到服务器状态：")+s.Error).FontSize(11.5).TextColor(t.TextMuted).SingleLine()
+			ui.Text(c, tr("无法读取服务器状态：")+s.Error).FontSize(11.5).TextColor(t.TextMuted).SingleLine()
 			return
 		case !s.Usage:
-			ui.Text(c, tr("只有 Linux 和 Mac 服务器能显示资源占用")).FontSize(11.5).TextColor(t.TextMuted).SingleLine()
+			ui.Text(c, tr("仅支持显示 Linux 和 macOS 服务器的资源占用")).FontSize(11.5).TextColor(t.TextMuted).SingleLine()
 			return
 		}
 		meter := func(label string, f float64, val, tip string) {

@@ -199,7 +199,7 @@ internal fun PickAppsSheet(model: AppModel, c: Computer, close: () -> Unit) {
     val apps = (live?.let { SeenApp.from(it.apps) } ?: model.lists.seen[c.id].orEmpty()).sortedWith(compareBy(byName) { it.name })
     ModalBottomSheet(onDismissRequest = close) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(bottom = 12.dp)) {
-            Text("选要显示的应用", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp))
+            Text("选择要显示的应用", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp))
             apps.forEach { app ->
                 val on = app.id in model.lists.pickedOn(c.id)
                 Row(
@@ -214,9 +214,9 @@ internal fun PickAppsSheet(model: AppModel, c: Computer, close: () -> Unit) {
             }
             Text(
                 when {
-                    live != null -> "一个都不选，就显示所有窗口"
-                    apps.isEmpty() -> "还没有这台电脑的记录。连接后，这里会列出它开着的应用。"
-                    else -> "上次开着的应用。要选别的，先连接。"
+                    live != null -> "未勾选任何应用时，默认显示全部打开的窗口"
+                    apps.isEmpty() -> "暂无该电脑的应用记录，连接电脑后将在此列出正在运行的应用。"
+                    else -> "以上为上次连接时运行的应用；如需选择其他应用，请先连接电脑。"
                 },
                 style = MaterialTheme.typography.bodySmall, color = quiet, modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
             )
@@ -227,9 +227,9 @@ internal fun PickAppsSheet(model: AppModel, c: Computer, close: () -> Unit) {
 
 /// What the AI in a window is doing, as the row's second line.
 internal fun AIStatus.doing(): String = when (this) {
-    AIStatus.APPROVAL -> "等你确认操作"
-    AIStatus.WAITING -> "等你回复"
-    AIStatus.WORKING -> "正在工作…"
+    AIStatus.APPROVAL -> "待确认操作"
+    AIStatus.WAITING -> "待查看回复"
+    AIStatus.WORKING -> "工作中…"
     AIStatus.IDLE -> "空闲"
 }
 
@@ -289,7 +289,7 @@ private fun WindowList(model: AppModel, snapshot: StateSnapshot?, others: List<C
 
                 val need = needWindows.size + needTerms.size
                 if (need > 0) {
-                    item(key = "h:need") { SectionHeader("等你处理") }
+                    item(key = "h:need") { SectionHeader("待处理") }
                     itemsIndexed(needWindows, key = { _, it -> "n:w${it.second.windowId}" }) { i, (a, w) ->
                         CardPart(i == 0, i == need - 1) {
                             AppRow(model, a, w, subtitle = model.status(w)?.doing() ?: w.title, status = model.status(w), query = query,
@@ -535,16 +535,16 @@ private fun WindowSheet(model: AppModel, app: AppEntry, w: WindowInfo, onDismiss
         SheetItem(Icons.Outlined.OpenInFull, "打开") { onDismiss(); model.open(w) }
         SheetItem(Icons.Outlined.FlipToFront, "在电脑上置于最前") { onDismiss(); model.focus(w) }
         SheetItem(Icons.Outlined.AspectRatio, "调整窗口尺寸", onResize)
-        if (w.resized) SheetItem(Icons.Outlined.Restore, "恢复原来的尺寸") { onDismiss(); model.restore(w) }
+        if (w.resized) SheetItem(Icons.Outlined.Restore, "恢复原始尺寸") { onDismiss(); model.restore(w) }
         if (app.category != "terminal") {
             val on = app.id in model.stillApps
-            SheetItem(Icons.Outlined.Image, if (on) "不显示缩略图" else "显示缩略图") { onDismiss(); model.setStills(!on, app.id) }
+            SheetItem(Icons.Outlined.Image, if (on) "隐藏缩略图" else "显示缩略图") { onDismiss(); model.setStills(!on, app.id) }
         }
         val link = model.appLinks.linkFor(StreamTarget(w.windowId, w.title, app.id, w.bounds))
         if (link != null) {
-            SheetItem(Icons.Outlined.AddToHomeScreen, "放到主屏幕") {
+            SheetItem(Icons.Outlined.AddToHomeScreen, "添加到主屏幕") {
                 onDismiss()
-                if (!model.appLinks.pin(link)) model.alert = "这个桌面不支持添加快捷方式；长按 SnowRemote 的图标，最近用过的应用在那里"
+                if (!model.appLinks.pin(link)) model.alert = "当前系统启动器不支持添加桌面快捷方式；可长按应用图标打开最近访问的远程应用"
             }
         }
         SheetItem(Icons.Outlined.ContentCopy, "拷贝窗口标题") { onDismiss(); clipboard.setText(AnnotatedString(w.title)) }
@@ -579,7 +579,7 @@ private fun ResizeDialog(model: AppModel, w: WindowInfo, onDismiss: () -> Unit) 
                     }.padding(vertical = 12.dp))
                 }
                 if (w.resized) {
-                    Text("恢复原来的尺寸", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.primary,
+                    Text("恢复原始尺寸", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.fillMaxWidth().clickable { onDismiss(); model.restore(w) }.padding(vertical = 12.dp))
                 }
             }
@@ -668,12 +668,12 @@ fun PermissionBanner(host: HostInfo, modifier: Modifier = Modifier, compact: Boo
             Text("${host.hostname} 缺少权限", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
         }
         Spacer(Modifier.height(6.dp))
-        if (!host.screenRecordingGranted) PermissionLine("屏幕录制", "看不到窗口画面和缩略图")
-        if (!host.accessibilityGranted) PermissionLine("辅助功能", "点击、打字、「跟随手机」都用不了")
+        if (!host.screenRecordingGranted) PermissionLine("屏幕录制", "无法采集窗口画面与缩略图")
+        if (!host.accessibilityGranted) PermissionLine("辅助功能", "无法执行点击、键盘输入及「跟随手机」")
         if (!compact) {
             Spacer(Modifier.height(6.dp))
             Text(
-                "在电脑上打开「系统设置 › 隐私与安全性」，在对应的项目里打开 SnowRemote；已经打开的，先关掉再重新打开。",
+                "请在远端电脑打开「系统设置 › 隐私与安全性」，在对应权限中允许 SnowRemote；若开关已开启，请先关闭后重新开启。",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
@@ -700,6 +700,6 @@ private fun EmptyWindows(model: AppModel, snapshot: StateSnapshot) {
         Text("电脑上没有打开的窗口", style = MaterialTheme.typography.titleMedium)
         Spacer(Modifier.height(20.dp))
         val d = snapshot.displays.firstOrNull { it.main } ?: snapshot.displays.firstOrNull()
-        if (d != null) Button(onClick = { model.open(d) }) { Text("看整个桌面") }
+        if (d != null) Button(onClick = { model.open(d) }) { Text("查看整个桌面") }
     }
 }

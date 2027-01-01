@@ -110,13 +110,13 @@ func (a *App) dialDesk(h sshconn.Host, password string, remember bool, w, ht int
 				case errors.Is(err, remotedesk.ErrNeedPassword):
 					d.phase = "password"
 				case errors.Is(err, remotedesk.ErrAuth):
-					d.phase, d.msg = "password", tr("用户名或密码不对，再试一次。")
+					d.phase, d.msg = "password", tr("用户名或密码错误，请重试。")
 				case errors.Is(err, remotedesk.ErrNoSecurity):
-					d.phase, d.msg = "failed", tr("这台服务器要求的登录方式还不支持。")
+					d.phase, d.msg = "failed", tr("暂不支持该服务器所要求的认证方式。")
 				case errors.Is(err, remotedesk.ErrOldSecurity):
-					d.phase, d.msg = "failed", tr("这台 Windows 只支持旧的 RDP 加密：在它的远程桌面设置里打开「要求使用网络级别身份验证」。")
+					d.phase, d.msg = "failed", tr("该 Windows 主机仅支持旧版 RDP 加密，请在其远程桌面设置中启用「要求使用网络级别身份验证」。")
 				default:
-					d.phase, d.msg = "failed", fmt.Sprintf(tr("连不上 %s：%s"), h.Target(), err.Error())
+					d.phase, d.msg = "failed", fmt.Sprintf(tr("无法连接 %s：%s"), h.Target(), err.Error())
 				}
 				return
 			}
@@ -307,7 +307,7 @@ func (a *App) renderRemoteDesk(c *ui.Context, h sshconn.Host) {
 		case "password":
 			a.renderServerPassword(c, h, d.msg, title, note, buttons, dial)
 		default:
-			title(map[bool]string{true: tr("连接已断开"), false: tr("没有连上")}[d.phase == "closed"])
+			title(map[bool]string{true: tr("连接已断开"), false: tr("连接失败")}[d.phase == "closed"])
 			if d.msg != "" {
 				ui.Text(c, d.msg).FontSize(12.5).LineHeight(1.45).TextColor(t.Danger).Selectable()
 			}
@@ -490,11 +490,11 @@ func (a *App) buildDeskMenu(m *ui.Menu, d *remoteDesk, readClipboard func() stri
 		d.asking, d.compose = true, ""
 	}
 	d.shortcutsMenu(m)
-	if m.Item(tr("把本机剪贴板的文字打进去")).Chosen() {
+	if m.Item(tr("键入本机剪贴板文本")).Chosen() {
 		if text := readClipboard(); text != "" {
 			d.send(protocol.InputEvent{Kind: protocol.InputIMEText, Text: text})
 		} else {
-			a.pendingToast = tr("本机剪贴板里没有文字")
+			a.pendingToast = tr("本机剪贴板无文本内容")
 		}
 		d.focus = true
 	}

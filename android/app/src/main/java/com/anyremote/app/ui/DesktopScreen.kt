@@ -230,7 +230,7 @@ private fun DesktopContent(model: AppModel, s: DesktopSession) {
                         val sub = when (s.phase) {
                             DesktopSession.Phase.CONNECTING, DesktopSession.Phase.CONNECTED -> h.summaryText
                             DesktopSession.Phase.CLOSED -> "连接已断开"
-                            DesktopSession.Phase.FAILED -> "没有连上"
+                            DesktopSession.Phase.FAILED -> "连接失败"
                         }
                         Text(sub, style = MaterialTheme.typography.bodySmall, color = Color(0xFFAAAAAA), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
@@ -356,7 +356,7 @@ private fun DesktopContent(model: AppModel, s: DesktopSession) {
                     DesktopSession.Phase.CLOSED -> DeskNotice(Modifier.align(Alignment.BottomCenter), "连接已断开", s.failure) {
                         Button(onClick = { s.connect() }) { Text("重新连接") }
                     }
-                    DesktopSession.Phase.FAILED -> if (s.askPassword == null) DeskNotice(Modifier.align(Alignment.Center), "没有连上 ${h.displayTitle}", s.failure) {
+                    DesktopSession.Phase.FAILED -> if (s.askPassword == null) DeskNotice(Modifier.align(Alignment.Center), "无法连接 ${h.displayTitle}", s.failure) {
                         Button(onClick = { s.connect() }) { Text("重试") }
                     }
                     DesktopSession.Phase.CONNECTED -> {
@@ -381,7 +381,7 @@ private fun DesktopContent(model: AppModel, s: DesktopSession) {
                                         ) {
                                             Icon(Icons.Outlined.Key, null, tint = Color.White, modifier = Modifier.size(16.dp))
                                             Spacer(Modifier.width(6.dp))
-                                            Text(say("先点密码框，再点此解锁", "Focus password field, then tap here"), style = MaterialTheme.typography.labelLarge, color = Color.White)
+                                            Text(say("请先点击远端密码框，再点此解锁", "Focus password field, then tap here"), style = MaterialTheme.typography.labelLarge, color = Color.White)
                                         }
                                         Spacer(Modifier.width(6.dp))
                                         IconButton(onClick = { showUnlockPrompt = false }, modifier = Modifier.size(24.dp)) {
@@ -630,7 +630,7 @@ private fun DesktopContent(model: AppModel, s: DesktopSession) {
                         keyboardActions = KeyboardActions(onGo = { if (pw.isNotEmpty()) s.connect(pw) }),
                     )
                     Spacer(Modifier.height(6.dp))
-                    Text("密码只存在这台手机上", style = MaterialTheme.typography.bodySmall)
+                    Text("密码仅保存在本机", style = MaterialTheme.typography.bodySmall)
                 }
             },
             confirmButton = {

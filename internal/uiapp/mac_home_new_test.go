@@ -174,7 +174,7 @@ func TestCloseWindow(t *testing.T) {
 	if err := tt.ChooseMenuItem("关闭窗口"); err != nil {
 		t.Fatalf("%v; menu: %v", err, tt.Menu())
 	}
-	if !pump(t, tt, 6*time.Second, func() bool { return strings.Contains(a.errorBanner, "窗口还没关") }) {
+	if !pump(t, tt, 6*time.Second, func() bool { return strings.Contains(a.errorBanner, "窗口尚未关闭") }) {
 		t.Errorf("says %q of a window that stays", a.errorBanner)
 	}
 	has := func(id uint32) bool {

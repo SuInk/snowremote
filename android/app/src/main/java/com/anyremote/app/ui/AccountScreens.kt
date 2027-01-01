@@ -84,10 +84,10 @@ fun AccountGroup(model: AppModel) {
 
     if (acct.pending) Group("") {
         Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Text("等另一台设备批准", fontWeight = FontWeight.SemiBold)
+            Text("等待其他设备批准", fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(6.dp))
             Text(
-                "已登录 ${acct.username}。在账号下的任意一台电脑或手机上批准这台手机，核对两边显示的数字一致。",
+                "已登录 ${acct.username}。请在已登录该账号的其他设备上确认并核对下方验证码。",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
             )
             Spacer(Modifier.height(14.dp))
@@ -137,7 +137,7 @@ fun AccountGroup(model: AppModel) {
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
             title = { Text("注销账号？") },
-            text = { Text("账号会立即删除，不能恢复。${maxOf(1, st?.devices?.size ?: 1)} 台设备都会退出登录。已有设备组会保留。") },
+            text = { Text("账号将立即注销且不可恢复。已登录的 ${maxOf(1, st?.devices?.size ?: 1)} 台设备均会退出登录，现有设备组将予以保留。") },
             confirmButton = { TextButton(onClick = { confirmDelete = false; acct.deleteAccount() }) { Text("注销", color = MaterialTheme.colorScheme.error) } },
             dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("取消") } },
         )
@@ -217,7 +217,7 @@ private fun SignInMethodsGroup(acct: AccountModel, adding: Boolean = false) {
         }
     }
     Text(
-        if (adding) say("绑定另一账号的登录方式，验证后可选择是否合并。", "Choose how you sign in to your other account. After verification, you can decide whether to merge.") else say("至少留一种", "Keep at least one sign-in method."),
+        if (adding) say("绑定另一账号的登录方式，验证后可选择是否合并。", "Choose how you sign in to your other account. After verification, you can decide whether to merge.") else say("请至少保留一种登录方式。", "Keep at least one sign-in method."),
         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
     )
@@ -226,8 +226,8 @@ private fun SignInMethodsGroup(acct: AccountModel, adding: Boolean = false) {
     unlinking?.let { i ->
         AlertDialog(
             onDismissRequest = { unlinking = null },
-            title = { Text("解绑这个登录方式？") },
-            text = { Text("以后可以重新绑定。") },
+            title = { Text("解绑此登录方式？") },
+            text = { Text("解绑后仍可随时重新绑定。") },
             confirmButton = { TextButton(onClick = { unlinking = null; acct.unlink(i) }) { Text("解绑", color = MaterialTheme.colorScheme.error) } },
             dismissButton = { TextButton(onClick = { unlinking = null }) { Text("取消") } },
         )
@@ -252,7 +252,7 @@ private fun AccountDevicesGroup(model: AppModel) {
             .thenBy { model.title(it) }
     )
 
-    Group("登录的设备") {
+    Group("已登录设备") {
         sorted.forEachIndexed { i, d ->
             if (i > 0) Divider(50.dp)
             val online = isOnline(d)
@@ -282,7 +282,7 @@ private fun AccountDevicesGroup(model: AppModel) {
                 }
                 if (!d.isSelf) {
                     TextButton(onClick = { kicking = d }, enabled = !acct.working) {
-                        Text("踢出", color = MaterialTheme.colorScheme.error)
+                        Text("移除", color = MaterialTheme.colorScheme.error)
                     }
                 }
             }
@@ -297,9 +297,9 @@ private fun AccountDevicesGroup(model: AppModel) {
     kicking?.let { d ->
         AlertDialog(
             onDismissRequest = { kicking = null },
-            title = { Text("踢出「${model.title(d).ifEmpty { "设备" }}」？") },
+            title = { Text("移除「${model.title(d).ifEmpty { "设备" }}」？") },
             text = { Text("该设备会退出 SnowRemote 账号。重新登录同一账号后，仍可直接连接。") },
-            confirmButton = { TextButton(onClick = { kicking = null; acct.removeDevice(d) }) { Text("踢出登录", color = MaterialTheme.colorScheme.error) } },
+            confirmButton = { TextButton(onClick = { kicking = null; acct.removeDevice(d) }) { Text("移除设备", color = MaterialTheme.colorScheme.error) } },
             dismissButton = { TextButton(onClick = { kicking = null }) { Text("取消") } },
         )
     }
@@ -365,7 +365,7 @@ private fun ChangePasswordDialog(acct: AccountModel, close: () -> Unit) {
         title = { Text("修改密码") },
         text = {
             Column {
-                OutlinedTextField(old, { old = it }, label = { Text("现在的密码") }, singleLine = true, visualTransformation = PasswordVisualTransformation(),
+                OutlinedTextField(old, { old = it }, label = { Text("当前密码") }, singleLine = true, visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), modifier = Modifier.fillMaxWidth())
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(new, { new = it }, label = { Text("新密码（至少 8 位）") }, singleLine = true, visualTransformation = PasswordVisualTransformation(),
@@ -391,16 +391,16 @@ fun ApprovalDialog(acct: AccountModel, a: PendingApproval) {
     AlertDialog(
         onDismissRequest = { dismissed = true },
         icon = { Icon(icon, null) },
-        title = { Text("「${a.name.ifEmpty { "新设备" }}」想加入你的账号") },
+        title = { Text("「${a.name.ifEmpty { "新设备" }}」请求登录此账号") },
         text = {
             Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
-                Text("先确认那台设备上显示的也是这个数字：", style = MaterialTheme.typography.bodyMedium)
+                Text("请核对该设备上显示的验证码是否一致：", style = MaterialTheme.typography.bodyMedium)
                 Spacer(Modifier.height(12.dp))
                 Box(Modifier.background(MaterialTheme.colorScheme.surfaceContainerHighest, CircleShape).padding(horizontal = 22.dp, vertical = 6.dp)) {
                     Text(a.code, fontSize = 36.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, letterSpacing = 6.sp)
                 }
                 Spacer(Modifier.height(10.dp))
-                Text("批准后，它就加入你的账号", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("批准后，该设备将登录到你的账号", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         },
         confirmButton = { TextButton(enabled = !acct.busy, onClick = { acct.approve(a) }) { Text("批准") } },

@@ -32,10 +32,10 @@ struct GestureHintCard: View {
         ZStack {
             Color.black.opacity(0.55)
             VStack(alignment: .leading, spacing: 18) {
-                row("hand.draw", say("单指移动，点一下点击", "One finger moves, tap to click"))
+                row("hand.draw", say("单指滑动移动指针，轻点点击", "Slide one finger to move, tap to click"))
                 row("arrow.up.and.down", say("双指滚动，捏合放大", "Two fingers scroll, pinch to zoom"))
-                row(arrow ? "chevron.left" : "dock.rectangle", arrow ? say("打字和返回：点右边箭头", "Tap the arrow at the edge to type or go back")
-                    : say("打字和返回在底栏", "Type or go back from the bar below"))
+                row(arrow ? "chevron.left" : "dock.rectangle", arrow ? say("键盘与返回：轻点屏幕边缘箭头", "Tap the edge arrow for keyboard and back")
+                    : say("键盘与返回位于底部工具栏", "Use the bottom toolbar for keyboard and back"))
                 Button(action: done) {
                     Text(say("知道了", "Got it")).font(.headline).frame(maxWidth: .infinity, minHeight: 40)
                 }

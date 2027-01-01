@@ -93,7 +93,7 @@ func (a *App) openWantedTerm(s protocol.StateSnapshot) {
 			return
 		}
 	}
-	a.errorBanner = fmt.Sprintf(tr("「%s」已经结束了，可以新建一个。"), w.Name)
+	a.errorBanner = fmt.Sprintf(tr("终端「%s」已结束，请新建终端会话。"), w.Name)
 }
 
 // renderSavedTermRow is one of a computer's terminals from last time.
@@ -111,7 +111,7 @@ func (a *App) renderSavedTermRow(c *ui.Context, sc sideComputer, s SavedTerminal
 		})
 		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 			ui.Text(c, s.Name).FontSize(15.5).SingleLine()
-			sub := tr("上次开着")
+			sub := tr("上次打开")
 			if opening {
 				sub = tr("正在打开…")
 			}

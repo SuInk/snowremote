@@ -269,7 +269,7 @@ internal fun SshHostSheet(model: AppModel, editing: SshHost?, allowSnowRemote: B
         takeCommand() // typed rather than pasted
         if (error != null) return
         val p = port.trim().ifEmpty { defaultPort(kind).toString() }.toIntOrNull()
-        if (p == null || p !in 1..65535) { error = "端口是 1 到 65535 之间的数字"; return }
+        if (p == null || p !in 1..65535) { error = "端口号须为 1–65535 之间的整数"; return }
         busy = true
         error = null
         scope.launch {
@@ -344,9 +344,9 @@ internal fun SshHostSheet(model: AppModel, editing: SshHost?, allowSnowRemote: B
             Text(
                 when (kind) {
                     "snowremote" -> "输入已打开 SnowRemote 的电脑 IP 或域名（支持局域网、系统 Tailscale 100.x、MagicDNS 等）。"
-                    "vnc" -> "看整个桌面：Mac 的「屏幕共享」、Linux 的 VNC、树莓派。"
-                    "rdp" -> "看整个桌面：Windows 远程桌面（3389）。"
-                    else -> "不用在服务器上装 SnowRemote，开着 SSH 就行。"
+                    "vnc" -> "连接 macOS「屏幕共享」或 Linux / 树莓派 VNC 远程桌面。"
+                    "rdp" -> "连接 Windows 远程桌面（默认端口 3389）。"
+                    else -> "无需在服务端安装 SnowRemote，开启 SSH 服务即可连接。"
                 },
                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -394,13 +394,13 @@ internal fun SshHostSheet(model: AppModel, editing: SshHost?, allowSnowRemote: B
             if (kind != "snowremote") {
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(
-                    user, { user = it }, label = { Text(if (kind == "vnc") "用户名（连 Mac 时填，其他可不填）" else "用户名") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                    user, { user = it }, label = { Text(if (kind == "vnc") "用户名（连接 Mac 时必填，其他选填）" else "用户名") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
                     keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false, keyboardType = KeyboardType.Ascii, imeAction = ImeAction.Next),
                 )
             }
             Spacer(Modifier.height(8.dp))
             OutlinedTextField(
-                name, { name = it }, label = { Text("名称（可不填）") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                name, { name = it }, label = { Text("名称（选填）") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
             )
             if (kind == "snowremote") {
@@ -415,7 +415,7 @@ internal fun SshHostSheet(model: AppModel, editing: SshHost?, allowSnowRemote: B
             } else if (kind == "ssh" && (editing == null || keyFile.isNotEmpty())) {
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    if (keyFile.isNotEmpty()) "这条命令用密钥 $keyFile 登录，先在「凭证」里添加它。" else "可以直接粘贴整条 ssh 命令",
+                    if (keyFile.isNotEmpty()) "该命令使用密钥 $keyFile 登录，请先在「凭证」中导入此密钥。" else "可以直接粘贴整条 ssh 命令",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
@@ -434,7 +434,7 @@ internal fun SshHostSheet(model: AppModel, editing: SshHost?, allowSnowRemote: B
             if (useKey) {
                 PublicKeyBlock(model)
             } else {
-                Text("连接时输入，可以选择记住。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("连接时输入密码，可选择保存在本机。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             }
             error?.let {
@@ -454,14 +454,14 @@ internal fun PublicKeyBlock(model: AppModel) {
     LaunchedEffect(Unit) { key = model.ssh.publicKey() }
     LaunchedEffect(copied) { if (copied) { delay(2000); copied = false } }
 
-    Text("把这一行加到服务器的 ~/.ssh/authorized_keys 里", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Text("将此公钥添加到服务器的 ~/.ssh/authorized_keys 中", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     Spacer(Modifier.height(6.dp))
     Surface(shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.surfaceContainerHighest, modifier = Modifier.fillMaxWidth()) {
         Box(Modifier.padding(12.dp)) {
             val k = key
             when {
                 k == null -> CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                k.isEmpty() -> Text("没能生成本机密钥", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                k.isEmpty() -> Text("无法生成本机密钥", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                 else -> SelectionContainer {
                     Text(k, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
                 }
@@ -532,7 +532,7 @@ fun SshTerminalScreen(model: AppModel, s: SshSession) {
                     SshSession.Phase.WAITING, SshSession.Phase.CONNECTING, SshSession.Phase.RECONNECTING -> h.summaryText
                     SshSession.Phase.CONNECTED -> h.summaryText
                     SshSession.Phase.CLOSED -> "连接已断开"
-                    SshSession.Phase.FAILED -> "没有连上"
+                    SshSession.Phase.FAILED -> "连接失败"
                 }
                 Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
@@ -577,7 +577,7 @@ fun SshTerminalScreen(model: AppModel, s: SshSession) {
                 ) {
                     CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
                     Spacer(Modifier.width(16.dp))
-                    Button(onClick = { s.wake() }) { Text("现在就连") }
+                    Button(onClick = { s.wake() }) { Text("立即重连") }
                     Spacer(Modifier.width(8.dp))
                     OutlinedButton(onClick = { s.stopReconnecting() }) { Text("停止") }
                 }
@@ -585,7 +585,7 @@ fun SshTerminalScreen(model: AppModel, s: SshSession) {
                     Modifier.align(Alignment.BottomCenter), "连接已断开", s.failure,
                 ) { Button(onClick = { s.connect() }) { Text("重新连接") } }
                 SshSession.Phase.FAILED -> Notice(
-                    Modifier.align(Alignment.Center), "没有连上 ${h.displayTitle}", s.failure,
+                    Modifier.align(Alignment.Center), "无法连接 ${h.displayTitle}", s.failure,
                 ) {
                     Button(onClick = { s.connect() }) { Text("重试") }
                     if (h.usesKey) {
@@ -630,12 +630,12 @@ fun SshTerminalScreen(model: AppModel, s: SshSession) {
         is SshSession.Ask.HostChanged -> AlertDialog(
             onDismissRequest = {},
             icon = { Icon(Icons.Outlined.WarningAmber, null, tint = MaterialTheme.colorScheme.error) },
-            title = { Text("服务器指纹变了") },
+            title = { Text("服务器指纹已变更") },
             text = {
                 Column {
                     Text(a.message)
                     Spacer(Modifier.height(12.dp))
-                    Text("现在的指纹", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("当前指纹", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(Modifier.height(4.dp))
                     Fingerprint(a.fingerprint)
                 }
@@ -699,7 +699,7 @@ private fun PasswordDialog(message: String, onCancel: () -> Unit, onSubmit: (Str
                     keyboardActions = KeyboardActions(onGo = { if (pw.isNotEmpty()) onSubmit(pw, false) }),
                 )
                 Spacer(Modifier.height(6.dp))
-                Text("密码只存在这台手机上", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("密码仅保存在本机", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         },
         confirmButton = {

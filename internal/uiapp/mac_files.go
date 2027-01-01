@@ -289,11 +289,11 @@ func (a *App) renderFilesToolbar(c *ui.Context) {
 	if d == nil || a.filesHost != a.chatHost() {
 		return
 	}
-	a.barSearch(c, "files-search", &a.filesQuery, tr("在这个文件夹里找"))
+	a.barSearch(c, "files-search", &a.filesQuery, tr("搜索当前文件夹"))
 	a.barSort(c, "files", fileSorts(), nil)
 	eye, ic, tip := "eye.slash", svgEyeSlash, tr("显示隐藏文件")
 	if a.filesHidden {
-		eye, ic, tip = "eye", svgEye, tr("不显示隐藏文件")
+		eye, ic, tip = "eye", svgEye, tr("隐藏隐藏文件")
 	}
 	if barIcon(c, "files-hidden", eye, ic, tip, a.filesHidden).Clicked() {
 		a.filesHidden = !a.filesHidden

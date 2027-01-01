@@ -101,7 +101,7 @@ struct PortForwardView: View {
                     } header: {
                         Text("正在转发")
                     } footer: {
-                        Text("切到别的 App 时会停止。")
+                        Text("切换至后台或其他应用时转发将暂停。")
                     }
                 }
             }
@@ -132,7 +132,7 @@ struct PortForwardView: View {
                             if !f.lastError.isEmpty && f.connections == 0 {
                                 Text(f.lastError).foregroundStyle(.red)
                             } else {
-                                Text(f.connections > 0 ? "\(f.connections) 个连接" : "点一下打开")
+                                Text(f.connections > 0 ? "\(f.connections) 个连接" : "轻点打开")
                             }
                         }
                         .font(.subheadline)

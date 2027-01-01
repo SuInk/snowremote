@@ -465,9 +465,9 @@ final class VoiceInput: NSObject, ObservableObject {
     }
 
     private static func transcribe(_ url: URL) async throws -> String {
-        guard await allowed() else { throw Failure("没有语音识别权限，请在系统设置里打开") }
+        guard await allowed() else { throw Failure("未授予语音识别权限，请在系统设置中开启") }
         guard let recognizer = recognizer(), recognizer.isAvailable else {
-            throw Failure("语音识别现在用不了，稍后再试")
+            throw Failure("语音识别服务暂不可用，请稍后重试")
         }
         // On the phone when it has the language; else, or when that fails, Apple's service, as with
         // the keyboard's dictation.
@@ -491,7 +491,7 @@ final class VoiceInput: NSObject, ObservableObject {
         let job = Recognition()
         let limit = Task { // Apple's service may never answer
             try await Task.sleep(for: .seconds(60))
-            job.end(.failure(Failure("转文字太久了，再试一次")))
+            job.end(.failure(Failure("语音识别超时，请重试")))
         }
         defer { limit.cancel() }
         let text = try await withTaskCancellationHandler {
@@ -503,7 +503,7 @@ final class VoiceInput: NSObject, ObservableObject {
                     } else if let error {
                         let e = error as NSError
                         // 1110: no speech in it.
-                        job.end(.failure(e.code == 1110 ? Failure("没听到说话", silent: true) : Failure("没能转成文字：\(e.localizedDescription)")))
+                        job.end(.failure(e.code == 1110 ? Failure("未检测到语音", silent: true) : Failure("语音识别失败：\(e.localizedDescription)")))
                     }
                 }
             }
@@ -511,7 +511,7 @@ final class VoiceInput: NSObject, ObservableObject {
             job.end(.failure(CancellationError()))
         }
         let said = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !said.isEmpty else { throw Failure("没听到说话", silent: true) }
+        guard !said.isEmpty else { throw Failure("未检测到语音", silent: true) }
         return said
     }
 }
@@ -532,7 +532,7 @@ struct VoiceBar: View {
     /// What to show over the bar: the words so far while speaking, and until they are sent.
     private var words: String? {
         switch voice.phase {
-        case .recording: voice.heard.isEmpty ? "正在听，请说…" : voice.heard
+        case .recording: voice.heard.isEmpty ? "正在聆听…" : voice.heard
         case .working: voice.heard.isEmpty ? nil : voice.heard
         default: nil
         }
@@ -580,13 +580,13 @@ struct VoiceBar: View {
                 done("发送", "arrow.up") { pressEnter(); voice.typedSent() }
             case .unsure(let what):
                 icon("取消", "xmark") { voice.cancel() }
-                said("没找到输入框：\(what)")
+                said("未检测到焦点输入框：\(what)")
                 Button("仍然填入") { send(force: true) }.buttonStyle(.bordered).buttonBorderShape(.capsule).fixedSize()
             case .failed(let why, let canRetry):
                 icon("取消", "xmark") { voice.cancel() }
                 said(why)
                 if canRetry { icon("重试", "arrow.clockwise") { send() } }
-                icon("重新说", "mic") { voice.start(model, hears: hears) }
+                icon("重录", "mic") { voice.start(model, hears: hears) }
             }
         }
         .foregroundStyle(.white)

@@ -185,7 +185,7 @@ class VoiceController(
             true
         } catch (e: Exception) {
             cleanupMedia()
-            phase = Phase.Failed("录不了音：${e.localizedMessage ?: "麦克风不可用"}", canRetry = false)
+            phase = Phase.Failed("无法录音：${e.localizedMessage ?: "麦克风不可用"}", canRetry = false)
             true
         }
     }
@@ -232,7 +232,7 @@ class VoiceController(
                         pendingSendTarget = null
                         pendingCore = null
                         if (finalWords.isEmpty()) {
-                            phase = Phase.Failed("没听到说话", canRetry = false)
+                            phase = Phase.Failed("未检测到语音", canRetry = false)
                         } else {
                             savedText = finalWords
                             dispatchText(finalWords, target, core, force = false)
@@ -264,8 +264,8 @@ class VoiceController(
                         return
                     }
                     val msg = when (error) {
-                        SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "没听到说话"
-                        SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "没有麦克风权限，请在系统设置里打开"
+                        SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "未检测到语音"
+                        SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "未开启麦克风权限，请在系统设置中授权"
                         else -> "语音识别暂不可用（错误码 $error）"
                     }
                     phase = Phase.Failed(msg, canRetry = false)
@@ -288,7 +288,7 @@ class VoiceController(
             return
         }
         if (core == null) {
-            phase = Phase.Failed("还没有连接电脑", canRetry = false)
+            phase = Phase.Failed("尚未连接电脑", canRetry = false)
             return
         }
         savedText = clean
@@ -298,7 +298,7 @@ class VoiceController(
     fun stopAndSend(target: Target, core: Core?, force: Boolean = true) {
         if (phase is Phase.Working) return
         if (core == null) {
-            phase = Phase.Failed("还没有连接电脑", canRetry = false)
+            phase = Phase.Failed("尚未连接电脑", canRetry = false)
             return
         }
         // Retry / force with already-transcribed text.
@@ -329,7 +329,7 @@ class VoiceController(
             pendingSendTarget = target
             pendingCore = core
             waitingFinal = true
-            phase = Phase.Working("正在转成文字…")
+            phase = Phase.Working("正在识别语音…")
             try {
                 sr.stopListening()
             } catch (_: Exception) {
@@ -339,7 +339,7 @@ class VoiceController(
                     savedText = words
                     dispatchText(words, target, core, force)
                 } else {
-                    phase = Phase.Failed("没听到说话", canRetry = false)
+                    phase = Phase.Failed("未检测到语音", canRetry = false)
                 }
             }
             return
@@ -349,7 +349,7 @@ class VoiceController(
             savedText = words
             dispatchText(words, target, core, force)
         } else {
-            phase = Phase.Failed("没听到说话", canRetry = false)
+            phase = Phase.Failed("未检测到语音", canRetry = false)
         }
     }
 
@@ -370,7 +370,7 @@ class VoiceController(
                     autoDismissSent()
                 } else {
                     dropAudioFile()
-                    phase = Phase.Failed("这个终端需要文字输入，再点一次直接转文字发送", canRetry = false)
+                    phase = Phase.Failed("当前终端仅支持文本输入，请再次点击改用语音听写", canRetry = false)
                 }
             } catch (e: Exception) {
                 phase = Phase.Failed(e.localizedMessage ?: "发送失败", canRetry = true)
@@ -578,7 +578,7 @@ fun VoiceBar(
 
     // Over the picture: a taller bar would have the computer reshape its window or screen.
     val words = when (p) {
-        is VoiceController.Phase.Recording -> voice.heard.ifEmpty { "正在听，请说…" }
+        is VoiceController.Phase.Recording -> voice.heard.ifEmpty { "正在聆听…" }
         is VoiceController.Phase.Working -> voice.heard
         else -> ""
     }
@@ -644,7 +644,7 @@ fun VoiceBar(
 
             is VoiceController.Phase.Unsure -> {
                 BarIcon("取消", Icons.Filled.Close) { voice.cancel() }
-                Said("没找到输入框：${p.text}")
+                Said("未找到输入框：${p.text}")
                 TextButton({ voice.stopAndSend(target, core, force = true) }) { Text("仍然填入") }
             }
 
@@ -652,7 +652,7 @@ fun VoiceBar(
                 BarIcon("取消", Icons.Filled.Close) { voice.cancel() }
                 Said(p.reason)
                 if (p.canRetry) BarIcon("重试", Icons.Filled.Refresh) { voice.stopAndSend(target, core) }
-                BarIcon("重新说", Icons.Filled.Mic) { requestAndStart() }
+                BarIcon("重录", Icons.Filled.Mic) { requestAndStart() }
             }
         }
     }

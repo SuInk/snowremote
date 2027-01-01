@@ -151,7 +151,7 @@ func (a *App) renderAllDevicesRow(c *ui.Context, d sideDevice) {
 			deviceTile(c, d, 32)
 			name := d.name
 			if d.kind == devSelf {
-				name += tr("（这台）")
+				name += tr("（本机）")
 			}
 			deviceNameLines(c, name, sub, dot)
 		})
@@ -242,9 +242,9 @@ func (a *App) clearRecordsItem(m *ui.Menu, d sideDevice) {
 
 func (a *App) renderClearRecordsSheet(c *ui.Context) {
 	ask := &a.clearRecordsAsk
-	text := tr("这台 Mac 上存的会话记录、终端内容和窗口画面会删掉，还没发出去的消息也会删掉，不能恢复。那台电脑上的东西不受影响。")
+	text := tr("这台 Mac 上保存的会话记录、终端快照、窗口预览及待发送消息将被删除，操作不可恢复。远端电脑上的数据不受影响。")
 	if ask.phone {
-		text = tr("和这台手机互传的记录会删掉，还没发出去的消息也会删掉，不能恢复。文件本身不受影响。")
+		text = tr("与该手机的互传记录及待发送消息将被删除，操作不可恢复。已保存的文件不受影响。")
 	}
 	macDialog(c, &ask.open, fmt.Sprintf(tr("清除“%s”的记录？"), ask.name),
 		text, func() {

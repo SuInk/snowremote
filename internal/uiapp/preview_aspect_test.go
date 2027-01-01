@@ -26,7 +26,7 @@ func TestLockedPreviewAspect(t *testing.T) {
 	for _, tc := range []struct {
 		lang, label string
 		aspect      float32
-	}{{"zh", "桌面壁纸", 1.414}, {"en", "Desktop picture", 1.6}, {"zh", "桌面壁纸", 9.0 / 16}, {"en", "Desktop picture", 32.0 / 9}} {
+	}{{"zh", "桌面壁纸", 1.414}, {"en", "Desktop wallpaper", 1.6}, {"zh", "桌面壁纸", 9.0 / 16}, {"en", "Desktop wallpaper", 32.0 / 9}} {
 		setShownLanguage(tc.lang)
 		a.peekAspect = map[string]float32{ep: tc.aspect}
 		for _, width := range []int{1292, 1050} {

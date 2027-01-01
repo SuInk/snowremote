@@ -33,9 +33,9 @@ func (a *App) renderFailedFeedback(c *ui.Context) {
 	if !failed && !a.stuckConnecting() {
 		return
 	}
-	what := tr("刚才没连上。")
+	what := tr("连接未成功。")
 	if !failed {
-		what = tr("比平时慢，还在试")
+		what = tr("连接耗时较长，正在重试…")
 	}
 	ui.Row(c).FillWidth().Padding(0, 4).Gap(4).AlignItems(ui.Center).Children(func() {
 		ui.Text(c, what).FontSize(12.5).TextColor(c.Theme().TextMuted)

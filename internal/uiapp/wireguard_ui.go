@@ -61,19 +61,7 @@ func (a *App) startWireGuard() {
 // wireguardTemplate is a configuration to fill in, with a fresh key for this Mac.
 func wireguardTemplate() string {
 	priv, pub := wgnet.NewKey()
-	return fmt.Sprintf(`# 这台 Mac 的公钥：%s
-# 把它加到对方（服务器或另一台设备）的 [Peer] 里。
-[Interface]
-PrivateKey = %s
-Address = 10.8.0.2/24
-
-# 对方的名字
-[Peer]
-PublicKey = 对方的公钥
-AllowedIPs = 10.8.0.0/24
-Endpoint = 对方的地址:51820
-PersistentKeepalive = 25
-`, pub, priv)
+	return fmt.Sprintf(tr("# 这台 Mac 的公钥：%s\n# 请将其添加到对端（服务器或另一台设备）的 [Peer] 配置中。\n")+"[Interface]\nPrivateKey = %s\nAddress = 10.8.0.2/24\n\n"+tr("# 对端名称\n[Peer]\nPublicKey = 对端公钥\nAllowedIPs = 10.8.0.0/24\nEndpoint = 对端地址:51820\nPersistentKeepalive = 25\n"), pub, priv)
 }
 
 func (a *App) renderWireGuardSection(c *ui.Context) {
@@ -81,7 +69,7 @@ func (a *App) renderWireGuardSection(c *ui.Context) {
 	st := a.wg.status
 	conf := a.wireguardConfig()
 	ui.Column(c).FillWidth().Gap(8).Children(func() {
-		title, sub := "WireGuard", tr("用你自己的网络连接，一般不用开")
+		title, sub := "WireGuard", tr("通过自建 WireGuard 网络连接")
 		if !a.desktop {
 			sectionHeader(c, "WireGuard", "")
 			title, sub = tr("内置 WireGuard"), tr("配置里列出的设备可以直接连这台 Mac，无需配对。")
@@ -107,7 +95,7 @@ func (a *App) renderWireGuardSection(c *ui.Context) {
 				return
 			}
 			macRowDivider(c)
-			title, sub, col := tr("还没有配置"), tr("粘贴一份 wg-quick 配置（.conf），或从模板开始。"), t.Warning
+			title, sub, col := tr("尚未配置"), tr("粘贴一份 wg-quick 配置（.conf），或从模板开始。"), t.Warning
 			if strings.TrimSpace(conf) != "" {
 				switch st.State {
 				case wgnet.StateRunning:
@@ -117,13 +105,13 @@ func (a *App) renderWireGuardSection(c *ui.Context) {
 							online++
 						}
 					}
-					title, col = tr("已连上"), t.Success
+					title, col = tr("已连接"), t.Success
 					if len(st.Addresses) > 0 {
 						title += " · " + st.Addresses[0]
 					}
 					sub = fmt.Sprintf(tr("%d 个对端，%d 个最近握手过"), len(st.Peers), online)
 				case wgnet.StateError:
-					title, col, sub = tr("出错了"), t.Danger, st.Error
+					title, col, sub = tr("连接出错"), t.Danger, st.Error
 				case wgnet.StateStarting:
 					title, sub = tr("正在启动…"), ""
 				default:
@@ -131,7 +119,7 @@ func (a *App) renderWireGuardSection(c *ui.Context) {
 				}
 			}
 			if a.wg.err != "" {
-				title, col, sub = tr("出错了"), t.Danger, a.wg.err
+				title, col, sub = tr("连接出错"), t.Danger, a.wg.err
 			}
 			ui.Row(c).FillWidth().MinHeight(44).Padding(8, 16).Gap(10).AlignItems(ui.Center).Children(func() {
 				statusDot(c, col)
@@ -168,7 +156,7 @@ func (a *App) renderWireGuardSection(c *ui.Context) {
 						Placeholder(tr("粘贴 wg-quick 配置：[Interface] 和 [Peer]")).Label(tr("WireGuard 配置")).
 						Font("monospace").FontSize(11)).Height(220).FillWidth()
 					ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-						if macButton(c.Key("wg-template"), tr("用模板"), false).Clicked() {
+						if macButton(c.Key("wg-template"), tr("填入模板"), false).Clicked() {
 							a.wg.draft = wireguardTemplate()
 						}
 						ui.Spacer(c)
@@ -213,7 +201,7 @@ func (a *App) renderWireGuardPeers(c *ui.Context, st wgnet.Status) {
 					if len(p.AllowedIPs) > 0 {
 						ui.Text(c, p.AllowedIPs[0]).FontSize(12).FontFeatures("tnum").TextColor(t.TextMuted).SingleLine()
 					}
-					way, col := tr("没握手"), t.TextMuted
+					way, col := tr("未握手"), t.TextMuted
 					if p.Online {
 						way, col = tr("在线"), t.Success
 					} else if p.LastHandshake > 0 {

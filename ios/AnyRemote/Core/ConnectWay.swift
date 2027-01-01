@@ -12,7 +12,7 @@ enum ConnectWay: String, CaseIterable, Identifiable {
         case .auto: return "自动"
         case .anyremote: return "SnowRemote"
         case .vnc: return "屏幕共享（VNC）"
-        case .ssh: return "SSH（只有终端）"
+        case .ssh: return "SSH（仅终端）"
         }
     }
 

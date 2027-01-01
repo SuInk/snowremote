@@ -405,7 +405,7 @@ struct RemoteDesktopScreen: View {
         case .connecting:
             ProgressView("正在连接…")
         case let .failed(message):
-            notice("没有连上 \(host.displayTitle)", message, button: "重试")
+            notice("无法连接 \(host.displayTitle)", message, button: "重试")
         case let .closed(message):
             notice("连接已断开", message, button: "重新连接")
         case let .needPassword(error):

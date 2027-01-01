@@ -1348,7 +1348,7 @@ func (a *App) connectToHost(rawCands []string, hostID string) {
 	}
 	endpoint := cands[0]
 	if a.isOwnEndpoint(endpoint) {
-		a.errorBanner = tr("这是本机自己，不能连接并控制本机")
+		a.errorBanner = tr("无法连接并控制本机自身")
 		a.page = navDevices
 		return
 	}
@@ -1759,7 +1759,7 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 					a.reconnecting = false
 					a.desiredEndpoint = ""
 					a.desiredEndpoints = nil
-					a.errorBanner = tr("这是本机自己，不能连接并控制本机")
+					a.errorBanner = tr("无法连接并控制本机自身")
 					a.page = navDevices
 					return
 				}
@@ -1776,7 +1776,7 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 					a.reconnecting = false
 					a.desiredEndpoint, a.desiredEndpoints = "", nil
 					a.wantTerm, a.failedEP = nil, rowEP
-					a.failedMsg = tr("这个地址上回应的不是你要连的那台电脑，已停止连接。可能是地址换给了别的设备，也可能有人在冒充")
+					a.failedMsg = tr("该地址响应的设备与目标电脑身份不符，已中止连接。可能是 IP 已分配给其他设备，或存在安全风险")
 					a.failedPuzzling = true
 					a.page = navDevices
 					return
@@ -1796,7 +1796,7 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 				}
 				// Away from home Tailscale is the way there; the account's relay is only a slow fallback.
 				if !a.tailnetSignedIn() && !tailscaleAddr(rowEP) {
-					a.failedMsg += tr("；在外面推荐两边都登录 Tailscale")
+					a.failedMsg += tr("；跨网络连接建议两端登录内置 Tailscale")
 				}
 				return
 			}

@@ -65,7 +65,7 @@ func (a *App) sendPasted(to chatTo) {
 	delete(a.chatPasted, to.id)
 	for _, p := range waiting {
 		if err := a.sendPictureData(to, p.data); err != nil {
-			a.pendingToast = tr("图片没发出去：") + err.Error()
+			a.pendingToast = tr("图片发送失败：") + err.Error()
 		}
 	}
 }
@@ -168,10 +168,10 @@ func (a *App) copyPicture(svc ui.Services, it chatItem) {
 		a.runUI(func() {
 			switch {
 			case err != nil:
-				a.pendingToast = tr("图片拷贝不了")
+				a.pendingToast = tr("无法复制该图片")
 				return
 			case small:
-				a.pendingToast = tr("原图不在了，拷贝的是小图")
+				a.pendingToast = tr("原图已不存在，已复制预览缩略图")
 			default:
 				a.pendingToast = tr("已拷贝")
 			}

@@ -140,7 +140,7 @@ func (a *App) tailnetSignOut() {
 }
 
 func (a *App) renderTailnetAsk(c *ui.Context) {
-	macDialog(c, &a.tn.askOpen, tr("退出这个 Tailscale 账号？"), tr("这个账号里的设备在外面时，可能就连不上这台电脑了。再用它要重新登录。"), func() {
+	macDialog(c, &a.tn.askOpen, tr("退出这个 Tailscale 账号？"), tr("退出后，该账号下的设备将无法跨网连接这台电脑。再次使用需重新登录。"), func() {
 		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Spacer(c)
 			if macButton(c.Key("tailnet-ask-cancel"), tr("取消"), false).Clicked() {
@@ -245,13 +245,13 @@ func (a *App) renderTailnetSummary(c *ui.Context) {
 					}
 				})
 			}, func(c *ui.Context) {
-				if prefsLinkRow(c, "tailnet-own", tr("用自建服务器"), tr("自己用 Headscale 搭的")) {
+				if prefsLinkRow(c, "tailnet-own", tr("使用自建服务器"), tr("自建 Headscale 控制服务器")) {
 					a.prefsSub = "tailnet-add"
 				}
 			})
 		}
 		if !ok {
-			ui.Text(c, tr("在外面也能连上这台电脑")).FontSize(12).TextColor(c.Theme().TextMuted).Padding(0, 2)
+			ui.Text(c, tr("登录后支持跨网络远程连接这台电脑")).FontSize(12).TextColor(c.Theme().TextMuted).Padding(0, 2)
 		}
 	})
 }
@@ -358,7 +358,7 @@ func (a *App) renderTailnetAccount(c *ui.Context) {
 				macSettingRow(c, tr("服务器"), firstNonEmpty(x.ControlURL, tr("Tailscale 官方")), nil)
 			},
 			func(c *ui.Context) {
-				a.tailnetSwitchRow(c, tr("启用内置 Tailscale"), tr("关掉后仍然保持登录"))
+				a.tailnetSwitchRow(c, tr("启用内置 Tailscale"), tr("关闭后仍保留当前登录状态"))
 			},
 		}
 		prefsRows(c, rows...)
@@ -367,7 +367,7 @@ func (a *App) renderTailnetAccount(c *ui.Context) {
 			if x.ControlURL != "" {
 				from = tr("自建服务器")
 			}
-			ui.Text(c, fmt.Sprintf(tr("头像和昵称来自 %s，在这里不能改"), from)).
+			ui.Text(c, fmt.Sprintf(tr("头像与昵称同步自 %s，无法在此修改"), from)).
 				FontSize(12).TextColor(t.TextMuted).Padding(0, 2)
 		}
 	})
@@ -439,7 +439,7 @@ func (a *App) renderTailnetAdd(c *ui.Context) {
 				}
 				if (b.Clicked() || in.Submitted()) && addr != "" {
 					if u, err := url.Parse(addr); err != nil || u.Host == "" {
-						c.Toast(tr("这个地址不对，再看一下"))
+						c.Toast(tr("服务器地址格式无效，请检查后重试"))
 						return
 					}
 					a.tn.ctrlDraft = ""
@@ -448,7 +448,7 @@ func (a *App) renderTailnetAdd(c *ui.Context) {
 				}
 			})
 		})
-		ui.Text(c, tr("填 Headscale 的地址，手机和电脑要填同一个。")).FontSize(12).TextColor(c.Theme().TextMuted).Padding(0, 2)
+		ui.Text(c, tr("请输入 Headscale 控制服务器地址，电脑与移动端需填写同一地址。")).FontSize(12).TextColor(c.Theme().TextMuted).Padding(0, 2)
 	})
 }
 
