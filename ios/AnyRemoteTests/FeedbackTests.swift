@@ -11,7 +11,7 @@ final class FeedbackTests: XCTestCase {
 
     func testReportGoesAfterTheWords() {
         XCTAssertEqual(FeedbackView.text("想要深色图标", report: ""), "想要深色图标")
-        XCTAssertEqual(FeedbackView.text("连不上电脑。", report: "还没连上"), "连不上电脑。\n\n—— 连接经过 ——\n还没连上")
+        XCTAssertEqual(FeedbackView.text("连不上电脑。", report: "还没连上"), "连不上电脑。\n\n—— 诊断日志 ——\n还没连上")
     }
 
     func testDraftIsKeptUntilSent() throws {

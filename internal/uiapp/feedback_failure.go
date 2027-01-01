@@ -1,6 +1,7 @@
 package uiapp
 
 import (
+	"runtime"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -18,7 +19,7 @@ func (a *App) stuckConnecting() bool {
 }
 
 // connectionFeedbackLink is the small way out under a connection that failed or never comes up. It
-// reports nothing by itself: it opens 反馈 with how the connection went filled in, to read and send.
+// reports nothing by itself: it opens an empty form with optional diagnostics.
 func (a *App) connectionFeedbackLink(c *ui.Context, key string) {
 	if macLink(c, key, tr("仍有问题？反馈给我们")) {
 		a.openConnectionFeedback()
@@ -43,44 +44,29 @@ func (a *App) renderFailedFeedback(c *ui.Context) {
 }
 
 func (a *App) openConnectionFeedback() {
-	what := tr("连不上电脑。")
-	if a.connecting || a.reconnecting {
-		what = tr("一直在连接，连不上电脑。")
-	}
-	if a.fbMessage == "" {
-		a.fbMessage = what
-	}
-	a.fbCategory, a.fbSent, a.fbErr = 0, false, ""
+	a.fbWithReport = false
+	a.fbSent, a.fbErr = false, ""
 	a.fbReport = a.trail.Report(tr, tailnet.Current().State == tailnet.StateRunning)
-	a.fbWithReport = a.fbReport != ""
 	a.OpenPreferences()
 	a.prefsSub = "feedback"
 }
 
-// renderFeedbackReport shows how the connection went as it is sent, and the switch that leaves it out.
 func (a *App) renderFeedbackReport(c *ui.Context) {
-	if a.fbReport == "" {
-		return
-	}
-	t := c.Theme()
-	ui.Column(c).FillWidth().Gap(6).Children(func() {
-		ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, tr("附上这次连接的经过")).FontSize(12.5).FontWeight(500).Grow(1).MinWidth(0)
-			macSwitch(c.Key("fb-report"), &a.fbWithReport).Label(tr("附上这次连接的经过"))
-		})
-		if a.fbWithReport {
-			ui.Column(c).FillWidth().Padding(10, 12).Radius(8).Background(t.Text.Alpha(0.05)).Children(func() {
-				ui.Text(c, a.fbReport).FontSize(12).LineHeight(1.5).TextColor(t.TextMuted)
-			})
-		}
-		ui.Text(c, tr("不含电脑名、地址和屏幕内容")).FontSize(12).TextColor(t.TextMuted)
+	ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
+		label := tr("提交诊断日志")
+		ui.Text(c, label).FontSize(12.5).FontWeight(500).Grow(1).MinWidth(0)
+		macSwitch(c.Key("fb-report"), &a.fbWithReport).Label(label)
 	})
 }
 
 // feedbackText is what is sent as the message: the person's words, then how the connection went.
 func (a *App) feedbackText() string {
-	if a.fbReport == "" || !a.fbWithReport {
+	if !a.fbWithReport {
 		return a.fbMessage
 	}
-	return a.fbMessage + "\n\n—— " + tr("连接经过") + " ——\n" + a.fbReport
+	report := a.fbReport
+	if report == "" {
+		report = a.trail.Report(tr, tailnet.Current().State == tailnet.StateRunning)
+	}
+	return a.fbMessage + "\n\n—— " + tr("诊断日志") + " ——\n" + runtime.GOOS + "/" + runtime.GOARCH + " " + runtime.Version() + "\n" + report
 }

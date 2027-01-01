@@ -282,7 +282,7 @@ func TestPreferencesAreFew(t *testing.T) {
 			}
 		}
 	}
-	gone("通用", "连接记录", "本机地址", "局域网里的陌生设备可以请求连接", "服务器", "网络设置", "高级", "反馈问题或建议", "检查更新…", "有公告时通知", "播放电脑的声音", "有设备连上、收到消息或文件时通知", "合盖也保持唤醒",
+	gone("通用", "连接记录", "本机地址", "局域网里的陌生设备可以请求连接", "服务器", "网络设置", "高级", "反馈问题或建议", "检查更新…", "有公告时通知", "播放电脑的声音", "有设备连接时通知", "合盖也保持唤醒",
 		"Tailscale 账号", "WireGuard", "画质", "网关", "Connect 网关", "滚轮速度倍率", "恢复出厂默认偏好设置", srv.PIN())
 	if n := strings.Count(strings.Join(tt.Texts(), "\n"), "去授权…"); n > 0 {
 		t.Errorf("the permission banner doubles the status card; texts: %v", tt.Texts())
@@ -306,7 +306,7 @@ func TestPreferencesAreFew(t *testing.T) {
 	}
 	// 设备互联 merges device group, Tailscale, WireGuard, LAN incoming permissions, and connection history.
 	click("设备互联", "本机地址", "连接记录", tr("还没有设备连过这台 Mac"))
-	gone("设备互联", "有设备连上、收到消息或文件时通知", "局域网里的陌生设备可以请求连接", "共享剪贴板", "让路由器帮忙直连")
+	gone("设备互联", "有设备连接时通知", "局域网里的陌生设备可以请求连接", "共享剪贴板", "让路由器帮忙直连")
 	flip := func(label string) {
 		t.Helper()
 		sw, ok := tt.AccessByRole(ui.RoleSwitch, label)
@@ -316,15 +316,17 @@ func TestPreferencesAreFew(t *testing.T) {
 		r := sw.Bounds
 		tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
 	}
-	click("消息中心", "有设备连上、收到消息或文件时通知")
-	snap(t, tt, "desktop_prefs_messages.png")
-	flip("有设备连上、收到消息或文件时通知") // one for both
-	if !a.settings.ConnectNotifyOff || !a.settings.FileNotifyOff {
-		t.Error("the notifications are still on")
-	}
-	flip("有设备连上、收到消息或文件时通知")
-	if a.settings.ConnectNotifyOff || a.settings.FileNotifyOff {
-		t.Error("notifications were not restored")
+	click("通知设置", "有设备连接时通知", "收到消息时通知", "收到文件时通知", "有新公告时通知", "收到反馈回复时通知")
+	snap(t, tt, "desktop_prefs_notifications.png")
+	for i, label := range []string{"有设备连接时通知", "收到消息时通知", "收到文件时通知", "有新公告时通知", "收到反馈回复时通知"} {
+		flip(label)
+		if a.settings.ConnectNotifyOff != (i == 0) || a.settings.MessageNotifyOff != (i == 1) || a.settings.FileNotifyOff != (i == 2) || a.settings.AnnouncementNotifyOff != (i == 3) || a.settings.ReplyNotifyOff != (i == 4) {
+			t.Fatalf("wrong notification changed for %s", label)
+		}
+		flip(label)
+		if a.settings.ConnectNotifyOff || a.settings.MessageNotifyOff || a.settings.FileNotifyOff || a.settings.AnnouncementNotifyOff || a.settings.ReplyNotifyOff {
+			t.Fatalf("notification not restored for %s", label)
+		}
 	}
 	a.settings.ClipboardShareOff, a.settings.PortMappingOff = true, true // by an earlier version: it can be undone
 	click("设备互联", "共享剪贴板", "让路由器帮忙直连")

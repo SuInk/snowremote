@@ -131,7 +131,7 @@ func (a *App) noteTextReceived(id, name, text string, chat bool) {
 			return // pasted again
 		}
 		a.addChat(chatItem{hostID: id, kind: chatClip, text: text, state: chatDone})
-		if chat && a.win != nil && !a.settings.FileNotifyOff {
+		if chat && a.win != nil && !a.settings.MessageNotifyOff {
 			if a.deviceSel == "phone:"+id && a.win.IsFocused() {
 				return
 			}

@@ -57,8 +57,12 @@ data class AnnouncementRun(
 data class AnnouncementList(val announcements: List<Announcement> = emptyList())
 
 /// The newest of list (newest first) neither closed nor over.
-fun shownAnnouncement(list: List<Announcement>, closed: List<String>, nowSeconds: Long): Announcement? =
-    list.firstOrNull { it.id !in closed && (it.expiresAt == 0L || it.expiresAt > nowSeconds) }
+fun shownAnnouncement(
+    list: List<Announcement>, closed: List<String>, nowSeconds: Long,
+    announcements: Boolean = true, replies: Boolean = true,
+): Announcement? = list.firstOrNull {
+    (if (it.isReply) replies else announcements) && it.id !in closed && (it.expiresAt == 0L || it.expiresAt > nowSeconds)
+}
 
 /// Fetches the announcements while the app is in front, and remembers those closed. No sign-in is needed.
 class AnnouncementsModel(private val prefs: SharedPreferences, private val scope: CoroutineScope) {
@@ -70,6 +74,18 @@ class AnnouncementsModel(private val prefs: SharedPreferences, private val scope
         private set
     var read by mutableStateOf(prefs.getString("closedAnnouncements", null).orEmpty().split(",").filter(String::isNotEmpty))
         private set
+    var announceAlerts by mutableStateOf(prefs.getBoolean("notifyAnnouncements", true))
+        private set
+    var replyAlerts by mutableStateOf(prefs.getBoolean("notifyFeedbackReplies", true))
+        private set
+
+    fun setAlerts(announcements: Boolean = announceAlerts, replies: Boolean = replyAlerts) {
+        announceAlerts = announcements
+        replyAlerts = replies
+        prefs.edit().putBoolean("notifyAnnouncements", announcements).putBoolean("notifyFeedbackReplies", replies).apply()
+        update()
+    }
+
     val unread get() = list.count { it.id !in read }
     private var current: String? = null
     private var generation = 0
@@ -131,6 +147,6 @@ class AnnouncementsModel(private val prefs: SharedPreferences, private val scope
     private fun update() {
         val now = System.currentTimeMillis() / 1000
         list = list.filter { it.expiresAt == 0L || it.expiresAt > now }
-        shown = shownAnnouncement(list, read, now)
+        shown = shownAnnouncement(list, read, now, announceAlerts, replyAlerts)
     }
 }

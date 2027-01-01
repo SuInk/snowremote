@@ -125,10 +125,12 @@ type UserSettings struct {
 	ClipboardShareOff bool `json:"clipboard_share_off,omitempty"`
 	// 设备连接: this computer doesn't ask its router for ports for direct connections (it does by default).
 	PortMappingOff bool `json:"port_mapping_off,omitempty"`
-	// 通用: no notification when a device connects to this Mac (on by default).
-	ConnectNotifyOff bool `json:"connect_notify_off,omitempty"`
-	// 设备连接: no notification when a device sends this Mac a file (on by default).
-	FileNotifyOff bool `json:"file_notify_off,omitempty"`
+	// Persist explicit false values so older shared preferences are inherited only once.
+	ConnectNotifyOff      bool `json:"connect_notify_off,omitempty"`
+	MessageNotifyOff      bool `json:"message_notify_off"`
+	AnnouncementNotifyOff bool `json:"announcement_notify_off"`
+	ReplyNotifyOff        bool `json:"reply_notify_off"`
+	FileNotifyOff         bool `json:"file_notify_off,omitempty"`
 	// 通用: closing the window quits the app, instead of putting it away (menu_bar_stay.go).
 	QuitOnClose bool `json:"quit_on_close,omitempty"`
 	// LoginItemSet: 开机时打开 was turned on by default, or set by the user; it is left alone since
@@ -190,7 +192,24 @@ func loadUserSettings(dir string) UserSettings {
 	if err != nil {
 		return cfg
 	}
-	_ = json.Unmarshal(raw, &cfg)
+	saved := struct {
+		*UserSettings
+		MessageNotifyOff      *bool `json:"message_notify_off"`
+		AnnouncementNotifyOff *bool `json:"announcement_notify_off"`
+		ReplyNotifyOff        *bool `json:"reply_notify_off"`
+	}{UserSettings: &cfg}
+	_ = json.Unmarshal(raw, &saved)
+	cfg.MessageNotifyOff = cfg.FileNotifyOff
+	if saved.MessageNotifyOff != nil {
+		cfg.MessageNotifyOff = *saved.MessageNotifyOff
+	}
+	cfg.AnnouncementNotifyOff, cfg.ReplyNotifyOff = cfg.MessageNotifyOff, cfg.MessageNotifyOff
+	if saved.AnnouncementNotifyOff != nil {
+		cfg.AnnouncementNotifyOff = *saved.AnnouncementNotifyOff
+	}
+	if saved.ReplyNotifyOff != nil {
+		cfg.ReplyNotifyOff = *saved.ReplyNotifyOff
+	}
 	if cfg.CustomFPS < 10 || cfg.CustomFPS > 144 {
 		cfg.CustomFPS = 60
 	}

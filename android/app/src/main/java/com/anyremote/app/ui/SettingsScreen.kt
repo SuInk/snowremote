@@ -44,6 +44,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material.icons.outlined.PictureInPictureAlt
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import com.anyremote.app.core.AnnouncementsModel
+import com.anyremote.app.core.NotificationKind
 import com.anyremote.app.core.say
 import androidx.compose.ui.unit.sp
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -168,8 +172,9 @@ fun SettingsScreen(model: AppModel) {
             }
             item {
                 Group("") {
-                    val count = model.announcements.unread
-                    IconRow(Icons.Outlined.Notifications, say("消息中心", "Messages"), value = if (count > 0) "$count" else "") { page = "messages" }
+                    IconRow(Icons.Outlined.Notifications, say("通知设置", "Notification settings")) {
+                        page = "notifications"
+                    }
                     Divider(56.dp)
                     IconRow(Icons.Outlined.ChatBubbleOutline, say("反馈", "Feedback")) { page = "feedback" }
                     Divider(56.dp)
@@ -187,7 +192,7 @@ fun SettingsScreen(model: AppModel) {
         "network" -> NetworkAccountsPage(model, back)
         "devices" -> MyDevicesPage(model, back)
         "display" -> DisplayPreferencesPage(back)
-        "messages" -> MessageCenter(model, back)
+        "notifications" -> NotificationSettingsPage(model.announcements, back)
         "feedback" -> FeedbackPage(model, close = back)
         "own" -> OwnNetworksPage(model, back)
         "account" -> {
@@ -627,4 +632,55 @@ internal fun Row2(label: String, value: String, color: Color = Color.Unspecified
 internal fun appVersion(): String {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     return remember { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName.orEmpty() }
+}
+
+@Composable
+private fun NotificationSettingsPage(inbox: AnnouncementsModel, close: () -> Unit) {
+    val context = LocalContext.current
+    val prefs = remember(context) { context.getSharedPreferences("anyremote", Context.MODE_PRIVATE) }
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    SubPage(say("通知设置", "Notification settings"), close) {
+        item {
+            Group("") {
+                NotificationKind.entries.forEachIndexed { index, kind ->
+                    if (index > 0) Divider(16.dp)
+                    val title = when (kind) {
+                        NotificationKind.CONNECTION -> say("连接到电脑时通知", "When connected to a computer")
+                        NotificationKind.MESSAGE -> say("收到消息时通知", "When a message arrives")
+                        NotificationKind.FILE -> say("收到文件时通知", "When a file arrives")
+                    }
+                    var enabled by remember(kind) { mutableStateOf(kind.enabled(context)) }
+                    SwitchRow(title, null, enabled) { on ->
+                        enabled = on
+                        prefs.edit().putBoolean(kind.key, on).apply()
+                        if (on && android.os.Build.VERSION.SDK_INT >= 33 &&
+                            context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                            prefs.edit().putBoolean("chatPermissionAsked", true).apply()
+                            permission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                        }
+                    }
+                }
+            }
+        }
+        item {
+            Group(say("应用内提醒", "In-app alerts")) {
+                SwitchRow(say("有新公告时通知", "When there’s a new announcement"), null, inbox.announceAlerts) {
+                    inbox.setAlerts(announcements = it)
+                }
+                Divider(16.dp)
+                SwitchRow(say("收到反馈回复时通知", "When someone replies to my feedback"), null, inbox.replyAlerts) {
+                    inbox.setAlerts(replies = it)
+                }
+            }
+        }
+        item {
+            Group("") {
+                IconRow(Icons.Outlined.Notifications, say("系统通知设置", "System notification settings")) {
+                    val intent = android.content.Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                        .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName)
+                    context.startActivity(intent)
+                }
+            }
+        }
+    }
 }

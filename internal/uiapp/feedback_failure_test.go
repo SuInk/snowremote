@@ -10,7 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// A computer that can't be reached: 反馈 is one click away with how it went filled in, asks for no
+// A computer that can't be reached: 反馈 is one click away with optional logs, asks for no
 // address, and says nothing of whose computer it is.
 func TestFeedbackFromAFailure(t *testing.T) {
 	for _, width := range []int{1280, 420} {
@@ -43,9 +43,15 @@ func TestFeedbackFromAFailure(t *testing.T) {
 		}
 		tt.Frame()
 		tt.Frame()
-		if a.page != navPreferences || a.prefsSub != "feedback" || a.fbMessage == "" || !strings.Contains(a.fbReport, "SnowRemote 没在运行") || !tt.HasText("联系方式（选填）") {
+		if a.page != navPreferences || a.prefsSub != "feedback" || a.fbMessage != "" || a.fbWithReport || !tt.HasText("提交诊断日志") || !strings.Contains(a.fbReport, "SnowRemote 没在运行") || !tt.HasText("联系方式（选填）") {
 			t.Fatalf("page %v %q, message %q, report %q, %v", a.page, a.prefsSub, a.fbMessage, a.fbReport, tt.Texts())
 		}
+		a.fbWithReport = true
+		tt.Frame()
+		if tt.HasText(a.fbReport) || strings.Contains(strings.Join(tt.Texts(), " "), "SnowRemote 没在运行") {
+			t.Fatal("log preview visible")
+		}
+		a.fbMessage = "点连接后失败"
 		snap(t, tt, fmt.Sprintf("feedback_report_%d.png", width))
 		if err := tt.Click("提交反馈"); err != nil {
 			t.Fatal(err)
@@ -55,7 +61,7 @@ func TestFeedbackFromAFailure(t *testing.T) {
 		}
 		select {
 		case f := <-received:
-			if f.Category != "bug" || !strings.Contains(f.Message, "—— 连接经过 ——\n还没连上") || strings.Contains(f.Message, "127.0.0.1") {
+			if f.Category != "bug" || !strings.HasPrefix(f.Message, "点连接后失败\n\n—— 诊断日志 ——\n") || !strings.Contains(f.Message, "try=1") || strings.Contains(f.Message, "127.0.0.1") {
 				t.Fatalf("arrived as %+v", f)
 			}
 		default:
@@ -123,7 +129,7 @@ func TestFeedbackWhenConnectingNeverEnds(t *testing.T) {
 	}
 	a.askingCode = ""
 	a.openConnectionFeedback()
-	if a.fbMessage != "一直在连接，连不上电脑。" || a.fbReport == "" {
+	if a.fbMessage != "" || a.fbWithReport || a.fbReport == "" {
 		t.Fatalf("message %q, report %q", a.fbMessage, a.fbReport)
 	}
 }

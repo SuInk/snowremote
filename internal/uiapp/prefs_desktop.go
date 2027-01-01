@@ -11,12 +11,12 @@ import (
 
 // MARK: - 设置 beside the sidebar
 //
-// Pages: 设备互联, 通用, MCP, 消息中心 and 关于. Nothing on them is folded away: every setting shows, in the group it
+// Pages: 设备互联, 通用, MCP, 通知设置 and 关于. Nothing on them is folded away: every setting shows, in the group it
 // belongs to. The pages in desktopPrefsUp open from another, with a link back to it. The servers and
 // their keys are under 设备互联.
 
 // desktopPrefsPages are the pages the sidebar lists.
-var desktopPrefsPages = []string{"account", "general", "mcp", "messages", "about"}
+var desktopPrefsPages = []string{"account", "general", "mcp", "notifications", "about"}
 
 // desktopPrefsUp is the page each of the others opens from.
 var desktopPrefsUp = map[string]string{
@@ -68,8 +68,8 @@ func desktopPrefsTitle(page string) string {
 		return tr("登录记录")
 	case "wireguard":
 		return "WireGuard"
-	case "messages":
-		return tr("消息中心")
+	case "notifications":
+		return tr("通知设置")
 	case "feedback":
 		return tr("反馈")
 	}
@@ -121,8 +121,8 @@ func (a *App) renderDesktopPrefs(c *ui.Context) {
 		a.renderMCPPreferences(c)
 	case "wireguard":
 		a.renderWireGuardSection(c)
-	case "messages":
-		a.renderMessages(c)
+	case "notifications":
+		a.renderNotificationSettings(c)
 	case "feedback":
 		a.renderFeedbackPrefs(c)
 	default:

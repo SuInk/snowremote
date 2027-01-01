@@ -18,7 +18,7 @@ fun feedbackContactOk(contact: String, signedIn: Boolean): Boolean =
 
 /// What is sent: the person's words, then how the connection went.
 fun feedbackText(message: String, report: String): String =
-    if (report.isEmpty()) message else "$message\n\n—— 连接经过 ——\n$report"
+    if (report.isEmpty()) message else "$message\n\n—— 诊断日志 ——\n$report"
 
 /// A 反馈 that couldn't be sent, kept until it can: no network is when connecting fails, too.
 @Serializable

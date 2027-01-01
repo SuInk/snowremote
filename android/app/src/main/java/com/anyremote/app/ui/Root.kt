@@ -107,13 +107,13 @@ fun Root(model: AppModel) {
         Scaffold(
             bottomBar = {
                 if (!arranging) FloatingTabs {
-                    TabItem(model, AppModel.Tab.DEVICES, say("电脑", "Computers"), Icons.Outlined.Laptop, if (model.newNearby) -1 else 0)
+                    TabItem(model, AppModel.Tab.DEVICES, say("电脑", "Computers"), Icons.Outlined.Laptop, model.announcements.unread.takeIf { it > 0 } ?: if (model.newNearby) -1 else 0)
                     TabItem(
                         model, AppModel.Tab.TERMINALS, say("工作台", "Workspace"), Icons.Filled.GridView,
                         if (workspaceShowUrgent) model.windowsNeedingYou + model.terminalsNeedingYou else 0,
                         selected = model.tab == AppModel.Tab.TERMINALS || model.tab == AppModel.Tab.WINDOWS,
                     )
-                    val notices = model.announcements.unread + model.account.approvals.size
+                    val notices = model.account.approvals.size
                     val needsAttention = model.tailnet.status.state == "error" || model.updater.available != null
                     TabItem(model, AppModel.Tab.SETTINGS, say("设置", "Settings"), Icons.Filled.Settings,
                         if (notices == 0 && needsAttention) -1 else notices)

@@ -6,7 +6,7 @@ final class AnnouncementTests: XCTestCase {
         let raw = #"[{"id":"a","title":"A","body":"","notify":true,"created_at":3,"expires_at":100},{"id":"b","title":"B","body":"x","link":"https://example.com","notify":false,"created_at":2},{"id":"c","title":"C","body":"","notify":false,"created_at":1}]"#
         let list = try JSONDecoder().decode([Announcement].self, from: Data(raw.utf8))
         let shown = { (closed: [String], at: TimeInterval) in
-            Announcement.shown(list, closed: closed, now: Date(timeIntervalSince1970: at))?.id
+            Announcement.shown(list, closed: Set(closed), now: Date(timeIntervalSince1970: at))?.id
         }
         XCTAssertEqual(shown([], 99), "a")
         XCTAssertEqual(shown([], 100), "b")
@@ -22,6 +22,14 @@ final class AnnouncementTests: XCTestCase {
         XCTAssertEqual(reply.createdAt, 77)
         XCTAssertNil(reply.blocks)
         XCTAssertNil(Announcement.shown([reply], closed: [reply.id], now: Date()))
+    }
+
+    func testAlertCategories() throws {
+        let raw = #"[{"id":"reply","title":"","body":"","is_reply":true},{"id":"news","title":"","body":""}]"#
+        let list = try JSONDecoder().decode([Announcement].self, from: Data(raw.utf8))
+        XCTAssertEqual(Announcement.shown(list, closed: [], now: Date(), replies: false)?.id, "news")
+        XCTAssertEqual(Announcement.shown(list, closed: [], now: Date(), announcements: false)?.id, "reply")
+        XCTAssertNil(Announcement.shown(list, closed: [], now: Date(), announcements: false, replies: false))
     }
 
     func testBlocks() throws {

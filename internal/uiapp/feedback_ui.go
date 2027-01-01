@@ -85,6 +85,9 @@ func (a *App) renderFeedbackPrefs(c *ui.Context) {
 			})
 		})
 	})
+	if macLink(c, "fb-github", tr("在 GitHub 提交公开 Issue")) {
+		c.OpenURL("https://github.com/SuInk/snowremote/issues/new")
+	}
 }
 
 func (a *App) submitFeedback() {

@@ -341,6 +341,14 @@ struct ComputerList: View {
             }
         } else {
             ToolbarItemGroup(placement: .topBarTrailing) {
+                if embedded {
+                    NavigationLink {
+                        MessageCenterView()
+                    } label: {
+                        Label(say("消息中心", "Messages"), systemImage: announcements.unread > 0 ? "bell.badge" : "bell")
+                    }
+                    .accessibilityValue(String(announcements.unread))
+                }
                 SearchButton(label: "搜索电脑或服务器", searching: $searching)
                 // Grouping mode, new group, & multi-select/reorder in one clean menu.
                 if !all.isEmpty || !allServers.isEmpty || !model.computerGroups.isEmpty || autoCount > 0 {

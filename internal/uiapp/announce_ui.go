@@ -89,6 +89,13 @@ func (a *App) watchAnnouncements() {
 	}()
 }
 
+func (a *App) inboxNoticeEnabled(n account.AnnouncementView) bool {
+	if n.IsReply {
+		return !a.settings.ReplyNotifyOff
+	}
+	return !a.settings.AnnouncementNotifyOff
+}
+
 // gotAnnouncements takes a fresh list and returns those to notify of, each only ever once.
 func (a *App) gotAnnouncements(list []account.AnnouncementView, now time.Time) []account.AnnouncementView {
 	a.announcements = list
@@ -100,7 +107,7 @@ func (a *App) gotAnnouncements(list []account.AnnouncementView, now time.Time) [
 		}
 		changed = true
 		a.announceMem.Notified = append(a.announceMem.Notified, n.ID)
-		if !slices.Contains(a.announceMem.Closed, n.ID) && now.Sub(time.Unix(n.CreatedAt, 0)) < announceFresh {
+		if a.inboxNoticeEnabled(n) && !slices.Contains(a.announceMem.Closed, n.ID) && now.Sub(time.Unix(n.CreatedAt, 0)) < announceFresh {
 			out = append(out, n)
 		}
 	}
@@ -116,7 +123,7 @@ func (a *App) gotAnnouncements(list []account.AnnouncementView, now time.Time) [
 // shownAnnouncement is the newest one neither closed nor over.
 func (a *App) shownAnnouncement(now time.Time) (account.AnnouncementView, bool) {
 	for _, n := range a.announcements {
-		if (n.ExpiresAt == 0 || n.ExpiresAt > now.Unix()) && !slices.Contains(a.announceMem.Closed, n.ID) {
+		if a.inboxNoticeEnabled(n) && (n.ExpiresAt == 0 || n.ExpiresAt > now.Unix()) && !slices.Contains(a.announceMem.Closed, n.ID) {
 			return n, true
 		}
 	}
@@ -137,7 +144,7 @@ func (a *App) closeAnnouncement(ids ...string) {
 // renderAnnouncement is the strip atop the page, only without the sidebar, which has the card
 // (renderSidebarAnnouncement); not over a remote window, whose picture it would push down.
 func (a *App) renderAnnouncement(c *ui.Context) {
-	if a.mode == modeWindowStream || a.page == navPreferences && a.prefsSub == "messages" || a.desktop && !a.sideHidden {
+	if a.mode == modeWindowStream || a.page == navMessages || a.desktop && !a.sideHidden {
 		return
 	}
 	if n, ok := a.shownAnnouncement(time.Now()); ok {
@@ -448,16 +455,24 @@ func (a *App) messageLabel() string {
 }
 
 func (a *App) openMessages() {
-	a.OpenPreferences()
-	a.prefsSub = "messages"
+	if a.mode == modeWindowStream {
+		a.leaveStreamToBrowser()
+	}
+	a.page, a.prefsSub = navMessages, ""
 	a.refreshMessages()
+}
+
+func (a *App) renderMessageCenter(c *ui.Context) {
+	_, _, bottom, _ := c.SafeArea()
+	ui.Scroll(c).Grow(1).Basis(0).FillWidth().Children(func() {
+		ui.Column(c).FillWidth().AlignItems(ui.Center).Padding(16, 16, a.tabBarReserve(bottom), 16).Children(func() {
+			ui.Column(c).FillWidth().MaxWidth(640).Gap(16).Children(func() { a.renderMessages(c) })
+		})
+	})
 }
 
 func (a *App) renderMessages(c *ui.Context) {
 	t := c.Theme()
-	if isDesktopOS() && !a.simulateMobile {
-		prefsRows(c, a.notifyRow)
-	}
 	var list []account.AnnouncementView
 	now := time.Now().Unix()
 	for _, n := range a.announcements {

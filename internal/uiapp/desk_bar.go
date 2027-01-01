@@ -563,6 +563,8 @@ func (a *App) renderMacTopBar(c *ui.Context, rightInset float32) {
 		title = tr("账号")
 	case navDeviceGroup:
 		title = tr("设备组")
+	case navMessages:
+		title = tr("消息中心")
 	case navPreferences: // the page heads itself, in line with its content
 	default:
 		if d := a.chosenDevice(); d.kind != devSelf || a.sideHidden {
