@@ -12,6 +12,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import mobilecore.Core
@@ -165,6 +166,16 @@ class SshModel(private val core: Core?, private val scope: CoroutineScope) {
         return k
     }
 
+    /// Installs this device's SSH public key onto the currently connected SSH server.
+    suspend fun installPublicKey(): SshInstallKeyResult {
+        val c = core ?: return SshInstallKeyResult(message = say("未连接到服务器", "Not connected to server"))
+        return withContext(Dispatchers.IO) {
+            val raw = c.installSSHPublicKey()
+            runCatching { sshJson.decodeFromString(SshInstallKeyResult.serializer(), raw) }
+                .getOrElse { SshInstallKeyResult(message = raw.ifBlank { say("添加失败", "Failed to add public key") }) }
+        }
+    }
+
     fun open(h: SshHost, password: String = "", remember: Boolean = true) {
         val c = core ?: return
         session?.close()
@@ -182,6 +193,14 @@ class SshModel(private val core: Core?, private val scope: CoroutineScope) {
         desktop = null
     }
 }
+
+@Serializable
+data class SshInstallKeyResult(
+    val ok: Boolean = false,
+    @SerialName("already_exists") val alreadyExists: Boolean = false,
+    val path: String = "",
+    val message: String = "",
+)
 
 /// Quick reusable SSH command snippet stored locally on the phone.
 @Serializable

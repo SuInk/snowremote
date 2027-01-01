@@ -1775,6 +1775,38 @@ final class AppModel: ObservableObject {
     /// This phone's key, as a line for a server's ~/.ssh/authorized_keys.
     var sshPublicKey: String { core?.sshPublicKey() ?? "" }
 
+    /// Outcome of installing this device's public key onto the connected SSH server.
+    struct SSHInstallKeyResult: Decodable {
+        let ok: Bool
+        let alreadyExists: Bool?
+        let path: String?
+        let message: String?
+
+        enum CodingKeys: String, CodingKey {
+            case ok
+            case alreadyExists = "already_exists"
+            case path
+            case message
+        }
+    }
+
+    /// Installs this device's SSH public key onto the currently connected SSH server.
+    func installSSHPublicKey() async -> SSHInstallKeyResult {
+        guard let core else {
+            return SSHInstallKeyResult(ok: false, alreadyExists: nil, path: nil, message: say("未连接到服务器", "Not connected to server"))
+        }
+        return await withCheckedContinuation { cont in
+            DispatchQueue.global(qos: .userInitiated).async {
+                let raw = core.installSSHPublicKey()
+                if let r = try? JSONDecoder().decode(SSHInstallKeyResult.self, from: Data(raw.utf8)) {
+                    cont.resume(returning: r)
+                } else {
+                    cont.resume(returning: SSHInstallKeyResult(ok: false, alreadyExists: nil, path: nil, message: raw.isEmpty ? say("添加失败", "Failed to add public key") : raw))
+                }
+            }
+        }
+    }
+
     // MARK: - Terminals
 
     /// Starts a terminal on the computer (a shell, or an AI CLI by its app ID) and opens it.

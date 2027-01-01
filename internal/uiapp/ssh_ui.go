@@ -300,6 +300,11 @@ func (a *App) buildSSHMenu(m *ui.Menu, id string) {
 		if m.Item(tr("断开连接")).Chosen() {
 			a.disconnectSSH(id)
 		}
+		if term := a.sshTerms[id]; term != nil && term.phase == "open" && term.sess != nil {
+			if m.Item(tr("自动添加本机公钥到服务器")).Chosen() {
+				a.installSSHPublicKey(term.sess)
+			}
+		}
 	} else if m.Item(tr("连接")).Chosen() {
 		a.openSSH(id)
 	}
@@ -313,6 +318,33 @@ func (a *App) buildSSHMenu(m *ui.Menu, id string) {
 	if m.Item(tr("删除")).Chosen() {
 		a.removeSSH(id)
 	}
+}
+
+func (a *App) installSSHPublicKey(link *sshconn.Link) {
+	pub := a.sshPublicKey()
+	if pub == "" {
+		a.pendingToast = tr("无法读取本机公钥")
+		return
+	}
+	go func() {
+		res, err := link.InstallPublicKey(pub)
+		a.runUI(func() {
+			switch {
+			case err != nil:
+				a.pendingToast = err.Error()
+			case res.AlreadyExists:
+				if res.Path != "" {
+					a.pendingToast = fmt.Sprintf(tr("服务器已存在本机公钥（%s）"), res.Path)
+				} else {
+					a.pendingToast = tr("服务器已存在本机公钥")
+				}
+			case res.Path != "":
+				a.pendingToast = fmt.Sprintf(tr("已自动添加公钥到 %s"), res.Path)
+			default:
+				a.pendingToast = tr("已自动添加本机公钥到服务器")
+			}
+		})
+	}()
 }
 
 // renderSSHTopBar is the bar's left for a server: SSH and how it is, its name, user@host, its menu.

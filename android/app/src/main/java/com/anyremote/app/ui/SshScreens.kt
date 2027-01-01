@@ -1190,10 +1190,57 @@ fun SshTerminalScreen(model: AppModel, s: SshSession) {
     }
 
     if (showKey) {
+        val keyScope = rememberCoroutineScope()
+        var installingKey by remember { mutableStateOf(false) }
+        var installResult by remember { mutableStateOf<com.anyremote.app.core.SshInstallKeyResult?>(null) }
         AlertDialog(
             onDismissRequest = { showKey = false },
             title = { Text(say("本机公钥", "Device Public Key")) },
-            text = { Column { PublicKeyBlock(model) } },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    PublicKeyBlock(model)
+                    if (s.phase == SshSession.Phase.CONNECTED) {
+                        Button(
+                            onClick = {
+                                if (installingKey) return@Button
+                                installingKey = true
+                                installResult = null
+                                keyScope.launch {
+                                    installResult = model.ssh.installPublicKey()
+                                    installingKey = false
+                                }
+                            },
+                            enabled = !installingKey,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            if (installingKey) {
+                                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                                Spacer(Modifier.width(8.dp))
+                                Text(say("正在添加到服务器…", "Adding to server…"))
+                            } else {
+                                Text(say("自动添加到当前服务器", "Auto-add to This Server"))
+                            }
+                        }
+                        installResult?.let { res ->
+                            val msg = if (res.ok) {
+                                val target = res.path.ifBlank { "~/.ssh/authorized_keys" }
+                                if (res.alreadyExists) {
+                                    say("服务器上已存在本机公钥（$target）", "Public key is already installed on the server ($target).")
+                                } else {
+                                    say("已添加到 $target，下次可改用密钥免密登录。", "Added to $target. You can sign in with this key next time.")
+                                }
+                            } else {
+                                res.message.ifBlank { say("添加失败", "Failed to add public key") }
+                            }
+                            Text(
+                                msg,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (res.ok) Color(0xFF32D74B) else MaterialTheme.colorScheme.error,
+                            )
+                        }
+                    }
+                }
+            },
             confirmButton = { TextButton(onClick = { showKey = false }) { Text(say("完成", "Done")) } },
         )
     }

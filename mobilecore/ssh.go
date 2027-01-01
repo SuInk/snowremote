@@ -142,6 +142,29 @@ func (c *Core) SSHPublicKey() string {
 	return line
 }
 
+// InstallSSHPublicKey adds this device's SSH public key to the currently connected SSH server's
+// authorized_keys (supporting both OpenSSH and OpenWrt/Dropbear). Returns JSON matching
+// sshconn.InstallKeyResult: {ok, already_exists, path, message}.
+func (c *Core) InstallSSHPublicKey() string {
+	encode := func(r sshconn.InstallKeyResult) string {
+		b, _ := json.Marshal(r)
+		return string(b)
+	}
+	s := c.ssh()
+	if s == nil {
+		return encode(sshconn.InstallKeyResult{Message: "请先连接到 SSH 服务器"})
+	}
+	pub := c.SSHPublicKey()
+	if pub == "" {
+		return encode(sshconn.InstallKeyResult{Message: "无法读取本机公钥"})
+	}
+	res, err := s.InstallPublicKey(pub)
+	if err != nil {
+		return encode(sshconn.InstallKeyResult{Message: err.Error()})
+	}
+	return encode(res)
+}
+
 // SSHResult is what OpenSSH returns: ok, or a code the app acts on with its message:
 //   - "need-password": the server signs in with a password; ask it and open again.
 //   - "auth": the server refused the key or the password.

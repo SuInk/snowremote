@@ -231,6 +231,17 @@ func (l *Link) Stats() Stats {
 	return s.Stats()
 }
 
+// InstallPublicKey installs pubKey into the remote server's authorized_keys over the active session.
+func (l *Link) InstallPublicKey(pubKey string) (InstallKeyResult, error) {
+	l.mu.Lock()
+	s, down := l.sess, l.down
+	l.mu.Unlock()
+	if down || s == nil {
+		return InstallKeyResult{}, errors.New("连接已断开")
+	}
+	return s.InstallPublicKey(pubKey)
+}
+
 // Wake is for when the user is back (the app comes to the front, or they ask to try now): the next
 // try is made at once, and a connection that looks open is checked, as one may have died unnoticed.
 func (l *Link) Wake() {
