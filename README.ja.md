@@ -12,11 +12,11 @@ Claude Code や Codex が承認待ちで止まったときも、スマホから�
 
 <sub>macOS · Windows · Linux · iPhone · iPad · Android</sub>
 
-[![Release](https://img.shields.io/github/v/release/SuInk/anyremote-releases?color=159f6c)](https://github.com/SuInk/anyremote-releases/releases/latest)
+[![Release](https://img.shields.io/github/v/release/SuInk/snowremote?color=159f6c)](https://github.com/SuInk/snowremote/releases/latest)
 [![Go](https://img.shields.io/badge/Go-1.27.5%2B-00ADD8)](https://go.dev/)
 [![License](https://img.shields.io/badge/License-Limited%20Redistribution-informational)](./LICENSE)
 
-[公式サイト](https://snowremote.com/ja/) · [ダウンロードとインストール](#ダウンロードとインストール) · [リリース](https://github.com/SuInk/anyremote-releases/releases/latest) · [ビルドガイド](./docs/build.md) · [更新履歴](https://snowremote.com/ja/#changelog)
+[公式サイト](https://snowremote.com/ja/) · [ダウンロードとインストール](#ダウンロードとインストール) · [リリース](https://github.com/SuInk/snowremote/releases/latest) · [ビルドガイド](./docs/build.md) · [更新履歴](https://snowremote.com/ja/#changelog)
 
 </div>
 
@@ -65,18 +65,18 @@ Claude Code や Codex が承認待ちで止まったときも、スマホから�
 | **iPhone / iPad** | [**TestFlight**](https://snowremote.com/download/ios) · [サイドロード `.ipa`](https://snowremote.com/download/ios-ipa) | iOS / iPadOS 18.0+；サイドロード手順は下記参照 |
 
 > [!TIP]
-> 過去バージョン・ポータブル版・`SHA256SUMS` は [GitHub Releases](https://github.com/SuInk/anyremote-releases/releases/latest) で確認できます。
+> 過去バージョン・ポータブル版・`SHA256SUMS` は [GitHub Releases](https://github.com/SuInk/snowremote/releases/latest) で確認できます。
 
 ### プラットフォーム別のポイント
 
 - **macOS（ホスト設定）**：`.dmg` から「アプリケーション」へコピー後、他の端末から操作する場合は **システム設定 › プライバシーとセキュリティ** で **画面収録** と **アクセシビリティ** を有効にしてください。
   - ターミナルから `/Applications` へワンライン導入：
     ```sh
-    curl -fsSL https://dl.snowremote.com/anyremote/latest/install.sh | sh
+    curl -fsSL https://github.com/SuInk/snowremote/releases/latest/download/install.sh | sh
     ```
 - **Windows**：`setup.exe` を実行（初回ファイアウォール確認は許可）、または PowerShell からサイレントインストール：
   ```powershell
-  irm https://dl.snowremote.com/anyremote/latest/install.ps1 | iex
+  irm https://github.com/SuInk/snowremote/releases/latest/download/install.ps1 | iex
   ```
 - **Linux デスクトップ**：
   ```sh
@@ -87,7 +87,7 @@ Claude Code や Codex が承認待ちで止まったときも、スマホから�
   sudo dnf install ./snowremote-*.x86_64.rpm     # ARM64: ./snowremote-*.aarch64.rpm
 
   # root 不要で ~/.local/snowremote.app へ導入
-  curl -fsSL https://dl.snowremote.com/anyremote/latest/install.sh | sh
+  curl -fsSL https://github.com/SuInk/snowremote/releases/latest/download/install.sh | sh
   ```
   Linux は **X11（Xorg）** に対応します。Wayland ではログイン中のデスクトップ内でホストを起動してください。Sway では `grim` と `wtype` が必要です。GNOME と KDE Plasma はデスクトップポータルで画面を共有します。KDE では 2 台の画面を 1 つのデスクトップとして共有できます。画面の指示に従って遠隔操作とクリップボードへのアクセスを許可してください。[Wayland の要件とテスト範囲](docs/wayland.md#english)も参照してください。
 - **iPhone / iPad（`.ipa` サイドロード）**：[`.ipa`](https://snowremote.com/download/ios-ipa) をダウンロードし、[AltStore](https://altstore.io/)・[SideStore](https://sidestore.io/)・[Sideloadly](https://sideloadly.io/)（無料 Apple ID 対応）でインストールできます。Xcode 入りの Mac があれば、リポジトリ直下で `make install-iphone` でも直接ビルド導入可能です。

@@ -20,10 +20,7 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// updatesOn is whether the updater plugin is used: only the desktop apps
-// update themselves, from the signed builds of the latest GitHub release of
-// SuInk/anyremote-releases (updates in mygo.json, published by make
-// release-mac), through the mirror on dl.snowremote.com first (update_mirror.go).
+// Desktop updates use signed archives from SuInk/snowremote releases.
 var updatesOn atomic.Bool
 
 // UseUpdater turns on updates for the desktop apps. Call it before the app
@@ -43,7 +40,7 @@ func UseUpdater() {
 		mygo.Updater.SetSource(cacheUpdates(feedDir(feed)))
 		return
 	}
-	mygo.Updater.SetSource(cacheUpdates(newMirrorSource()))
+	mygo.Updater.SetSource(cacheUpdates(newReleaseSource()))
 }
 
 // feedDir is a feed directory other than the configured one, an http(s) URL or a

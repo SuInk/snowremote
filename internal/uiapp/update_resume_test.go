@@ -26,7 +26,7 @@ func TestUpdateResume(t *testing.T) {
 			}
 			const data = "signed archive"
 			digest := sha256.Sum256([]byte(data))
-			m := updatefeed.Manifest{Version: "9.0.0", URL: "https://example.invalid/releases/download/v9/app", Size: int64(len(data)), Signature: updatefeed.Sign(key, digest[:])}
+			m := updatefeed.Manifest{Version: "9.0.0", Size: int64(len(data)), Signature: updatefeed.Sign(key, digest[:])}
 			var requests atomic.Int32
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path != "/download/v9/app" {
@@ -76,11 +76,11 @@ func TestUpdateResume(t *testing.T) {
 				io.WriteString(w, data)
 			}))
 			defer srv.Close()
+			m.URL = srv.URL + "/download/v9/app"
 			dir := t.TempDir()
 			start := func() *cachedUpdateSource {
-				mirror := newMirrorSource()
-				mirror.mirror = srv.URL
-				mirror.release = "https://example.invalid/releases/"
+				mirror := newReleaseSource()
+				mirror.release = srv.URL + "/"
 				src := cacheUpdates(mirror)
 				src.dir, src.pub = dir, pub
 				body, err := src.Manifest(t.Context(), false)
