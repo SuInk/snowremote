@@ -815,6 +815,9 @@ func (p *Peer) bindPeerEvents() {
 
 	p.pc.OnConnectionStateChange(func(st webrtc.PeerConnectionState) {
 		isConn := st == webrtc.PeerConnectionStateConnected
+		if isConn && p.punch != nil && p.punch.net != nil {
+			p.punch.net.growMediaBuffers()
+		}
 		prev := p.connected.Swap(isConn)
 		if prev != isConn && p.onState != nil {
 			p.onState(isConn)

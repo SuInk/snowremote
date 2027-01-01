@@ -76,6 +76,30 @@ func (n *peerNet) conn(local netip.AddrPort) transport.UDPConn {
 	return n.conns[local]
 }
 
+const activeUDPBuffer = 1 << 20
+
+// growMediaBuffers enlarges the OS UDP socket buffers for the connected ICE transport socket
+// (skipping loopback and ephemeral STUN spray sockets) so Retina keyframe bursts don't overflow
+// small default kernel UDP rings on Wi-Fi LANs.
+func (n *peerNet) growMediaBuffers() {
+	n.mu.Lock()
+	conns := make([]transport.UDPConn, 0, len(n.conns))
+	for at, c := range n.conns {
+		if !at.Addr().IsLoopback() {
+			conns = append(conns, c)
+		}
+	}
+	n.mu.Unlock()
+	for _, c := range conns {
+		if b, ok := any(c).(interface{ SetReadBuffer(int) error }); ok {
+			_ = b.SetReadBuffer(activeUDPBuffer)
+		}
+		if b, ok := any(c).(interface{ SetWriteBuffer(int) error }); ok {
+			_ = b.SetWriteBuffer(activeUDPBuffer)
+		}
+	}
+}
+
 // asked is local by the address the socket was asked for with, when it says none itself.
 func (n *peerNet) asked(local netip.AddrPort) netip.AddrPort {
 	if !local.Addr().IsUnspecified() {

@@ -239,7 +239,7 @@ func (e *mfEncoder) encodeNV12(fill func(dst []byte), forceKey bool) (data []byt
 		return nil, false, nil
 	}
 	e.outs++
-	data, key = e.withHeaders(data)
+	data, key = e.withHeaders(plainH264(data))
 	return data, key, nil
 }
 

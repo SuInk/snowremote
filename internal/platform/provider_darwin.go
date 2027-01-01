@@ -861,8 +861,8 @@ func (p *darwinProvider) StartWindowStream(ctx context.Context, opts StreamOptio
 	go func() {
 		defer ctrl.stop(ctx)
 		var lastSeq uint64
-		// Poll at 4ms (~250Hz) so new 60fps SCStream frames are picked up within ~2ms of arrival!
-		ticker := time.NewTicker(4 * time.Millisecond)
+		// Poll at 2ms (~500Hz) so new 60/120fps SCStream frames are picked up within ~1ms of arrival.
+		ticker := time.NewTicker(2 * time.Millisecond)
 		defer ticker.Stop()
 
 		for {

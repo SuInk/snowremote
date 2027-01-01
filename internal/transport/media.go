@@ -41,6 +41,7 @@ const (
 	mediaMinRate  = 40e3 // bytes a second
 	mediaMaxRate  = 40e6
 	mediaRate0    = 4e6
+	mediaLANRate0 = 16e6                   // uncongested <10ms LAN floor so Retina keyframes & boost bursts don't stall 50-180ms in pacer
 	mediaTelling  = 320e3                  // with less than this arriving, too little was sent to tell what the network takes
 	mediaMaxQueue = 200 * time.Millisecond // of pictures waiting to leave: more are skipped
 )
@@ -85,6 +86,7 @@ type mediaSender struct {
 	heard     time.Time // the last report
 	unheard   time.Time // the first packet since then
 	rtt       time.Duration
+	rttKnown  bool
 	rate      float64
 	tokens    float64
 	paidAt    time.Time
@@ -298,7 +300,7 @@ func (s *mediaSender) run() {
 func (s *mediaSender) take(now time.Time) ([]byte, time.Duration) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	burst := max(4*mediaChunk, s.rate*0.003)
+	burst := max(4*mediaChunk, s.rate*0.004)
 	s.tokens = min(burst, s.tokens+s.rate*now.Sub(s.paidAt).Seconds())
 	s.paidAt = now
 	s.overdue(now)
@@ -393,6 +395,20 @@ func (s *mediaSender) takeLoss() (lost, of int) {
 // picture waited for (4+4 each), and mediaEcho with the send time of the probe it answers.
 const mediaReportHead = 16 + mediaSeen/8
 
+func (s *mediaSender) noteRTT(rtt time.Duration) {
+	if rtt <= 0 || rtt >= 10*time.Second {
+		return
+	}
+	if !s.rttKnown {
+		s.rtt, s.rttKnown = rtt, true
+	} else {
+		s.rtt = (7*s.rtt + rtt) / 8
+	}
+	if s.rtt <= 10*time.Millisecond && s.cutAt.IsZero() && s.loss < 0.005 && s.rate < mediaLANRate0 {
+		s.rate = mediaLANRate0
+	}
+}
+
 func (s *mediaSender) onReport(r []byte) {
 	if len(r) < mediaReportHead {
 		return
@@ -403,6 +419,12 @@ func (s *mediaSender) onReport(r []byte) {
 	defer s.mu.Unlock()
 	s.heard, s.unheard = now, time.Time{}
 	answer := s.answered(r[mediaReportHead:], now)
+	for w := r[mediaReportHead:]; len(w) >= 8; w = w[8:] {
+		if binary.BigEndian.Uint32(w) == mediaEcho {
+			probeRTT := time.Duration(int32(s.clock(now)-binary.BigEndian.Uint32(w[4:]))) * time.Microsecond
+			s.noteRTT(probeRTT)
+		}
+	}
 	if top == 0 || top > s.seq { // only probes so far
 		s.kick()
 		return
@@ -414,9 +436,7 @@ func (s *mediaSender) onReport(r []byte) {
 		}
 	}
 	rtt := time.Duration(int32(s.clock(now)-binary.BigEndian.Uint32(r[4:])-binary.BigEndian.Uint32(r[8:]))) * time.Microsecond
-	if rtt > 0 && rtt < 10*time.Second {
-		s.rtt = (7*s.rtt + rtt) / 8
-	}
+	s.noteRTT(rtt)
 	settled := false
 	for back := uint32(0); back < mediaSeen && back < top; back++ {
 		e := &s.ring[(top-back)%mediaRing]

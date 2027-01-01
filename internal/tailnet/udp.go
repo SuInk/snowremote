@@ -72,4 +72,7 @@ func growBuffer(c any) {
 	if b, ok := c.(interface{ SetReadBuffer(int) error }); ok {
 		_ = b.SetReadBuffer(udpBuffer)
 	}
+	if b, ok := c.(interface{ SetWriteBuffer(int) error }); ok {
+		_ = b.SetWriteBuffer(udpBuffer)
+	}
 }

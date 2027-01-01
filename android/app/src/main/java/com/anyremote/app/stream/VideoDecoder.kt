@@ -216,22 +216,38 @@ class VideoDecoder(
             if (codec == null || m != mime || w != width || h != height) {
                 release()
                 try {
-                    val fmt = MediaFormat.createVideoFormat(m, w, h).apply {
+                    fun buildFormat(vendorHints: Boolean) = MediaFormat.createVideoFormat(m, w, h).apply {
                         setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
                         setInteger(MediaFormat.KEY_PRIORITY, 0)
-                        // Vendor low-latency hints (Qualcomm / MediaTek / Exynos / Kirin) reduce
-                        // hardware reorder buffering to 0 frames on devices that ignore KEY_LOW_LATENCY.
-                        runCatching { setInteger("vendor.qti-ext-dec-low-latency.enable", 1) }
-                        runCatching { setInteger("vendor.mtk.vdec.low.latency", 1) }
-                        runCatching { setInteger("vendor.rtc-ext-dec-low-latency.enable", 1) }
-                        runCatching { setInteger("vendor.hisi.extra.low-latency.enable", 1) }
-                        // Twice the pictures there are: the chip runs faster and each is done sooner.
-                        setInteger(MediaFormat.KEY_OPERATING_RATE, 120)
                         // Room for a keyframe at the bitrate of a local network.
                         setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, maxOf(1 shl 20, w * h / 2))
+                        if (vendorHints) {
+                            // Max operating rate boosts VPU clocks so each picture decodes as fast as possible.
+                            setInteger(MediaFormat.KEY_OPERATING_RATE, Short.MAX_VALUE.toInt())
+                            // Vendor Codec2 / OMX zero-delay hints (Qualcomm, MediaTek, Exynos/Tensor, Unisoc, Kirin)
+                            // reduce hardware output reorder buffering to 0 frames on SoCs that ignore KEY_LOW_LATENCY.
+                            setInteger("vendor.qti-ext-dec-low-latency.enable", 1)
+                            setInteger("vendor.qti-ext-dec-picture-order.enable", 1)
+                            setInteger("vendor.mtk-ext-dec-low-latency.enable", 1)
+                            setInteger("vendor.mtk.vdec.low.latency", 1)
+                            setInteger("vdec-lowlatency", 1)
+                            setInteger("vendor.sec-dec-output.delay", 0)
+                            setInteger("vendor.rtc-ext-dec-low-latency.enable", 1)
+                            setInteger("vendor.hisi-ext-low-latency-video-dec.video-scene-for-low-latency-req", 1)
+                            setInteger("vendor.hisi-ext-low-latency-video-dec.video-scene-for-low-latency-rdy", -1)
+                            setInteger("vendor.hisi.extra.low-latency.enable", 1)
+                        } else {
+                            setInteger(MediaFormat.KEY_OPERATING_RATE, 120)
+                        }
                     }
-                    val c = MediaCodec.createDecoderByType(m)
-                    c.configure(fmt, s, null, 0)
+                    var c = MediaCodec.createDecoderByType(m)
+                    try {
+                        c.configure(buildFormat(vendorHints = true), s, null, 0)
+                    } catch (_: Exception) {
+                        runCatching { c.release() }
+                        c = MediaCodec.createDecoderByType(m)
+                        c.configure(buildFormat(vendorHints = false), s, null, 0)
+                    }
                     c.start()
                     codec = c
                     hardware = isHardware(c)

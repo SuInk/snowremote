@@ -186,6 +186,12 @@ final class H264Encoder {
                 VTSessionSetProperty(s, key: kVTCompressionPropertyKey_ProfileLevel, value: kVTProfileLevel_HEVC_Main_AutoLevel)
             }
             VTSessionSetProperty(s, key: kVTCompressionPropertyKey_AllowFrameReordering, value: kCFBooleanFalse)
+            VTSessionSetProperty(s, key: kVTCompressionPropertyKey_MaxFrameDelayCount, value: 0 as CFNumber)
+            // Single-reference zero-sublayer DPB drops HEVC max_dec_pic_buffering_minus1 (5 -> 1) and
+            // H.264 max_dec_frame_buffering (4 -> 1) so Android hardware MediaCodec decoders emit every
+            // frame immediately instead of holding 4-5 frames in their output delay queue.
+            VTSessionSetProperty(s, key: "ReferenceBufferCount" as CFString, value: 1 as CFNumber)
+            VTSessionSetProperty(s, key: kVTCompressionPropertyKey_BaseLayerFrameRateFraction, value: 1.0 as CFNumber)
             VTSessionSetProperty(s, key: kVTCompressionPropertyKey_MaxKeyFrameInterval, value: 3600 as CFNumber)
             VTSessionSetProperty(s, key: kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration, value: 60 as CFNumber)
             VTSessionSetProperty(s, key: kVTCompressionPropertyKey_ExpectedFrameRate, value: fps as CFNumber)

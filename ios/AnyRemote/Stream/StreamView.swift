@@ -24,6 +24,7 @@ struct StreamView: View {
     @State private var splitActive = false
     @State private var homeScreenHelp = false
     @State private var voiceToggleTick = 0
+    @State private var titleBrieflyShown = true
     /// What the bottom row shows in place of its buttons (应用, 显示, 鼠标, 快捷键), or none.
     @State private var panel: StreamPanel?
 
@@ -169,6 +170,15 @@ struct StreamView: View {
             model.streamFailure = "已连接，但还没收到画面。"
         }
         .onChange(of: session.hasPicture) { _, shown in if shown { model.streamFailure = nil } }
+        .task(id: "\(session.target.id)-\(split?.target.id ?? 0)-\(session.titlePref.rawValue)") {
+            guard session.titlePref == .auto else { return }
+            titleBrieflyShown = true
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeOut(duration: 0.25)) {
+                titleBrieflyShown = false
+            }
+        }
         .modifier(LiveMicPrompts(mic: mic, ask: $askMic))
         .onDisappear {
             SystemOrientation.apply(nil)
@@ -359,6 +369,26 @@ struct StreamView: View {
                 }
             }
             .animation(LockMotion.fading, value: blockedBy == blockedClosed)
+            let showTitle = !s.inPip && !lockCovers && busy == nil && !gone && (
+                session.titlePref == .pinned || (session.titlePref == .auto && titleBrieflyShown)
+            )
+            if split == nil, showTitle {
+                let title = s.target.window.title.isEmpty ? s.target.app.name : s.target.window.title
+                if !title.isEmpty {
+                    Text(title)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.white.opacity(0.88))
+                        .lineLimit(1)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 3)
+                        .background(Color.black.opacity(0.55), in: Capsule())
+                        .padding(.top, 6)
+                        .padding(.horizontal, 96)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                        .allowsHitTesting(false)
+                        .transition(.opacity)
+                }
+            }
             if split != nil {
                 RoundedRectangle(cornerRadius: 4)
                     .stroke(isActive ? Color.accentColor : Color.clear, lineWidth: 2)
@@ -373,7 +403,7 @@ struct StreamView: View {
                     .buttonBorderShape(.circle)
                     .padding(6)
                     .accessibilityLabel("关闭下半屏")
-                } else {
+                } else if showTitle {
                     Text(splitComputer == nil ? s.target.app.name : model.connection.host.hostname)
                         .font(.caption2.weight(.semibold))
                         .padding(.horizontal, 8).padding(.vertical, 3)
@@ -1442,8 +1472,11 @@ private struct StreamControls<Back: View>: ToolbarStyling {
             settingRow(say("编码", "Codec")) {
                 segments(say("编码", "Codec"), StreamCodecPref.allCases, $session.codecPref) { $0.shortTitle }
             }
-            settingRow(say("帧率", "FPS"), last: session.pip == nil && last) {
+            settingRow(say("帧率", "FPS")) {
                 segments(say("帧率", "FPS"), StreamFPSPref.allCases, $session.fpsPref) { $0.shortTitle }
+            }
+            settingRow(say("顶部名称", "Top label"), last: session.pip == nil && last) {
+                segments(say("顶部名称", "Top label"), StreamTitlePref.allCases, $session.titlePref) { $0.shortTitle }
             }
             if session.pip != nil {
                 Toggle(isOn: $backgroundPip) {
