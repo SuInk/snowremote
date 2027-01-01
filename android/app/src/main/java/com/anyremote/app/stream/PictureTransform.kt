@@ -6,6 +6,12 @@ import androidx.compose.ui.unit.IntSize
 
 /** Translation is measured from the centre of the viewport in screen pixels. */
 internal data class PictureTransform(val scale: Float = 1f, val offset: Offset = Offset.Zero) {
+    // Decide once at touch slop so a slow pan never turns into a remote drag.
+    fun panOnSwipe(held: Boolean) = scale > 1.01f && !held
+
+    fun continuePan(view: IntSize, picture: Size, previous: Offset, current: Offset): PictureTransform =
+        if (scale > 1.01f) change(view, picture, current, current - previous, 1f) else this
+
     fun change(view: IntSize, picture: Size, focus: Offset, pan: Offset, zoom: Float, minimum: Float = 1f): PictureTransform {
         if (picture.width <= 0 || picture.height <= 0 || !zoom.isFinite() || zoom <= 0f) return this
         val next = (scale * zoom).coerceIn(minimum, 5f)

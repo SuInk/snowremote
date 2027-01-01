@@ -80,6 +80,23 @@ func TestVNCDesktopOnTheMac(t *testing.T) {
 		}
 	}
 
+	// The lock screen need not use the VNC connection credential.
+	d.asking = true
+	tt.Frame()
+	if !tt.HasText("输入锁屏密码") {
+		t.Fatal("missing manual lock password form")
+	}
+	d.password = "aA!"
+	tt.Frame()
+	_ = tt.Click("填入并回车")
+	if !pump(t, tt, 3*time.Second, func() bool { return !d.asking && !d.sending && len(srv.Keys()) >= len(wantK)+4 }) {
+		t.Fatal("manual password did not reach the test screen")
+	}
+	got := srv.Keys()[len(wantK):]
+	if d.password != "" || len(got) != 4 || got[0] != 'a' || got[1] != 'A' || got[2] != '!' || got[3] != 0xff0d {
+		t.Fatal("wrong lock password sequence or retained form data")
+	}
+
 	// 断开, then opened again with the password remembered.
 	a.disconnectSSH(h.ID)
 	if !pump(t, tt, 2*time.Second, func() bool { return tt.HasText("连接已断开") }) {
@@ -140,5 +157,30 @@ func TestServerDialogKinds(t *testing.T) {
 	a.sshForm.kind, a.sshForm.port = 2, "3389"
 	if a.saveSSHForm(); a.sshForm.err == "" {
 		t.Error("RDP without a user name was saved")
+	}
+}
+
+func TestDesktopZoomPanAndHitTest(t *testing.T) {
+	a := &App{}
+	d := &remoteDesk{zoomed: true, input: make(chan deskAction, 8)}
+	input := func(ev ui.InputEvent) { a.deskInput(d, ev, 800, 400, 400, 200) }
+	input(ui.InputEvent{Kind: ui.InputScroll, DX: 900, DY: -900})
+	if d.panX != -400 || d.panY != 200 || len(d.input) != 0 {
+		t.Fatal("local pan escaped bounds or sent remote wheel")
+	}
+	input(ui.InputEvent{Kind: ui.InputPointerDown, X: 400, Y: 200})
+	got := (<-d.input).event
+	if got.RX != 0.75 || got.RY != 0.25 {
+		t.Fatalf("wrong zoomed click: %g, %g", got.RX, got.RY)
+	}
+	input(ui.InputEvent{Kind: ui.InputPointerUp, X: 400, Y: 200})
+	<-d.input
+	input(ui.InputEvent{Kind: ui.InputScroll, Mods: ui.Shift, DY: -900})
+	if d.panX != 400 || d.panY != 200 {
+		t.Fatal("shift wheel did not pan horizontally")
+	}
+	d.endInput()
+	if d.zoomed || d.panX != 0 || d.panY != 0 {
+		t.Fatal("retained zoom on close")
 	}
 }

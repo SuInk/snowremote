@@ -11,6 +11,28 @@ class PictureTransformTest {
     private val picture = PictureTransform.fit(view, IntSize(1600, 1280))
     private val start = PictureTransform()
 
+    @Test fun swipePansMagnifiedWideDesktopButHoldingStillDragsRemotely() {
+        val portrait = IntSize(400, 800)
+        val wide = PictureTransform.fit(portrait, IntSize(1600, 900))
+        val zoomed = PictureTransform(2f)
+        assertFalse(start.panOnSwipe(held = false))
+        assertTrue(zoomed.panOnSwipe(held = false))
+        assertFalse(zoomed.panOnSwipe(held = true))
+        val left = zoomed.change(portrait, wide, Offset.Zero, Offset(-300f, 30f), 1f)
+        assertEquals(Offset(-200f, 0f), left.offset)
+        val right = left.change(portrait, wide, Offset.Zero, Offset(450f, 0f), 1f)
+        assertEquals(Offset(200f, 0f), right.offset)
+    }
+
+    @Test fun remainingFingerMovesOnlyByItsOwnDeltaAfterPinch() {
+        val zoomed = PictureTransform(2f, Offset(-75f, 40f))
+        val remaining = Offset(800f, 250f)
+        assertEquals(zoomed, zoomed.continuePan(view, picture, remaining, remaining))
+        val moved = zoomed.continuePan(view, picture, remaining, Offset(760f, 265f))
+        assertEquals(Offset(-115f, 55f), moved.offset)
+        assertEquals(start, start.continuePan(view, picture, remaining, Offset.Zero))
+    }
+
     @Test fun zoomStaysUnderBothFingers() {
         val focus = Offset(300f, 500f)
         val pan = Offset(40f, -20f)

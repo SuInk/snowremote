@@ -3,6 +3,21 @@ import XCTest
 
 // The same cases as the Android app's ScreenDragTest.kt.
 final class ScreenDragTests: XCTestCase {
+    @MainActor func testDesktopPansOnBothAxesOnlyInMagnifiedTouchMode() {
+        let view = RemoteScreenUIView(frame: CGRect(x: 0, y: 0, width: 400, height: 800))
+        view.mode = .custom
+        view.layoutIfNeeded()
+        view.panZoomedDesktop = true
+        XCTAssertFalse(view.pansBothAxes)
+        view.zoomForTesting(2)
+        XCTAssertTrue(view.pansBothAxes)
+        view.pointer = true
+        XCTAssertFalse(view.pansBothAxes)
+        view.pointer = false
+        view.panZoomedDesktop = false
+        XCTAssertFalse(view.pansBothAxes)
+    }
+
     func testZoomedInSidewaysMovesThePicture() {
         XCTAssertEqual(ScreenDrag.decide(along: 12, across: 0, wide: true, zoomed: true), .movePicture)
         XCTAssertEqual(ScreenDrag.decide(along: -12, across: 5, wide: true, zoomed: true), .movePicture)

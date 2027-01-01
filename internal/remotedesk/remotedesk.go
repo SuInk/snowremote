@@ -10,6 +10,7 @@ import (
 	"math"
 	"strings"
 	"sync"
+	"time"
 	"unicode/utf8"
 
 	"anyremote/internal/protocol"
@@ -198,6 +199,44 @@ func (d *vncDesktop) Input(ev protocol.InputEvent) {
 			_ = d.v.Key(0xff0d, false)
 		}
 	}
+}
+
+// TypePassword spaces out VNC key transitions for lock screens that drop
+// back-to-back events. Keep normal typing and RDP's Unicode input unchanged.
+func TypePassword(s Session, password string, submit bool) bool {
+	// Tabs or line breaks can switch fields or submit a partial password.
+	if password == "" || strings.ContainsAny(password, "\r\n\t") {
+		return false
+	}
+	d, ok := s.(*vncDesktop)
+	if !ok {
+		ev := protocol.InputEvent{Kind: protocol.InputIMEText, Text: password}
+		if submit {
+			ev.Submit = protocol.SubmitEnter
+		}
+		s.Input(ev)
+		return true
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	press := func(sym uint32) bool {
+		if d.v.Key(sym, true) != nil {
+			return false
+		}
+		time.Sleep(20 * time.Millisecond)
+		return d.v.Key(sym, false) == nil
+	}
+	for _, r := range password {
+		if !press(runeKeysym(r)) {
+			return false
+		}
+		time.Sleep(40 * time.Millisecond)
+	}
+	if submit {
+		time.Sleep(100 * time.Millisecond)
+		return press(0xff0d)
+	}
+	return true
 }
 
 // rdpDesktop is a Windows desktop over RDP with this device's input turned into fast-path events.
