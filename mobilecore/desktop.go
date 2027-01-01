@@ -45,6 +45,7 @@ func (c *Core) OpenDesktop(id, password string, remember bool, sink DesktopSink)
 		Message     string `json:"message,omitempty"`
 		Width       int    `json:"width,omitempty"`
 		Height      int    `json:"height,omitempty"`
+		SessionID   int64  `json:"sessionId"`
 		HasPassword bool   `json:"hasPassword,omitempty"`
 	}
 	res := func(r result) string { b, _ := json.Marshal(r); return string(b) }
@@ -124,24 +125,33 @@ func (c *Core) OpenDesktop(id, password string, remember bool, sink DesktopSink)
 		}
 	}()
 	w, hh := s.Size()
-	return res(result{OK: true, Width: w, Height: hh, HasPassword: runtime.GOOS == "android" && password != ""})
+	return res(result{OK: true, Width: w, Height: hh, SessionID: int64(gen), HasPassword: runtime.GOOS == "android" && password != ""})
 }
 
 // DesktopTypePassword types the active session's login password into the focused remote field
 // (for unlocking a VNC lock screen or filling secondary OS auth prompts).
-func (c *Core) DesktopTypePassword(submit bool) bool {
+// The caller runs this off the UI thread and passes the sessionId from OpenDesktop
+// so a delayed request can never type into a replacement connection.
+func (c *Core) DesktopTypePassword(sessionID int64, submit bool) bool {
 	c.deskMu.Lock()
-	s, pwd := c.desk, c.deskPassword
+	s, pwd, gen := c.desk, c.deskPassword, c.deskGen
 	c.deskMu.Unlock()
-	if s == nil || pwd == "" {
+	if s == nil || pwd == "" || sessionID != int64(gen) {
 		return false
 	}
-	ev := protocol.InputEvent{Kind: protocol.InputIMEText, Text: pwd}
-	if submit {
-		ev.Submit = protocol.SubmitEnter
+	return remotedesk.TypePassword(s, pwd, submit)
+}
+
+// DesktopEnterPassword sends a manually entered, single-use OS password.
+// It never reads or updates the saved connection credential.
+func (c *Core) DesktopEnterPassword(sessionID int64, password string, submit bool) bool {
+	c.deskMu.Lock()
+	s, gen := c.desk, c.deskGen
+	c.deskMu.Unlock()
+	if s == nil || sessionID != int64(gen) {
+		return false
 	}
-	s.Input(ev)
-	return true
+	return remotedesk.TypePassword(s, password, submit)
 }
 
 // DesktopInput sends a click, drag, scroll, key or text to the open remote desktop: a

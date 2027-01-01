@@ -96,6 +96,8 @@ final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
     private let cursorLayer = CAShapeLayer()
     private let pointerLayer = CALayer()
     private var frameSize: CGSize = .zero
+    var panZoomedDesktop = false
+    var pansBothAxes: Bool { panZoomedDesktop && !pointer && zoom > 1.01 }
     private var zoom: CGFloat = 1
     private var offset: CGPoint = .zero
     private var needsInitialOffset = true
@@ -717,14 +719,14 @@ final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
                 // Which way it goes is told from its first few points, not from one shaky move.
                 guard hypot(t.x, t.y) >= 6 else { return }
                 let r = shownRect()
-                drag = rotated
+                drag = pansBothAxes ? .movePicture : rotated
                     ? .decide(along: t.y, across: t.x, wide: r.height > bounds.height + 1, zoomed: zoom > 1.01)
                     : .decide(along: t.x, across: t.y, wide: r.width > bounds.width + 1, zoomed: zoom > 1.01)
                 t = CGPoint(x: t.x - panSlop.x, y: t.y - panSlop.y)
             }
             g.setTranslation(.zero, in: self)
             if drag == .movePicture {
-                pull(rotated ? CGPoint(x: 0, y: t.y) : CGPoint(x: t.x, y: 0))
+                pull(pansBothAxes ? t : rotated ? CGPoint(x: 0, y: t.y) : CGPoint(x: t.x, y: 0))
             } else if let at = panAnchor {
                 let k = Double(windowPointsPerScreenPoint())
                 // Content follows the finger, as on a phone; turned, the screen's axes swap.
@@ -737,7 +739,7 @@ final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
             }
             if drag == .movePicture {
                 let v = g.state == .ended ? g.velocity(in: self) : .zero
-                letGo(rotated ? CGPoint(x: 0, y: v.y) : CGPoint(x: v.x, y: 0))
+                letGo(pansBothAxes ? v : rotated ? CGPoint(x: 0, y: v.y) : CGPoint(x: v.x, y: 0))
             }
             drag = nil
             panAnchor = nil

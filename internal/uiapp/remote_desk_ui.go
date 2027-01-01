@@ -22,6 +22,12 @@ import (
 // list, the dialog and the remembered passwords with the SSH servers (ssh_ui.go), and stay open
 // while the user looks at other pages.
 
+type deskAction struct {
+	event    protocol.InputEvent
+	password string
+	submit   bool
+}
+
 // remoteDesk is a server's open desktop.
 type remoteDesk struct {
 	phase string // "connecting", "password", "failed", "open", "closed"
@@ -29,7 +35,12 @@ type remoteDesk struct {
 	sess  remotedesk.Session
 	bmp   *ui.Bitmap
 	shown *image.RGBA // the pixels bmp has, left alone until the next picture
-	input chan protocol.InputEvent
+	input chan deskAction
+
+	zoomed          bool
+	panX, panY      float32
+	asking, sending bool
+	password        string
 
 	button     int // held down on the picture: 1 + the button, 0 for none
 	rx, ry     float64
@@ -109,10 +120,22 @@ func (a *App) dialDesk(h sshconn.Host, password string, remember bool, w, ht int
 				}
 				return
 			}
-			d.phase, d.sess, d.input = "open", s, make(chan protocol.InputEvent, 512)
-			go func(in chan protocol.InputEvent) { // off the UI thread: a slow network must not hold it
-				for ev := range in {
-					s.Input(ev)
+			d.phase, d.sess, d.input = "open", s, make(chan deskAction, 512)
+			go func(in chan deskAction) { // off the UI thread: a slow network must not hold it
+				for action := range in {
+					if action.password == "" {
+						s.Input(action.event)
+						continue
+					}
+					ok := remotedesk.TypePassword(s, action.password, action.submit)
+					a.runUI(func() {
+						if a.desks[h.ID] == d && d.phase == "open" {
+							d.sending = false
+							if !ok {
+								a.pendingToast = tr("密码发送失败")
+							}
+						}
+					})
 				}
 			}(d.input)
 			a.showDesk(h.ID, d)
@@ -190,18 +213,21 @@ func (d *remoteDesk) endInput() {
 		d.input = nil
 	}
 	d.button, d.compose = 0, ""
+	d.asking, d.sending, d.password = false, false, ""
+	d.zoomed, d.panX, d.panY = false, 0, 0
+	d.wheelX, d.wheelY = 0, 0
 }
 
 // send hands ev to the server; when it can't keep up, moves are dropped but nothing else is.
 func (d *remoteDesk) send(ev protocol.InputEvent) {
-	if d.input == nil {
+	if d.input == nil || d.sending || d.asking {
 		return
 	}
-	if ev.Kind == protocol.InputMouseMove && len(d.input) > 8 {
+	if (ev.Kind == protocol.InputMouseMove || ev.Kind == protocol.InputMouseDrag) && len(d.input) > 8 {
 		return
 	}
 	select {
-	case d.input <- ev:
+	case d.input <- deskAction{event: ev}:
 	default:
 	}
 }
@@ -241,6 +267,32 @@ func (a *App) renderRemoteDesk(c *ui.Context, h sshconn.Host) {
 		dial("", false)
 		d = a.desks[h.ID]
 	}
+	if d.phase == "open" && d.asking {
+		serverCard(c, h, func(title, note func(string), buttons func(func())) {
+			title(tr("输入锁屏密码"))
+			note(tr("请先确认远端密码框已选中。密码仅发送一次，不会保存。"))
+			field := macField(c, ui.TextInput(c.Key("desk-unlock-"+h.ID), &d.password).Password().
+				Autocorrect(false).Capitalize(ui.CapitalizeNone).Placeholder(tr("密码")).Label(tr("密码"))).Height(30).FillWidth()
+			field.AutoFocus()
+			buttons(func() {
+				cancel := macButton(c.Key("desk-cancel"), tr("取消"), false).Clicked()
+				ui.Spacer(c)
+				fill := macButton(c.Key("desk-fill"), tr("仅填入"), false).Clicked()
+				submit := macButton(c.Key("desk-enter"), tr("填入并回车"), true).Clicked() || field.Submitted()
+				if cancel {
+					d.password, d.asking, d.focus = "", false, true
+				} else if (fill || submit) && d.password != "" {
+					select {
+					case d.input <- deskAction{password: d.password, submit: submit}:
+						d.password, d.asking, d.focus, d.sending = "", false, true, true
+					default:
+						a.pendingToast = tr("密码发送失败")
+					}
+				}
+			})
+		})
+		return
+	}
 	if d.phase == "open" {
 		a.renderDeskStage(c, h, d)
 		return
@@ -275,6 +327,18 @@ func (a *App) renderRemoteDesk(c *ui.Context, h sshconn.Host) {
 	})
 }
 
+// Use the same bounds for display, hit testing and the input method caret.
+func (d *remoteDesk) picture(w, h float32, fw, fh int) ui.Rect {
+	if !d.zoomed || fw <= 0 || fh <= 0 || w <= 0 || h <= 0 {
+		return ui.Rect{W: w, H: h}
+	}
+	scale := 2 * min(w/float32(fw), h/float32(fh))
+	pw, ph := float32(fw)*scale, float32(fh)*scale
+	mx, my := max(0, (pw-w)/2), max(0, (ph-h)/2)
+	d.panX, d.panY = min(mx, max(-mx, d.panX)), min(my, max(-my, d.panY))
+	return ui.Rect{X: (w-pw)/2 + d.panX, Y: (h-ph)/2 + d.panY, W: pw, H: ph}
+}
+
 func (a *App) renderDeskStage(c *ui.Context, h sshconn.Host, d *remoteDesk) {
 	stage := ui.Box(c.Key("desk-stage-" + h.ID)).Grow(1).Basis(0).FillWidth().Clip().Background(ui.Hex("#111113")).
 		Focusable().FocusRing(false).Label(tr("远程桌面"))
@@ -283,9 +347,12 @@ func (a *App) renderDeskStage(c *ui.Context, h sshconn.Host, d *remoteDesk) {
 		d.focus = false
 	}
 	b := stage.Bounds()
+	var pic ui.Rect
 	if d.bmp != nil {
 		fw, fh := d.bmp.Size()
-		cx, cy := unmapContainedCoords(d.rx, d.ry, b.W, b.H, fw, fh)
+		pic = d.picture(b.W, b.H, fw, fh)
+		cx, cy := unmapContainedCoords(d.rx, d.ry, pic.W, pic.H, fw, fh)
+		cx, cy = cx+pic.X, cy+pic.Y
 		stage.TextCaret(ui.Rect{X: cx, Y: cy, W: 1, H: 18})
 		stage.HandleInput(func(ev ui.InputEvent) bool { return a.deskInput(d, ev, b.W, b.H, fw, fh) })
 	}
@@ -297,7 +364,11 @@ func (a *App) renderDeskStage(c *ui.Context, h sshconn.Host, d *remoteDesk) {
 			})
 			return
 		}
-		ui.Image(c, d.bmp).Fit(ui.Contain).Fill()
+		if d.zoomed {
+			ui.Image(c, d.bmp).Absolute().Left(pic.X).Top(pic.Y).Size(pic.W, pic.H).Fit(ui.Contain)
+		} else {
+			ui.Image(c, d.bmp).Fit(ui.Contain).Fill()
+		}
 		if d.compose != "" {
 			ui.Row(c).Absolute().Left(16).Bottom(16).Padding(6, 10).Radius(8).
 				Background(ui.RGBA(18, 18, 20, 0.88)).Border(1, ui.RGBA(255, 255, 255, 0.16)).Children(func() {
@@ -310,7 +381,11 @@ func (a *App) renderDeskStage(c *ui.Context, h sshconn.Host, d *remoteDesk) {
 // deskInput sends the picture's input to the server; it reports whether it took ev. w×h is the
 // picture's box, fw×fh the screen drawn in it (contained).
 func (a *App) deskInput(d *remoteDesk, ev ui.InputEvent, w, h float32, fw, fh int) bool {
-	rx, ry, inside := mapContainedCoords(ev.X, ev.Y, w, h, fw, fh)
+	if d.sending || d.asking {
+		return true
+	}
+	pic := d.picture(w, h, fw, fh)
+	rx, ry, inside := mapContainedCoords(ev.X-pic.X, ev.Y-pic.Y, pic.W, pic.H, fw, fh)
 	switch ev.Kind {
 	case ui.InputPointerDown:
 		d.focus = true
@@ -342,6 +417,16 @@ func (a *App) deskInput(d *remoteDesk, ev ui.InputEvent, w, h float32, fw, fh in
 		d.button = 0
 		return true
 	case ui.InputScroll:
+		if d.zoomed {
+			dx, dy := ev.DX, ev.DY
+			if ev.Mods&ui.Shift != 0 && dx == 0 {
+				dx, dy = dy, 0
+			}
+			d.panX -= dx
+			d.panY -= dy
+			d.picture(w, h, fw, fh)
+			return true
+		}
 		if !inside {
 			return false
 		}
@@ -395,6 +480,20 @@ func wheelNotches(rest *float64, px float64) float64 {
 
 // buildDeskMenu is what an open desktop's ⋯ menu has besides the server's own items.
 func (a *App) buildDeskMenu(m *ui.Menu, d *remoteDesk, readClipboard func() string) {
+	if d.asking || d.sending || d.button != 0 || d.bmp == nil {
+		return
+	}
+	zoom := tr("放大两倍（滚轮平移）")
+	if d.zoomed {
+		zoom = tr("适应窗口")
+	}
+	if m.Item(zoom).Chosen() {
+		d.zoomed, d.panX, d.panY, d.focus = !d.zoomed, 0, 0, true
+		d.wheelX, d.wheelY = 0, 0
+	}
+	if m.Item(tr("输入锁屏密码")).Chosen() {
+		d.asking, d.compose = true, ""
+	}
 	key := func(k string, mods ...string) {
 		d.send(protocol.InputEvent{Kind: protocol.InputKeyShortcut, Key: k, Modifiers: mods})
 		d.focus = true
