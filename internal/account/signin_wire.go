@@ -201,6 +201,8 @@ type GoogleClients struct {
 	// An "iOS" client: the iPhone app opens Google in a web-auth session, which answers to the client's
 	// reversed ID as a URL scheme.
 	IOSClientID string `json:"ios_client_id,omitempty"`
+	// SnowRemote uses a separate bundle ID. Keep ios_client_id for existing releases.
+	SnowRemoteIOSClientID string `json:"snowremote_ios_client_id,omitempty"`
 	// A "Web application" client: Android's Credential Manager issues ID tokens for it.
 	WebClientID string `json:"web_client_id,omitempty"`
 }

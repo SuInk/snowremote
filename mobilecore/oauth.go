@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"anyremote/internal/account"
 	"anyremote/internal/accountsession"
 	"anyremote/internal/oauth"
 )
@@ -42,9 +43,19 @@ type oauthPending struct {
 
 var errNoProvider = errors.New("账号服务当前未启用该登录方式")
 
+// Keep the native sign-in button and the OAuth flow on the same client ID.
+// Older servers only supply ios_client_id, which remains the fallback.
+func mobileProviders(serviceURL string) (account.Providers, error) {
+	p, err := accountsession.Providers(serviceURL)
+	if gc := p.GoogleClients; gc != nil && gc.SnowRemoteIOSClientID != "" {
+		gc.IOSClientID = gc.SnowRemoteIOSClientID
+	}
+	return p, err
+}
+
 // AccountProvidersJSON answers how the service at serviceURL can be signed in to (account.Providers).
 func (c *Core) AccountProvidersJSON(serviceURL string) (string, error) {
-	p, err := accountsession.Providers(serviceURL)
+	p, err := mobileProviders(serviceURL)
 	if err != nil {
 		return "", err
 	}
@@ -215,7 +226,7 @@ type GoogleStart struct {
 // AccountGoogleBegin answers Google's page for an iPhone sign-in, and the scheme it answers to
 // (GoogleStart JSON).
 func (c *Core) AccountGoogleBegin(serviceURL string) (string, error) {
-	p, err := accountsession.Providers(serviceURL)
+	p, err := mobileProviders(serviceURL)
 	if err != nil {
 		return "", err
 	}
