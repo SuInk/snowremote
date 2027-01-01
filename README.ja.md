@@ -4,8 +4,7 @@
 
 [简体中文](./README.md) · [繁體中文](./README.zh-TW.md) · [English](./README.en.md) · **日本語**
 
-**コードは PC で動かしたまま、外出先からスマホで続きを。**<br />
-*Keep code running on your computer. Pick it up on your phone.*
+**コードは PC で動かしたまま、外出先からスマホで続きを。**
 
 SnowRemote はクロスプラットフォーム対応のリモートデスクトップ＆ターミナルアプリです。アプリ単体ウィンドウの表示、デスクトップ全体への切り替え、直前のターミナルへの復帰をスムーズに行えます。<br />
 Claude Code や Codex が承認待ちで止まったときも、スマホからそのまま続けられます。

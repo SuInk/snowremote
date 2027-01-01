@@ -4,8 +4,7 @@
 
 **简体中文** · [繁體中文](./README.zh-TW.md) · [English](./README.en.md) · [日本語](./README.ja.md)
 
-**代码在电脑上跑，出门用手机接着改。**<br />
-*Keep code running on your computer. Pick it up on your phone.*
+**代码在电脑上跑，出门用手机接着改。**
 
 SnowRemote 是一款跨平台远程桌面和终端工具。只看一个应用窗口，切到整块桌面，或者回到刚才的终端。<br />
 Claude Code 或 Codex 等你确认时，拿出手机就能继续。
