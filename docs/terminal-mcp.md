@@ -4,7 +4,7 @@
 
 ## 在桌面端一键接入
 
-1. **SnowRemote 电脑**。在 A 的桌面端正常连接一次 B，按提示在 B 上确认。B 需要运行桌面端的内嵌被控服务或 `snowremoted`。只使用 SnowRemote 终端时，B 无需安装 SSH 服务。
+1. **SnowRemote 电脑**。在 A 的桌面端正常连接一次 B，按提示在 B 上确认。B 需要运行桌面端的内嵌被控服务。只使用 SnowRemote 终端时，B 无需安装 SSH 服务。
 2. **SSH 服务器**。在 A 的 SnowRemote 中保存服务器并完成一次登录，核对服务器指纹。可用已保存的密码、SnowRemote 密钥、本机 SSH 密钥或 SSH agent。首次确认和指纹变更都在桌面端处理。
 3. 打开 A 的 **设置 → MCP**，开启「启用 MCP」，勾选需要的电脑或 SSH 服务器。两类可分别授权。新目标默认不勾选，修改 SSH 的用户名、地址或端口后需要重新勾选。
 4. 点击 **Codex** 或 **Claude Code** 旁的「一键接入」，可以分别接入两个客户端。重新打开对应客户端，试着问“列出 SnowRemote 允许访问的目标”。其他客户端可点「复制安装提示词」，把提示词粘贴到同一台电脑的 AI 客户端。提示词包含本机程序路径和启动参数，不包含目标清单和凭据。
@@ -15,13 +15,13 @@
 - [Claude Code](https://code.claude.com/docs/en/mcp) 使用用户级 `~/.claude.json`，也支持 `CLAUDE_CONFIG_DIR`。
 - 已有不同的 `anyremote` 条目时会提示冲突并保留原配置。若需要迁移，请核实旧条目后在对应客户端移除，再重新接入。移动 SnowRemote 可执行文件后需更新启动路径。
 
-## 手动配置或无界面使用
+## 手动配置命令行参数
 
-桌面端的 `anyremote` 和命令行的 `snowremoted` 都支持 `mcp` 子命令。使用自定义配置目录时，查询和启动都加上 `-config-dir 目录`。
+桌面端的 `snowremote` 可执行文件支持 `mcp` 子命令。使用自定义配置目录时，查询和启动都加上 `-config-dir 目录`。
 
 ```sh
 make build                     # 从源码构建时执行
-./bin/snowremoted mcp -list
+./bin/snowremote mcp -list
 ```
 
 输出中 `This device` 是本机 ID。用 B 上的这一行核对 A 上的 `-host` 条目。复制要开放的 `-host` 或 `-ssh` 参数，每种都可重复指定。手动模式至少要指定一个目标。若本机已保存 MCP 设置，手动参数只能进一步缩小允许访问的范围，关闭总开关同样生效。
@@ -29,7 +29,7 @@ make build                     # 从源码构建时执行
 例如在项目根目录使用 Codex CLI，替换示例 ID，并删去不用的目标。
 
 ```sh
-codex mcp add anyremote -- "$PWD/bin/snowremoted" mcp -host 0123456789abcdef -ssh fedcba9876543210
+codex mcp add snowremote -- "$PWD/bin/snowremote" mcp -host 0123456789abcdef -ssh fedcba9876543210
 ```
 
 使用 `mcpServers` 的客户端可按下例配置。把 `command` 换成本地可执行文件的绝对路径。
@@ -37,8 +37,8 @@ codex mcp add anyremote -- "$PWD/bin/snowremoted" mcp -host 0123456789abcdef -ss
 ```json
 {
   "mcpServers": {
-    "anyremote": {
-      "command": "/absolute/path/to/snowremoted",
+    "snowremote": {
+      "command": "/absolute/path/to/snowremote",
       "args": ["mcp", "-host", "0123456789abcdef", "-ssh", "fedcba9876543210"]
     }
   }

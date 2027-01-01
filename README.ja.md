@@ -39,7 +39,7 @@ Claude Code や Codex が承認待ちで止まったときも、スマホから�
 - **複数端末の自動信頼 / 外出先からの直接接続**：SnowRemote アカウントにログインすると同一アカウントの端末同士が自動で相互信頼されます。外部ネットワークからの直接接続には内蔵の **Tailscale** または **WireGuard** をご利用ください（直接接続・中継なし）。
 
 > [!TIP]
-> ヘッドレスサーバーでは `snowremoted allow <確認コード>` で初回接続を承認できます。Tailscale や画面分割などの応用は [高度な使い方](./docs/usage.md) をご覧ください。
+> Tailscale や画面分割などの応用は [高度な使い方](./docs/usage.md) をご覧ください。
 
 ## できること
 
@@ -92,40 +92,13 @@ Claude Code や Codex が承認待ちで止まったときも、スマホから�
   *注：Linux のリモート画面・入力制御は現在 **X11（Xorg）** セッション対応です。永続ターミナルとファイル転送は Wayland でも利用できます。*
 - **iPhone / iPad（`.ipa` サイドロード）**：[`.ipa`](https://snowremote.com/download/ios-ipa) をダウンロードし、[AltStore](https://altstore.io/)・[SideStore](https://sidestore.io/)・[Sideloadly](https://sideloadly.io/)（無料 Apple ID 対応）でインストールできます。Xcode 入りの Mac があれば、リポジトリ直下で `make install-iphone` でも直接ビルド導入可能です。
 
-### ヘッドレスサーバー導入（`snowremoted`）
-
-GUI のない Linux / Windows サーバーには軽量デーモン `snowremoted` のみを導入できます（`SHA-256` 検証とユーザー単位の自動起動登録を自動実行）：
-
-**Linux サーバー（`x86_64` / `arm64`、systemd ユーザーサービス）**
-
-```sh
-# 1. systemd ユーザーサービスとしてダウンロード＆起動
-curl -fsSL https://snowremote.com/install-linux-host.sh | sh
-
-# 2. SSH ログアウト後や再起動後も常駐させる（推奨）
-sudo loginctl enable-linger "$USER"
-
-# 3. 稼働状況と内蔵 Tailscale ログイン URL を確認
-journalctl --user -u snowremoted -n 30 -f
-```
-
-- **初回接続の承認**：スマホ側に表示された 6 桁コードを使ってサーバー側で `snowremoted allow <コード>` を実行します。
-- **仮想ディスプレイ / アンインストール**：X11 GUI アプリを使う場合は `xvfb` を導入のうえ `--xvfb` を指定（`curl -fsSL https://snowremote.com/install-linux-host.sh | sh -s -- --xvfb`）。アンインストールは `--uninstall` を指定します。
-
-**Windows サーバー / 常駐ホスト（PowerShell、`x64` / `ARM64`）**
-
-```powershell
-# ログオン時起動タスクとして登録（管理者 PowerShell ではファイアウォールも自動許可）
-irm https://snowremote.com/install-windows-host.ps1 | iex
-```
-
 ## 対応プラットフォーム
 
 | プラットフォーム | 役割 | 導入方法 |
 | --- | --- | --- |
 | macOS | 操作側・ホスト側 | Apple Silicon / Intel `.dmg` |
-| Windows | 操作側・ホスト側 | x64 / ARM64 `setup.exe` または `snowremoted` |
-| Linux | 操作側・ホスト側 | x64 / ARM64 `.deb` / `.rpm` または `snowremoted`（GUI は X11 / Xvfb） |
+| Windows | 操作側・ホスト側 | x64 / ARM64 `setup.exe` |
+| Linux | 操作側・ホスト側 | x64 / ARM64 `.deb` / `.rpm`（GUI 操作は X11 が必要） |
 | iPhone / iPad | 操作側 | [TestFlight](https://snowremote.com/download/ios) · [SwiftUI ソース](./ios/) |
 | Android | 操作側 | [APK](https://snowremote.com/download/android) · [Compose ソース](./android/) |
 

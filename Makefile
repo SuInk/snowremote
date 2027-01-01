@@ -13,7 +13,7 @@ HOST_VERSION = $(or $(VERSION),$(shell sed -n 's/^ *"version": *"\([^"]*\)".*/\1
 
 all: build
 
-build: build-client build-daemon 
+build: build-client
 
 # MyGo picks the matching native library for each Mac, and combines both for universal builds.
 SWIFT_DARWIN_FLAGS = -module-cache-path /tmp/anyremote-swift-modcache -emit-library -swift-version 5 -O \
@@ -53,8 +53,8 @@ compact-offline:
 
 # All-platform release into dist/release-<version>:
 #   - macOS (Apple Silicon & Intel DMGs + signed auto-updates)
-#   - Windows (x64 & ARM64 setup.exe installers + signed auto-updates + CLI hosts)
-#   - Linux (x64 & ARM64 .deb / .rpm packages + signed auto-updates + CLI hosts)
+#   - Windows (x64 & ARM64 setup.exe installers + signed auto-updates)
+#   - Linux (x64 & ARM64 .deb / .rpm packages + signed auto-updates)
 #   - iPhone / iOS (snowremote.ipa + local-only snowremote-appstore.ipa)
 #   - Android (signed snowremote.apk)
 # Usage:
@@ -107,7 +107,7 @@ build-windows-app:
 	CGO_ENABLED=0 $(GO) run ./internal/winvdd/cmd/prepare
 	LC_ALL=en_US.UTF-8 $(COMPACT_NSIS) $(MYGO_BUILD) -platform windows/amd64,windows/arm64 -o ./dist
 
-build-desktop-all: build-app build-linux-app build-windows-app build-linux-daemon build-windows-daemon
+build-desktop-all: build-app build-linux-app build-windows-app
 
 test:
 	CGO_ENABLED=0 $(GO) test -v ./internal/...

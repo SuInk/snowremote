@@ -1,16 +1,15 @@
 # 从源码构建 SnowRemote
 
-在仓库根目录运行下面的命令。Go 版本见 [go.mod](../go.mod)。桌面版已内置被控服务，同一台电脑上通常只运行桌面版或独立服务中的一个。
+在仓库根目录运行下面的命令。Go 版本见 [go.mod](../go.mod)。桌面版已内置被控服务。
 
 桌面端基于 Go + [MyGo](https://github.com/egoist/mygo)（原生 GPU 直绘，零 WebView）+ `pion/webrtc` + 无 CGO (`purego`) 原生桥接；iPhone 端为原生 SwiftUI（`ios/`），Android 端为原生 Compose（`android/`），移动端核心复用 Go 代码（`mobilecore/`）。
 
 ```sh
-make build        # 编译客户端 anyremote + 被控守护进程 snowremoted
+make build        # 编译本机客户端 snowremote
 make test         # 运行 internal 下的 Go 测试
 make check        # 三平台交叉编译与 vet，在本机运行全量 Go 测试
 make check-all    # make check + 编译 iOS 模拟器版 & Android 调试版（需 Xcode 与 Android SDK）
-./bin/snowremote   # 启动本机桌面客户端（默认内嵌本机被控服务）
-./bin/snowremoted  # 单独运行无界面被控守护进程
+./bin/snowremote  # 启动本机桌面客户端（默认内嵌本机被控服务）
 ```
 
 ## macOS 发布签名与公证
