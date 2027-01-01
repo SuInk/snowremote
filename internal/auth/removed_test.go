@@ -105,3 +105,28 @@ func TestForgetHost(t *testing.T) {
 		t.Fatal("other pin lost")
 	}
 }
+
+func TestPinnedHostAccountNameFallback(t *testing.T) {
+	dir := t.TempDir()
+	s, err := LoadOrCreateStore(dir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.PinHostKey("studio", "key1")
+	s.PinHostKey("other", "key2")
+	s.access = &accountAccess{AccountID: "example", Devices: map[string]accountDevice{
+		"studio":   {Key: "key1", Name: "Studio"},
+		"other":    {Key: "mismatch", Name: "Wrong"},
+		"unpaired": {Key: "key3", Name: "Third"},
+	}}
+	s.keepsAccess = true
+	s.saveAccessLocked()
+	uiStore, err := LoadOrCreateStore(dir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pins := uiStore.PinnedHosts()
+	if len(pins) != 2 || pins["studio"] != "Studio" || pins["other"] != "" || uiStore.access != nil {
+		t.Fatalf("unexpected display names: %v", pins)
+	}
+}

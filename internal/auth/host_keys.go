@@ -26,6 +26,19 @@ func (s *Store) loadHostKeysLocked() {
 			s.hostKeys = map[string]string{}
 		}
 	}
+	// The UI store does not own account access. Recover labels only, without
+	// importing any permissions or treating directory entries as pins.
+	if raw, err := os.ReadFile(filepath.Join(s.dir, accessFile)); err == nil {
+		var cached accountAccess
+		if json.Unmarshal(raw, &cached) == nil && cached.AccountID != "" {
+			s.hostNames = make(map[string]string)
+			for id, key := range s.hostKeys {
+				if d := cached.Devices[id]; key != "" && d.Key == key && !cached.Removed[id] {
+					s.hostNames[id] = d.Name
+				}
+			}
+		}
+	}
 }
 
 // HostKeyMatches reports whether pubKeyB64 is the key known for the computer hostID; true when none is.
@@ -87,6 +100,7 @@ func (s *Store) ForgetHost(id string) error {
 			return err
 		}
 	}
+	delete(s.hostNames, id)
 	return nil
 }
 
@@ -117,8 +131,8 @@ func (s *Store) PinnedHosts() map[string]string {
 		if key == "" || id == "" || id == s.identity.DeviceID {
 			continue
 		}
-		out[id] = ""
-		if p := s.peers[id]; p.PublicKey == key {
+		out[id] = s.hostNames[id]
+		if p := s.peers[id]; p.PublicKey == key && p.DeviceName != "" {
 			out[id] = p.DeviceName
 		}
 		if s.chain != nil {

@@ -313,6 +313,7 @@ func TestSidebarDeleteComputer(t *testing.T) {
 		if err := tt.RightClick("客厅 iMac"); err != nil {
 			t.Fatal(err)
 		}
+		snap(t, tt, "remove-device-menu.png")
 		if err := tt.ChooseMenuItem("移除设备…"); err != nil {
 			t.Fatal(err)
 		}
