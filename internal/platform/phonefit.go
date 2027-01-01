@@ -51,3 +51,41 @@ func (r fitRect) overlap(o fitRect) fitRect {
 	x, y := max(r.x, o.x), max(r.y, o.y)
 	return fitRect{x, y, max(0, min(r.right(), o.right())-x), max(0, min(r.bottom(), o.bottom())-y)}
 }
+
+// clampMonitorOverhang trims minor edge overhangs (up to maxOverhang pixels, e.g. maximized or
+// edge-snapped Win32 borders) to a monitor's bounds so single-output DXGI capture stays usable.
+func clampMonitorOverhang(seen, monitor fitRect, maxOverhang int) (fitRect, bool) {
+	clipped := monitor.overlap(seen)
+	if clipped.w > 0 && clipped.h > 0 && clipped.w >= seen.w-maxOverhang && clipped.h >= seen.h-maxOverhang {
+		return clipped, true
+	}
+	return seen, false
+}
+
+// trimTaskbarEdge trims `seen` when a docked Windows taskbar overlaps only a narrow edge strip
+// (<=144px top/bottom or <=192px left/right for up to 250%-300% HiDPI, leaving >=80% visible).
+func trimTaskbarEdge(seen, overlap fitRect) (fitRect, bool) {
+	if overlap.w == seen.w && overlap.h <= 144 && seen.h-overlap.h >= seen.h*4/5 {
+		if overlap.bottom() == seen.bottom() {
+			seen.h -= overlap.h
+			return seen, true
+		}
+		if overlap.y == seen.y {
+			seen.y += overlap.h
+			seen.h -= overlap.h
+			return seen, true
+		}
+	}
+	if overlap.h == seen.h && overlap.w <= 192 && seen.w-overlap.w >= seen.w*4/5 {
+		if overlap.right() == seen.right() {
+			seen.w -= overlap.w
+			return seen, true
+		}
+		if overlap.x == seen.x {
+			seen.x += overlap.w
+			seen.w -= overlap.w
+			return seen, true
+		}
+	}
+	return seen, false
+}

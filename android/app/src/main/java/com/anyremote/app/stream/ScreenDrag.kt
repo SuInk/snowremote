@@ -131,6 +131,46 @@ enum class ScreenRoom(val id: String, val title: String) {
     MEDIUM("medium", "适中"),
     WIDE("wide", "更宽");
 
+    /// Single-window logical width in portrait 跟随手机 mode: narrower logical width renders larger text on the phone.
+    val windowWidth: Double
+        get() = when (this) {
+            LARGE -> 420.0
+            MEDIUM -> 500.0
+            WIDE -> 600.0
+        }
+
+    /// Single-window logical height in landscape 跟随手机 mode.
+    val windowLandscapeHeight: Double
+        get() = when (this) {
+            LARGE -> 520.0
+            MEDIUM -> 600.0
+            WIDE -> 720.0
+        }
+
+    /// Minimum text scale floor when an app enforces a wider minimum window width (WideFill).
+    val minReadableScale: Float
+        get() = when (this) {
+            LARGE -> 0.80f
+            MEDIUM -> 0.65f
+            WIDE -> 0.55f
+        }
+
+    /// Target logical window size (points) for single-window 跟随手机 reflow in an oriented viewport.
+    fun windowReflow(width: Int, height: Int): Pair<Double, Double> {
+        if (width <= 0 || height <= 0) {
+            return windowWidth to Math.round(windowWidth * 1.64).toDouble()
+        }
+        val want = width.toDouble() / height
+        return if (want > 1.0) {
+            val h = windowLandscapeHeight
+            Math.round((h * want).coerceAtMost(1680.0)).toDouble() to h
+        } else {
+            val w = windowWidth
+            val h = Math.round(w / want).toDouble().coerceIn(windowLandscapeHeight, 1360.0)
+            w to h
+        }
+    }
+
     /// The computer's screen for a picture area of width × height pixels, in points. At 大字 two of its
     /// pixels for each of its points are the phone's own pixels, where that is about 600 points across:
     /// a picture that isn't scaled is as sharp as the phone's own. Other devices get 600.
@@ -175,6 +215,6 @@ object WideFill {
 
     /// How tall to make a window that stays width points wide, in points: the screen's shape (its size
     /// in dp), but no taller than leaves text readable.
-    fun height(width: Float, screenWidth: Float, screenHeight: Float): Float =
-        minOf(width * screenHeight / screenWidth, screenHeight / 0.65f)
+    fun height(width: Float, screenWidth: Float, screenHeight: Float, room: ScreenRoom = ScreenRoom.MEDIUM): Float =
+        minOf(width * screenHeight / screenWidth, screenHeight / room.minReadableScale)
 }

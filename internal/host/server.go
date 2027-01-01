@@ -454,6 +454,9 @@ type windowMover interface {
 
 // restoreWindow gives a window back the size, and position, it had before the phone resized it.
 func (s *Server) restoreWindow(t savedWindowBounds) {
+	if r, ok := s.plat.(platform.WindowRestorer); ok && r.RestoreWindow(t.WindowID) {
+		return
+	}
 	_ = s.plat.ResizeWindow(t.WindowID, t.Width, t.Height)
 	if m, ok := s.plat.(windowMover); ok && t.HasPos {
 		_ = m.MoveWindow(t.WindowID, t.X, t.Y)
@@ -676,7 +679,7 @@ func isSelfSnowRemoteWindow(w protocol.WindowInfo) bool {
 }
 
 func isMobilePortraitShrunkBounds(w, h float64) bool {
-	return w >= 460 && w <= 540 && h >= 760 && h <= 880
+	return w >= 360 && w <= 640 && h >= 500 && h <= 1400
 }
 
 func (s *Server) recordOriginalBoundsBeforeResize(windowID uint32, targetW, targetH float64, owner *clientConn) {

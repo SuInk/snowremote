@@ -100,6 +100,9 @@ type winProvider struct {
 	wall    wallpaperStill
 	block   inputBlock
 	curtain winCurtain
+
+	zoomedMu  sync.Mutex
+	zoomedWas map[uint32]winPlacement
 }
 
 func NewProvider() (Provider, error) {
@@ -262,6 +265,7 @@ func (p *winProvider) SetPreventSleep(enable bool) error {
 func (p *winProvider) Close() error {
 	p.HidePrivacyCurtain()
 	p.CloseMicrophone()
+	p.restoreAllZoomed()
 	winFit.settle()
 	return p.SetPreventSleep(false)
 }
@@ -473,12 +477,118 @@ func (p *winProvider) ResizeWindow(windowID uint32, width, height float64) error
 	if width < 1 || height < 1 {
 		return errors.New("窗口大小不对")
 	}
-	scale := windowScale(uintptr(h))
+	hwnd := uintptr(h)
+	scale := windowScale(hwnd)
+	targetW := int(math.Round(width * scale))
+	targetH := int(math.Round(height * scale))
+
+	// Maximized or minimized Win32 windows ignore SetWindowPos sizing unless restored to normal state
+	// first. Record the original placement so leaving the mobile stream re-maximizes the window cleanly,
+	// and clamp the restored position inside the monitor's work area so GPU DXGI capture stays active.
+	zoomed, _, _ := pIsZoomed.Call(hwnd)
+	iconic, _, _ := pIsIconic.Call(hwnd)
+	if zoomed != 0 || iconic != 0 {
+		wp := winPlacement{Length: uint32(unsafe.Sizeof(winPlacement{}))}
+		if ok, _, _ := pGetWindowPlacement.Call(hwnd, uintptr(unsafe.Pointer(&wp))); ok != 0 {
+			if zoomed != 0 {
+				p.zoomedMu.Lock()
+				if p.zoomedWas == nil {
+					p.zoomedWas = map[uint32]winPlacement{}
+				}
+				if _, exists := p.zoomedWas[windowID]; !exists {
+					p.zoomedWas[windowID] = wp
+				}
+				p.zoomedMu.Unlock()
+			}
+			win, seen, hasFrame := frameOf(h)
+			padW, padH := 0, 0
+			if hasFrame && win.w >= seen.w && win.h >= seen.h {
+				padW, padH = win.w-seen.w, win.h-seen.h
+			}
+			x, y := int(wp.Normal.Left), int(wp.Normal.Top)
+			for _, m := range rawMonitors() {
+				area, work := toFit(m.rect), toFit(m.work)
+				if !hasFrame || seen.overlap(area).w*2 >= seen.w {
+					x = max(work.x, min(x, work.x+max(0, work.w-(targetW+padW))))
+					y = max(work.y, min(y, work.y+max(0, work.h-(targetH+padH))))
+					break
+				}
+			}
+			next := wp
+			next.ShowCmd = 1 // SW_SHOWNORMAL
+			next.Normal = winRect{
+				Left:   int32(x),
+				Top:    int32(y),
+				Right:  int32(x + targetW + padW),
+				Bottom: int32(y + targetH + padH),
+			}
+			_ = setPlacement(hwnd, &next)
+		}
+	}
+
+	// Account for Win10/11 invisible DWM resize borders so the visible frame matches the requested points,
+	// and nudge off-screen (-8, -8) origins back into the monitor so DXGI Desktop Duplication can capture it.
+	win, seen, hasFrame := frameOf(h)
+	padW, padH := 0, 0
+	if hasFrame && win.w >= seen.w && win.h >= seen.h {
+		padW, padH = win.w-seen.w, win.h-seen.h
+	}
 	const swpNoMove, swpNoZOrder, swpNoActivate = 0x2, 0x4, 0x10
-	if !placeWindow(uintptr(h), 0, 0, int(math.Round(width*scale)), int(math.Round(height*scale)), swpNoMove|swpNoZOrder|swpNoActivate) {
+	flags := uintptr(swpNoMove | swpNoZOrder | swpNoActivate)
+	moveX, moveY := 0, 0
+	if hasFrame {
+		for _, m := range rawMonitors() {
+			area, work := toFit(m.rect), toFit(m.work)
+			if seen.overlap(area).w*2 >= seen.w {
+				if seen.x < area.x || seen.y < area.y {
+					nx := max(work.x, seen.x) - (seen.x - win.x)
+					ny := max(work.y, seen.y) - (seen.y - win.y)
+					moveX, moveY = nx, ny
+					flags = swpNoZOrder | swpNoActivate
+				}
+				break
+			}
+		}
+	}
+	if !placeWindow(hwnd, moveX, moveY, targetW+padW, targetH+padH, flags) {
 		return errors.New("改不了窗口大小")
 	}
 	return nil
+}
+
+func (p *winProvider) RestoreWindow(windowID uint32) bool {
+	p.zoomedMu.Lock()
+	wp, ok := p.zoomedWas[windowID]
+	if ok {
+		delete(p.zoomedWas, windowID)
+	}
+	p.zoomedMu.Unlock()
+	if !ok {
+		return false
+	}
+	h, err := validWindow(windowID)
+	if err != nil {
+		return false
+	}
+	const async, noActivate = 4, 4
+	wp.Flags |= async
+	if wp.ShowCmd == 1 {
+		wp.ShowCmd = noActivate
+	}
+	return setPlacement(uintptr(h), &wp)
+}
+
+func (p *winProvider) restoreAllZoomed() {
+	p.zoomedMu.Lock()
+	all := p.zoomedWas
+	p.zoomedWas = nil
+	p.zoomedMu.Unlock()
+	for id, wp := range all {
+		if h, err := validWindow(id); err == nil {
+			wp.Flags |= 4
+			_ = setPlacement(uintptr(h), &wp)
+		}
+	}
 }
 
 // ---- pictures ----
@@ -657,6 +767,13 @@ func (p *winProvider) StartWindowStream(ctx context.Context, opts StreamOptions,
 	}
 	ctrl := &winStreamCtrl{opts: normalizeStream(opts), done: make(chan struct{})}
 	display := protocol.IsDisplayStream(opts.WindowID)
+	if !display {
+		if a := currentSession().attachment; a != winDisconnected && a != winConsoleLogin {
+			// Unminimize and bring the target window forward so GPU DXGI Desktop Duplication can capture it
+			// directly at full frame rate instead of falling back to CPU PrintWindow behind covering windows.
+			_ = bringToFront(uintptr(opts.WindowID))
+		}
+	}
 	mfThread(func() {
 		defer close(ctrl.done)
 		var seq uint64

@@ -662,14 +662,42 @@ struct SSHHostEditor: View {
         }
         let secret = kept.auth == "password" || kept.isDesktop ? password : ""
         let suppliedKey = kept.auth == "private" && !privateKey.isEmpty
+        if remember, !secret.isEmpty, !kept.isDesktop {
+            model.core?.setSSHPassword(kept.id, password: secret)
+        }
         password = ""
         privateKey = ""
         passphrase = ""
+        let targetModel = model
         dismiss()
         if connectOnSave || !secret.isEmpty || suppliedKey {
             let launch = ServerLaunch(host: kept, password: secret, remember: remember)
-            // Present after the editor sheet has dismissed.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { model.serverShown = launch }
+            // Present as soon as UIKit finishes dismissing the editor sheet & keyboard.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) {
+                Self.presentServerWhenReady(launch, model: targetModel)
+            }
+        }
+    }
+
+    @MainActor
+    private static func presentServerWhenReady(_ launch: ServerLaunch, model: AppModel, retries: Int = 15) {
+        let transitioning = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap(\.windows)
+            .contains { window in
+                var vc = window.rootViewController
+                while let presented = vc?.presentedViewController {
+                    if presented.isBeingDismissed || presented.isBeingPresented { return true }
+                    vc = presented
+                }
+                return false
+            }
+        if transitioning, retries > 0 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+                presentServerWhenReady(launch, model: model, retries: retries - 1)
+            }
+        } else {
+            model.serverShown = launch
         }
     }
 }
@@ -1196,6 +1224,90 @@ struct ServerPasswordPrompt: View {
     }
 }
 
+/// Verifies a server's SSH host key fingerprint directly inside the terminal screen rather than via
+/// UIAlertController, which UIKit can silently drop if fullScreenCover or the keyboard is mid-transition
+/// on the very first login (leaving an infinite spinner).
+struct ServerHostKeyPrompt: View {
+    let changed: Bool
+    let fingerprint: String
+    let message: String
+    let confirm: () -> Void
+    let cancel: () -> Void
+    @State private var copied = false
+
+    var body: some View {
+        VStack(spacing: 22) {
+            VStack(spacing: 12) {
+                Image(systemName: changed ? "exclamationmark.shield.fill" : "checkmark.shield.fill")
+                    .font(.system(size: 38))
+                    .foregroundStyle(changed ? Color.red : Color.accentColor)
+                    .accessibilityHidden(true)
+                Text(changed ? say("服务器指纹已变更", "Host Fingerprint Changed") : say("核对服务器指纹", "Verify Server Fingerprint"))
+                    .font(.title3.weight(.semibold))
+                    .foregroundStyle(.white)
+                Text(message)
+                    .font(.subheadline)
+                    .foregroundStyle(.white.opacity(0.76))
+                    .multilineTextAlignment(.center)
+            }
+
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text(changed ? say("当前指纹", "Current fingerprint") : say("SHA-256 指纹", "SHA-256 fingerprint"))
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.white.opacity(0.58))
+                    Spacer()
+                    Button {
+                        UIPasteboard.general.string = fingerprint
+                        copied = true
+                        Task {
+                            try? await Task.sleep(for: .seconds(1.5))
+                            copied = false
+                        }
+                    } label: {
+                        Label(copied ? say("已复制", "Copied") : say("复制", "Copy"), systemImage: copied ? "checkmark" : "doc.on.doc")
+                            .font(.caption.weight(.semibold))
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(Color.accentColor)
+                }
+                Text(fingerprint)
+                    .font(.system(.footnote, design: .monospaced))
+                    .foregroundStyle(.white.opacity(0.95))
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+
+            VStack(spacing: 10) {
+                Button(action: confirm) {
+                    Text(changed ? say("移除旧指纹并重连", "Forget Old Key & Reconnect") : say("信任并连接", "Trust & Connect"))
+                        .font(.body.weight(.semibold))
+                        .frame(maxWidth: .infinity, minHeight: 38)
+                }
+                .glassProminentButtonStyle()
+                .tint(changed ? .red : .accentColor)
+                .buttonBorderShape(.capsule)
+
+                Button(action: cancel) {
+                    Text(say("取消", "Cancel"))
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(.white.opacity(0.75))
+                        .frame(maxWidth: .infinity, minHeight: 34)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .frame(maxWidth: 360)
+        .padding(.horizontal, 24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(TerminalTheme.background)
+        .environment(\.colorScheme, .dark)
+    }
+}
+
 private struct SSHTerminalHost: UIViewRepresentable {
     let session: SSHSession
     let font: TerminalFont
@@ -1371,26 +1483,6 @@ struct SSHTerminalScreen: View {
             if session.live { typing = true }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in typing = false }
-        .alert(say("核对服务器指纹", "Verify Server Fingerprint"), isPresented: unknownPrompt) {
-            Button(say("取消", "Cancel"), role: .cancel) { session.cancelPrompt(say("未信任该服务器，已取消连接", "Connection cancelled: host fingerprint not trusted")) }
-            Button(say("信任并连接", "Trust & Connect")) {
-                if case let .unknownHost(fp, _) = session.phase { session.trust(fp) }
-            }
-        } message: {
-            if case let .unknownHost(fp, message) = session.phase {
-                Text("\(message)\n\n\(fp)")
-            }
-        }
-        .alert(say("服务器指纹已变更", "Host Fingerprint Changed"), isPresented: changedPrompt) {
-            Button(say("取消", "Cancel"), role: .cancel) {
-                if case let .hostChanged(_, message) = session.phase { session.cancelPrompt(message) }
-            }
-            Button(say("移除旧指纹并重连", "Forget Old Key & Reconnect"), role: .destructive) { session.forgetKeyAndRetry() }
-        } message: {
-            if case let .hostChanged(fp, message) = session.phase {
-                Text("\(message)\n\n\(say("当前指纹：", "Current fingerprint:"))\n\(fp)")
-            }
-        }
         .alert(say("添加快捷命令", "New Quick Command"), isPresented: $addingSnippet) {
             TextField(say("名称（选填）", "Label (optional)"), text: $snippetTitle)
             TextField(say("命令，如 docker compose ps", "Command, e.g. docker compose ps"), text: $snippetCommand)
@@ -2122,7 +2214,19 @@ struct SSHTerminalScreen: View {
             ServerPasswordPrompt(message: message, remember: $remember) { password, remember in
                 session.connect(password: password, remember: remember)
             }
-        case .connecting, .unknownHost, .hostChanged:
+        case let .unknownHost(fp, message):
+            ServerHostKeyPrompt(changed: false, fingerprint: fp, message: message) {
+                session.trust(fp)
+            } cancel: {
+                session.cancelPrompt(say("未信任该服务器，已取消连接", "Connection cancelled: host fingerprint not trusted"))
+            }
+        case let .hostChanged(fp, message):
+            ServerHostKeyPrompt(changed: true, fingerprint: fp, message: message) {
+                session.forgetKeyAndRetry()
+            } cancel: {
+                session.cancelPrompt(message)
+            }
+        case .connecting:
             ProgressView().controlSize(.large).tint(.white).accessibilityLabel(say("正在连接", "Connecting"))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(TerminalTheme.background)
@@ -2191,13 +2295,5 @@ struct SSHTerminalScreen: View {
                 .padding(.bottom, 16)
         }
         .environment(\.colorScheme, .dark)
-    }
-
-    private var unknownPrompt: Binding<Bool> {
-        Binding(get: { if case .unknownHost = session.phase { return true } else { return false } }, set: { _ in })
-    }
-
-    private var changedPrompt: Binding<Bool> {
-        Binding(get: { if case .hostChanged = session.phase { return true } else { return false } }, set: { _ in })
     }
 }

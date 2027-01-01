@@ -38,3 +38,35 @@ func TestWiderRegion(t *testing.T) {
 		t.Fatalf("%+v", w)
 	}
 }
+
+func TestClampMonitorOverhangAndTaskbarTrim(t *testing.T) {
+	mon := fitRect{0, 0, 2560, 1440}
+	// Minor 8px Win32 border overhang gets clamped into monitor bounds.
+	clipped, ok := clampMonitorOverhang(fitRect{-8, -8, 516, 836}, mon, 16)
+	if !ok || clipped != (fitRect{0, 0, 508, 828}) {
+		t.Fatalf("expected minor overhang clamped, got ok=%v rect=%+v", ok, clipped)
+	}
+	// Multi-monitor straddling window (>16px outside) is not force-clamped.
+	if _, ok := clampMonitorOverhang(fitRect{-120, 40, 500, 800}, mon, 16); ok {
+		t.Fatal("expected straddling window not to be clamped")
+	}
+
+	// Bottom docked taskbar (96px at 200% 4K HiDPI) trims the bottom strip cleanly.
+	win := fitRect{100, 500, 630, 1218}
+	taskbarOverlap := win.overlap(fitRect{0, 1622, 3840, 96})
+	trimmed, ok := trimTaskbarEdge(win, taskbarOverlap)
+	if !ok || trimmed != (fitRect{100, 500, 630, 1122}) {
+		t.Fatalf("expected bottom HiDPI taskbar strip trimmed, got ok=%v rect=%+v", ok, trimmed)
+	}
+	// Left docked taskbar (64px) trims the left strip cleanly.
+	leftWin := fitRect{0, 100, 600, 800}
+	leftOverlap := leftWin.overlap(fitRect{0, 0, 64, 1440})
+	trimmedLeft, ok := trimTaskbarEdge(leftWin, leftOverlap)
+	if !ok || trimmedLeft != (fitRect{64, 100, 536, 800}) {
+		t.Fatalf("expected left taskbar strip trimmed, got ok=%v rect=%+v", ok, trimmedLeft)
+	}
+	// Covering popup overlapping the middle or >20% height is rejected.
+	if _, ok := trimTaskbarEdge(fitRect{100, 100, 500, 200}, fitRect{100, 240, 500, 60}); ok {
+		t.Fatal("expected >20% overlap not to be treated as minor taskbar strip")
+	}
+}

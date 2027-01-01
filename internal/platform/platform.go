@@ -371,6 +371,12 @@ type WindowCloser interface {
 	CloseWindow(windowID uint32) error
 }
 
+// WindowRestorer is an optional Provider extension that restores a window's native OS placement
+// (such as maximized state on Windows) recorded before ResizeWindow shrunk it for mobile viewing.
+type WindowRestorer interface {
+	RestoreWindow(windowID uint32) bool
+}
+
 // MicrophoneOutput accepts live mono PCM only on the dedicated virtual device.
 type MicrophoneOutput interface {
 	OpenMicrophone(rate int) error
