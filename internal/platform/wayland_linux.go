@@ -31,17 +31,18 @@ const waylandDisplayID = protocol.DisplayStreamFlag | 1
 // waylandSession provides pure-Wayland desktop streaming, clipboard, and input when capture works
 // and standard Wayland desktop tools (grim / spectacle / gnome-screenshot, wl-clipboard, ydotool/wtype) exist.
 type waylandSession struct {
-	kde         bool
-	portal      bool
-	active      atomic.Pointer[portalStream]
-	pointer     *wlPointer
-	grimPNG     bool
-	name        string
-	captureTool string // "grim", "spectacle", "gnome-screenshot"
-	wlCopy      string
-	wlPaste     string
-	ydotool     string
-	wtype       string
+	kde          bool
+	portal       bool
+	virtualGrant *portalStream
+	active       atomic.Pointer[portalStream]
+	pointer      *wlPointer
+	grimPNG      bool
+	name         string
+	captureTool  string // "grim", "spectacle", "gnome-screenshot"
+	wlCopy       string
+	wlPaste      string
+	ydotool      string
+	wtype        string
 
 	sizeMu sync.RWMutex
 	width  int
@@ -158,11 +159,7 @@ func (ws *waylandSession) captureJPEG(maxW, quality int, cursor bool) ([]byte, i
 		defer os.Remove(tmpPath)
 		var cmd *exec.Cmd
 		if tool == "spectacle" {
-			mode := "-f"
-			if ws.kde {
-				mode = "-m"
-			}
-			cmd = exec.CommandContext(ctx, ws.captureTool, "-b", "-n", mode, "-o", tmpPath)
+			cmd = exec.CommandContext(ctx, ws.captureTool, "-b", "-n", "-f", "-o", tmpPath)
 		} else {
 			cmd = exec.CommandContext(ctx, ws.captureTool, "-f", tmpPath)
 		}
@@ -172,6 +169,13 @@ func (ws *waylandSession) captureJPEG(maxW, quality int, cursor bool) ([]byte, i
 		b, err := os.ReadFile(tmpPath)
 		if err != nil {
 			return nil, 0, 0, 0, err
+		}
+		if grant := ws.virtualGrant; grant != nil {
+			cfg, _, e := image.DecodeConfig(bytes.NewReader(b))
+			if e != nil || cfg.Width != grant.width || cfg.Height != grant.height || !grant.virtualDesktop(ctx) {
+				grant.cancel()
+				return nil, 0, 0, 0, errors.New("桌面布局已改变，请重新授权共享")
+			}
 		}
 		raw = b
 		isJPEG = bytes.HasPrefix(b, []byte{0xff, 0xd8})

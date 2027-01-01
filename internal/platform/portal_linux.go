@@ -9,11 +9,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
 	"image/jpeg"
 	"io"
 	"math"
 	"os"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -46,6 +48,7 @@ type portalStream struct {
 	width, height int
 	cancel        context.CancelFunc
 	carry         [2]float64
+	virtualLayout []virtualOutput
 }
 
 // Probe capabilities only. A thumbnail, host discovery or app startup must
@@ -148,6 +151,9 @@ func (p *portalStream) authorize(ctx context.Context, cursor, requestClip bool) 
 	p.clipboard, _ = result["clipboard_enabled"].Value().(bool)
 	p.clipboard = p.clipboard && requestClip
 	p.source = streams[0]
+	if p.source.ID == 0 || p.source.ID == ^uint32(0) {
+		return nil, errors.New("桌面门户未提供可用的视频流，请检查 PipeWire 和桌面合成器（KDE 需要 OpenGL）")
+	}
 	p.devices, _ = result["devices"].Value().(uint32)
 	for _, key := range []string{"logical_size", "size"} {
 		var size struct{ W, H int32 }
@@ -221,12 +227,12 @@ func (ws *waylandSession) startPortal(parent context.Context, opts StreamOptions
 			}
 		}
 	}()
-	if ws.kde && singleVirtualOutput(ctx) {
+	if ws.kde && p.virtualDesktop(ctx) {
 		tool, e := exec.LookPath("spectacle")
 		if e == nil {
-			// KWin 5's virtual backend can publish a PipeWire node without ever
-			// announcing output damage. Only use Spectacle for one virtual output.
-			fallback := &waylandSession{captureTool: tool, kde: true}
+			// KWin's virtual backend can publish a PipeWire node without ever
+			// announcing output damage. Require the whole virtual desktop to match the grant.
+			fallback := &waylandSession{captureTool: tool, virtualGrant: p}
 			ctrl, e := fallback.startStream(ctx, opts, func(frame CapturedFrame) {
 				if ctx.Err() == nil {
 					send(frame)
@@ -234,9 +240,6 @@ func (ws *waylandSession) startPortal(parent context.Context, opts StreamOptions
 			})
 			if e != nil {
 				return nil, e
-			}
-			if p.width == 0 {
-				p.width, p.height = fallback.dims()
 			}
 			ws.sizeMu.Lock()
 			ws.width, ws.height = p.width, p.height
@@ -452,7 +455,16 @@ func (p *portalStream) input(ev protocol.InputEvent, ws *waylandSession) error {
 	return nil
 }
 
-func singleVirtualOutput(ctx context.Context) bool {
+type virtualOutput struct {
+	name   string
+	bounds image.Rectangle
+}
+
+// Called synchronously at startup and then only by the capture loop.
+func (p *portalStream) virtualDesktop(ctx context.Context) bool {
+	if p.width <= 0 || p.height <= 0 {
+		return false
+	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, "kscreen-doctor", "-j").Output()
@@ -463,11 +475,39 @@ func singleVirtualOutput(ctx context.Context) bool {
 		Outputs []struct {
 			Name               string
 			Enabled, Connected bool
+			Pos                *struct{ X, Y int }
+			Size               struct{ Width, Height int }
+			Scale              float64
 		}
 	}
-	if json.Unmarshal(out, &config) != nil || len(config.Outputs) != 1 {
+	if json.Unmarshal(out, &config) != nil || len(config.Outputs) == 0 {
 		return false
 	}
-	o := config.Outputs[0]
-	return o.Enabled && o.Connected && strings.HasPrefix(o.Name, "Virtual-")
+	// A single workspace stream can cover multiple virtual outputs. Never use
+	// a desktop-wide screenshot for a grant covering just one of them.
+	var desktop image.Rectangle
+	var layout []virtualOutput
+	for _, o := range config.Outputs {
+		if !o.Enabled || !o.Connected || !strings.HasPrefix(o.Name, "Virtual-") {
+			return false
+		}
+		if o.Pos == nil || o.Pos.X < 0 || o.Pos.Y < 0 || o.Scale != 1 || o.Size.Width <= 0 || o.Size.Height <= 0 {
+			return false
+		}
+		bounds := image.Rect(o.Pos.X, o.Pos.Y, o.Pos.X+o.Size.Width, o.Pos.Y+o.Size.Height)
+		for _, other := range layout {
+			if bounds.Overlaps(other.bounds) {
+				return false
+			}
+		}
+		layout = append(layout, virtualOutput{o.Name, bounds})
+		desktop = desktop.Union(bounds)
+	}
+	if desktop != image.Rect(0, 0, p.width, p.height) {
+		return false
+	}
+	if p.virtualLayout == nil {
+		p.virtualLayout = layout
+	}
+	return slices.Equal(p.virtualLayout, layout)
 }
