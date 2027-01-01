@@ -51,6 +51,7 @@ type winPlacement struct {
 
 type fitWindow struct {
 	was   winPlacement // before it was moved
+	pid   uint32
 	tries int
 	base  fitRect // what it was last sized for
 	sent  fitRect // where it was last moved
@@ -164,10 +165,8 @@ func (f *phoneFit) useVDD(pw, ph int) bool {
 			return false
 		}
 		f.vdd = &vddScreen{Dev: dev, WasActive: wasActive}
-		if !wasActive {
-			(&turnedScreen{Dev: dev, Virtual: true}).note()
-		}
 		f.rememberAll()
+		f.noteState()
 		log.Printf("Windows 图形: 已启用虚拟屏 %s 跟随手机", dev)
 	}
 	fitShown.Store(nil)
@@ -208,6 +207,7 @@ func (f *phoneFit) turn(points int) {
 		}
 		return
 	}
+	f.noteState()
 	for _, w := range f.moved {
 		w.base, w.sent, w.tries = fitRect{}, fitRect{}, 0
 	}
@@ -233,11 +233,33 @@ func (f *phoneFit) remember(h uintptr) *fitWindow {
 	if ok, _, _ := pGetWindowPlacement.Call(h, uintptr(unsafe.Pointer(&w.was))); ok == 0 {
 		return nil
 	}
+	pGetWindowThreadProcessId.Call(h, uintptr(unsafe.Pointer(&w.pid)))
 	if f.moved == nil {
 		f.moved = map[uintptr]*fitWindow{}
 	}
 	f.moved[h] = w
 	return w
+}
+
+// noteState persists the active display/VDD state together with all moved window placements
+// so a subsequent startup can cleanly recover both screen and windows after a crash.
+func (f *phoneFit) noteState() {
+	var state turnedScreen
+	switch {
+	case f.turned != nil:
+		state = *f.turned
+	case f.vdd != nil:
+		state = turnedScreen{Dev: f.vdd.Dev, Virtual: !f.vdd.WasActive}
+	case len(f.moved) == 0:
+		return
+	}
+	if len(f.moved) > 0 {
+		state.Windows = make([]savedWinPlacement, 0, len(f.moved))
+		for h, w := range f.moved {
+			state.Windows = append(state.Windows, encodeWinPlacement(h, w.pid, w.was))
+		}
+	}
+	state.note()
 }
 
 // settle puts everything back now: the app ends.
@@ -342,6 +364,9 @@ func (f *phoneFit) front(display, base, area fitRect) fitRect {
 	remember := func() bool {
 		if w == nil {
 			w = f.remember(fg)
+			if w != nil {
+				f.noteState()
+			}
 		}
 		return w != nil
 	}
@@ -385,8 +410,9 @@ func (f *phoneFit) putBack() {
 		f.goHome.Stop()
 		f.goHome = nil
 	}
+	turnedOK := true
 	if f.turned != nil {
-		f.turned.undo()
+		turnedOK = f.turned.undo()
 		f.turned = nil
 		log.Printf("Windows 图形: 屏幕转回来了")
 		time.Sleep(settleTurn) // or windows that follow the display would leave their places again
@@ -425,10 +451,12 @@ func (f *phoneFit) putBack() {
 	if f.vdd != nil {
 		f.vdd.undo()
 		f.vdd = nil
+		log.Printf("Windows 图形: 虚拟屏已关闭")
+	}
+	if turnedOK {
 		if p := turnedNote(); p != "" {
 			_ = os.Remove(p)
 		}
-		log.Printf("Windows 图形: 虚拟屏已关闭")
 	}
 }
 

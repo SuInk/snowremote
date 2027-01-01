@@ -158,16 +158,60 @@ func readableScale(short, points int) (at int) {
 	return at
 }
 
+type savedWinPlacement struct {
+	HWND    uint64 `json:"hwnd"`
+	PID     uint32 `json:"pid"`
+	Flags   uint32 `json:"flags"`
+	ShowCmd uint32 `json:"showCmd"`
+	MinX    int32  `json:"minX"`
+	MinY    int32  `json:"minY"`
+	MaxX    int32  `json:"maxX"`
+	MaxY    int32  `json:"maxY"`
+	Left    int32  `json:"left"`
+	Top     int32  `json:"top"`
+	Right   int32  `json:"right"`
+	Bottom  int32  `json:"bottom"`
+}
+
+func (s savedWinPlacement) placement() winPlacement {
+	return winPlacement{
+		Length:  uint32(unsafe.Sizeof(winPlacement{})),
+		Flags:   s.Flags,
+		ShowCmd: s.ShowCmd,
+		Min:     [2]int32{s.MinX, s.MinY},
+		Max:     [2]int32{s.MaxX, s.MaxY},
+		Normal:  winRect{Left: s.Left, Top: s.Top, Right: s.Right, Bottom: s.Bottom},
+	}
+}
+
+func encodeWinPlacement(hwnd uintptr, pid uint32, wp winPlacement) savedWinPlacement {
+	return savedWinPlacement{
+		HWND:    uint64(hwnd),
+		PID:     pid,
+		Flags:   wp.Flags,
+		ShowCmd: wp.ShowCmd,
+		MinX:    wp.Min[0],
+		MinY:    wp.Min[1],
+		MaxX:    wp.Max[0],
+		MaxY:    wp.Max[1],
+		Left:    wp.Normal.Left,
+		Top:     wp.Normal.Top,
+		Right:   wp.Normal.Right,
+		Bottom:  wp.Normal.Bottom,
+	}
+}
+
 // turnedScreen is a display shown to a phone as a whole, and what it was before.
 type turnedScreen struct {
-	Dev         string `json:"display"`
-	Turned      bool   `json:"turned"`
-	HasOrigTurn bool   `json:"hasOrigTurn,omitempty"`
-	OrigTurn    uint32 `json:"origTurn,omitempty"`
-	Scaled      bool   `json:"scaled"`
-	Steps       int32  `json:"steps"` // its scale before
-	Virtual     bool   `json:"virtual,omitempty"`
-	PID         int    `json:"pid"`
+	Dev         string              `json:"display"`
+	Turned      bool                `json:"turned"`
+	HasOrigTurn bool                `json:"hasOrigTurn,omitempty"`
+	OrigTurn    uint32              `json:"origTurn,omitempty"`
+	Scaled      bool                `json:"scaled"`
+	Steps       int32               `json:"steps"` // its scale before
+	Virtual     bool                `json:"virtual,omitempty"`
+	Windows     []savedWinPlacement `json:"windows,omitempty"`
+	PID         int                 `json:"pid"`
 }
 
 func turnedNote() string {
@@ -183,7 +227,13 @@ func (t *turnedScreen) note() {
 		t.PID = os.Getpid()
 		b, _ := json.Marshal(t)
 		_ = os.MkdirAll(filepath.Dir(p), 0o700)
-		if err := os.WriteFile(p, b, 0o600); err != nil {
+		tmp := p + ".tmp"
+		if err := os.WriteFile(tmp, b, 0o600); err != nil {
+			log.Printf("Windows 图形: 记不下屏幕原来的样子：%v", err)
+			return
+		}
+		if err := os.Rename(tmp, p); err != nil {
+			_ = os.Remove(tmp)
 			log.Printf("Windows 图形: 记不下屏幕原来的样子：%v", err)
 		}
 	}
@@ -283,8 +333,8 @@ func notifyDisplaySettingsChanged() {
 	pSendMessageTimeoutW.Call(hwndBroadcast, wmSettingChange, 0, 0, smtoAbortIfHung, 500, uintptr(unsafe.Pointer(&res)))
 }
 
-// undo has the display as it was.
-func (t *turnedScreen) undo() {
+// undo has the display as it was and reports whether all settings were confirmed restored.
+func (t *turnedScreen) undo() bool {
 	if t.Virtual {
 		_ = DisableVirtualDisplay()
 	}
@@ -300,11 +350,58 @@ func (t *turnedScreen) undo() {
 			notifyDisplaySettingsChanged()
 		}
 	}
+	if len(t.Windows) > 0 {
+		if t.Turned || t.Virtual {
+			time.Sleep(settleTurn)
+		}
+		n := restoreSavedPlacements(t.Windows)
+		if n > 0 {
+			log.Printf("Windows 图形: 已把上次未还原的 %d 个窗口放回原处", n)
+		}
+	}
 	if scaleOK {
 		if p := turnedNote(); p != "" {
 			_ = os.Remove(p)
 		}
 	}
+	return scaleOK
+}
+
+func restoreSavedPlacements(entries []savedWinPlacement) int {
+	n := 0
+	for _, e := range entries {
+		h := uintptr(e.HWND)
+		if h == 0 {
+			continue
+		}
+		if ok, _, _ := pIsWindow.Call(h); ok == 0 {
+			continue
+		}
+		if e.PID > 0 {
+			var pid uint32
+			pGetWindowThreadProcessId.Call(h, uintptr(unsafe.Pointer(&pid)))
+			if pid != e.PID {
+				continue
+			}
+		}
+		const async, restoreToMax, hide, normal, maximized, noActivate, minNoActive = 4, 2, 0, 1, 3, 4, 7
+		to := e.placement()
+		to.Flags |= async
+		if v, _, _ := pIsWindowVisible.Call(h); v == 0 {
+			to.ShowCmd = hide
+		} else if v, _, _ := pIsIconic.Call(h); v != 0 {
+			if to.ShowCmd == maximized {
+				to.Flags |= restoreToMax
+			}
+			to.ShowCmd = minNoActive
+		} else if to.ShowCmd == normal {
+			to.ShowCmd = noActivate
+		}
+		if setPlacement(h, &to) {
+			n++
+		}
+	}
+	return n
 }
 
 // undoLeftTurn puts back a display that an SnowRemote which ended all at once left turned.

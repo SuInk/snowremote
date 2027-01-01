@@ -63,8 +63,12 @@ type linuxProvider struct {
 // RunHelper returns at once: there are no helpers here.
 func RunHelper(args []string) {}
 
-// SettleDisplays has nothing to do here: only a Mac shows a phone-shaped screen.
-func SettleDisplays() {}
+// SettleDisplays restores any temporary X11 display mode before the process exits.
+func SettleDisplays() {
+	if p := activeLinuxProvider.Load(); p != nil {
+		p.restoreDisplayFit()
+	}
+}
 
 func NewProvider() (Provider, error) {
 	// xgb tells stderr about every connection without a ~/.Xauthority (normal with Xvfb); the host
@@ -91,7 +95,9 @@ func NewProvider() (Provider, error) {
 	} else {
 		log.Printf("Linux 图形: 已连上 X11 显示 %s（%d×%d，XShm=%v，XTest=%v，XFixes=%v）",
 			p.display, x.width, x.height, x.hasShm, x.hasXTest, x.hasXFixes)
+		p.undoLeftDisplayFit()
 	}
+	activeLinuxProvider.Store(p)
 	return p, nil
 }
 
@@ -168,6 +174,7 @@ func (p *linuxProvider) Close() error {
 	p.inputMu.Unlock()
 	p.SetPrivacyCurtain(false)
 	p.restoreDisplayFit()
+	activeLinuxProvider.CompareAndSwap(p, nil)
 	p.CloseMicrophone()
 	_ = p.setInhibitSleep(false)
 	p.mu.Lock()
@@ -242,6 +249,18 @@ func (p *linuxProvider) ResizeWindow(windowID uint32, width, height float64) err
 		return fmt.Errorf("窗口大小不对：%v×%v", width, height)
 	}
 	return x.resize(xproto.Window(windowID), int(width+0.5), int(height+0.5))
+}
+
+// MoveWindow puts an X11 window's top-left corner at (x, y) in root screen pixels.
+func (p *linuxProvider) MoveWindow(windowID uint32, xPos, yPos float64) error {
+	x, err := p.session()
+	if err != nil {
+		return err
+	}
+	if protocol.IsDisplayStream(windowID) {
+		return errors.New("整块屏幕不能移动")
+	}
+	return x.move(xproto.Window(windowID), int(xPos+0.5), int(yPos+0.5))
 }
 
 // x11Session is one connection to the X server, with what the host learned about it.
@@ -603,6 +622,19 @@ func (s *x11Session) resize(w xproto.Window, width, height int) error {
 	}
 	return xproto.ConfigureWindowChecked(s.c, w, xproto.ConfigWindowWidth|xproto.ConfigWindowHeight,
 		[]uint32{uint32(width), uint32(height)}).Check()
+}
+
+func (s *x11Session) move(w xproto.Window, x, y int) error {
+	if _, _, _, _, err := s.windowRect(w); err != nil {
+		return err
+	}
+	if s.supported("_NET_MOVERESIZE_WINDOW") {
+		// NorthWest gravity (1) | X (1<<8) | Y (1<<9) | source indication = normal client (1<<12).
+		const flags = 1 | (1 << 8) | (1 << 9) | (1 << 12)
+		return s.clientMessage(w, "_NET_MOVERESIZE_WINDOW", [5]uint32{flags, uint32(x), uint32(y), 0, 0})
+	}
+	return xproto.ConfigureWindowChecked(s.c, w, xproto.ConfigWindowX|xproto.ConfigWindowY,
+		[]uint32{uint32(x), uint32(y)}).Check()
 }
 
 // sync waits until the server has handled every request sent so far.

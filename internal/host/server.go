@@ -438,6 +438,8 @@ func (s *Server) askPairing(req PairingRequest, alive func() bool) (bool, string
 
 type savedWindowBounds struct {
 	WindowID uint32
+	PID      int
+	AppName  string
 	X, Y     float64
 	HasPos   bool // X, Y are where the window was: a resize may move it up to fit the new height
 	Width    float64
@@ -511,6 +513,7 @@ func NewServer(cfg Config) (*Server, error) {
 		})
 	})
 	warmWakeTargets()
+	s.recoverPendingWindowLedger()
 	return s, nil
 }
 
@@ -687,56 +690,103 @@ func (s *Server) recordOriginalBoundsBeforeResize(windowID uint32, targetW, targ
 	}
 	wins, _ := s.plat.ListWindows()
 	var curX, curY, curW, curH float64
+	var curPID int
+	var curApp string
 	found := false
 	for _, w := range wins {
 		if w.WindowID == windowID {
 			curX, curY, curW, curH = w.Bounds.X, w.Bounds.Y, w.Bounds.Width, w.Bounds.Height
+			curPID, curApp = w.PID, w.AppName
 			found = true
 			break
 		}
 	}
 
 	s.winRestoreMu.Lock()
-	defer s.winRestoreMu.Unlock()
-
+	changed := false
 	if existing, ok := s.origWindows[windowID]; ok {
 		if math.Abs(existing.Width-targetW) <= 6 && math.Abs(existing.Height-targetH) <= 6 {
 			delete(s.origWindows, windowID)
-			return
+			changed = true
+		} else {
+			existing.Owner = owner
+			if existing.PID == 0 {
+				existing.PID = curPID
+			}
+			if existing.AppName == "" {
+				existing.AppName = curApp
+			}
+			s.origWindows[windowID] = existing
+			changed = true
 		}
-		existing.Owner = owner
-		s.origWindows[windowID] = existing
-		return
+	} else {
+		if !found || curW < 300 || curH < 240 || isMobilePortraitShrunkBounds(curW, curH) {
+			curW, curH = 1440, 900
+		}
+		if math.Abs(curW-targetW) > 6 || math.Abs(curH-targetH) > 6 {
+			s.origWindows[windowID] = savedWindowBounds{
+				WindowID: windowID,
+				PID:      curPID,
+				AppName:  curApp,
+				X:        curX,
+				Y:        curY,
+				HasPos:   found,
+				Width:    curW,
+				Height:   curH,
+				Owner:    owner,
+			}
+			changed = true
+		}
 	}
-
-	if !found || curW < 300 || curH < 240 || isMobilePortraitShrunkBounds(curW, curH) {
-		curW, curH = 1440, 900
+	var ledger windowRestoreLedger
+	if changed {
+		ledger = s.snapshotWindowLedgerLocked()
 	}
-	if math.Abs(curW-targetW) <= 6 && math.Abs(curH-targetH) <= 6 {
-		return
-	}
-	s.origWindows[windowID] = savedWindowBounds{
-		WindowID: windowID,
-		X:        curX,
-		Y:        curY,
-		HasPos:   found,
-		Width:    curW,
-		Height:   curH,
-		Owner:    owner,
+	s.winRestoreMu.Unlock()
+	if changed {
+		s.writeWindowLedger(ledger)
 	}
 }
 
 func (s *Server) restoreWindowsOwnedBy(owner *clientConn) int {
+	return s.restoreWindowsMatching(func(item savedWindowBounds) bool {
+		return item.Owner == owner
+	})
+}
+
+func (s *Server) restoreWindowOwnedBy(owner *clientConn, windowID uint32) int {
+	if windowID == 0 {
+		return s.restoreWindowsOwnedBy(owner)
+	}
+	return s.restoreWindowsMatching(func(item savedWindowBounds) bool {
+		return item.Owner == owner && item.WindowID == windowID
+	})
+}
+
+func (s *Server) restoreOtherWindowsOwnedBy(owner *clientConn, keepWindowID uint32) int {
+	return s.restoreWindowsMatching(func(item savedWindowBounds) bool {
+		return item.Owner == owner && item.WindowID != keepWindowID
+	})
+}
+
+func (s *Server) restoreWindowsMatching(match func(savedWindowBounds) bool) int {
 	s.winRestoreMu.Lock()
 	var targets []savedWindowBounds
 	for wid, item := range s.origWindows {
-		if item.Owner == owner {
+		if match(item) {
 			targets = append(targets, item)
 			delete(s.origWindows, wid)
 		}
 	}
+	var ledger windowRestoreLedger
+	if len(targets) > 0 {
+		ledger = s.snapshotWindowLedgerLocked()
+	}
 	s.winRestoreMu.Unlock()
 
+	if len(targets) > 0 {
+		s.writeWindowLedger(ledger)
+	}
 	for _, t := range targets {
 		s.restoreWindow(t)
 	}
@@ -764,7 +814,14 @@ func (s *Server) RestoreWindows(windowID uint32) int {
 			delete(s.origWindows, wid)
 		}
 	}
+	var ledger windowRestoreLedger
+	if len(targets) > 0 {
+		ledger = s.snapshotWindowLedgerLocked()
+	}
 	s.winRestoreMu.Unlock()
+	if len(targets) > 0 {
+		s.writeWindowLedger(ledger)
+	}
 
 	restoredSet := map[uint32]bool{}
 	for _, t := range targets {
@@ -956,6 +1013,7 @@ func (s *Server) Shutdown() error {
 	}
 	s.clientsMu.Unlock()
 	for _, c := range conns {
+		c.restoreOnClose.Store(true)
 		c.close()
 	}
 	s.SetPortMapping(false)
@@ -2123,8 +2181,9 @@ func (c *clientConn) dispatch(env protocol.Envelope) {
 		var req protocol.StopWindowStreamRequest
 		_ = json.Unmarshal(env.Payload, &req)
 		if req.WindowID != 0 {
-			// One pane of a split screen closed.
+			// One pane of a split screen closed: restore its original size/position if resized.
 			c.queueStreamOp(streamOp{run: func() { c.stopWindowStream(req.WindowID, platform.ErrViewerStopped) }})
+			c.restoring(req.WindowID, func() { c.srv.restoreWindowOwnedBy(c, req.WindowID) })
 		} else {
 			// Leaving the desktop (including backgrounding the app) releases it.
 			// Only an interrupted connection or internal capture restart needs a grace period.
@@ -2444,6 +2503,7 @@ func (c *clientConn) startStream(req protocol.StartWindowStreamRequest, reqID st
 		c.stopWindowStream(req.WindowID, nil) // the same window again: start it afresh
 	} else {
 		c.stopStream(nil)
+		c.srv.restoreOtherWindowsOwnedBy(c, req.WindowID)
 	}
 
 	if c.isClosed() {

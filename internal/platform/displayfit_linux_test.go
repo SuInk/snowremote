@@ -3,6 +3,9 @@
 package platform
 
 import (
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"reflect"
 	"testing"
 )
@@ -66,5 +69,31 @@ func TestX11RestoreOwnership(t *testing.T) {
 	p.endDisplayFit(next, x, true)
 	if p.fit.pending != nil || p.fit.output != "" || p.fit.owner != nil {
 		t.Fatal("explicit stop did not clear the fitted display")
+	}
+}
+
+func TestLinuxDisplayFitNoteRoundTrip(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "xrandr_restore.json")
+	want := linuxDisplayFitNote{
+		Output:    "HDMI-1",
+		OrigMode:  "1920x1080",
+		AddedMode: "anyremote_600x1300",
+		PID:       4242,
+	}
+	writeLinuxDisplayFitNote(path, want)
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read note: %v", err)
+	}
+	var got linuxDisplayFitNote
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatalf("unmarshal note: %v", err)
+	}
+	if got != want {
+		t.Fatalf("got %+v, want %+v", got, want)
+	}
+	clearLinuxDisplayFitNote(path)
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("note should be deleted, err = %v", err)
 	}
 }
