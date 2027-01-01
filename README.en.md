@@ -21,7 +21,7 @@ When Claude Code or Codex pauses for approval, pick up the same session on your 
 
 <p align="center">
   <img src="https://snowremote.com/img/phone-desktop.webp" width="30%" alt="A remote desktop fitted to a phone screen" />
-  <img src="https://snowremote.com/img/phone-switcher.webp" width="30%" alt="Switching between remote windows and apps" />
+  <img src="https://snowremote.com/img/phone-switcher.webp?v=2" width="30%" alt="Switching between remote windows and apps" />
   <img src="https://snowremote.com/img/phone-terminal.webp" width="30%" alt="A Claude Code terminal session on a phone" />
 </p>
 

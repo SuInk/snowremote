@@ -22,7 +22,7 @@ SnowRemote 是一款跨平台遠端桌面與終端工具。只看單一應用視
 
 <p align="center">
   <img src="https://snowremote.com/img/phone-desktop.webp" width="30%" alt="在手機上操作適配直向螢幕的電腦桌面" />
-  <img src="https://snowremote.com/img/phone-switcher.webp" width="30%" alt="切換電腦上的視窗與應用" />
+  <img src="https://snowremote.com/img/phone-switcher.webp?v=2" width="30%" alt="切換電腦上的視窗與應用" />
   <img src="https://snowremote.com/img/phone-terminal.webp" width="30%" alt="在手機上繼續使用 Claude Code 終端" />
 </p>
 

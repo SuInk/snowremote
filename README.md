@@ -22,7 +22,7 @@ Claude Code 或 Codex 等你确认时，拿出手机就能继续。
 
 <p align="center">
   <img src="https://snowremote.com/img/phone-desktop.webp" width="30%" alt="在手机上操作适配竖屏的电脑桌面" />
-  <img src="https://snowremote.com/img/phone-switcher.webp" width="30%" alt="切换电脑上的窗口和应用" />
+  <img src="https://snowremote.com/img/phone-switcher.webp?v=2" width="30%" alt="切换电脑上的窗口和应用" />
   <img src="https://snowremote.com/img/phone-terminal.webp" width="30%" alt="在手机上继续使用 Claude Code 终端" />
 </p>
 
