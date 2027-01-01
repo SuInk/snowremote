@@ -24,9 +24,6 @@ Claude Code や Codex が承認待ちで止まったときも、スマホから�
   <a href="./docs/assets/phone-terminal.en.webp"><img src="./docs/assets/phone-terminal.en.webp" width="22%" alt="スマホで Claude Code のテスト結果を確認して音声で返信" /></a>
 </p>
 
-> [!IMPORTANT]
-> **旧 AnyRemote からのアップグレード**：既存データを消さずにそのまま上書きインストールしてください（事前にログアウト・アンインストール・設定削除を行わないでください）。デバイスの信頼関係や設定は自動で引き継がれます。**アップグレード完了後に接続を確認したら、旧 AnyRemote アプリをアンインストールしてください**。
-
 ## ダウンロードとインストール
 
 ホスト PC と操作側（スマホまたは別の PC）に SnowRemote をインストールします。以下のリンクから [GitHub Releases](https://github.com/SuInk/snowremote/releases/latest) の最新安定版を直接ダウンロードできます：
@@ -39,7 +36,7 @@ Claude Code や Codex が承認待ちで止まったときも、スマホから�
 | **Android** | [APK](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-android-arm64.apk) | Android 8.0+（ARM64）；正式署名版、そのまま上書き更新可能 |
 | **iPhone / iPad** | [TestFlight](https://snowremote.com/download/ios) · [IPA](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-ios-arm64.ipa) | iOS / iPadOS 18.0+；IPA はサイドロード署名が必要 |
 
-<sub>デスクトップ版はクライアント・ホスト一体型でアプリ内自動更新に対応しています。各インストーラーの SHA-256 は [`latest.json`](https://github.com/SuInk/snowremote/releases/latest/download/latest.json) で確認できます。</sub>
+<sub>デスクトップ版はクライアント・ホスト一体型でアプリ内自動更新に対応し、スマホ・タブレットは操作側として動作します。各インストーラーの SHA-256 は [`latest.json`](https://github.com/SuInk/snowremote/releases/latest/download/latest.json) で確認できます。</sub>
 
 - **macOS の権限**：Mac をホストとして遠隔操作する場合は、初回起動時の案内に従って **システム設定 → プライバシーとセキュリティ** で「画面収録」と「アクセシビリティ」を許可してください。
 - **Linux の導入とデスクトップ環境**：ダウンロード後にパッケージマネージャーで導入します（`sudo apt install ./snowremote-linux-*.deb` または `sudo dnf install ./snowremote-linux-*.rpm`）。X11 に対応し、Wayland ではログイン中のデスクトップセッション内でホストを起動します（GNOME / KDE Plasma はデスクトップポータル経由で共有、Sway は `grim` と `wtype` が必要）。詳細は [Wayland の要件とテスト範囲](./docs/wayland.md#english) を参照してください。
@@ -47,7 +44,7 @@ Claude Code や Codex が承認待ちで止まったときも、スマホから�
 
 ## 3 分で PC に接続
 
-**① [両端末にインストール](#ダウンロードとインストール)**　操作したい PC とスマホで SnowRemote を起動します。デスクトップ版にはホスト機能が内蔵されています。Mac を初めて操作する場合は「システム設定 → プライバシーとセキュリティ」で **画面収録** と **アクセシビリティ** を許可してください。
+**① [両端末にインストール](#ダウンロードとインストール)**　操作したい PC とスマホ（または別の PC）で SnowRemote を起動します。
 
 **② PC を見つけて承認**
 
@@ -68,16 +65,6 @@ Claude Code や Codex が承認待ちで止まったときも、スマホから�
 | リモートのアプリへ画像を送る | 「共有」から画像・ファイル・テキストを送信、またはリモートウィンドウへ直接ペーストできます。 |
 | AI ツールからリモートターミナルを使う | 「設定 → MCP」で許可する PC や SSH サーバーだけを選択。接続されたツールから履歴参照やコマンド実行が可能です。[権限ガイド](./docs/terminal-mcp.md) |
 
-## 対応プラットフォーム
-
-| プラットフォーム | 役割 | 導入方法 |
-| --- | --- | --- |
-| macOS | 操作側・ホスト側 | Apple Silicon / Intel `.dmg` |
-| Windows | 操作側・ホスト側 | x64 / ARM64 `setup.exe` |
-| Linux | 操作側・ホスト側 | x64 / ARM64 `.deb` / `.rpm`（GUI は X11 / 対応する Wayland） |
-| iPhone / iPad | 操作側 | [TestFlight](https://snowremote.com/download/ios) · [SwiftUI ソース](./ios/) |
-| Android | 操作側 | [APK](https://snowremote.com/download/android) · [Compose ソース](./android/) |
-
 ## 接続と無人運用
 
 **外出先からの接続**：LAN 内で直接接続できる場合は LAN を優先し、外部ネットワークからは内蔵 **Tailscale** または **WireGuard** で直接接続します。手動接続の既定ポートは TCP `24946`、LAN 検出は mDNS（`_snowremote._tcp`）および UDP `24947`（旧版 `7891` 互換）です。
@@ -90,7 +77,7 @@ Claude Code や Codex が承認待ちで止まったときも、スマホから�
 
 ## 開発への参加
 
-デスクトップ版は Go と [MyGo](https://github.com/egoist/mygo) で構築され、iOS・Android は [Go モバイルコア](./mobilecore/) を共有しています。リポジトリ直下で以下を実行するとデスクトップ版とスタンドアロンホストをビルドできます：
+デスクトップ版は Go と [MyGo](https://github.com/egoist/mygo) で構築され、iOS（[SwiftUI](./ios/)）・Android（[Compose](./android/)）は [Go モバイルコア](./mobilecore/) を共有しています。リポジトリ直下で以下を実行するとデスクトップ版をビルドして起動できます：
 
 ```sh
 go mod download

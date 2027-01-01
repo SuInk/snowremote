@@ -24,9 +24,6 @@ Claude Code 或 Codex 等你确认时，拿出手机就能继续。
   <a href="./docs/assets/phone-terminal.webp"><img src="./docs/assets/phone-terminal.webp" width="22%" alt="在手机上查看 Claude Code 的测试结果并用语音回复" /></a>
 </p>
 
-> [!IMPORTANT]
-> **从旧版 AnyRemote 升级？** 请保留原应用数据，直接覆盖升级，不要先退出账号、卸载或清空配置。原有设备信任关系与配置会自动迁移保留；**升级完成并确认连接正常后，记得卸载原来的 AnyRemote 应用**。
-
 ## 下载与安装
 
 在被控电脑和控制端（手机或另一台电脑）上分别安装 SnowRemote，点击下方链接直接从 [GitHub Releases](https://github.com/SuInk/snowremote/releases/latest) 下载最新正式版：
@@ -39,7 +36,7 @@ Claude Code 或 Codex 等你确认时，拿出手机就能继续。
 | **Android** | [APK](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-android-arm64.apk) | Android 8.0+（ARM64）；正式签名包，可直接覆盖升级 |
 | **iPhone / iPad** | [TestFlight](https://snowremote.com/download/ios) · [IPA](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-ios-arm64.ipa) | iOS / iPadOS 18.0+；IPA 需自签安装 |
 
-<sub>桌面端内置控制端与被控服务，支持应用内自动更新。各安装包的 SHA-256 校验值见发布页的 [`latest.json`](https://github.com/SuInk/snowremote/releases/latest/download/latest.json)。</sub>
+<sub>桌面端内置控制端与被控服务，支持应用内自动更新；手机与平板作为控制端。各安装包的 SHA-256 校验值见发布页的 [`latest.json`](https://github.com/SuInk/snowremote/releases/latest/download/latest.json)。</sub>
 
 - **macOS 权限**：Mac 作为被控端时，首次打开请按系统提示在 **系统设置 → 隐私与安全性** 中允许「屏幕录制」与「辅助功能」。
 - **Linux 安装与桌面环境**：下载后通过包管理器安装（`sudo apt install ./snowremote-linux-*.deb` 或 `sudo dnf install ./snowremote-linux-*.rpm`）。支持 X11；Wayland 下需在已登录的桌面会话中启动被控端，GNOME 与 KDE Plasma 通过系统远程桌面门户授权共享，Sway 需安装 `grim` 和 `wtype`，详见 [Wayland 说明](./docs/wayland.md)。
@@ -47,7 +44,7 @@ Claude Code 或 Codex 等你确认时，拿出手机就能继续。
 
 ## 三分钟连上电脑
 
-**① [两端安装](#下载与安装)**　在要控制的电脑和手机上打开 SnowRemote。桌面版已经包含被控服务。首次控制 Mac 时，在「系统设置 → 隐私与安全性」中允许屏幕录制和辅助功能。
+**① [两端安装](#下载与安装)**　在被控电脑和控制端（手机或另一台电脑）上打开安装好的 SnowRemote。
 
 **② 找到并授权电脑**
 
@@ -70,16 +67,6 @@ Claude Code 或 Codex 等你确认时，拿出手机就能继续。
 | 给远端应用发一张图 | 用「互传」发送图片、文件或文字，或直接粘贴到远程窗口。 |
 | 让 AI 使用远程终端 | 在「设置 → MCP」里只勾选需要的电脑和 SSH 服务器。接入的工具可以读取终端历史并执行命令。[权限说明](./docs/terminal-mcp.md) |
 
-## 支持的平台
-
-| 平台 | 角色 | 安装方式 |
-| --- | --- | --- |
-| macOS | 控制端和被控端 | Apple Silicon / Intel，`.dmg` |
-| Windows | 控制端和被控端 | x64 / ARM64，`setup.exe` |
-| Linux | 控制端和被控端 | x64 / ARM64，`.deb`、`.rpm`（图形控制可用 X11 或兼容的 Wayland 会话） |
-| iPhone / iPad | 控制端 | [TestFlight](https://snowremote.com/download/ios) · [SwiftUI 源码](./ios/) |
-| Android | 控制端 | [APK](https://snowremote.com/download/android) · [Compose 源码](./android/) |
-
 ## 连接与无人值守
 
 **在外面怎么连？** 优先使用可用的局域网直连路径；跨网时搭配内置 Tailscale 或 WireGuard 直连。手动连接默认使用 TCP `24946`，局域网发现使用 mDNS（`_snowremote._tcp`）与 UDP `24947`（兼容旧版 `7891`）。
@@ -92,7 +79,7 @@ Claude Code 或 Codex 等你确认时，拿出手机就能继续。
 
 ## 参与开发
 
-桌面端使用 Go 和 [MyGo](https://github.com/egoist/mygo)。iOS 和 Android 共用 [Go 连接核心](./mobilecore/)。在项目根目录运行以下命令即可构建桌面程序和独立被控端。
+桌面端使用 Go 和 [MyGo](https://github.com/egoist/mygo)；iOS（[SwiftUI](./ios/)）和 Android（[Compose](./android/)）共用 [Go 连接核心](./mobilecore/)。在项目根目录运行以下命令即可构建并启动桌面程序：
 
 ```sh
 go mod download

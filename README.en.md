@@ -24,9 +24,6 @@ When Claude Code or Codex pauses for approval, pick up the same session on your 
   <a href="./docs/assets/phone-terminal.en.webp"><img src="./docs/assets/phone-terminal.en.webp" width="22%" alt="Reviewing Claude Code test results and dictating a reply on a phone" /></a>
 </p>
 
-> [!IMPORTANT]
-> **Upgrading from AnyRemote?** Keep your existing app data and install directly over the old version—do not sign out, uninstall, or clear config first. Existing device trust and settings migrate automatically; **once the upgrade is complete and verified, remember to uninstall the old AnyRemote app**.
-
 ## Download & Install
 
 Install SnowRemote on both the host computer and your controller (phone or another computer). All links below download the latest stable release directly from [GitHub Releases](https://github.com/SuInk/snowremote/releases/latest):
@@ -39,7 +36,7 @@ Install SnowRemote on both the host computer and your controller (phone or anoth
 | **Android** | [APK](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-android-arm64.apk) | Android 8.0+ (ARM64); signed release APK with in-place upgrades |
 | **iPhone / iPad** | [TestFlight](https://snowremote.com/download/ios) · [IPA](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-ios-arm64.ipa) | iOS / iPadOS 18.0+; IPA requires sideload signing |
 
-<sub>Desktop builds bundle both controller and host with built-in auto-updates. SHA-256 checksums for all installers are published in [`latest.json`](https://github.com/SuInk/snowremote/releases/latest/download/latest.json).</sub>
+<sub>Desktop builds bundle both controller and host with built-in auto-updates; phones and tablets act as controllers. SHA-256 checksums for all installers are published in [`latest.json`](https://github.com/SuInk/snowremote/releases/latest/download/latest.json).</sub>
 
 - **macOS permissions**: To control a Mac remotely, enable **Screen Recording** and **Accessibility** in *System Settings → Privacy & Security* when prompted on first launch.
 - **Linux setup & desktop sessions**: Install the downloaded package via your package manager (`sudo apt install ./snowremote-linux-*.deb` or `sudo dnf install ./snowremote-linux-*.rpm`). Supports X11; on Wayland, start the host inside a logged-in desktop session—GNOME and KDE Plasma share screens via the desktop portal, while Sway requires `grim` and `wtype`. See [Wayland requirements and coverage](./docs/wayland.md#english).
@@ -47,7 +44,7 @@ Install SnowRemote on both the host computer and your controller (phone or anoth
 
 ## Connect in Three Minutes
 
-**1. [Install on both devices](#download--install)** — Open SnowRemote on the computer you want to control and on your phone. The desktop app already includes the host service. On macOS, grant **Screen Recording** and **Accessibility** in *System Settings → Privacy & Security*.
+**1. [Install on both devices](#download--install)** — Open SnowRemote on the computer you want to control and on your phone or second computer.
 
 **2. Find & authorize your computer**
 
@@ -70,16 +67,6 @@ Install SnowRemote on both the host computer and your controller (phone or anoth
 | Send a screenshot or file to a remote app | Use Share to send images, files, or text, or paste straight into the remote window. |
 | Let AI tools use remote terminals | Pick specific computers and SSH hosts in *Settings → MCP* so connected tools can inspect terminal history and run commands. [Permissions guide](./docs/terminal-mcp.md) |
 
-## Supported Platforms
-
-| Platform | Role | Install |
-| --- | --- | --- |
-| macOS | Controller & Host | Apple Silicon / Intel `.dmg` |
-| Windows | Controller & Host | x64 / ARM64 `setup.exe` |
-| Linux | Controller & Host | x64 / ARM64 `.deb`, `.rpm` (X11 or compatible Wayland for GUI capture) |
-| iPhone / iPad | Controller | [TestFlight](https://snowremote.com/download/ios) · [SwiftUI source](./ios/) |
-| Android | Controller | [APK](https://snowremote.com/download/android) · [Compose source](./android/) |
-
 ## Connectivity & Unattended Access
 
 **Connecting away from home**: SnowRemote prefers direct LAN routes when available, and uses built-in **Tailscale** or **WireGuard** for cross-network direct connections. Manual connections default to TCP `24946`; LAN discovery uses mDNS (`_snowremote._tcp`) and UDP `24947` (compatible with legacy `7891`).
@@ -92,7 +79,7 @@ Install SnowRemote on both the host computer and your controller (phone or anoth
 
 ## Development
 
-The desktop app is built with Go and [MyGo](https://github.com/egoist/mygo). iOS and Android share the [Go mobile core](./mobilecore/). Build the desktop client and standalone host from the repository root:
+The desktop app is built with Go and [MyGo](https://github.com/egoist/mygo); iOS ([SwiftUI](./ios/)) and Android ([Compose](./android/)) share the [Go mobile core](./mobilecore/). Build and run the desktop app from the repository root:
 
 ```sh
 go mod download

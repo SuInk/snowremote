@@ -24,9 +24,6 @@ SnowRemote 是一款跨平台遠端桌面與終端工具。只看單一應用視
   <a href="./docs/assets/phone-terminal.webp"><img src="./docs/assets/phone-terminal.webp" width="22%" alt="在手機上查看 Claude Code 的測試結果並用語音回覆" /></a>
 </p>
 
-> [!IMPORTANT]
-> **從舊版 AnyRemote 升級？** 請保留原本的應用資料，直接覆蓋升級，不要先登出帳號、解除安裝或清除設定。原有的裝置信任關係與設定會自動遷移保留；**升級完成並確認連線正常後，記得解除安裝原本的 AnyRemote 應用**。
-
 ## 下載與安裝
 
 在被控電腦與控制端（手機或另一台電腦）分別安裝 SnowRemote，點擊下方連結直接從 [GitHub Releases](https://github.com/SuInk/snowremote/releases/latest) 下載最新正式版：
@@ -39,7 +36,7 @@ SnowRemote 是一款跨平台遠端桌面與終端工具。只看單一應用視
 | **Android** | [APK](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-android-arm64.apk) | Android 8.0+（ARM64）；正式簽章套件，可直接覆蓋升級 |
 | **iPhone / iPad** | [TestFlight](https://snowremote.com/download/ios) · [IPA](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-ios-arm64.ipa) | iOS / iPadOS 18.0+；IPA 需自簽安裝 |
 
-<sub>桌面端內建控制端與被控服務，支援應用程式內自動更新。各安裝包的 SHA-256 校驗值見發布頁的 [`latest.json`](https://github.com/SuInk/snowremote/releases/latest/download/latest.json)。</sub>
+<sub>桌面端內建控制端與被控服務，支援應用程式內自動更新；手機與平板作為控制端。各安裝包的 SHA-256 校驗值見發布頁的 [`latest.json`](https://github.com/SuInk/snowremote/releases/latest/download/latest.json)。</sub>
 
 - **macOS 權限**：Mac 作為被控端時，首次開啟請依系統提示在 **系統設定 → 隱私權與安全性** 中允許「螢幕錄製」與「輔助使用」。
 - **Linux 安裝與桌面環境**：下載後透過套件管理器安裝（`sudo apt install ./snowremote-linux-*.deb` 或 `sudo dnf install ./snowremote-linux-*.rpm`）。支援 X11；Wayland 下請在已登入的桌面工作階段內啟動被控端，GNOME 與 KDE Plasma 透過系統遠端桌面入口授權分享，Sway 需安裝 `grim` 與 `wtype`，詳見 [Wayland 說明](./docs/wayland.md)。
@@ -47,7 +44,7 @@ SnowRemote 是一款跨平台遠端桌面與終端工具。只看單一應用視
 
 ## 三分鐘連上電腦
 
-**① [兩端安裝](#下載與安裝)**　在要控制的電腦和手機上開啟 SnowRemote。桌面版已內建被控服務。首次控制 Mac 時，請在「系統設定 → 隱私權與安全性」中允許「螢幕錄製」與「輔助使用」。
+**① [兩端安裝](#下載與安裝)**　在被控電腦與控制端（手機或另一台電腦）開啟安裝好的 SnowRemote。
 
 **② 找到並授權電腦**
 
@@ -68,16 +65,6 @@ SnowRemote 是一款跨平台遠端桌面與終端工具。只看單一應用視
 | 傳一張圖到遠端應用 | 使用「互傳」傳送圖片、檔案或文字，或直接貼到遠端視窗。 |
 | 讓 AI 使用遠端終端 | 在「設定 → MCP」只勾選需要的電腦與 SSH 伺服器，接入的工具可讀取終端歷史並執行指令。[權限說明](./docs/terminal-mcp.md) |
 
-## 支援的平台
-
-| 平台 | 角色 | 安裝方式 |
-| --- | --- | --- |
-| macOS | 控制端與被控端 | Apple Silicon / Intel，`.dmg` |
-| Windows | 控制端與被控端 | x64 / ARM64，`setup.exe` |
-| Linux | 控制端與被控端 | x64 / ARM64，`.deb`、`.rpm`（圖形控制可用 X11 或相容的 Wayland 工作階段） |
-| iPhone / iPad | 控制端 | [TestFlight](https://snowremote.com/download/ios) · [SwiftUI 原始碼](./ios/) |
-| Android | 控制端 | [APK](https://snowremote.com/download/android) · [Compose 原始碼](./android/) |
-
 ## 連線與無人值守
 
 **在外面怎麼連？** 優先使用可用的區域網路直連；跨網時搭配內建 Tailscale 或 WireGuard 直連。手動連線預設使用 TCP `24946`，區域網路發現使用 mDNS（`_snowremote._tcp`）與 UDP `24947`（相容舊版 `7891`）。
@@ -90,7 +77,7 @@ SnowRemote 是一款跨平台遠端桌面與終端工具。只看單一應用視
 
 ## 參與開發
 
-桌面端使用 Go 與 [MyGo](https://github.com/egoist/mygo)；iOS 與 Android 共用 [Go 連線核心](./mobilecore/)。在專案根目錄執行以下指令即可建置桌面程式與獨立被控端：
+桌面端使用 Go 與 [MyGo](https://github.com/egoist/mygo)；iOS（[SwiftUI](./ios/)）與 Android（[Compose](./android/)）共用 [Go 連線核心](./mobilecore/)。在專案根目錄執行以下指令即可建置並啟動桌面程式：
 
 ```sh
 go mod download
