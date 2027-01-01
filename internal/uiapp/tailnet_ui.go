@@ -114,7 +114,7 @@ func (a *App) renderTailnetSection(c *ui.Context) {
 	if a.tailnetSignedIn() && !a.signedIn() {
 		groupedCard(c, func() {
 			macSettingRow(c, tr("登录 SnowRemote"), tr("同一账号设备自动互信；跨网搭配内置 Tailscale"), func() {
-				if macButton(c.Key("tailnet-anyremote"), tr("登录…"), false).Clicked() {
+				if macButton(c.Key("tailnet-anyremote"), tr("登录…"), true).Clicked() {
 					a.openSignIn()
 				}
 			})
