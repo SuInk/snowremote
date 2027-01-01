@@ -15,6 +15,21 @@ import (
 	"anyremote/internal/devicechain"
 )
 
+const DefaultService = "https://snowremote.com"
+
+// LegacyService identifies saved sessions and local inbox files from before
+// the domain migration. It is not a network fallback.
+const LegacyService = "https://anyremote.0oq.net"
+
+// MigrateService changes only the old official origin. Custom servers, paths
+// and ports must keep their own credentials.
+func MigrateService(service string) string {
+	if strings.EqualFold(strings.TrimRight(service, "/"), LegacyService) {
+		return DefaultService
+	}
+	return service
+}
+
 // Client is the apps' side of the API.
 type Client struct {
 	BaseURL string // the service's URL, e.g. https://account.example.com

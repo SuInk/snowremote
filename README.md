@@ -73,11 +73,11 @@ Claude Code 或 Codex 等你确认时，拿出手机就能继续。
 - **macOS（被控必看）**：打开 `.dmg` 拖入「应用程序」后，若这台 Mac 需要**被手机或其他电脑控制**，首次打开请按提示在 **系统设置 › 隐私与安全性** 中开启 **屏幕录制** 与 **辅助功能** 两个开关（不开启则无法采集画面或注入键鼠）。
   - 也可在终端免图形引导一键安装到 `/Applications`：
     ```sh
-    curl -fsSL https://dl.0oq.net/anyremote/latest/install.sh | sh
+    curl -fsSL https://dl.snowremote.com/anyremote/latest/install.sh | sh
     ```
 - **Windows**：双击 `setup.exe` 完成安装（首次弹出系统防火墙窗口请勾选允许），或在 PowerShell 中一键静默安装：
   ```powershell
-  irm https://dl.0oq.net/anyremote/latest/install.ps1 | iex
+  irm https://dl.snowremote.com/anyremote/latest/install.ps1 | iex
   ```
 - **Linux 桌面版**：
   ```sh
@@ -88,7 +88,7 @@ Claude Code 或 Codex 等你确认时，拿出手机就能继续。
   sudo dnf install ./snowremote-*.x86_64.rpm     # ARM64 用 ./snowremote-*.aarch64.rpm
 
   # 或免 root 一键安装到当前用户目录 (~/.local/snowremote.app)
-  curl -fsSL https://dl.0oq.net/anyremote/latest/install.sh | sh
+  curl -fsSL https://dl.snowremote.com/anyremote/latest/install.sh | sh
   ```
   *注：Linux 远程画面与键鼠采集目前支持 **X11（Xorg）** 会话；Wayland 会话下可正常使用持久化终端与文件互传。*
 - **iPhone / iPad（`.ipa` 侧载）**：下载 [`.ipa`](https://snowremote.com/download/ios-ipa) 后，可用 [AltStore](https://altstore.io/)、[SideStore](https://sidestore.io/) 或 [Sideloadly](https://sideloadly.io/)（免费 Apple ID 即可自签安装）安装；若手头有装了 Xcode 的 Mac，也可插线在仓库根目录执行 `make install-iphone` 直接编译装机。
@@ -101,7 +101,7 @@ Claude Code 或 Codex 等你确认时，拿出手机就能继续。
 
 ```sh
 # 1. 一键下载并注册启动 systemd 用户服务
-curl -fsSL https://dl.0oq.net/anyremote/latest/install-linux-host.sh | sh
+curl -fsSL https://snowremote.com/install-linux-host.sh | sh
 
 # 2. 让服务在退出 SSH 后及重启开机时保持后台常驻（推荐）
 sudo loginctl enable-linger "$USER"
@@ -111,13 +111,13 @@ journalctl --user -u snowremoted -n 30 -f
 ```
 
 - **首次授权手机接入**：手机点这台服务器连接时会显示核对码，在服务器终端执行 `snowremoted allow <核对码>` 即可放行（之后按设备密钥自动信任）。
-- **可选虚拟桌面 / 卸载**：无显示器服务器如需跑 X11 图形程序，先装 `xvfb` 再传 `--xvfb`（`curl -fsSL https://dl.0oq.net/anyremote/latest/install-linux-host.sh | sh -s -- --xvfb`）；卸载执行 `curl -fsSL https://dl.0oq.net/anyremote/latest/install-linux-host.sh | sh -s -- --uninstall`。
+- **可选虚拟桌面 / 卸载**：无显示器服务器如需跑 X11 图形程序，先装 `xvfb` 再传 `--xvfb`（`curl -fsSL https://snowremote.com/install-linux-host.sh | sh -s -- --xvfb`）；卸载执行 `curl -fsSL https://snowremote.com/install-linux-host.sh | sh -s -- --uninstall`。
 
 **Windows 服务器 / 常驻被控端（PowerShell，`x64` / `ARM64`）**
 
 ```powershell
 # 一键下载并注册用户登录时启动的计划任务（管理员 PowerShell 下会自动放行防火墙端口）
-irm https://dl.0oq.net/anyremote/latest/install-windows-host.ps1 | iex
+irm https://snowremote.com/install-windows-host.ps1 | iex
 ```
 
 ## 支持的平台

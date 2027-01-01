@@ -103,7 +103,8 @@ func (c *Client) loadActivity(path string) (activityState, bool) {
 	if err != nil && !os.IsNotExist(err) {
 		return state, false
 	}
-	if json.Unmarshal(data, &state) == nil && state.Service == c.BaseURL && installPattern.MatchString(state.Install) {
+	if json.Unmarshal(data, &state) == nil && MigrateService(state.Service) == c.BaseURL && installPattern.MatchString(state.Install) {
+		state.Service = c.BaseURL
 		return state, true
 	}
 	var id [16]byte

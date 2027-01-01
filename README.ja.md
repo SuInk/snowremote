@@ -72,11 +72,11 @@ Claude Code や Codex が承認待ちで止まったときも、スマホから�
 - **macOS（ホスト設定）**：`.dmg` から「アプリケーション」へコピー後、他の端末から操作する場合は **システム設定 › プライバシーとセキュリティ** で **画面収録** と **アクセシビリティ** を有効にしてください。
   - ターミナルから `/Applications` へワンライン導入：
     ```sh
-    curl -fsSL https://dl.0oq.net/anyremote/latest/install.sh | sh
+    curl -fsSL https://dl.snowremote.com/anyremote/latest/install.sh | sh
     ```
 - **Windows**：`setup.exe` を実行（初回ファイアウォール確認は許可）、または PowerShell からサイレントインストール：
   ```powershell
-  irm https://dl.0oq.net/anyremote/latest/install.ps1 | iex
+  irm https://dl.snowremote.com/anyremote/latest/install.ps1 | iex
   ```
 - **Linux デスクトップ**：
   ```sh
@@ -87,7 +87,7 @@ Claude Code や Codex が承認待ちで止まったときも、スマホから�
   sudo dnf install ./snowremote-*.x86_64.rpm     # ARM64: ./snowremote-*.aarch64.rpm
 
   # root 不要で ~/.local/snowremote.app へ導入
-  curl -fsSL https://dl.0oq.net/anyremote/latest/install.sh | sh
+  curl -fsSL https://dl.snowremote.com/anyremote/latest/install.sh | sh
   ```
   *注：Linux のリモート画面・入力制御は現在 **X11（Xorg）** セッション対応です。永続ターミナルとファイル転送は Wayland でも利用できます。*
 - **iPhone / iPad（`.ipa` サイドロード）**：[`.ipa`](https://snowremote.com/download/ios-ipa) をダウンロードし、[AltStore](https://altstore.io/)・[SideStore](https://sidestore.io/)・[Sideloadly](https://sideloadly.io/)（無料 Apple ID 対応）でインストールできます。Xcode 入りの Mac があれば、リポジトリ直下で `make install-iphone` でも直接ビルド導入可能です。
@@ -100,7 +100,7 @@ GUI のない Linux / Windows サーバーには軽量デーモン `snowremoted`
 
 ```sh
 # 1. systemd ユーザーサービスとしてダウンロード＆起動
-curl -fsSL https://dl.0oq.net/anyremote/latest/install-linux-host.sh | sh
+curl -fsSL https://snowremote.com/install-linux-host.sh | sh
 
 # 2. SSH ログアウト後や再起動後も常駐させる（推奨）
 sudo loginctl enable-linger "$USER"
@@ -110,13 +110,13 @@ journalctl --user -u snowremoted -n 30 -f
 ```
 
 - **初回接続の承認**：スマホ側に表示された 6 桁コードを使ってサーバー側で `snowremoted allow <コード>` を実行します。
-- **仮想ディスプレイ / アンインストール**：X11 GUI アプリを使う場合は `xvfb` を導入のうえ `--xvfb` を指定（`curl -fsSL https://dl.0oq.net/anyremote/latest/install-linux-host.sh | sh -s -- --xvfb`）。アンインストールは `--uninstall` を指定します。
+- **仮想ディスプレイ / アンインストール**：X11 GUI アプリを使う場合は `xvfb` を導入のうえ `--xvfb` を指定（`curl -fsSL https://snowremote.com/install-linux-host.sh | sh -s -- --xvfb`）。アンインストールは `--uninstall` を指定します。
 
 **Windows サーバー / 常駐ホスト（PowerShell、`x64` / `ARM64`）**
 
 ```powershell
 # ログオン時起動タスクとして登録（管理者 PowerShell ではファイアウォールも自動許可）
-irm https://dl.0oq.net/anyremote/latest/install-windows-host.ps1 | iex
+irm https://snowremote.com/install-windows-host.ps1 | iex
 ```
 
 ## 対応プラットフォーム

@@ -513,6 +513,8 @@ func (s *Session) Restore(sv Saved) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// Use the new origin immediately and persist it on the next token rotation.
+	sv.ServiceURL = account.MigrateService(sv.ServiceURL)
 	s.cur = &sv
 	return nil
 }

@@ -15,7 +15,7 @@ import (
 	"testing"
 )
 
-// feed serves a manifest and its files like the bucket behind dl.0oq.net.
+// feed serves a manifest and its files like the bucket behind dl.snowremote.com.
 type feed struct {
 	srv   *httptest.Server
 	mu    sync.Mutex
@@ -148,7 +148,7 @@ func TestVerifyMissingArchive(t *testing.T) {
 }
 
 func TestVerifyRefusesPlainHTTP(t *testing.T) {
-	m := Manifest{Version: "1.0.2", URL: "http://dl.0oq.net/anyremote/a.tar.gz", Size: 1, Signature: "x"}
+	m := Manifest{Version: "1.0.2", URL: "http://dl.snowremote.com/anyremote/a.tar.gz", Size: 1, Signature: "x"}
 	pub, _, _ := ed25519.GenerateKey(rand.Reader)
 	if err := VerifyFiles(context.Background(), nil, m, pub); err == nil || !strings.Contains(err.Error(), "https") {
 		t.Fatalf("VerifyFiles of an http URL: %v", err)
@@ -175,7 +175,7 @@ func TestParsePublicKey(t *testing.T) {
 }
 
 func TestManifestURL(t *testing.T) {
-	if got := ManifestURL("https://dl.0oq.net/anyremote/", "darwin-arm64"); got != "https://dl.0oq.net/anyremote/update-darwin-arm64.json" {
+	if got := ManifestURL("https://dl.snowremote.com/anyremote/", "darwin-arm64"); got != "https://dl.snowremote.com/anyremote/update-darwin-arm64.json" {
 		t.Fatalf("ManifestURL = %q", got)
 	}
 }

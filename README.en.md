@@ -72,11 +72,11 @@ Install SnowRemote on both the **host computer** and your **phone / controller c
 - **macOS (host setup)**: After dragging to `Applications`, enable **Screen Recording** and **Accessibility** in *System Settings › Privacy & Security* so the Mac can stream its screen and accept remote input.
   - One-line CLI install to `/Applications`:
     ```sh
-    curl -fsSL https://dl.0oq.net/anyremote/latest/install.sh | sh
+    curl -fsSL https://dl.snowremote.com/anyremote/latest/install.sh | sh
     ```
 - **Windows**: Run `setup.exe` (allow firewall access on first launch), or install silently from PowerShell:
   ```powershell
-  irm https://dl.0oq.net/anyremote/latest/install.ps1 | iex
+  irm https://dl.snowremote.com/anyremote/latest/install.ps1 | iex
   ```
 - **Linux Desktop**:
   ```sh
@@ -87,7 +87,7 @@ Install SnowRemote on both the **host computer** and your **phone / controller c
   sudo dnf install ./snowremote-*.x86_64.rpm     # ARM64: ./snowremote-*.aarch64.rpm
 
   # Or rootless install to ~/.local/snowremote.app
-  curl -fsSL https://dl.0oq.net/anyremote/latest/install.sh | sh
+  curl -fsSL https://dl.snowremote.com/anyremote/latest/install.sh | sh
   ```
   *Note: Remote screen and input capture on Linux currently require an **X11 (Xorg)** session. Persistent terminals and file transfer work on Wayland as well.*
 - **iPhone / iPad (`.ipa` sideload)**: Download the [`.ipa`](https://snowremote.com/download/ios-ipa) and install with [AltStore](https://altstore.io/), [SideStore](https://sidestore.io/), or [Sideloadly](https://sideloadly.io/) using a free Apple ID; or plug your iPhone into a Mac with Xcode and run `make install-iphone` from the repo root.
@@ -100,7 +100,7 @@ For Linux or Windows servers without a desktop UI, install the lightweight `snow
 
 ```sh
 # 1. Download and start the systemd user service
-curl -fsSL https://dl.0oq.net/anyremote/latest/install-linux-host.sh | sh
+curl -fsSL https://snowremote.com/install-linux-host.sh | sh
 
 # 2. Keep the service running after SSH logout and across reboots (recommended)
 sudo loginctl enable-linger "$USER"
@@ -110,13 +110,13 @@ journalctl --user -u snowremoted -n 30 -f
 ```
 
 - **Approve first phone connection**: Run `snowremoted allow <code>` in the server terminal with the 6-digit code shown on your phone.
-- **Optional virtual display / uninstall**: Install `xvfb` and pass `--xvfb` (`curl -fsSL https://dl.0oq.net/anyremote/latest/install-linux-host.sh | sh -s -- --xvfb`) to run X11 GUI apps; uninstall with `--uninstall`.
+- **Optional virtual display / uninstall**: Install `xvfb` and pass `--xvfb` (`curl -fsSL https://snowremote.com/install-linux-host.sh | sh -s -- --xvfb`) to run X11 GUI apps; uninstall with `--uninstall`.
 
 **Windows Server / Unattended Host (PowerShell, `x64` / `ARM64`)**
 
 ```powershell
 # Download and register a logon scheduled task (admin PowerShell also opens the firewall port)
-irm https://dl.0oq.net/anyremote/latest/install-windows-host.ps1 | iex
+irm https://snowremote.com/install-windows-host.ps1 | iex
 ```
 
 ## Supported Platforms

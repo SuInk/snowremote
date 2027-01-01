@@ -21,7 +21,7 @@ const chainRefreshEvery = 5 * time.Minute
 
 // AccountSession is this computer's sign-in to the account service.
 type AccountSession struct {
-	ServiceURL   string // e.g. https://anyremote.0oq.net
+	ServiceURL   string // e.g. https://snowremote.com
 	AccountID    string
 	RefreshToken string
 	// SaveRefreshToken keeps the rotated refresh token (in the Keychain); called on every refresh.
@@ -82,7 +82,7 @@ func (s *Server) AccountChainStatus() (lastOK time.Time, lastErr string) {
 }
 
 func (s *Server) keepChainFresh(ctx context.Context, sess AccountSession, wake chan struct{}) {
-	cl := &account.Client{BaseURL: sess.ServiceURL}
+	cl := &account.Client{BaseURL: account.MigrateService(sess.ServiceURL)}
 	refresh := sess.RefreshToken
 	tick := time.NewTicker(chainRefreshEvery)
 	defer tick.Stop()
