@@ -897,15 +897,9 @@ func previewEnter(c *ui.Context, key, label string, live, busy, hot bool) ui.Ele
 }
 
 const (
-	previewDockBottom = 18 // the way in, from the preview's bottom edge
-	previewActionH    = 40
-	previewEnterLive  = 34 // 进入桌面 from the bottom edge of a live screen
+	previewActionH   = 40
+	previewEnterLive = 34 // 进入桌面 from the bottom edge of a live screen
 )
-
-// previewDock is where the way in of a locked preview sits: 解锁并进入, the password.
-func previewDock(c *ui.Context, action func()) {
-	ui.Row(c).Absolute().Left(0).Right(0).Bottom(previewDockBottom).Justify(ui.Center).AlignItems(ui.Center).Children(action)
-}
 
 // previewAction is the blue capsule that unlocks the computer; hot lights it from outside.
 func previewAction(c *ui.Context, key, sym string, ic *ui.SVG, label string, busy, hot bool) ui.Element {
@@ -965,7 +959,7 @@ func (a *App) renderLockedPreviewOverlay(
 		hostID = firstNonEmpty(a.snapshot.Host.HostID, hostID)
 		loginUser = firstNonEmpty(a.snapshot.Host.LoginUser, loginUser)
 	}
-	a.renderMacLockOverlayBody(c, "dev-lock", true, d.name, hostID, loginUser, connecting, opened, func(pwd string) {
+	a.renderMacLockOverlayBody(c, "dev-lock", d.name, hostID, loginUser, connecting, opened, func(pwd string) {
 		if connected {
 			a.wantDesktop = true
 			if pwd != "" {
@@ -996,7 +990,7 @@ func (a *App) renderStreamLockedOverlay(c *ui.Context, opened bool) {
 	if !opened && a.windowsLockHelp(c) {
 		return
 	}
-	a.renderMacLockOverlayBody(c, "ds-lock", false, name, h.HostID, h.LoginUser, false, opened, func(pwd string) {
+	a.renderMacLockOverlayBody(c, "ds-lock", name, h.HostID, h.LoginUser, false, opened, func(pwd string) {
 		if pwd != "" {
 			a.unlockPasswordDraft = pwd
 			a.SubmitUnlockWithDraft(false)
@@ -1011,27 +1005,24 @@ func (a *App) renderStreamLockedOverlay(c *ui.Context, opened bool) {
 
 // renderMacLockOverlayBody is the unified macOS Sonoma/Sequoia frosted lock screen overlay:
 // auto-focused capsule input, inline circular → submit button, eye reveal toggle, wrong-password
-// horizontal shake animation, and one-keystroke Return unlocking. docked puts the button or the
-// password where the preview has 进入桌面; otherwise it is in the middle, under the title. opened is
-// the moment after unlocking: the lock open, and nothing left to press.
+// horizontal shake animation, and one-keystroke Return unlocking, centered in the lock stage.
+// opened is the moment after unlocking: the lock open, and nothing left to press.
 func (a *App) renderMacLockOverlayBody(
 	c *ui.Context,
 	keyPrefix string,
-	docked bool,
 	hostName, hostID, loginUser string,
 	connecting, opened bool,
 	onSubmit func(pwd string),
 	onViewOnly func(),
 ) {
 	lockLayer(c, keyPrefix+"-layer", func() {
-		a.renderMacLockOverlayContent(c, keyPrefix, docked, hostName, hostID, loginUser, connecting, opened, onSubmit, onViewOnly)
+		a.renderMacLockOverlayContent(c, keyPrefix, hostName, hostID, loginUser, connecting, opened, onSubmit, onViewOnly)
 	})
 }
 
 func (a *App) renderMacLockOverlayContent(
 	c *ui.Context,
 	keyPrefix string,
-	docked bool,
 	hostName, hostID, loginUser string,
 	connecting, opened bool,
 	onSubmit func(pwd string),
@@ -1057,20 +1048,11 @@ func (a *App) renderMacLockOverlayContent(
 		recentErr = dt < 3500*time.Millisecond
 	}
 
-	var action func() // the unlock button or the password capsule
 	place := func(f func()) {
-		if docked {
-			action = f // after the column, at the bottom
-			return
-		}
 		ui.Box(c).Margin(4, 0, 2, 0).Children(f)
 	}
-	padBottom := float32(24)
-	if docked {
-		padBottom = previewDockBottom + previewActionH + 8
-	}
-	ui.Column(c).Absolute().Left(0).Right(0).Top(0).Bottom(0).Padding(24, 24, padBottom, 24).
-		AlignItems(ui.Center).Justify(ui.Center).Gap(10).Children(func() {
+	ui.Column(c).Absolute().Left(0).Right(0).Top(0).Bottom(0).Padding(16, 20).
+		AlignItems(ui.Center).Justify(ui.Center).Gap(8).Children(func() {
 		// Frosted circular lock / user avatar badge.
 		ui.Box(c).Size(56, 56).Radius(28).Center().
 			Background(ui.RGBA(255, 255, 255, 0.14)).
@@ -1089,9 +1071,7 @@ func (a *App) renderMacLockOverlayContent(
 		if opened { // as tall as what was here, so the lock stays where it is
 			ui.Text(c, " ").FontSize(12).SingleLine()
 			place(func() {
-				if !docked {
-					ui.Box(c).Height(previewActionH)
-				}
+				ui.Box(c).Height(previewActionH)
 			})
 			ui.Box(c).Margin(2, 0, 0, 0).Padding(4, 8).Children(func() { ui.Text(c, " ").FontSize(11.5).SingleLine() })
 			return
@@ -1374,9 +1354,6 @@ func (a *App) renderMacLockOverlayContent(
 			}
 		})
 	})
-	if action != nil {
-		previewDock(c, action)
-	}
 }
 
 // renderUnlockErrPill says on the lock overlay why the last unlock failed.
