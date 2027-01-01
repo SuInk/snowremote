@@ -15,6 +15,7 @@ import (
 
 type bridge struct {
 	config
+	logDir  string
 	reload  func() config
 	mu      sync.Mutex
 	handles map[string]*terminal
@@ -43,8 +44,9 @@ type targetsResult struct {
 	Targets []target `json:"targets"`
 }
 
-func (b *bridge) targetsList(context.Context, *mcp.CallToolRequest, struct{}) (*mcp.CallToolResult, targetsResult, error) {
+func (b *bridge) targetsList(_ context.Context, req *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, targetsResult, error) {
 	targets := b.current().targets
+	b.record(req, "targets_list", "", nil)
 	if targets == nil {
 		targets = []target{}
 	}
@@ -72,10 +74,11 @@ type listResult struct {
 	Sessions []session `json:"sessions"`
 }
 
-func (b *bridge) list(ctx context.Context, _ *mcp.CallToolRequest, a listArgs) (*mcp.CallToolResult, listResult, error) {
+func (b *bridge) list(ctx context.Context, req *mcp.CallToolRequest, a listArgs) (_ *mcp.CallToolResult, _ listResult, result error) {
 	out := listResult{Sessions: []session{}}
 	cfg := b.current()
 	dst, ok := cfg.find(a.Target)
+	defer func() { b.record(req, "terminal_list", dst.ID, result) }()
 	if !ok {
 		return nil, out, errors.New("target unavailable, check MCP settings and targets_list")
 	}
@@ -109,9 +112,10 @@ type opened struct {
 	SessionID string `json:"session_id,omitempty"`
 }
 
-func (b *bridge) open(ctx context.Context, _ *mcp.CallToolRequest, a openArgs) (*mcp.CallToolResult, opened, error) {
+func (b *bridge) open(ctx context.Context, req *mcp.CallToolRequest, a openArgs) (_ *mcp.CallToolResult, _ opened, result error) {
 	cfg := b.current()
 	dst, ok := cfg.find(a.Target)
+	defer func() { b.record(req, "terminal_open", dst.ID, result) }()
 	if !ok {
 		return nil, opened{}, errors.New("target unavailable, check MCP settings and targets_list")
 	}
@@ -169,7 +173,9 @@ type readArgs struct {
 	WaitMS int    `json:"wait_ms,omitempty" jsonschema:"Wait 0 to 10000 milliseconds for the first available output. Default 0."`
 }
 
-func (b *bridge) read(ctx context.Context, _ *mcp.CallToolRequest, a readArgs) (*mcp.CallToolResult, output, error) {
+func (b *bridge) read(ctx context.Context, req *mcp.CallToolRequest, a readArgs) (_ *mcp.CallToolResult, _ output, result error) {
+	var id string
+	defer func() { b.record(req, "terminal_read", id, result) }()
 	if a.WaitMS < 0 || a.WaitMS > 10000 {
 		return nil, output{}, errors.New("wait_ms must be between 0 and 10000")
 	}
@@ -177,6 +183,7 @@ func (b *bridge) read(ctx context.Context, _ *mcp.CallToolRequest, a readArgs) (
 	if err != nil {
 		return nil, output{}, err
 	}
+	id = t.target.ID
 	out, err := t.read(ctx, time.Duration(a.WaitMS)*time.Millisecond)
 	if _, e := b.get(a.Handle); e != nil {
 		return nil, output{}, e
@@ -193,7 +200,9 @@ type sent struct {
 	Bytes int `json:"bytes_sent"`
 }
 
-func (b *bridge) write(ctx context.Context, _ *mcp.CallToolRequest, a writeArgs) (*mcp.CallToolResult, sent, error) {
+func (b *bridge) write(ctx context.Context, req *mcp.CallToolRequest, a writeArgs) (_ *mcp.CallToolResult, _ sent, result error) {
+	var id string
+	defer func() { b.record(req, "terminal_write", id, result) }()
 	if a.Enter {
 		a.Text += "\r"
 	}
@@ -204,6 +213,7 @@ func (b *bridge) write(ctx context.Context, _ *mcp.CallToolRequest, a writeArgs)
 	if err != nil {
 		return nil, sent{}, err
 	}
+	id = t.target.ID
 	// A single SSH channel must not be written concurrently. Reject a second
 	// writer instead of queueing input that could reach a different prompt.
 	if !t.writeMu.TryLock() {
@@ -235,7 +245,9 @@ type closed struct {
 	Closed bool `json:"closed"`
 }
 
-func (b *bridge) close(_ context.Context, _ *mcp.CallToolRequest, a handleArgs) (*mcp.CallToolResult, closed, error) {
+func (b *bridge) close(_ context.Context, req *mcp.CallToolRequest, a handleArgs) (_ *mcp.CallToolResult, _ closed, result error) {
+	var id string
+	defer func() { b.record(req, "terminal_close", id, result) }()
 	b.mu.Lock()
 	t := b.handles[a.Handle]
 	delete(b.handles, a.Handle)
@@ -243,6 +255,7 @@ func (b *bridge) close(_ context.Context, _ *mcp.CallToolRequest, a handleArgs) 
 	if t == nil {
 		return nil, closed{}, errors.New("unknown or closed terminal handle")
 	}
+	id = t.target.ID
 	t.finish("closed")
 	return nil, closed{true}, t.disconnect()
 }

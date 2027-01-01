@@ -73,6 +73,7 @@ func Run(args []string) error {
 		manual = &cfg
 	}
 	b := newBridge(config{})
+	b.logDir = *dir
 	b.reload = liveConfig(ctx, *dir, manual)
 	go b.watchAccess(ctx)
 	defer b.shutdown()
