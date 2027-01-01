@@ -506,25 +506,25 @@ func fastFPS(hz int) int {
 func (a *App) presetParams() (fps, maxW, qual int, adaptive bool, shortLabel, detail string) {
 	switch a.settings.Preset {
 	case qualityTurbo60:
-		return 60, 1920, 76, false, tr("流畅 60FPS"), tr("60 FPS · 1920px · Q76（低延迟高频交互）")
+		return 60, 1920, 76, false, tr("流畅"), tr("1080p 60 帧，降低带宽占用，优先低延迟操作")
 	case qualityHD60:
-		return 60, 3840, 92, false, tr("高清"), tr("60 FPS · 4K Retina · HEVC 4:4:4 全彩")
+		return 60, 3840, 92, false, tr("原画"), tr("始终保持原始最高分辨率，代码与文字最清晰")
 	case qualityRetina:
-		return 60, 5120, 96, false, tr("Retina 原画"), tr("60 FPS · 5K 原生像素 · HEVC 4:4:4 无损文字细节")
+		return 60, 5120, 96, false, tr("原画"), tr("始终保持原始最高分辨率，代码与文字最清晰")
 	case qualityDataSaver:
-		return 15, 1280, 52, false, tr("省流模式"), tr("15 FPS · 1280px · Q52（移动热点极省流量）")
+		return 15, 1280, 52, false, tr("省流量"), tr("720p 15 帧，适合移动热点与计费网络")
 	case qualityCustom:
 		return a.settings.CustomFPS, a.settings.CustomMaxWidth, a.settings.CustomQuality, false,
 			fmt.Sprintf(tr("自定义 %dFPS"), a.settings.CustomFPS),
 			fmt.Sprintf(tr("%d FPS · %dpx · Q%d（手动指定参数）"), a.settings.CustomFPS, a.settings.CustomMaxWidth, a.settings.CustomQuality)
 	default:
 		if a.isDesktopClient() {
-			// On LAN / low-latency links (<= 55ms), disable host-side AdaptiveABR and lock full native 5K Q96
-			// resolution so keyframe/scroll bursts never false-downgrade the remote host to 1440px/2048px.
-			if a.rttMs <= 55 {
-				return a.autoFPS(), 5120, 96, false, tr("自动"), tr("按网络自动调整（局域网下为 Retina 原画 + 4:4:4 全彩）")
+			// On LAN / direct links (<= 85ms, matching wantFullColorVideo), disable host-side AdaptiveABR and lock
+			// full native 5K Q96 quality so keyframe/scroll bursts never false-downgrade the stream to 1440px/2048px.
+			if a.rttMs <= 85 {
+				return a.autoFPS(), 5120, 96, false, tr("自动"), tr("局域网与直连自动原画，弱网自动平衡流畅度")
 			}
-			return a.autoFPS(), 3840, 90, true, tr("自动"), tr("按网络自动调整（局域网下为 Retina 原画 + 4:4:4 全彩）")
+			return a.autoFPS(), 3840, 90, true, tr("自动"), tr("局域网与直连自动原画，弱网自动平衡流畅度")
 		}
 		return 60, 2880, 84, true, tr("自动"), tr("按网络自动调整（局域网下为 Retina 原始分辨率）")
 	}
@@ -1602,14 +1602,14 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 				},
 				OnRTT: func(rttMs int64) {
 					post(func() {
-						wasDirect := a.rttMs <= 55
+						wasDirect := a.rttMs <= 85
 						a.rttMs = rttMs
 						a.rttHistory = append(a.rttHistory, rttMs)
 						if len(a.rttHistory) > 18 {
 							a.rttHistory = a.rttHistory[len(a.rttHistory)-18:]
 						}
-						// Hysteresis around 40ms / 75ms so qualityAuto smoothly toggles full-native vs ABR.
-						nowDirect := rttMs <= 40 || (wasDirect && rttMs <= 75)
+						// Hysteresis around 75ms / 105ms so qualityAuto smoothly toggles full-native vs ABR.
+						nowDirect := rttMs <= 75 || (wasDirect && rttMs <= 105)
 						if nowDirect != wasDirect && a.settings.Preset == qualityAuto && a.mode == modeWindowStream {
 							a.pushStreamSettings()
 						}

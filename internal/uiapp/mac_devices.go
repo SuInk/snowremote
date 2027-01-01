@@ -1738,8 +1738,16 @@ func (a *App) connectionDetail(d sideDevice) string {
 	enc := "--"
 	if connected {
 		enc = tr("端到端 · TLS 1.3")
-		if sc := a.conn.StreamCodec(); sc != "" {
-			codec = strings.ToUpper(sc)
+		if actual := codecText(a.streamStats.Codec); actual != "" {
+			codec = actual
+		} else if a.snapshot.Host.OS != "" && a.snapshot.Host.OS != "darwin" && platform.CanDecodeVideo() {
+			codec = "H264"
+		} else if sc := a.conn.StreamCodec(); sc != "" {
+			if mapped := codecText(sc); mapped != "" {
+				codec = mapped
+			} else {
+				codec = strings.ToUpper(sc)
+			}
 		}
 	}
 	return fmt.Sprintf(tr("画质：%s"), a.presetShortLabel()+" · "+codec) + "\n" + fmt.Sprintf(tr("加密：%s"), enc)
@@ -1758,12 +1766,10 @@ func (a *App) presetShortLabel() string {
 	switch a.settings.Preset {
 	case qualityTurbo60:
 		return tr("流畅")
-	case qualityHD60:
-		return tr("高清")
-	case qualityRetina:
-		return "Retina"
+	case qualityHD60, qualityRetina:
+		return tr("原画")
 	case qualityDataSaver:
-		return tr("省流")
+		return tr("省流量")
 	}
 	return tr("自动")
 }

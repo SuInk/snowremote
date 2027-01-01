@@ -307,35 +307,28 @@ func (a *App) InstallAppMenuBar() {
 			Label: tr("显示"),
 			Submenu: []*mygo.MenuItem{
 				{
-					Label: tr("画质：自动（弱网自适应 ABR）"),
+					Label: tr("画质：自动"),
 					Click: func(_ *mygo.MenuItem, w *mygo.Window) {
 						a := a.shownIn(w)
 						a.runUI(func() { a.SetPreset(qualityAuto) })
 					},
 				},
 				{
-					Label: tr("画质：流畅优先 (60 FPS)"),
-					Click: func(_ *mygo.MenuItem, w *mygo.Window) {
-						a := a.shownIn(w)
-						a.runUI(func() { a.SetPreset(qualityTurbo60) })
-					},
-				},
-				{
-					Label: tr("画质：高清均衡 (2K · 60 FPS)"),
-					Click: func(_ *mygo.MenuItem, w *mygo.Window) {
-						a := a.shownIn(w)
-						a.runUI(func() { a.SetPreset(qualityHD60) })
-					},
-				},
-				{
-					Label: tr("画质：Retina 原画"),
+					Label: tr("画质：原画（最清晰）"),
 					Click: func(_ *mygo.MenuItem, w *mygo.Window) {
 						a := a.shownIn(w)
 						a.runUI(func() { a.SetPreset(qualityRetina) })
 					},
 				},
 				{
-					Label: tr("画质：省流模式"),
+					Label: tr("画质：流畅"),
+					Click: func(_ *mygo.MenuItem, w *mygo.Window) {
+						a := a.shownIn(w)
+						a.runUI(func() { a.SetPreset(qualityTurbo60) })
+					},
+				},
+				{
+					Label: tr("画质：省流量"),
 					Click: func(_ *mygo.MenuItem, w *mygo.Window) {
 						a := a.shownIn(w)
 						a.runUI(func() { a.SetPreset(qualityDataSaver) })

@@ -306,14 +306,19 @@ func (a *App) renderControlPrefs(c *ui.Context) {
 			}
 		})
 		macRowDivider(c)
-		macSettingRow(c, tr("画质"), "", func() {
-			presets, sel := []qualityPreset{qualityAuto, qualityDataSaver, qualityHD60}, 0
+		macSettingRow(c, tr("画质"), tr("自动模式下局域网与直连自动原画，弱网自动平衡流畅度。"), func() {
+			presets := []qualityPreset{qualityAuto, qualityRetina, qualityTurbo60, qualityDataSaver}
+			cur := a.settings.Preset
+			if cur == qualityHD60 {
+				cur = qualityRetina
+			}
+			sel := 0
 			for i, p := range presets {
-				if a.settings.Preset == p {
+				if cur == p {
 					sel = i
 				}
 			}
-			if i := macSelect(c, "pref-quality", []string{tr("自动"), tr("省流量"), tr("高清")}, sel, 120); i >= 0 {
+			if i := macSelect(c, "pref-quality", []string{tr("自动"), tr("原画（最清晰）"), tr("流畅"), tr("省流量")}, sel, 148); i >= 0 {
 				a.settings.Preset = presets[i]
 				a.saveSettings()
 				a.pushStreamSettings()

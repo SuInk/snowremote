@@ -502,8 +502,16 @@ func (a *App) renderHomeSideConn(c *ui.Context, d sideDevice) {
 	enc := "--"
 	if connected {
 		enc = tr("端到端 · TLS 1.3")
-		if sc := a.conn.StreamCodec(); sc != "" {
-			codec = strings.ToUpper(sc)
+		if actual := codecText(a.streamStats.Codec); actual != "" {
+			codec = actual
+		} else if a.snapshot.Host.OS != "" && a.snapshot.Host.OS != "darwin" && platform.CanDecodeVideo() {
+			codec = "H264"
+		} else if sc := a.conn.StreamCodec(); sc != "" {
+			if mapped := codecText(sc); mapped != "" {
+				codec = mapped
+			} else {
+				codec = strings.ToUpper(sc)
+			}
 		}
 	}
 	qualityText := a.presetShortLabel() + " · " + codec

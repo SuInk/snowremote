@@ -1759,5 +1759,19 @@
   "主机身份不匹配": "host identity mismatch",
   "目标为本机自身": "target is local device",
   "主机可达，但 SnowRemote 未运行": "host reachable, SnowRemote not running",
-  "网络不可达": "network unreachable"
+  "网络不可达": "network unreachable",
+  "进入全屏": "Enter Full Screen",
+  "退出全屏": "Exit Full Screen",
+  "原画": "Original",
+  "原画（最清晰）": "Original (Sharpest)",
+  "流畅": "Smooth",
+  "局域网与直连自动原画，弱网自动平衡流畅度": "Original clarity on fast networks; adapts automatically when slow",
+  "自动模式下局域网与直连自动原画，弱网自动平衡流畅度。": "Uses original clarity on fast networks and adapts automatically on slow ones.",
+  "始终保持原始最高分辨率，代码与文字最清晰": "Always full native resolution; sharpest code and text",
+  "1080p 60 帧，降低带宽占用，优先低延迟操作": "1080p 60 FPS; lower bandwidth, prioritizes low latency",
+  "720p 15 帧，适合移动热点与计费网络": "720p 15 FPS; minimal data for mobile hotspots",
+  "画质：自动": "Quality: Auto",
+  "画质：原画（最清晰）": "Quality: Original (Sharpest)",
+  "画质：流畅": "Quality: Smooth",
+  "画质：省流量": "Quality: Data Saver"
 }
