@@ -2,20 +2,22 @@ import XCTest
 @testable import AnyRemote
 
 final class FeedbackTests: XCTestCase {
+    #if DEBUG
     func testAttachmentChecksRemainingBudgetAndUsesOnlyFileName() throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".txt")
         defer { try? FileManager.default.removeItem(at: url) }
         let data = Data("test".utf8)
         try data.write(to: url)
-        let file = try FeedbackAttachment.read(url, remaining: data.count)
+        let file = try FeedbackView.readAttachment(url, remaining: data.count)
         XCTAssertEqual(file.name, url.lastPathComponent)
         XCTAssertEqual(file.data, data)
-        XCTAssertThrowsError(try FeedbackAttachment.read(url, remaining: data.count - 1)) {
+        XCTAssertThrowsError(try FeedbackView.readAttachment(url, remaining: data.count - 1)) {
             XCTAssertEqual(($0 as? CocoaError)?.code, .fileReadTooLarge)
         }
         try Data().write(to: url)
-        XCTAssertThrowsError(try FeedbackAttachment.read(url, remaining: 10))
+        XCTAssertThrowsError(try FeedbackView.readAttachment(url, remaining: 10))
     }
+    #endif
 
     func testSignedOutItTakesAnEmail() {
         for (contact, ok) in [("", false), ("微信 abc", false), ("a@b", false), (" a@example.com ", true)] {

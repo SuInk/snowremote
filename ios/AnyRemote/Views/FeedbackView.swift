@@ -2,7 +2,7 @@ import SwiftUI
 import PhotosUI
 import UniformTypeIdentifiers
 
-struct FeedbackAttachment: Identifiable, Sendable {
+private struct FeedbackAttachment: Identifiable, Sendable {
     let id = UUID()
     let name: String
     let data: Data
@@ -360,3 +360,13 @@ struct FeedbackView: View {
         }
     }
 }
+
+#if DEBUG
+extension FeedbackView {
+    // Test the file picker boundary without exposing attachment storage to other views.
+    nonisolated static func readAttachment(_ url: URL, remaining: Int) throws -> (name: String, data: Data) {
+        let file = try FeedbackAttachment.read(url, remaining: remaining)
+        return (file.name, file.data)
+    }
+}
+#endif
