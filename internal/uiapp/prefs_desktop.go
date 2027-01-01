@@ -111,6 +111,7 @@ func (a *App) renderDesktopPrefs(c *ui.Context) {
 		a.renderSignInHistory(c)
 	case "about":
 		prefsRows(c, append([]func(*ui.Context){a.versionRow}, a.updateRows()...)...)
+		prefsRows(c, a.websiteRow, a.githubRepoRow)
 		prefsRows(c, a.activityRow, a.privacyPolicyRow)
 		prefsRows(c, func(c *ui.Context) {
 			if prefsLinkRow(c, "prefs-feedback", tr("反馈问题或建议"), "") {
@@ -137,6 +138,18 @@ func (a *App) activityRow(c *ui.Context) {
 			a.setActivityEnabled(on)
 		}
 	})
+}
+
+func (a *App) websiteRow(c *ui.Context) {
+	if prefsLinkRow(c, "prefs-website", tr("官方网站"), "snowremote.com") {
+		c.OpenURL("https://snowremote.com")
+	}
+}
+
+func (a *App) githubRepoRow(c *ui.Context) {
+	if prefsLinkRow(c, "prefs-github-repo", tr("开源仓库"), "github.com/SuInk/snowremote") {
+		c.OpenURL("https://github.com/SuInk/snowremote")
+	}
 }
 
 func (a *App) privacyPolicyRow(c *ui.Context) {

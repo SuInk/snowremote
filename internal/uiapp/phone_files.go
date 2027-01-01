@@ -231,8 +231,14 @@ func (a *App) openPhoneChat(id string) {
 	}
 }
 
-// renderSidebarPhoneFiles is a row for each phone sending files, or having sent some not looked at yet.
-func (a *App) renderSidebarPhoneFiles(c *ui.Context) {
+type sidebarPhoneFileItem struct {
+	id       string
+	name     string
+	sub      string
+	incoming bool
+}
+
+func (a *App) sidebarPhoneFileItems() []sidebarPhoneFileItem {
 	names := map[string]string{}
 	for id, n := range a.phoneNews {
 		names[id] = n.name
@@ -244,38 +250,51 @@ func (a *App) renderSidebarPhoneFiles(c *ui.Context) {
 		names[f.DeviceID] = firstNonEmpty(f.DeviceName, tr("未命名设备"))
 	}
 	if len(names) == 0 {
-		return
+		return nil
 	}
+	items := make([]sidebarPhoneFileItem, 0, len(names))
+	for _, id := range slices.Sorted(maps.Keys(names)) {
+		sub, coming := "", a.receivingFrom(id)
+		switch n := a.phoneNews[id]; {
+		case len(coming) > 0:
+			sub = receivingText(coming[0])
+		case n.files > 1:
+			sub = fmt.Sprintf(tr("发来 %d 个文件"), n.files)
+		default:
+			sub = fmt.Sprintf(tr("发来 %s"), filepath.Base(n.last))
+		}
+		items = append(items, sidebarPhoneFileItem{
+			id:       id,
+			name:     names[id],
+			sub:      sub,
+			incoming: len(coming) > 0,
+		})
+	}
+	return items
+}
+
+func (a *App) phoneFileSidebarRow(c *ui.Context, item sidebarPhoneFileItem) {
 	t := c.Theme()
-	ui.Column(c).FillWidth().Gap(2).Padding(4, sideInset, 0, sideInset).Shrink(0).Children(func() {
-		for _, id := range slices.Sorted(maps.Keys(names)) {
-			sub, coming := "", a.receivingFrom(id)
-			switch n := a.phoneNews[id]; {
-			case len(coming) > 0:
-				sub = receivingText(coming[0])
-			case n.files > 1:
-				sub = fmt.Sprintf(tr("发来 %d 个文件"), n.files)
-			default:
-				sub = fmt.Sprintf(tr("发来 %s"), filepath.Base(n.last))
-			}
-			b := ui.ButtonBase(c.Key("side-got-"+id)).FillWidth().Height(46).Padding(0, 10, 0, 8).Radius(10).Gap(10).
-				AlignItems(ui.Center).Label(names[id] + " " + sub).FocusRing(false)
-			sideFill(c, b, false)
-			b.Children(func() {
-				deviceTile(c, sideDevice{kind: devPhone}, 30)
-				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-					ui.Text(c, names[id]).FontSize(13.5).FontWeight(500).TextColor(t.Text).SingleLine()
-					ui.Text(c, sub).FontSize(12).TextColor(t.TextMuted).FontFeatures("tnum").SingleLine().TruncateMiddle()
-				})
-				if len(coming) > 0 {
-					ui.Spinner(c).Size(12, 12)
-				} else {
-					ui.Box(c).Size(8, 8).Radius(4).Shrink(0).Background(macAccent(t))
-				}
-			})
-			if b.Clicked() {
-				a.openPhoneChat(id)
-			}
+	b := ui.ButtonBase(c.Key("side-got-"+item.id)).FillWidth().Padding(7, 10).Gap(9).
+		AlignItems(ui.Center).Label(item.name + " " + item.sub).FocusRing(false)
+	if b.Hovered() {
+		b.Background(t.Text.Alpha(0.06))
+	}
+	b.Children(func() {
+		ui.Box(c).Size(18, 18).Shrink(0).Center().Children(func() {
+			sf(c, "iphone", svgPhone, 14.5).Color(macAccent(t))
+		})
+		ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
+			ui.Text(c, item.name).FontSize(12.5).FontWeight(600).TextColor(t.Text.Alpha(0.92)).SingleLine()
+			ui.Text(c, item.sub).FontSize(11).TextColor(t.TextMuted).FontFeatures("tnum").SingleLine().TruncateMiddle()
+		})
+		if item.incoming {
+			ui.Spinner(c).Size(12, 12)
+		} else {
+			ui.Box(c).Size(6, 6).Radius(3).Shrink(0).Background(macAccent(t))
 		}
 	})
+	if b.Clicked() {
+		a.openPhoneChat(item.id)
+	}
 }

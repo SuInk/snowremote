@@ -147,17 +147,45 @@ func (a *App) renderAnnouncement(c *ui.Context) {
 	}
 }
 
-// renderSidebarAnnouncement is the card at the foot of the sidebar, over 全部设备: it is about the
-// app, not about the computer the page shows.
-func (a *App) renderSidebarAnnouncement(c *ui.Context) {
-	if a.page == navPreferences && a.prefsSub == "messages" {
-		return
-	}
-	if n, ok := a.shownAnnouncement(time.Now()); ok {
-		ui.Box(c.Key("announce-"+n.ID)).FillWidth().Shrink(0).Padding(4, sideInset, 8, sideInset).Children(func() {
-			a.announcementCard(c, n)
+// announcementRow renders an announcement inside the unified sidebar notice card.
+func (a *App) announcementRow(c *ui.Context, n account.AnnouncementView) {
+	t := c.Theme()
+	accent := macAccent(t)
+	ui.Row(c.Key("announce-"+n.ID)).FillWidth().Padding(8, 6, 8, 10).Gap(9).AlignItems(ui.Start).Background(accent.Alpha(0.06)).Children(func() {
+		ui.Box(c).Size(18, 18).Shrink(0).Center().Children(func() {
+			if n.IsReply {
+				sf(c, "bubble.left", svgChat, 13).Color(accent)
+			} else {
+				sf(c, "megaphone", svgMegaphone, 13).Color(accent)
+			}
 		})
-	}
+		ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(2).Children(func() {
+			ui.Text(c, n.Title).FontSize(12.5).FontWeight(600).LineHeight(1.45).MaxLines(2)
+			if n.Body != "" && !n.IsReply {
+				ui.Text(c, n.Body).FontSize(11.5).LineHeight(1.4).TextColor(t.TextMuted).MaxLines(3)
+			}
+			switch {
+			case announcementLong(n) || n.IsReply:
+				if announcementLink(c, "announce-more", tr("查看全文")) {
+					a.announceOpen, a.announceRead = true, n
+					a.closeAnnouncement(n.ID)
+				}
+			case n.Link != "":
+				if announcementLink(c, "announce-link", tr("查看详情")) {
+					a.closeAnnouncement(n.ID)
+					c.OpenURL(n.Link)
+				}
+			}
+		})
+		x := ui.ButtonBase(c.Key("announce-close")).Size(22, 22).Radius(6).Shrink(0).Center().Label(tr("关闭")).Tooltip(tr("关闭")).FocusRing(false)
+		if x.Hovered() {
+			x.Background(t.Text.Alpha(0.08))
+		}
+		x.Children(func() { sf(c, "xmark", svgClose, 10).Color(t.TextMuted) })
+		if x.Clicked() {
+			a.closeAnnouncement(n.ID)
+		}
+	})
 }
 
 // announcementLong is whether a card may cut the text short, or leaves out more than that: a link, an

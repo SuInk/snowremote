@@ -3,6 +3,7 @@ package uiapp
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/plugins/updater"
@@ -107,13 +108,11 @@ func (a *App) renderSidebarCard(c *ui.Context, barH float32) {
 				a.renderSidebarDevices(c)
 			})
 		})
-		a.renderSidebarAnnouncement(c)
-		a.renderControlled(c)
-		if a.page == navPreferences && a.mode != modeWindowStream {
+		inPrefs := a.page == navPreferences && a.mode != modeWindowStream
+		a.renderSidebarNotices(c, !inPrefs)
+		if inPrefs {
 			return // 我的设备 at the top goes back, and 关于 has the version
 		}
-		a.renderSidebarPhoneFiles(c)
-		a.renderSidebarUpdateNotice(c)
 		a.renderSidebarAllDevicesRow(c)
 		// Padding, not a margin, which would push the full-width line out over the card's right edge.
 		ui.Box(c).FillWidth().Shrink(0).Padding(0, sideInset+4).Children(func() {
@@ -314,7 +313,7 @@ func (a *App) renderSidebarSettings(c *ui.Context) {
 			"general":  {"gearshape", svgGear, tr("被控制 远程控制 权限 保持唤醒 合盖 开机时打开 菜单栏 关闭窗口 语言") + " " + thisComputerName()},
 			"mcp":      {"apple.terminal", svgTerminal, "Codex Claude Code SSH AI " + tr("终端")},
 			"messages": {"bell", svgMegaphone, tr("反馈")},
-			"about":    {"info.circle", svgInfo, tr("版本 检查更新 自动安装更新 测试版 反馈 意见 建议 问题")},
+			"about":    {"info.circle", svgInfo, tr("版本 检查更新 自动安装更新 测试版 反馈 意见 建议 问题 官网 官方网站 开源仓库") + " GitHub snowremote.com"},
 		}
 		shown := 0
 		for _, key := range desktopPrefsPages {
@@ -441,12 +440,57 @@ func countAppWindows(items []appWinItem, appID string) int {
 	return n
 }
 
+// renderSidebarNotices groups all transient sidebar notices (announcements, active controllers,
+// incoming phone files, and update reminders) into one calm macOS-style inset card with internal
+// hairlines so multiple concurrent notices stay tidy instead of stacking mismatched boxes.
+func (a *App) renderSidebarNotices(c *ui.Context, includeExtra bool) {
+	var rows []func(*ui.Context)
+	if !(a.page == navPreferences && a.prefsSub == "messages") {
+		if n, ok := a.shownAnnouncement(time.Now()); ok {
+			rows = append(rows, func(c *ui.Context) { a.announcementRow(c, n) })
+		}
+	}
+	for _, d := range a.controllers() {
+		d := d
+		rows = append(rows, func(c *ui.Context) { a.controlledSidebarRow(c, d) })
+	}
+	if includeExtra {
+		for _, item := range a.sidebarPhoneFileItems() {
+			item := item
+			rows = append(rows, func(c *ui.Context) { a.phoneFileSidebarRow(c, item) })
+		}
+		if updatesOn.Load() && mygo.Updater.Enabled() {
+			a.watchUpdates()
+			if newer, _ := updateStatus(); newer != "" {
+				rows = append(rows, func(c *ui.Context) { a.updateSidebarRow(c, newer) })
+			}
+		}
+	}
+	if len(rows) == 0 {
+		return
+	}
+	t := c.Theme()
+	ui.Box(c.Key("side-notices")).FillWidth().Shrink(0).Padding(4, sideInset, 4, sideInset).Children(func() {
+		ui.Column(c).FillWidth().Radius(10).Clip().
+			Background(t.Text.Alpha(0.04)).Border(0.5, t.Text.Alpha(0.07)).Children(func() {
+			for i, row := range rows {
+				if i > 0 {
+					ui.Box(c).FillWidth().Padding(0, 10).Children(func() {
+						ui.Box(c).FillWidth().Height(0.5).Background(t.Text.Alpha(0.07))
+					})
+				}
+				row(c)
+			}
+		})
+	})
+}
+
 // renderSidebarAllDevicesRow renders the bottom 设备互联 row right above the account footer divider.
 func (a *App) renderSidebarAllDevicesRow(c *ui.Context) {
 	t := c.Theme()
 	allSelected := a.page == navDevices && a.showingAllDevices()
 	total := len(a.desktopDevices())
-	ui.Box(c).FillWidth().Padding(4, sideInset, 6, sideInset).Shrink(0).Children(func() {
+	ui.Box(c).FillWidth().Padding(4, sideInset, 4, sideInset).Shrink(0).Children(func() {
 		b := ui.ButtonBase(c.Key("side-all-devices")).FillWidth().Height(sideRowHeight).Padding(0, 10).Radius(8).Gap(9).
 			AlignItems(ui.Center).Label(tr("设备互联")).Selected(allSelected).FocusRing(false)
 		sideFill(c, b, allSelected)
@@ -498,13 +542,11 @@ func (a *App) localMacFootStatus(c *ui.Context) (string, ui.Color) {
 func (a *App) renderSidebarFoot(c *ui.Context) {
 	t := c.Theme()
 	running := a.tailnetSignedIn()
-	signed := a.signedIn() || running || a.grouped()
+	signed := a.signedIn() || running
 	name := tr("登录…")
 	switch {
 	case a.signedIn():
 		name = firstNonEmpty(a.accountName(), a.settings.AccountUser, "SnowRemote")
-	case a.grouped():
-		name = tr("设备组")
 	case running:
 		name = firstNonEmpty(a.tailnetName(), "Tailscale")
 	}
@@ -516,11 +558,7 @@ func (a *App) renderSidebarFoot(c *ui.Context) {
 		sideFill(c, b, selfSelected)
 		b.Children(func() {
 			if signed {
-				if !a.signedIn() && a.grouped() {
-					a.groupMark(c, 28)
-				} else {
-					a.accountsMark(c, 28)
-				}
+				a.accountsMark(c, 28)
 			} else {
 				ui.Box(c).Size(28, 28).Radius(14).Shrink(0).Center().Background(t.Text.Alpha(0.07)).Children(func() {
 					sf(c, "person.crop.circle", svgUser, 16).Color(t.Text.Alpha(0.72))
