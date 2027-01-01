@@ -59,8 +59,8 @@ func (a *App) saveMCPAccess(next terminalmcp.Access) {
 }
 
 type mcpChoice struct {
-	id, name, detail, hint string
-	checked                bool
+	id, name, detail, hint   string
+	checked, needsConnection bool
 }
 
 func (a *App) mcpDeviceHint(id string, d sideComputer, system string) string {
@@ -85,14 +85,20 @@ func (a *App) mcpDeviceHint(id string, d sideComputer, system string) string {
 
 func (a *App) mcpChoices(access terminalmcp.Access) (devices, servers []mcpChoice) {
 	pinned := a.authStore.PinnedHosts()
-	counts := map[string]int{}
-	for id, name := range pinned {
-		pinned[id] = firstNonEmpty(name, tr("电脑"))
-		counts[pinned[id]]++
-	}
+	// The sidebar can suggest computers, but only pinned identities may be authorized.
+	online := a.sidebarComputers()
 	seen := map[string]sideComputer{}
-	for _, d := range a.sidebarComputers() {
-		seen[d.id] = d
+	names := maps.Clone(pinned)
+	for _, d := range online {
+		if d.id != "" {
+			seen[d.id] = d
+			names[d.id] = d.name
+		}
+	}
+	for _, d := range a.offlineSidebarComputers(online) {
+		if d.DeviceID != "" {
+			names[d.DeviceID] = d.DeviceName
+		}
 	}
 	systems := map[string]string{}
 	labels := map[string]string{"darwin": "macOS", "linux": "Linux", "windows": "Windows"}
@@ -102,19 +108,35 @@ func (a *App) mcpChoices(access terminalmcp.Access) (devices, servers []mcpChoic
 	if a.conn != nil {
 		systems[a.snapshot.Host.HostID] = labels[a.snapshot.Host.OS]
 	}
-	for id, name := range pinned {
-		item := mcpChoice{id: id, name: name, detail: id, checked: slices.Contains(access.Devices, id)}
-		if counts[name] > 1 {
-			item.hint = a.mcpDeviceHint(id, seen[id], systems[id])
-			if group := a.groupOf(id); group != "" {
-				item.name += " · " + group
+	for id, reported := range names {
+		name, eligible := pinned[id]
+		item := mcpChoice{id: id, detail: id, needsConnection: !eligible, checked: eligible && slices.Contains(access.Devices, id)}
+		item.hint = a.mcpDeviceHint(id, seen[id], systems[id])
+		if !eligible {
+			name = firstNonEmpty(reported, tr("未命名设备"))
+			item.hint = tr("请先在设备列表连接这台电脑") + " · " + item.hint
+		} else if name == "" {
+			name = id
+			item.detail = ""
+			if reported != "" && reported != id {
+				item.hint = fmt.Sprintf(tr("未验证名称：%s"), reported) + " · " + item.hint
 			}
+		}
+		item.name = name
+		if group := a.groupOf(id); group != "" {
+			item.name += " · " + group
 		}
 		devices = append(devices, item)
 	}
 	slices.SortFunc(devices, func(x, y mcpChoice) int {
-		if pinned[x.id] != pinned[y.id] {
-			return strings.Compare(pinned[x.id], pinned[y.id])
+		if x.needsConnection != y.needsConnection {
+			if x.needsConnection {
+				return 1
+			}
+			return -1
+		}
+		if x.name != y.name {
+			return strings.Compare(x.name, y.name)
 		}
 		return strings.Compare(x.id, y.id)
 	})
@@ -213,14 +235,19 @@ func (a *App) mcpChoiceGroup(c *ui.Context, title, empty string, choices []mcpCh
 						key = "mcp-ssh-"
 					}
 					ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
-						if ui.Checkbox(c.Key(key+item.id), &checked, item.name).Changed() {
+						if ui.Checkbox(c.Key(key+item.id), &checked, item.name).Disabled(item.needsConnection).Changed() && !item.needsConnection {
 							a.setMCPChoice(item, ssh, checked)
+						}
+						if !ssh && item.detail != "" {
+							ui.Text(c, item.detail).FontSize(12).TextColor(c.Theme().TextMuted)
 						}
 						if item.hint != "" {
 							ui.Text(c, item.hint).FontSize(12).TextColor(c.Theme().TextMuted)
 						}
 					})
-					ui.Text(c, item.detail).FontSize(12).TextColor(c.Theme().TextMuted).SingleLine().TruncateMiddle().MinWidth(0)
+					if ssh {
+						ui.Text(c, item.detail).FontSize(12).TextColor(c.Theme().TextMuted).SingleLine().TruncateMiddle().MinWidth(0)
+					}
 				})
 			}
 		})
@@ -287,7 +314,13 @@ func (p *mcpPreferences) renderLog(c *ui.Context, dir string, devices, servers [
 			}
 			names := map[string]string{}
 			for _, d := range devices {
-				names[terminalmcp.TargetTag("host:"+d.id)] = d.name + " · " + d.id
+				if !d.needsConnection {
+					label := d.name
+					if d.detail != "" {
+						label += " · " + d.id
+					}
+					names[terminalmcp.TargetTag("host:"+d.id)] = label
+				}
 			}
 			for _, h := range servers {
 				names[terminalmcp.TargetTag("ssh:"+h.id)] = "SSH · " + h.name

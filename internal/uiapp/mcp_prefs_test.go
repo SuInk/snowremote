@@ -133,3 +133,39 @@ func TestMCPSameName(t *testing.T) {
 		t.Fatal(tt.Texts())
 	}
 }
+
+func TestMCPDeviceInventory(t *testing.T) {
+	t.Setenv("CODEX_HOME", t.TempDir())
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	a, tt := adminApp(t)
+	const first, second, third = "0123456789abcdef", "abcdef0123456789", "123456789abcdef0"
+	a.authStore.PinHostKey(first, "test-first")
+	a.authStore.PinHostKey(second, "test-second")
+	for _, id := range []string{first, third, a.authStore.Identity().DeviceID} {
+		a.discovered = append(a.discovered, discovery.DiscoveredHost{Host: protocol.HostInfo{HostID: id, Hostname: "Studio", OS: "linux"}, Endpoint: "192.0.2.11:7890", Source: "lan", LastSeen: time.Now().Add(time.Hour)})
+	}
+	devices, _ := a.mcpChoices(terminalmcp.Access{Devices: []string{first, third}})
+	if len(devices) != 3 || devices[0].name != first || !devices[0].checked || !strings.Contains(devices[0].hint, "未验证名称：Studio") ||
+		devices[1].name != second || devices[1].checked || devices[2].id != third || !devices[2].needsConnection || devices[2].checked {
+		t.Fatalf("choices: %+v", devices)
+	}
+	tt.SetSize(430, 950)
+	a.OpenPreferences()
+	if !pump(t, tt, 3*time.Second, func() bool { return tt.HasText("MCP") }) {
+		t.Fatal(tt.Texts())
+	}
+	if err := tt.Click("MCP"); err != nil {
+		t.Fatal(err)
+	}
+	if !pump(t, tt, 3*time.Second, func() bool { return tt.HasText(first) && tt.HasText(second) && tt.HasText(third) }) {
+		t.Fatal(tt.Texts())
+	}
+	snap(t, tt, "mcp-inventory.png")
+	defer english.Store(english.Load())
+	setShownLanguage("en")
+	tt.Frame()
+	if !strings.Contains(strings.Join(tt.Texts(), " "), "Unverified name: Studio") {
+		t.Fatal(tt.Texts())
+	}
+	snap(t, tt, "mcp-inventory-en.png")
+}
