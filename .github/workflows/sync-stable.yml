@@ -9,6 +9,7 @@ on:
       - '.github/workflows/sync-stable.yml'
       - 'scripts/sync_stable.py'
       - 'scripts/test_sync_stable.py'
+      - '.github/release-notes/*.md'
   push:
     branches: [main]
     paths:

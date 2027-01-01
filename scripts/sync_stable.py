@@ -263,11 +263,68 @@ def refresh_current(directory, release, dest):
     print(dest.get("html_url") or f"https://github.com/{DEST}/releases/tag/{tag}")
 
 
+def release_notes(release, previous):
+    """Render the public GitHub page separately from the in-app update notes."""
+    tag = release["tag_name"]
+    if version(previous) >= version(tag):
+        raise ValueError("Expected an earlier stable release")
+    repo = f"https://github.com/{DEST}"
+    base = f"{repo}/releases/download/{tag}"
+    files = {(os_name, arch, dst.rsplit(".", 1)[1]): dst
+             for os_name, arch, _, dst in packages(tag[1:])}
+
+    def link(label, system, arch, fmt):
+        return f"[{label}]({base}/{files[system, arch, fmt]})"
+
+    def pair(system, fmt):
+        return " · ".join(link(label, system, arch, fmt)
+                          for label, arch in (("x64", "amd64"), ("ARM64", "arm64")))
+
+    path = ROOT / ".github" / "release-notes" / f"{tag}.md"
+    if path.is_file():
+        intro, _, changes = path.read_text(encoding="utf-8").strip().partition("\n\n")
+        if not intro or intro.startswith("#") or not changes.startswith("## "):
+            raise ValueError(f"Expected a summary and grouped changes in {path}")
+    else:
+        intro = f"SnowRemote {tag} 已发布，可从手机、平板或另一台电脑远控桌面。"
+        changes = (release["body"] or "").strip()
+
+    return f"""{intro}
+
+## 安装与下载
+
+[官网自动选择平台](https://snowremote.com/#download) · [本版 SHA-256 校验清单]({base}/latest.json)
+
+电脑端可以控制其他设备，也可以接受远控。手机和平板用作控制端。以下安装包均对应 **{tag}**，TestFlight 的可用版本以 Apple 审核进度为准。
+
+| 平台 | 下载 | 安装方式 |
+| --- | --- | --- |
+| macOS 13+ | {link("Apple Silicon", "darwin", "arm64", "dmg")} · {link("Intel", "darwin", "amd64", "dmg")} | 打开 DMG，将 SnowRemote 拖入「应用程序」。作为被控端时按提示允许屏幕录制和辅助功能。 |
+| Windows 10 / 11 | {pair("windows", "exe")} | 双击安装程序。大多数 Intel 和 AMD 电脑选 x64。 |
+| Ubuntu / Debian | {pair("linux", "deb")} | 下载 DEB 后用系统软件安装器打开。 |
+| Fedora / RHEL | {pair("linux", "rpm")} | 下载 RPM 后用系统软件安装器打开。 |
+| Android 8+ | {link("ARM64 APK", "android", "arm64", "apk")} | 下载正式签名 APK，在手机上打开安装。 |
+| iPhone / iPad | [TestFlight](https://snowremote.com/download/ios) · {link("侧载 IPA", "ios", "arm64", "ipa")} | 推荐使用 TestFlight。侧载需要自行签名。 |
+
+**首次连接**　手机和电脑连上同一 Wi-Fi，在手机的「电脑」页选择设备。核对两端的 6 位数字一致后，在电脑上点「允许」。
+
+{changes}
+
+## 升级指南
+
+- **电脑端**　在应用内检查更新，或退出后使用上表中对应架构的安装包升级。Linux 请沿用原来的 DEB 或 RPM 格式。
+- **Android**　已使用正式签名版的用户可以直接覆盖安装。测试包签名可能不同，请先确认安装来源。
+- **iPhone / iPad**　在 TestFlight 中更新。侧载用户请用原来的签名方式重新签名安装。
+
+[完整版本对比 {previous}...{tag}]({repo}/compare/{previous}...{tag})"""
+
+
 def publish(directory, release):
     dest = latest(DEST)
     if version(release["tag_name"]) == version(dest["tag_name"]):
         refresh_current(directory, release, dest)
         return
+    notes = release_notes(release, dest["tag_name"])
     publish_updates(directory / "updates")
     directory = directory / "stable"
     tag = release["tag_name"]
@@ -281,7 +338,7 @@ def publish(directory, release):
     drafts = json.loads(gh("release", "list", *args, "--limit", "100", "--json", "tagName,isDraft"))
     if not any(r["tagName"] == tag and r["isDraft"] for r in drafts):
         gh("release", "create", tag, *args, "--draft", "--target", target,
-           "--title", title, "--notes", release["body"] or title)
+           "--title", title, "--notes", notes)
     info = json.loads(gh("release", "view", tag, *args, "--json", "databaseId,isDraft,name,tagName"))
     if not info["isDraft"] or info["name"] != title or info["tagName"] != tag:
         raise ValueError("Refusing to modify an existing release")

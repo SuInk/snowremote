@@ -2,6 +2,7 @@ import base64
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -13,6 +14,34 @@ from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 import sync_stable as sync
+
+
+class ReleaseNotesTest(unittest.TestCase):
+    def test_curated_pages(self):
+        for path in (sync.ROOT / ".github" / "release-notes").glob("*.md"):
+            with self.subTest(path=path):
+                tag = path.stem
+                notes = sync.release_notes({"tag_name": tag, "body": "Short app note"}, "v0.0.0")
+                self.assertNotIn("Short app note", notes)
+                self.assertEqual(notes.count("## 安装与下载"), 1)
+                self.assertEqual(notes.count("## 升级指南"), 1)
+                self.assertLess(notes.index("## 安装与下载"), notes.index("## 升级指南"))
+                urls = re.findall(r"\]\(https://github.com/SuInk/snowremote/releases/download/([^)]*)\)", notes)
+                self.assertCountEqual(urls, [f"{tag}/{name}" for name in sync.expected_assets(tag[1:])])
+                self.assertTrue(notes.endswith(f"/compare/v0.0.0...{tag})"))
+                self.assertLess(len(notes), 125000)
+
+    def test_unplanned_release_retains_upstream_notes(self):
+        notes = sync.release_notes({"tag_name": "v999.0.1", "body": "修复窗口闪动。"}, "v999.0.0")
+        self.assertIn("修复窗口闪动。", notes)
+        self.assertIn("v999.0.0...v999.0.1", notes)
+        self.assertNotIn("canary", notes)
+        self.assertNotIn("latest/download", notes)
+
+    def test_reject_non_stable_or_reversed_tags(self):
+        for prev in ["v1.0.5-canary.7", "v1.0.5", "v1.0.6"]:
+            with self.assertRaises(ValueError):
+                sync.release_notes({"tag_name": "v1.0.5"}, prev)
 
 
 class SyncTest(unittest.TestCase):
@@ -48,6 +77,7 @@ class SyncTest(unittest.TestCase):
         sync.prepare(self.root, self.release, self.pub)
         manifest = json.loads((self.root / "stable" / "latest.json").read_text())["releases"][0]
         self.assertFalse(manifest["prerelease"])
+        self.assertEqual(manifest["notes"], self.release["body"])
         self.assertEqual(len(manifest["packages"]), 10)
         sources = {dst: src for _, _, src, dst in sync.packages("1.2.3")}
         self.assertEqual(set(sources), {

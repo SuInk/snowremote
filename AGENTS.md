@@ -19,3 +19,10 @@
 - [打包工作流](./.github/workflows/package.yml) 在 main 生成 Canary，Beta 和 RC 标签按工作流核对版本。正式签名包通过[同步工作流](./.github/workflows/sync-stable.yml)导入。
 - 改动测试包名称、架构或格式时，同步检查 [打包脚本](./scripts/package-ci.sh)、[发布清单](./scripts/release-manifest.py) 和[构建指南](./docs/build.md)。运行 `python3 scripts/test_release_manifest.py` 检查平台映射、下载地址与校验逻辑。
 - 本仓库的测试包与正式版更新渠道分开。避免将测试包接入正式更新源或在测试打包中引入正式签名密钥。
+
+### 发布说明
+
+- PR 开头说明用户遇到的问题和改动后的行为。验证记录另写，避免把测试日志当作更新说明。
+- 正式发版前在 `.github/release-notes/vX.Y.Z.md` 写好用户说明并合入主分支。首段用一句话点明本版最重要的变化，空一行后用二级标题按实际内容分组。短摘要、GitHub 详情和 TestFlight 测试说明各自维护。
+- 可按新增功能、优化改进、Bug 修复、兼容性或破坏性变更分组。写清入口和实际效果。修复需说明触发条件、原因、修复后的表现和仍有的限制。PR 链接只作补充，保留有意义的标题。
+- CI 在首段后插入安装与下载，末尾添加升级指南和上一正式版对比。安装方法以本版 README 和实际包为准。校对版本专属直链、架构、签名、升级前置条件及 Win7 测试版边界。不要把当前尚未开放的 TestFlight 版本写成已可用。
