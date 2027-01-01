@@ -1,5 +1,6 @@
 @testable import AnyRemote
 import XCTest
+import CryptoKit
 
 final class DesktopPasswordTests: XCTestCase {
     private func desktop(_ kind: String) -> SSHHost {
@@ -10,6 +11,38 @@ final class DesktopPasswordTests: XCTestCase {
         host.kind = kind
         host.port = kind == "rdp" ? 3389 : 5900
         return host
+    }
+
+    func testLaunchConsumesPasswordOnceAndKeepsOptOut() throws {
+        for kind in ["ssh", "vnc", "rdp"] {
+            let host = desktop(kind)
+            XCTAssertTrue(ServerLaunch(host: host).remember)
+            let launch = ServerLaunch(host: host, password: " test 密码 ", remember: false)
+            XCTAssertFalse(String(decoding: try JSONEncoder().encode(launch.host), as: UTF8.self).contains(" test 密码 "))
+            XCTAssertEqual(launch.takePassword(), " test 密码 ")
+            XCTAssertEqual(launch.takePassword(), "")
+            XCTAssertFalse(launch.remember)
+        }
+    }
+
+    @MainActor
+    func testServerPrivateKeyStaysWithOneLogin() throws {
+        let model = AppModel()
+        var host = SSHHost()
+        host.addr = "example.invalid"
+        host.user = "alex"
+        host.auth = "private"
+        let pem = P256.Signing.PrivateKey().pemRepresentation
+        var record: SSHHost?
+        XCTAssertNil(model.saveServer(host, privateKey: pem) { record = $0 })
+        var saved = try XCTUnwrap(record)
+        defer { model.removeSSHHost(saved) }
+        XCTAssertEqual(saved.auth, "private")
+        XCTAssertFalse(String(decoding: try JSONEncoder().encode(saved), as: UTF8.self).contains("PRIVATE KEY"))
+        saved.name = "Renamed"
+        XCTAssertNil(model.saveServer(saved))
+        saved.user = "sam"
+        XCTAssertNotNil(model.saveServer(saved))
     }
 
     func testCredentialBelongsToOneLogin() {

@@ -1,5 +1,13 @@
 package com.anyremote.app.ui
 
+import android.app.Application
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import com.anyremote.app.core.FeedbackAttachment
+import com.anyremote.app.core.FeedbackLimit
+import com.anyremote.app.core.readFeedbackFiles
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -77,6 +85,27 @@ internal fun FeedbackPage(model: AppModel, report: String? = null, close: () -> 
     /// What came of it: "" sent, else why not.
     var result by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
+    val app = LocalContext.current.applicationContext as Application
+    var attachments by remember { mutableStateOf(emptyList<FeedbackAttachment>()) }
+    var reading by remember { mutableStateOf(false) }
+    val busy = sending || reading
+    fun addFiles(uris: List<Uri>) {
+        if (uris.isEmpty() || busy) return
+        reading = true
+        scope.launch {
+            try {
+                attachments = readFeedbackFiles(app, attachments, uris)
+            } catch (_: FeedbackLimit) {
+                result = say("最多 5 个附件，共 10 MB", "Up to 5 files, 10 MB total.")
+            } catch (_: Exception) {
+                result = say("无法读取附件，请选择非空文件", "Couldn’t read the attachment. Choose a non-empty file.")
+            } finally {
+                reading = false
+            }
+        }
+    }
+    val photos = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(5), ::addFiles)
+    val files = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents(), ::addFiles)
     val version = appVersion()
     val signedIn = model.account.signedIn
     // Whoever comes from a connection that failed isn't held up for an address: the report says what happened.
@@ -100,9 +129,13 @@ internal fun FeedbackPage(model: AppModel, report: String? = null, close: () -> 
                     "version" to version, "device_id" to model.deviceId,
                     "account_id" to if (signedIn) model.account.status?.accountId.orEmpty() else "",
                 ),
+                files = attachments,
             ).orEmpty()
             when (r) {
-                "" -> if (ownsDraft) prefs.edit().remove(FeedbackDraft.KEY).apply()
+                "" -> {
+                    attachments = emptyList()
+                    if (ownsDraft) prefs.edit().remove(FeedbackDraft.KEY).apply()
+                }
                 NO_NETWORK -> {
                     prefs.edit().putString(FeedbackDraft.KEY, submitted.encoded()).apply()
                     draft = null
@@ -110,11 +143,14 @@ internal fun FeedbackPage(model: AppModel, report: String? = null, close: () -> 
                 }
             }
             result = if (r == NO_NETWORK) "当前无网络连接。反馈已保存为本地草稿，恢复网络后可在「设置 › 反馈」中点击「恢复草稿」重新提交。" else r
+            if (r == NO_NETWORK && attachments.isNotEmpty()) {
+                result = result.orEmpty() + say("恢复草稿后请重新选择附件。", " Reattach files after restoring the draft.")
+            }
             sending = false
         }
     }
     SubPage("反馈", close, action = {
-        if (sending) CircularProgressIndicator(Modifier.padding(end = 16.dp).size(20.dp), strokeWidth = 2.dp)
+        if (busy) CircularProgressIndicator(Modifier.padding(end = 16.dp).size(20.dp), strokeWidth = 2.dp)
         else TextButton(onClick = ::submit, enabled = message.isNotBlank()) { Text("提交反馈", fontWeight = FontWeight.SemiBold) }
     }) {
         item {
@@ -148,6 +184,25 @@ internal fun FeedbackPage(model: AppModel, report: String? = null, close: () -> 
                     )
                 }
             }
+            attachments.forEachIndexed { index, file ->
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(file.name, modifier = Modifier.weight(1f), maxLines = 2)
+                    Text("${(file.data.size + 1023) / 1024} KB", style = MaterialTheme.typography.bodySmall)
+                    TextButton(enabled = !busy, onClick = { attachments = attachments.filterIndexed { i, _ -> i != index } }) {
+                        Text(say("移除", "Remove"))
+                    }
+                }
+            }
+            if (attachments.size < 5) {
+                Row(Modifier.padding(horizontal = 8.dp)) {
+                    TextButton(enabled = !busy, onClick = {
+                        photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                    }) { Text(say("添加图片", "Add images")) }
+                    TextButton(enabled = !busy, onClick = { files.launch("*/*") }) { Text(say("添加文件", "Add files")) }
+                }
+            }
+            Note(say("最多 5 个附件，共 10 MB，请先隐去敏感信息。草稿不保存附件。",
+                "Up to 5 files, 10 MB total. Remove sensitive information first. Drafts exclude files."))
             Note("提交时将附带应用版本、系统平台与设备 ID（已登录时含账号 ID）")
         }
         item {

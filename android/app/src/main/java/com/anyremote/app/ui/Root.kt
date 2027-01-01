@@ -151,7 +151,7 @@ fun Root(model: AppModel) {
     PortForwardHost(model)
     AppUpdateHost(model.updater)
 
-    model.serverDraft?.let { d -> SshHostSheet(model, d, saved = { model.ssh.open(it) }) { model.serverDraft = null } }
+    model.serverDraft?.let { d -> SshHostSheet(model, d, connectOnSave = true) { model.serverDraft = null } }
     AskingSheet(model)
     var signInFromTailnet by remember { mutableStateOf(false) }
     val ctx = LocalContext.current

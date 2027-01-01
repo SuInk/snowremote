@@ -53,7 +53,12 @@ internal class DesktopAttempt {
 }
 
 /// One remote desktop (VNC or RDP), whole screen: connecting, showing, or ended.
-class DesktopSession(val host: SshHost, private val core: Core, private val scope: CoroutineScope) {
+class DesktopSession(
+    val host: SshHost, private val core: Core, private val scope: CoroutineScope,
+    private var initialPassword: String, remember: Boolean,
+) {
+    var rememberPw = remember
+        private set
     enum class Phase { CONNECTING, CONNECTED, CLOSED, FAILED }
 
     var phase by mutableStateOf(Phase.CONNECTING)
@@ -85,7 +90,8 @@ class DesktopSession(val host: SshHost, private val core: Core, private val scop
         if (started) return
         started = true
         requested = initial
-        connect()
+        connect(initialPassword)
+        initialPassword = ""
     }
 
     suspend fun resize(size: Pair<Int, Int>): String {
@@ -93,7 +99,8 @@ class DesktopSession(val host: SshHost, private val core: Core, private val scop
         return withContext(Dispatchers.IO) { core.resizeDesktop(id, size.first.toLong(), size.second.toLong()) }
     }
 
-    fun connect(password: String = "", remember: Boolean = false) {
+    fun connect(password: String = "", remember: Boolean = rememberPw) {
+        rememberPw = remember
         askPassword = null
         failure = null
         frame = null
@@ -173,6 +180,7 @@ class DesktopSession(val host: SshHost, private val core: Core, private val scop
     fun cancelPassword() { askPassword = null }
 
     fun close() {
+        initialPassword = ""
         phase = Phase.CLOSED
         attempt.close()
         scope.launch(deskThread) { core.closeDesktop() }

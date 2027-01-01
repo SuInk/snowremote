@@ -94,6 +94,7 @@ import com.anyremote.app.stream.PanelRow
 import com.anyremote.app.stream.PanelTile
 import com.anyremote.app.stream.UploadCapsule
 import com.anyremote.app.stream.tapped
+import com.anyremote.app.term.TermBgColor
 import com.anyremote.app.term.TerminalFont
 import com.anyremote.app.term.TerminalKeyBar
 import com.anyremote.app.term.TerminalView
@@ -171,7 +172,7 @@ fun RemoteTerminalScreen(model: AppModel, t: RemoteTerminal) {
 
     // Nothing under it sets a light-on-dark text colour, so say it here.
     CompositionLocalProvider(LocalContentColor provides Color.White) {
-        Box(Modifier.fillMaxSize().background(Color.Black)) {
+        Box(Modifier.fillMaxSize().background(TermBgColor)) {
             Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
                 TabBar(model, tabs, s.sessionId, ::go)
                 Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -213,7 +214,7 @@ fun RemoteTerminalScreen(model: AppModel, t: RemoteTerminal) {
                                     val icon = when (f) {
                                         TerminalFont.SMALL -> Icons.Outlined.TextDecrease
                                         TerminalFont.MEDIUM -> Icons.Outlined.TextFields
-                                        TerminalFont.LARGE -> Icons.Outlined.TextIncrease
+                                        TerminalFont.LARGE, TerminalFont.EXTRA_LARGE -> Icons.Outlined.TextIncrease
                                     }
                                     PanelTile(icon, f.title, on = TerminalFont.size(context) == f.sp, description = "字号${f.title}") { TerminalFont.set(context, f) }
                                 }

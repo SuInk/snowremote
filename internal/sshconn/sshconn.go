@@ -42,8 +42,9 @@ type Host struct {
 	Port int    `json:"port"` // 22 when 0
 	User string `json:"user"`
 	// Auth is how to sign in: "key" (this device's key, and on a desktop the user's own) or
-	// "password".
-	Auth string `json:"auth"`
+	// "password" or "private" (only the key bound to this login).
+	Auth   string `json:"auth"`
+	KeyRef string `json:"key_ref,omitempty"` // opaque version, never key material
 	// Kind is the protocol: "ssh" (when empty), "vnc" or "rdp". VNC and RDP servers are remote
 	// desktops the phones show (mobilecore); they keep their password here like an SSH server.
 	Kind string `json:"kind,omitempty"`
@@ -120,6 +121,9 @@ func (h Host) Summary() string {
 	default:
 		if h.Auth == "password" {
 			return "SSH · 密码登录"
+		}
+		if h.Auth == "private" {
+			return "SSH · 私钥"
 		}
 		return "SSH · 本机密钥"
 	}
@@ -213,6 +217,7 @@ type Store struct {
 	hosts []Host
 	known map[string]string // host:port → SHA256 fingerprint
 	key   ssh.Signer
+	vault KeyVault
 	creds *credsFile // creds.go, read on first use
 }
 
@@ -287,9 +292,18 @@ func (s *Store) Host(id string) (Host, bool) {
 	return Host{}, false
 }
 
+func (h Host) sameLogin(other Host) bool {
+	return h.Proto() == other.Proto() && h.HostPort() == other.HostPort() && h.User == other.User && h.Auth == other.Auth
+}
+
 // Save adds h, or changes the host with its ID, and returns it as kept. A port typed with the address
 // (example.com:2222, [2001:db8::1]:2222) goes before h.Port.
 func (s *Store) Save(h Host) (Host, error) {
+	return s.SaveWithPrivateKey(h, "", "")
+}
+
+// SaveWithPrivateKey saves a host and optionally replaces its login-specific key.
+func (s *Store) SaveWithPrivateKey(h Host, privateKey, passphrase string) (Host, error) {
 	h.Addr = strings.TrimSpace(h.Addr)
 	h.User = strings.TrimSpace(h.User)
 	h.Name = strings.TrimSpace(h.Name)
@@ -315,43 +329,109 @@ func (s *Store) Save(h Host) (Host, error) {
 	}
 	if h.Proto() != KindSSH {
 		h.Auth = "password"
-	} else if h.Auth != "password" {
+	} else if h.Auth != "password" && h.Auth != "private" {
 		h.Auth = "key"
+	}
+	var unlocked string
+	if privateKey != "" || passphrase != "" {
+		if h.Auth != "private" || privateKey == "" {
+			return h, ErrKeyRequired
+		}
+		unlocked, err = unlockKey(privateKey, passphrase)
+		if err != nil {
+			return h, err
+		}
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if h.ID == "" {
 		var b [8]byte
-		_, _ = rand.Read(b[:])
+		if _, err := rand.Read(b[:]); err != nil {
+			return h, err
+		}
 		h.ID = hex.EncodeToString(b[:])
-		s.hosts = append(s.hosts, h)
-	} else {
-		found := false
-		for i := range s.hosts {
-			if s.hosts[i].ID == h.ID {
-				s.hosts[i], found = h, true
+	}
+	var old Host
+	index := -1
+	for i, v := range s.hosts {
+		if v.ID == h.ID {
+			old = v
+			index = i
+			break
+		}
+	}
+	h.KeyRef = ""
+	if h.Auth == "private" {
+		if s.vault == nil {
+			return h, ErrKeyStorage
+		}
+		if unlocked == "" {
+			if !old.sameLogin(h) || old.KeyRef == "" || s.vault.ReadKey(old.keySlot()) == "" {
+				return h, ErrKeyRequired
+			}
+			h.KeyRef = old.KeyRef
+		} else {
+			var ref [16]byte
+			if _, err := rand.Read(ref[:]); err != nil {
+				return h, err
+			}
+			h.KeyRef = hex.EncodeToString(ref[:])
+			if !s.vault.WriteKey(h.keySlot(), unlocked) {
+				return h, ErrKeyStorage
 			}
 		}
-		if !found {
-			s.hosts = append(s.hosts, h)
-		}
 	}
-	return h, s.saveLocked()
+	if index < 0 {
+		s.hosts = append(s.hosts, h)
+	} else {
+		if !old.sameLogin(h) {
+			err = s.setPasswordLocked(h.ID, "")
+		}
+		s.hosts[index] = h
+	}
+	if err == nil {
+		err = s.saveLocked()
+	}
+	if err != nil {
+		if index < 0 {
+			s.hosts = s.hosts[:len(s.hosts)-1]
+		} else {
+			s.hosts[index] = old
+		}
+		if unlocked != "" {
+			s.vault.WriteKey(h.keySlot(), "")
+		}
+		return h, err
+	}
+	if old.KeyRef != "" && old.KeyRef != h.KeyRef && s.vault != nil {
+		s.vault.WriteKey(old.keySlot(), "")
+	}
+	return h, nil
 }
 
-// Remove forgets the server with id, and its password.
+// Remove forgets the server and its login-specific credentials.
 func (s *Store) Remove(id string) error {
-	_ = s.SetPassword(id, "")
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	out := s.hosts[:0]
-	for _, h := range s.hosts {
+	for i, h := range s.hosts {
 		if h.ID != id {
-			out = append(out, h)
+			continue
 		}
+		if err := s.setPasswordLocked(id, ""); err != nil {
+			return err
+		}
+		before := s.hosts
+		s.hosts = append(before[:i:i], before[i+1:]...)
+		if err := s.saveLocked(); err != nil {
+			s.hosts = before
+			return err
+		}
+		if h.KeyRef != "" && s.vault != nil {
+			s.vault.WriteKey(h.keySlot(), "")
+		}
+		break
 	}
-	s.hosts = out
-	return s.saveLocked()
+	return nil
 }
 
 // Forget drops the trusted key of h's server, for one whose key changed on purpose.
@@ -455,6 +535,12 @@ func (s *Store) Dial(ctx context.Context, h Host, o Options) (*Session, error) {
 				}
 				return ans, nil
 			}))
+	} else if h.Auth == "private" {
+		signer, err := s.privateSigner(h)
+		if err != nil {
+			return nil, err
+		}
+		methods = append(methods, ssh.PublicKeys(signer))
 	} else {
 		signers := func() ([]ssh.Signer, error) {
 			var out []ssh.Signer
@@ -527,7 +613,7 @@ func (s *Store) Dial(ctx context.Context, h Host, o Options) (*Session, error) {
 		}
 		if strings.Contains(err.Error(), "unable to authenticate") {
 			if h.Auth == "password" && !typed {
-				_ = s.SetPassword(h.ID, "") // the password kept is no longer right
+				_ = s.setDialPassword(h, "") // the password kept is no longer right
 				return nil, ErrNeedPassword
 			}
 			return nil, ErrAuth
@@ -535,7 +621,7 @@ func (s *Store) Dial(ctx context.Context, h Host, o Options) (*Session, error) {
 		return nil, err
 	}
 	if typed && o.Remember && h.Auth == "password" {
-		_ = s.SetPassword(h.ID, o.Password)
+		_ = s.setDialPassword(h, o.Password)
 	}
 	client := ssh.NewClient(cc, chans, reqs)
 	sess, err := openShell(client, o.Cols, o.Rows)

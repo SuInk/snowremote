@@ -41,6 +41,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -60,6 +61,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.WindowInsets
 
@@ -68,6 +70,7 @@ import androidx.compose.foundation.layout.WindowInsets
 class TerminalHandle(val emulator: TerminalEmulator, val send: (ByteArray) -> Unit) {
     var version by mutableIntStateOf(0)
     var ctrl by mutableStateOf(false)
+    var alt by mutableStateOf(false)
     internal var input: TermInputView? = null
 
     fun type(s: String) {
@@ -77,12 +80,38 @@ class TerminalHandle(val emulator: TerminalEmulator, val send: (ByteArray) -> Un
             t = controlOf(t[0])?.toString() ?: t
             ctrl = false
         }
+        if (alt) {
+            alt = false
+            ctrl = false
+            send(("\u001b" + t).toByteArray())
+            return
+        }
         send(t.toByteArray())
     }
 
     fun key(seq: String) {
+        var out = seq
+        if (alt && !out.startsWith("\u001b")) {
+            out = "\u001b" + out
+        }
         ctrl = false
-        send(seq.toByteArray())
+        alt = false
+        send(out.toByteArray())
+    }
+
+    fun arrow(code: Char) {
+        if (alt) {
+            alt = false
+            ctrl = false
+            send("\u001b[1;3$code".toByteArray())
+            return
+        }
+        if (ctrl) {
+            ctrl = false
+            send("\u001b[1;5$code".toByteArray())
+            return
+        }
+        key(emulator.arrow(code))
     }
 
     /// Types the text the phone has copied.
@@ -162,7 +191,7 @@ fun TerminalView(handle: TerminalHandle, modifier: Modifier = Modifier, hold: Bo
     val up = remember(handle) { floatArrayOf(0f) }
     val emu = handle.emulator
 
-    Box(modifier.background(Color.Black)) {
+    Box(modifier.background(TermBgColor)) {
         // Takes the typing: a 1-pixel view the keyboard talks to.
         AndroidView(
             factory = { ctx -> TermInputView(ctx) },
@@ -258,7 +287,7 @@ fun TerminalView(handle: TerminalHandle, modifier: Modifier = Modifier, hold: Bo
                         }
                     }
                     if (emu.cursorVisible && off == 0) {
-                        bgPaint.color = 0x99E5E5E5.toInt()
+                        bgPaint.color = 0xB37AA2F7.toInt()
                         val cx = emu.cursorX * cellW
                         val cy = emu.cursorY * cellH
                         nc.drawRect(cx, cy, cx + cellW, cy + cellH, bgPaint)
@@ -269,12 +298,12 @@ fun TerminalView(handle: TerminalHandle, modifier: Modifier = Modifier, hold: Bo
             }
         }
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-            DropdownMenuItem(text = { Text("粘贴") }, onClick = {
+            DropdownMenuItem(text = { Text(com.anyremote.app.core.say("粘贴", "Paste")) }, onClick = {
                 menu = false
                 scroll = 0
                 handle.paste(context)
             })
-            if (scroll > 0) DropdownMenuItem(text = { Text("回到底部") }, onClick = { menu = false; scroll = 0 })
+            if (scroll > 0) DropdownMenuItem(text = { Text(com.anyremote.app.core.say("回到底部", "Jump to bottom")) }, onClick = { menu = false; scroll = 0 })
         }
     }
 }
@@ -290,8 +319,13 @@ internal fun terminalUp(now: Float, row: Int, line: Float, height: Float, shown:
 }
 
 /// The size of a terminal's text, kept on the phone: the computer's terminals and SSH servers alike.
-enum class TerminalFont(val sp: Int, val title: String) {
-    SMALL(11, "小"), MEDIUM(13, "中"), LARGE(16, "大");
+enum class TerminalFont(val sp: Int, val zhTitle: String, val enTitle: String) {
+    SMALL(11, "小", "11sp"),
+    MEDIUM(13, "中", "13sp"),
+    LARGE(16, "大", "16sp"),
+    EXTRA_LARGE(18, "特大", "18sp");
+
+    val title: String get() = com.anyremote.app.core.say(zhTitle, enTitle)
 
     companion object {
         private const val KEY = "terminalFontSize"
@@ -312,36 +346,57 @@ enum class TerminalFont(val sp: Int, val title: String) {
     }
 }
 
-/// Esc, Tab, Ctrl and the arrows, which the phone keyboard doesn't have; above the keyboard. With
+val TermBgColor = Color(0xFF0E1014)
+val TermChromeColor = Color(0xFF15181E)
+
+private val FUNCTION_KEYS = listOf(
+    "\u001bOP", "\u001bOQ", "\u001bOR", "\u001bOS",
+    "\u001b[15~", "\u001b[17~", "\u001b[18~", "\u001b[19~",
+    "\u001b[20~", "\u001b[21~", "\u001b[23~", "\u001b[24~",
+)
+
+/// Esc, Tab, Ctrl, Alt and the arrows, which the phone keyboard doesn't have; above the keyboard. With
 /// [pinned], what is at its end stays there while the keys are swiped, in place of the keyboard key.
 @Composable
 fun TerminalKeyBar(handle: TerminalHandle, modifier: Modifier = Modifier, pinned: (@Composable RowScope.() -> Unit)? = null) {
-    Row(modifier.fillMaxWidth().background(Color(0xFF1C1C1E)), verticalAlignment = Alignment.CenterVertically) {
-        TerminalKeys(handle, Modifier.weight(1f), keyboardKey = pinned == null)
-        pinned?.invoke(this)
+    androidx.compose.foundation.layout.Column(modifier.fillMaxWidth().background(TermChromeColor)) {
+        Box(Modifier.fillMaxWidth().height(0.5.dp).background(Color.White.copy(alpha = 0.08f)))
+        Row(Modifier.fillMaxWidth().height(42.dp), verticalAlignment = Alignment.CenterVertically) {
+            TerminalKeys(handle, Modifier.weight(1f), keyboardKey = pinned == null)
+            if (pinned != null) {
+                Box(Modifier.padding(vertical = 10.dp).size(width = 0.5.dp, height = 22.dp).background(Color.White.copy(alpha = 0.08f)))
+                pinned.invoke(this)
+            }
+        }
     }
 }
 
 @Composable
 private fun TerminalKeys(handle: TerminalHandle, modifier: Modifier, keyboardKey: Boolean) {
-    val emu = handle.emulator
     Row(
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
             .horizontalScroll(rememberScrollState())
-            .padding(horizontal = 8.dp, vertical = 6.dp),
+            .padding(horizontal = 8.dp),
     ) {
         Key("Esc") { handle.key("\u001b") }
         Key("Tab") { handle.key("\t") }
         Key("Ctrl", active = handle.ctrl) { handle.ctrl = !handle.ctrl }
-        Key("←") { handle.key(emu.arrow('D')) }
-        Key("↑") { handle.key(emu.arrow('A')) }
-        Key("↓") { handle.key(emu.arrow('B')) }
-        Key("→") { handle.key(emu.arrow('C')) }
+        Key("Alt", active = handle.alt) { handle.alt = !handle.alt }
+        RepeatKey("←") { handle.arrow('D') }
+        RepeatKey("↑") { handle.arrow('A') }
+        RepeatKey("↓") { handle.arrow('B') }
+        RepeatKey("→") { handle.arrow('C') }
         Key("↩") { handle.key("\r") }
         Key("^C") { handle.key("\u0003") }
-        for (s in listOf("|", "/", "-", "~", ":")) Key(s) { handle.type(s) }
+        Key("^D") { handle.key("\u0004") }
+        for (s in listOf("|", "/", "-", "~", ":", "_", "$")) Key(s) { handle.type(s) }
+        Key("Home") { handle.key("\u001b[H") }
+        Key("End") { handle.key("\u001b[F") }
+        Key("PgUp") { handle.key("\u001b[5~") }
+        Key("PgDn") { handle.key("\u001b[6~") }
+        FUNCTION_KEYS.forEachIndexed { i, seq -> Key("F${i + 1}") { handle.key(seq) } }
         if (keyboardKey) Key("⌨") { handle.showKeyboard() }
     }
 }
@@ -349,25 +404,63 @@ private fun TerminalKeys(handle: TerminalHandle, modifier: Modifier, keyboardKey
 @Composable
 private fun Key(label: String, active: Boolean = false, onClick: () -> Unit) {
     Surface(
-        shape = RoundedCornerShape(8.dp),
-        color = if (active) MaterialTheme.colorScheme.primary else Color(0xFF3A3A3C),
-        modifier = Modifier.height(36.dp).widthIn(min = 40.dp).clickable(onClick = onClick),
+        shape = RoundedCornerShape(7.dp),
+        color = if (active) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.09f),
+        border = if (active) null else androidx.compose.foundation.BorderStroke(0.5.dp, Color.White.copy(alpha = 0.08f)),
+        modifier = Modifier.height(30.dp).widthIn(min = 34.dp).clickable(onClick = onClick),
     ) {
-        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp)) {
-            Text(label, color = Color.White, fontSize = 15.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Medium)
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 7.dp)) {
+            Text(label, color = Color.White.copy(alpha = 0.92f), fontSize = 13.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Medium)
         }
     }
 }
 
-// region Colours
+@Composable
+private fun RepeatKey(label: String, onStep: () -> Unit) {
+    val currentStep by rememberUpdatedState(onStep)
+    val scope = rememberCoroutineScope()
+    Surface(
+        shape = RoundedCornerShape(7.dp),
+        color = Color.White.copy(alpha = 0.09f),
+        border = androidx.compose.foundation.BorderStroke(0.5.dp, Color.White.copy(alpha = 0.08f)),
+        modifier = Modifier
+            .height(30.dp)
+            .widthIn(min = 34.dp)
+            .pointerInput(Unit) {
+                detectTapGestures(
+                    onPress = {
+                        currentStep()
+                        val job = scope.launch {
+                            delay(360)
+                            while (true) {
+                                currentStep()
+                                delay(65)
+                            }
+                        }
+                        try {
+                            tryAwaitRelease()
+                        } finally {
+                            job.cancel()
+                        }
+                    },
+                )
+            },
+    ) {
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 7.dp)) {
+            Text(label, color = Color.White.copy(alpha = 0.92f), fontSize = 13.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold)
+        }
+    }
+}
 
-private const val DEFAULT_FG = 0xFFE5E5E5.toInt()
-private const val DEFAULT_BG = 0xFF000000.toInt()
+// region Colours (Tokyo-Night / Ghostty low-glare palette matching iOS TerminalTheme)
+
+private const val DEFAULT_FG = 0xFFE6EAF0.toInt()
+private const val DEFAULT_BG = 0xFF0E1014.toInt()
 
 private val PALETTE = IntArray(256).also { p ->
     val base = intArrayOf(
-        0x000000, 0xCD3131, 0x0DBC79, 0xE5E510, 0x2472C8, 0xBC3FBC, 0x11A8CD, 0xE5E5E5,
-        0x666666, 0xF14C4C, 0x23D18B, 0xF5F543, 0x3B8EEA, 0xD670D6, 0x29B8DB, 0xFFFFFF,
+        0x24283B, 0xF7768E, 0x9ECE6A, 0xE0AF68, 0x7AA2F7, 0xBB9AF7, 0x7DCFFF, 0xC0CAF5,
+        0x565F89, 0xFF899D, 0xB9F27C, 0xFFCC7A, 0x8DB6FF, 0xCCA8FF, 0x9CE0FF, 0xEDF1FA,
     )
     for (i in 0 until 16) p[i] = base[i]
     val steps = intArrayOf(0, 95, 135, 175, 215, 255)

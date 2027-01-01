@@ -3,6 +3,7 @@ import Network
 import SwiftTerm
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 /// Network location of an RDP, VNC, or SSH server, inferred from its address.
 enum ServerRoute: String, CaseIterable {
@@ -189,6 +190,24 @@ private struct ServerPresenter: ViewModifier {
     }
 }
 
+/// Lives only for this presentation. Passwords never enter the Codable host or navigation history.
+final class ServerLaunch: Identifiable {
+    let host: SSHHost
+    let remember: Bool
+    private var password: String
+
+    init(host: SSHHost, password: String = "", remember: Bool = true) {
+        self.host = host
+        self.password = password
+        self.remember = remember
+    }
+
+    func takePassword() -> String {
+        defer { password = "" }
+        return password
+    }
+}
+
 /// A computer opened over its own screen sharing or SSH (ConnectWay), from whichever view is on top.
 struct PickedServer: ViewModifier {
     @EnvironmentObject private var model: AppModel
@@ -197,13 +216,14 @@ struct PickedServer: ViewModifier {
     func body(content: Content) -> some View {
         content
             .sheet(item: Binding(get: { active ? model.serverDraft : nil }, set: { if active { model.serverDraft = $0 } })) { h in
-                SSHHostEditor(host: h) { kept in
-                    // Once this sheet is gone.
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { model.serverShown = kept }
-                }
+                SSHHostEditor(host: h, connectOnSave: true)
             }
-            .fullScreenCover(item: Binding(get: { active ? model.serverShown : nil }, set: { if active { model.serverShown = $0 } })) { h in
-                if h.isDesktop { RemoteDesktopScreen(host: h, core: model.core) } else { SSHTerminalScreen(host: h, core: model.core) }
+            .fullScreenCover(item: Binding(get: { active ? model.serverShown : nil }, set: { if active { model.serverShown = $0 } })) { launch in
+                if launch.host.isDesktop {
+                    RemoteDesktopScreen(host: launch.host, core: model.core, launch: launch)
+                } else {
+                    SSHTerminalScreen(host: launch.host, core: model.core, launch: launch)
+                }
             }
     }
 }
@@ -355,7 +375,8 @@ struct SSHHostEditor: View {
     @State private var original: SSHHost
     var allowSnowRemote: Bool = false
     var title: String? = nil
-    var saved: (SSHHost) -> Void = { _ in }
+    let connectOnSave: Bool
+    @State private var remember = true
     @State private var name: String
     @State private var addr: String
     @State private var port: String
@@ -368,19 +389,21 @@ struct SSHHostEditor: View {
     @State private var triedSnowRemote = false
     /// The name of the key an ssh command pasted signs in with.
     @State private var keyFile = ""
+    @State private var privateKey = ""
+    @State private var passphrase = ""
 
-    init(host: SSHHost, allowSnowRemote: Bool = false, title: String? = nil, saved: @escaping (SSHHost) -> Void = { _ in }) {
+    init(host: SSHHost, allowSnowRemote: Bool = false, title: String? = nil, connectOnSave: Bool = false) {
         _original = State(initialValue: host)
         self.allowSnowRemote = allowSnowRemote
         self.title = title
-        self.saved = saved
+        self.connectOnSave = connectOnSave
         let initialKind = (allowSnowRemote && host.id.isEmpty) ? "snowremote" : host.kind
         _name = State(initialValue: host.name)
         _addr = State(initialValue: host.addr)
         _kind = State(initialValue: initialKind)
         _port = State(initialValue: host.port > 0 && host.port != Self.defaultPort(initialKind) ? String(host.port) : "")
         _user = State(initialValue: host.user)
-        _auth = State(initialValue: host.auth == "password" ? "password" : "key")
+        _auth = State(initialValue: host.id.isEmpty ? "password" : host.auth)
     }
 
     private var isNew: Bool { original.id.isEmpty }
@@ -392,9 +415,9 @@ struct SSHHostEditor: View {
     }
 
     private var passwordHint: String {
-        var lines = ["填写的密码将保存在本机钥匙串中。"]
-        if kind == "rdp" { lines.append("请使用 Windows 账户密码，不能用 PIN 码。") }
-        if hasPassword && !sameLogin { lines.append("登录信息已更改，保存后会清除原密码。") }
+        var lines: [String] = []
+        if kind == "rdp" { lines.append(say("请使用 Windows 账户密码，不能用 PIN 码。", "Use your Windows account password, not your PIN.")) }
+        if hasPassword && !sameLogin { lines.append(say("登录信息已更改，保存后会清除原密码。", "Saving these changes removes the previous password.")) }
         return lines.joined(separator: "\n")
     }
 
@@ -428,13 +451,21 @@ struct SSHHostEditor: View {
                 } footer: {
                     switch kind {
                     case "snowremote": Text("输入已打开 SnowRemote 的电脑 IP 或域名（支持局域网、系统 Tailscale 100.x、MagicDNS 等）。")
-                    case "vnc": Text("远程桌面：支持 macOS「屏幕共享」、Linux VNC 及树莓派。")
-                    case "rdp": Text("远程桌面：支持 Windows 远程桌面（默认端口 3389）。")
-                    default: Text("无需在目标主机安装 SnowRemote，开启 SSH 服务即可连接。")
+                    case "vnc": Text(say("远程桌面：支持 macOS「屏幕共享」、Linux VNC 及树莓派。", "Connect to macOS Screen Sharing or a VNC server."))
+                    case "rdp": Text(say("远程桌面：支持 Windows 远程桌面（默认端口 3389）。", "Connect to Windows Remote Desktop (default port 3389)."))
+                    default: Text(say("无需在目标主机安装 SnowRemote，开启 SSH 服务即可连接。", "Enable SSH on the remote computer to connect."))
                     }
                 }
                 Section {
-                    field("地址", kind == "snowremote" ? "100.101.102.103 或 192.168.1.20" : "192.168.1.20 或 example.com", $addr)
+                    if kind == "ssh" {
+                        Picker(say("认证方式", "Authentication"), selection: $auth) {
+                            Text(say("本机密钥", "Local key")).tag("key")
+                            Text(say("密码", "Password")).tag("password")
+                            Text(say("私钥", "Private key")).tag("private")
+                        }
+                        .pickerStyle(.menu)
+                    }
+                    field(say("地址", "Address"), kind == "snowremote" ? "100.101.102.103 或 192.168.1.20" : "192.168.1.20 或 example.com", $addr)
                         .keyboardType(.URL)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
@@ -444,18 +475,19 @@ struct SSHHostEditor: View {
                             if kind == "ssh", new.count > old.count + 3 { takeCommand() } // pasted, not typed
                         }
                     if kind != "snowremote" {
-                        field("端口", String(Self.defaultPort(kind)), $port)
+                        field(say("端口", "Port"), String(Self.defaultPort(kind)), $port)
                             .keyboardType(.numberPad)
-                        field("用户名", kind == "vnc" ? "连接 Mac 必填" : "必填", $user)
+                        field(say("用户名", "Username"), kind == "vnc" ? say("连接 Mac 必填", "Required for Mac") : say("必填", "Required"), $user)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
                             .textContentType(.username)
-                        if kind == "rdp" || kind == "vnc" {
-                            DesktopPasswordField(prompt: hasPassword && sameLogin ? "留空保留已存密码" : "可在连接时输入",
-                                                 password: $password)
+                        if kind != "ssh" {
+                            passwordFields
                         }
                     }
-                    field("名称", "选填", $name)
+                    if kind != "ssh" {
+                        nameField
+                    }
                 } footer: {
                     if kind == "snowremote" {
                         if snowRemoteBusy, !model.connection.approvalCode.isEmpty {
@@ -468,10 +500,10 @@ struct SSHHostEditor: View {
                             Text("连接成功后会自动记住该电脑。")
                         }
                     } else if kind == "ssh" {
-                        if !keyFile.isEmpty {
-                            Text("该命令指定了密钥 \(keyFile)，请先在「凭证」中导入该私钥。").foregroundStyle(.orange)
+                        if !keyFile.isEmpty && auth == "private" && privateKey.isEmpty {
+                            Text(say("请导入命令指定的私钥 \(keyFile)。", "Import the specified private key \(keyFile).")).foregroundStyle(.orange)
                         } else if isNew {
-                            Text("可以直接粘贴整条 ssh 命令")
+                            Text(say("可以直接粘贴整条 ssh 命令", "You can paste an SSH command here."))
                         }
                     } else {
                         Text(passwordHint)
@@ -479,31 +511,29 @@ struct SSHHostEditor: View {
                 }
 
                 if kind == "ssh" {
-                Section {
-                    Picker("登录方式", selection: $auth) {
-                        Text("本机密钥").tag("key")
-                        Text("密码").tag("password")
+                    if auth == "key" {
+                        Section {
+                            SSHPublicKeyView(key: model.sshPublicKey, compact: true)
+                        } header: {
+                            Text(say("本机公钥", "Local public key"))
+                        } footer: {
+                            Text(say("将公钥添加到服务器的 ~/.ssh/authorized_keys", "Add this key to ~/.ssh/authorized_keys on the server."))
+                        }
+                    } else if auth == "private" {
+                        ServerPrivateKeyFields(key: $privateKey, passphrase: $passphrase,
+                                               existing: original.auth == "private" && sameLogin, error: $error)
+                    } else {
+                        Section {
+                            passwordFields
+                        } header: {
+                            Text(say("登录密码", "Login password"))
+                        } footer: {
+                            Text(remember ? say("登录成功后在本机保存密码。", "Saved on this device after sign-in.") : say("本次输入的密码不会保存。", "This password won’t be saved."))
+                        }
                     }
-                    .pickerStyle(.segmented)
-                    .listRowBackground(Color.clear)
-                    .listRowInsets(EdgeInsets())
-                } header: {
-                    Text("登录方式")
-                } footer: {
-                    if auth == "password" {
-                        Text("连接时输入，可以选择记住。")
-                    }
-                }
-
-                if auth == "key" {
                     Section {
-                        SSHPublicKeyView(key: model.sshPublicKey)
-                    } header: {
-                        Text("本机公钥")
-                    } footer: {
-                        Text("将以上公钥添加到服务器的 ~/.ssh/authorized_keys")
+                        nameField
                     }
-                }
                 }
 
                 if let error {
@@ -513,13 +543,21 @@ struct SSHHostEditor: View {
                     }
                 }
             }
-            .navigationTitle(title ?? (isNew ? (allowSnowRemote ? "手动添加" : "添加电脑") : "编辑"))
+            .navigationTitle(title ?? (isNew ? (allowSnowRemote ? say("手动添加", "Add manually") : say("添加电脑", "Add computer")) : say("编辑", "Edit")))
             .onAppear {
                 guard !isNew else { return }
                 hasPassword = (original.isDesktop && Keychain.contains(original.desktopPasswordKey))
                     || SSHSavedPassword.remembered(in: model.core).contains { $0.id == original.id }
             }
+            .onChange(of: auth) { _, _ in
+                password = ""
+                privateKey = ""
+                passphrase = ""
+                error = nil
+            }
             .onChange(of: kind) { _, _ in
+                privateKey = ""
+                passphrase = ""
                 password = ""
                 error = nil
                 triedSnowRemote = false
@@ -532,13 +570,13 @@ struct SSHHostEditor: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
+                    Button(say("取消", "Cancel")) { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     if snowRemoteBusy {
                         ProgressView()
                     } else {
-                        Button(kind == "snowremote" ? "连接" : (isNew ? "添加" : "保存")) { save() }
+                        Button(saveTitle) { save() }
                             .disabled(addr.trimmingCharacters(in: .whitespaces).isEmpty
                                 || (kind != "snowremote" && kind != "vnc" && user.trimmingCharacters(in: .whitespaces).isEmpty))
                     }
@@ -565,7 +603,23 @@ struct SSHHostEditor: View {
         if t.port > 0 { port = t.port == Self.defaultPort(kind) ? "" : String(t.port) }
         if !t.user.isEmpty { user = t.user }
         keyFile = t.key_file
-        if !keyFile.isEmpty { auth = "key" }
+        if !keyFile.isEmpty { auth = "private" }
+    }
+
+    private var nameField: some View {
+        field(say("名称", "Name"), say("选填", "Optional"), $name)
+    }
+
+    @ViewBuilder private var passwordFields: some View {
+        DesktopPasswordField(prompt: hasPassword && sameLogin ? say("留空保留已存密码", "Keep saved password") : say("可在连接时输入", "Enter now or later"),
+                             password: $password)
+        Toggle(say("记住密码", "Remember password"), isOn: $remember)
+    }
+
+    private var saveTitle: String {
+        if kind == "snowremote" { return say("连接", "Connect") }
+        if !password.isEmpty || !privateKey.isEmpty { return say("保存并连接", "Save & connect") }
+        return isNew ? say("添加", "Add") : say("保存", "Save")
     }
 
     private func save() {
@@ -593,7 +647,8 @@ struct SSHHostEditor: View {
         h.user = user.trimmingCharacters(in: .whitespaces)
         h.auth = kind == "ssh" ? auth : "password"
         h.kind = kind
-        if let msg = model.saveSSHHost(h, saved: finishSaving) {
+        if let msg = model.saveServer(h, privateKey: h.auth == "private" ? privateKey : "",
+                                       passphrase: h.auth == "private" ? passphrase : "", saved: finishSaving) {
             error = msg
         }
     }
@@ -605,46 +660,124 @@ struct SSHHostEditor: View {
             if hasPassword { model.core?.setSSHPassword(kept.id, password: "") }
             hasPassword = false
         }
-        if kept.isDesktop && !password.isEmpty {
-            guard Keychain.set(kept.desktopPasswordKey, password, deviceOnly: true) else {
-                original = kept // retry this record, even if the initial save assigned a new ID
-                error = "电脑已保存，密码未能写入钥匙串。可重试或留空后在连接时输入。"
-                return
-            }
-            if hasPassword { model.core?.setSSHPassword(kept.id, password: "") }
-        }
+        let secret = kept.auth == "password" || kept.isDesktop ? password : ""
+        let suppliedKey = kept.auth == "private" && !privateKey.isEmpty
         password = ""
-        saved(kept)
+        privateKey = ""
+        passphrase = ""
         dismiss()
+        if connectOnSave || !secret.isEmpty || suppliedKey {
+            let launch = ServerLaunch(host: kept, password: secret, remember: remember)
+            // Present after the editor sheet has dismissed.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { model.serverShown = launch }
+        }
+    }
+}
+
+private struct ServerPrivateKeyFields: View {
+    @Binding var key: String
+    @Binding var passphrase: String
+    let existing: Bool
+    @Binding var error: String?
+    @State private var picking = false
+
+    var body: some View {
+        Section {
+            HStack {
+                Button { accept(UIPasteboard.general.string) } label: {
+                    Label(say("粘贴私钥", "Paste key"), systemImage: "doc.on.clipboard")
+                }
+                Spacer()
+                Button { picking = true } label: {
+                    Label(say("从文件导入", "Import file"), systemImage: "folder")
+                }
+            }
+            .buttonStyle(.borderless)
+            if !key.isEmpty {
+                HStack {
+                    Label(say("已填写私钥", "Key supplied"), systemImage: "key")
+                    Spacer()
+                    Button(say("清除", "Clear")) { key = ""; passphrase = ""; error = nil }
+                }
+            }
+            SecureField(say("私钥口令（选填）", "Passphrase (optional)"), text: $passphrase)
+                .disabled(key.isEmpty)
+        } header: {
+            Text(say("私钥", "Private key"))
+        } footer: {
+            Text(existing && key.isEmpty
+                 ? say("留空保留此服务器的私钥。", "Leave empty to keep the saved private key.")
+                 : say("支持 OpenSSH 和 PEM。私钥保存在本机钥匙串中，仅用于此服务器。", "OpenSSH or PEM. Saved in this device’s Keychain for this server only."))
+        }
+        .fileImporter(isPresented: $picking, allowedContentTypes: [.data, .text]) { result in
+            guard case let .success(url) = result else { return }
+            let open = url.startAccessingSecurityScopedResource()
+            defer { if open { url.stopAccessingSecurityScopedResource() } }
+            guard let file = try? FileHandle(forReadingFrom: url) else { accept(nil); return }
+            defer { try? file.close() }
+            let data = try? file.read(upToCount: 65537)
+            accept(data.flatMap { String(data: $0, encoding: .utf8) })
+        }
+    }
+
+    private func accept(_ text: String?) {
+        key = ""
+        passphrase = ""
+        guard let text, text.utf8.count <= 65536, text.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("-----BEGIN ") else {
+            error = say("请提供完整的 OpenSSH 或 PEM 私钥（最多 64 KB）。", "Choose an OpenSSH or PEM private key up to 64 KB.")
+            return
+        }
+        key = text
+        error = nil
     }
 }
 
 /// This phone's public key, to select or copy.
 struct SSHPublicKeyView: View {
     let key: String
+    var compact = false
     @State private var copied = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(key.isEmpty ? "正在生成公钥…" : key)
-                .font(.system(.footnote, design: .monospaced))
-                .foregroundStyle(key.isEmpty ? Color.secondary : Color.primary)
-                .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
-            Button {
-                UIPasteboard.general.string = key
-                copied = true
-                Task {
-                    try? await Task.sleep(for: .seconds(2))
-                    copied = false
-                }
-            } label: {
-                Label(copied ? "已复制" : "复制", systemImage: copied ? "checkmark" : "doc.on.doc")
+        if compact && !key.isEmpty {
+            let parts = key.split(whereSeparator: { $0.isWhitespace })
+            HStack {
+                Text(String(parts.first ?? "").replacingOccurrences(of: "ssh-", with: "").uppercased())
+                    .font(.subheadline.weight(.medium))
+                Spacer()
+                copyButton
             }
-            .buttonStyle(.borderless)
-            .disabled(key.isEmpty)
+            Text(parts.prefix(2).joined(separator: " "))
+                .font(.system(.footnote, design: .monospaced))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+        } else {
+            VStack(alignment: .leading, spacing: 10) {
+                Text(key.isEmpty ? say("正在生成公钥…", "Generating public key…") : key)
+                    .font(.system(.footnote, design: .monospaced))
+                    .foregroundStyle(key.isEmpty ? Color.secondary : Color.primary)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                copyButton
+            }
+            .padding(.vertical, 4)
         }
-        .padding(.vertical, 4)
+    }
+
+    private var copyButton: some View {
+        Button {
+            UIPasteboard.general.string = key
+            copied = true
+            Task {
+                try? await Task.sleep(for: .seconds(2))
+                copied = false
+            }
+        } label: {
+            Label(copied ? say("已复制", "Copied") : (compact ? say("复制公钥", "Copy public key") : say("复制", "Copy")), systemImage: copied ? "checkmark" : "doc.on.doc")
+        }
+        .buttonStyle(.borderless)
+        .disabled(key.isEmpty)
     }
 }
 
@@ -672,9 +805,23 @@ final class SSHSession: NSObject, ObservableObject {
     /// The server's usage, every few seconds while connected.
     @Published var stats: SSHStats?
     private var statsTask: Task<Void, Never>?
-    let host: SSHHost
+    @Published private(set) var host: SSHHost
     private let core: MobilecoreCore?
     weak var view: TerminalView?
+    /// Sticky Ctrl modifier for the next key typed.
+    @Published var control = false {
+        didSet { if view?.controlModifier != control { view?.controlModifier = control } }
+    }
+    /// Sticky Alt/Meta (ESC-prefix) modifier for the next key typed.
+    @Published var alt = false
+    /// Whether taps in the terminal report mouse coordinates to TUIs (tmux, htop, vim).
+    @Published var mouse = true {
+        didSet { view?.allowMouseReporting = mouse }
+    }
+    /// Remote shell's OSC window title or working directory when reported.
+    @Published private(set) var shellTitle = ""
+    @Published private(set) var cols = 80
+    @Published private(set) var rows = 24
     /// Each OpenSSH gets its own number; output and closings of an older one are ignored.
     private var attempt = 0
     /// What the core said of this attempt's connection before openSSH returned.
@@ -682,12 +829,80 @@ final class SSHSession: NSObject, ObservableObject {
     private var leaving = false
     /// The password just typed, until the fingerprint asked about after it is answered. Never kept.
     private var typed: (password: String, remember: Bool)?
-    private var cols = 80
-    private var rows = 24
 
     init(host: SSHHost, core: MobilecoreCore?) {
         self.host = host
         self.core = core
+    }
+
+    /// Switches to another saved SSH server in place without dismissing the full-screen terminal.
+    func switchHost(_ next: SSHHost) {
+        guard next.id != host.id, !next.isDesktop else { return }
+        stopStats()
+        stats = nil
+        shellTitle = ""
+        control = false
+        alt = false
+        typed = nil
+        host = next
+        view?.feed(text: "\u{1b}c")
+        connect()
+    }
+
+    func keyboard(_ up: Bool) {
+        if up { _ = view?.becomeFirstResponder() } else { _ = view?.resignFirstResponder() }
+    }
+
+    func sendKey(_ seq: String) {
+        var payload = seq
+        if alt, !payload.hasPrefix("\u{1b}") {
+            payload = "\u{1b}" + payload
+        }
+        control = false
+        alt = false
+        view?.send(txt: payload)
+    }
+
+    /// Typed as on the keyboard so sticky Ctrl or Alt modifiers apply.
+    func typeText(_ s: String) {
+        if alt {
+            alt = false
+            control = false
+            view?.send(txt: "\u{1b}" + s)
+            return
+        }
+        view?.insertText(s)
+    }
+
+    func arrow(_ code: String) {
+        guard let view else { return }
+        if alt {
+            alt = false
+            control = false
+            view.send(txt: "\u{1b}[1;3" + code)
+            return
+        }
+        if control {
+            control = false
+            view.send(txt: "\u{1b}[1;5" + code)
+            return
+        }
+        let prefix = view.getTerminal().applicationCursor ? "\u{1b}O" : "\u{1b}["
+        sendKey(prefix + code)
+    }
+
+    func paste() {
+        control = false
+        alt = false
+        view?.paste(nil)
+    }
+
+    func runSnippet(_ command: String, execute: Bool = true) {
+        guard phase == .connected else { return }
+        control = false
+        alt = false
+        let payload = execute ? command + "\r" : command
+        core?.sshWrite(Data(payload.utf8))
     }
 
     /// Dials the server off the main thread; password and trust as the user just gave them.
@@ -787,8 +1002,8 @@ final class SSHSession: NSObject, ObservableObject {
     }
 
     /// The first dial, once the screen is up.
-    func start() {
-        if attempt == 0 { connect() }
+    func start(launch: ServerLaunch? = nil) {
+        if attempt == 0 { connect(password: launch?.takePassword() ?? "", remember: launch?.remember ?? true) }
     }
 
     private func startStats() {
@@ -870,17 +1085,30 @@ private final class SSHSink: NSObject, MobilecoreSSHSinkProtocol {
 extension SSHSession: TerminalViewDelegate {
     func send(source: TerminalView, data: ArraySlice<UInt8>) {
         guard phase == .connected else { return }
+        if alt, data.first != 0x1b {
+            var prefixed: [UInt8] = [0x1b]
+            prefixed.append(contentsOf: data)
+            DispatchQueue.main.async { [weak self] in self?.alt = false }
+            core?.sshWrite(Data(prefixed))
+            return
+        }
         core?.sshWrite(Data(data))
     }
 
     func sizeChanged(source: TerminalView, newCols: Int, newRows: Int) {
         guard TerminalView.laidOut(cols: newCols) else { return }
-        cols = newCols
-        rows = newRows
+        if cols != newCols { cols = newCols }
+        if rows != newRows { rows = newRows }
         if live { core?.sshResize(newCols, rows: newRows) }
     }
 
-    func setTerminalTitle(source: TerminalView, title: String) {}
+    func setTerminalTitle(source: TerminalView, title: String) {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        DispatchQueue.main.async { [weak self] in
+            if self?.shellTitle != trimmed { self?.shellTitle = trimmed }
+        }
+    }
+
     func hostCurrentDirectoryUpdate(source: TerminalView, directory: String?) {}
     func scrolled(source: TerminalView, position: Double) {}
 
@@ -908,11 +1136,11 @@ struct DesktopPasswordField: View {
     @Binding var password: String
 
     var body: some View {
-        LabeledContent("密码") {
+        LabeledContent(say("密码", "Password")) {
             SecureField(prompt, text: $password)
                 .textContentType(.password)
                 .multilineTextAlignment(.trailing)
-                .accessibilityLabel("密码")
+                .accessibilityLabel(say("密码", "Password"))
         }
     }
 }
@@ -921,9 +1149,9 @@ struct DesktopPasswordField: View {
 /// any change of the screen under one makes it anew.
 struct ServerPasswordPrompt: View {
     let message: String
+    @Binding var remember: Bool
     let connect: (_ password: String, _ remember: Bool) -> Void
     @State private var password = ""
-    @State private var remember = true
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -936,19 +1164,19 @@ struct ServerPasswordPrompt: View {
                 Text(message).font(.headline).multilineTextAlignment(.center)
             }
             VStack(spacing: 0) {
-                SecureField("密码", text: $password)
+                SecureField(say("密码", "Password"), text: $password)
                     .textContentType(.password)
                     .focused($focused)
                     .submitLabel(.go)
                     .onSubmit(go)
                     .frame(minHeight: 50)
                 Divider()
-                Toggle("记住密码", isOn: $remember).frame(minHeight: 50)
+                Toggle(say("记住密码", "Remember password"), isOn: $remember).frame(minHeight: 50)
             }
             .padding(.horizontal, 16)
             .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
             Button(action: go) {
-                Text("连接").font(.body.weight(.semibold)).frame(maxWidth: .infinity, minHeight: 36)
+                Text(say("连接", "Connect")).font(.body.weight(.semibold)).frame(maxWidth: .infinity, minHeight: 36)
             }
             .glassProminentButtonStyle()
             .buttonBorderShape(.capsule)
@@ -957,7 +1185,7 @@ struct ServerPasswordPrompt: View {
         .frame(maxWidth: 360)
         .padding(.horizontal, 24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color.black)
+        .background(TerminalTheme.background)
         .environment(\.colorScheme, .dark)
         .onAppear { focused = true }
     }
@@ -970,75 +1198,168 @@ struct ServerPasswordPrompt: View {
 
 private struct SSHTerminalHost: UIViewRepresentable {
     let session: SSHSession
+    let font: TerminalFont
     let hold: Bool
+    let back: () -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(session: session, back: back) }
 
     func makeUIView(context: Context) -> TerminalFrame {
+        let c = context.coordinator
         let tv = TerminalView.anyRemote(delegate: session)
+        tv.inputAccessoryView = nil // SnowRemote renders its own unified key bar & bottom dock
+        tv.allowMouseReporting = session.mouse
+        if tv.font.pointSize != CGFloat(font.rawValue) { tv.font = font.font }
         session.view = tv
+        c.watchControl(on: tv)
+        let edge = UIScreenEdgePanGestureRecognizer(target: c, action: #selector(Coordinator.swipedBack))
+        edge.edges = .left
+        tv.addGestureRecognizer(edge)
+        tv.panGestureRecognizer.require(toFail: edge)
         return TerminalFrame(tv)
     }
 
-    func updateUIView(_ frame: TerminalFrame, context: Context) { frame.hold = hold }
+    func updateUIView(_ frame: TerminalFrame, context: Context) {
+        frame.hold = hold
+        if frame.terminal.font.pointSize != CGFloat(font.rawValue) {
+            frame.terminal.font = font.font
+        }
+    }
+
+    final class Coordinator: NSObject {
+        private weak var session: SSHSession?
+        private let back: () -> Void
+        private var watching: NSObjectProtocol?
+
+        init(session: SSHSession, back: @escaping () -> Void) {
+            self.session = session
+            self.back = back
+        }
+
+        deinit { if let watching { NotificationCenter.default.removeObserver(watching) } }
+
+        func watchControl(on tv: TerminalView) {
+            watching = NotificationCenter.default.addObserver(forName: .terminalViewControlModifierReset, object: tv, queue: .main) { [weak session] _ in
+                if session?.control == true { session?.control = false }
+            }
+        }
+
+        @objc func swipedBack(_ g: UIScreenEdgePanGestureRecognizer) {
+            if g.state == .ended, g.translation(in: g.view).x > 60 { back() }
+        }
+    }
 }
 
-/// A server's shell, full screen: connecting, the prompts OpenSSH asks for, then the terminal.
+private enum SSHBottomPanel: Equatable {
+    case more
+    case quick
+    case stats
+    case servers
+}
+
+/// A server's shell, full screen: compact dark top bar, optional live stats strip, full-bleed terminal,
+/// SnowRemote capsule bottom dock when browsing, and a unified SSH key bar above the keyboard when typing.
 struct SSHTerminalScreen: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     @EnvironmentObject private var model: AppModel
     @StateObject private var session: SSHSession
     @StateObject private var voice = VoiceInput()
+    @AppStorage(TerminalFont.key) private var fontSize = TerminalFont.medium.rawValue
+    @AppStorage("sshShowStatsStrip") private var showStatsStrip = true
+    @AppStorage(SSHSnippets.key) private var snippetsRaw = ""
+
     /// The phone's keyboard is on screen.
     @State private var typing = false
     @State private var showKey = false
+    @State private var panel: SSHBottomPanel?
+    @State private var addingSnippet = false
+    @State private var snippetTitle = ""
+    @State private var snippetCommand = ""
+    @State private var copiedAddr = false
 
-    init(host: SSHHost, core: MobilecoreCore?) {
+    private let launch: ServerLaunch?
+    @State private var remember: Bool
+
+    init(host: SSHHost, core: MobilecoreCore?, launch: ServerLaunch? = nil) {
+        self.launch = launch
+        _remember = State(initialValue: launch?.remember ?? true)
         _session = StateObject(wrappedValue: SSHSession(host: host, core: core))
     }
 
     private var host: SSHHost { session.host }
+    private var sshServers: [SSHHost] { model.sshHosts.filter { !$0.isDesktop } }
+    private var snippets: [SSHSnippet] { SSHSnippets.decode(snippetsRaw) }
+
+    private func tick() { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
+
+    private func leave() {
+        session.keyboard(false)
+        dismiss()
+    }
+
+    private func togglePanel(_ target: SSHBottomPanel) {
+        tick()
+        withAnimation(Bounce.panel) {
+            panel = (panel == target) ? nil : target
+        }
+    }
 
     var body: some View {
-        NavigationStack {
-            SSHTerminalHost(session: session, hold: typing || voice.phase != .idle)
-                .background(Color.black)
-                .ignoresSafeArea(.container, edges: voice.phase == .idle ? .bottom : [])
-                .safeAreaInset(edge: .top, spacing: 0) {
-                    if session.phase == .connected, let st = session.stats {
-                        SSHStatsStrip(stats: st)
-                    }
+        VStack(spacing: 0) {
+            topBar
+            Rectangle().fill(Color.white.opacity(0.08)).frame(height: 0.5)
+            if showStatsStrip, session.phase == .connected, let st = session.stats, st.hasLiveMetrics {
+                SSHStatsStrip(stats: st) {
+                    if typing { session.keyboard(false) }
+                    togglePanel(.stats)
                 }
-                .safeAreaInset(edge: .bottom, spacing: 0) {
-                    if session.phase == .connected, voice.phase != .idle {
-                        VoiceBar(voice: voice, target: .ssh)
-                    }
+            }
+            ZStack(alignment: .bottom) {
+                SSHTerminalHost(
+                    session: session,
+                    font: TerminalFont.from(fontSize),
+                    hold: typing || voice.phase != .idle || panel != nil,
+                    back: leave
+                )
+                .padding(.horizontal, 8)
+                .padding(.top, 2)
+                .background(TerminalTheme.background)
+
+                if panel != nil {
+                    Color.black.opacity(0.28)
+                        .contentShape(Rectangle())
+                        .onTapGesture { withAnimation(.easeOut(duration: 0.15)) { panel = nil } }
+                        .accessibilityHidden(true)
+                        .transition(.opacity)
                 }
-                .overlay { overlay }
-                .navigationTitle(host.displayTitle)
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbarBackground(.visible, for: .navigationBar)
-                .toolbarColorScheme(.dark, for: .navigationBar)
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button { dismiss() } label: { Image(systemName: "xmark") }
-                            .accessibilityLabel("关闭")
-                    }
-                    if session.phase == .connected {
-                        ToolbarItem(placement: .topBarTrailing) {
-                            Button { voice.start(model) } label: { Image(systemName: "mic") }
-                                .accessibilityLabel("听写")
-                        }
-                    }
+
+                if let activePanel = panel {
+                    floatingPanel(activePanel)
+                        .padding(.horizontal, 8)
+                        .padding(.bottom, 8)
+                        .transition(.panel)
                 }
+
+                overlay
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            bottomBar
         }
-        .background(Color.black)
+        .background(TerminalTheme.background.ignoresSafeArea())
+        .environment(\.colorScheme, .dark)
+        .preferredColorScheme(.dark)
         .onAppear {
             // After the first layout, so the shell starts at the screen's size.
-            DispatchQueue.main.async { session.start() }
+            DispatchQueue.main.async { session.start(launch: launch) }
         }
         .onDisappear {
             voice.cancel()
             session.close()
+        }
+        .onChange(of: typing) { _, up in
+            if up, panel != nil { panel = nil }
         }
         .onChange(of: scenePhase) { _, p in
             if p == .background { voice.cancelRecording() }
@@ -1050,9 +1371,9 @@ struct SSHTerminalScreen: View {
             if session.live { typing = true }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in typing = false }
-        .alert("核对服务器指纹", isPresented: unknownPrompt) {
-            Button("取消", role: .cancel) { session.cancelPrompt("未信任该服务器，已取消连接") }
-            Button("信任并连接") {
+        .alert(say("核对服务器指纹", "Verify Server Fingerprint"), isPresented: unknownPrompt) {
+            Button(say("取消", "Cancel"), role: .cancel) { session.cancelPrompt(say("未信任该服务器，已取消连接", "Connection cancelled: host fingerprint not trusted")) }
+            Button(say("信任并连接", "Trust & Connect")) {
                 if case let .unknownHost(fp, _) = session.phase { session.trust(fp) }
             }
         } message: {
@@ -1060,15 +1381,31 @@ struct SSHTerminalScreen: View {
                 Text("\(message)\n\n\(fp)")
             }
         }
-        .alert("服务器指纹已变更", isPresented: changedPrompt) {
-            Button("取消", role: .cancel) {
+        .alert(say("服务器指纹已变更", "Host Fingerprint Changed"), isPresented: changedPrompt) {
+            Button(say("取消", "Cancel"), role: .cancel) {
                 if case let .hostChanged(_, message) = session.phase { session.cancelPrompt(message) }
             }
-            Button("移除旧指纹并重连", role: .destructive) { session.forgetKeyAndRetry() }
+            Button(say("移除旧指纹并重连", "Forget Old Key & Reconnect"), role: .destructive) { session.forgetKeyAndRetry() }
         } message: {
             if case let .hostChanged(fp, message) = session.phase {
-                Text("\(message)\n\n当前指纹：\n\(fp)")
+                Text("\(message)\n\n\(say("当前指纹：", "Current fingerprint:"))\n\(fp)")
             }
+        }
+        .alert(say("添加快捷命令", "New Quick Command"), isPresented: $addingSnippet) {
+            TextField(say("名称（选填）", "Label (optional)"), text: $snippetTitle)
+            TextField(say("命令，如 docker compose ps", "Command, e.g. docker compose ps"), text: $snippetCommand)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+            Button(say("取消", "Cancel"), role: .cancel) {
+                snippetTitle = ""
+                snippetCommand = ""
+            }
+            Button(say("保存", "Save")) {
+                snippetsRaw = SSHSnippets.add(title: snippetTitle, command: snippetCommand, in: snippetsRaw)
+                snippetTitle = ""
+                snippetCommand = ""
+            }
+            .disabled(snippetCommand.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
         .sheet(isPresented: $showKey) {
             NavigationStack {
@@ -1076,14 +1413,14 @@ struct SSHTerminalScreen: View {
                     Section {
                         SSHPublicKeyView(key: model.sshPublicKey)
                     } footer: {
-                        Text("将以上公钥添加到服务器的 ~/.ssh/authorized_keys")
+                        Text(say("将以上公钥添加到服务器的 ~/.ssh/authorized_keys", "Add this public key to ~/.ssh/authorized_keys on your server."))
                     }
                 }
-                .navigationTitle("本机公钥")
+                .navigationTitle(say("本机公钥", "Device Public Key"))
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .confirmationAction) {
-                        Button("完成") { showKey = false }
+                        Button(say("完成", "Done")) { showKey = false }
                     }
                 }
             }
@@ -1091,23 +1428,710 @@ struct SSHTerminalScreen: View {
         }
     }
 
+    // MARK: - Top Bar
+
+    private var statusDotColor: SwiftUI.Color {
+        switch session.phase {
+        case .connected: return Color(red: 0.19, green: 0.82, blue: 0.35)
+        case .connecting, .reconnecting, .needPassword, .unknownHost, .hostChanged: return .orange
+        case .failed, .closed: return .red.opacity(0.85)
+        }
+    }
+
+    private var subtitleText: String {
+        switch session.phase {
+        case .connecting: return say("正在连接…", "Connecting…")
+        case .reconnecting(let n): return say("正在重连（第 \(max(1, n)) 次）…", "Reconnecting (#\(max(1, n)))…")
+        case .closed: return say("连接已断开", "Disconnected")
+        case .failed: return say("连接失败", "Connection failed")
+        case .needPassword: return say("等待输入密码", "Password required")
+        case .unknownHost, .hostChanged: return say("等待核对指纹", "Verify fingerprint")
+        case .connected:
+            if !session.shellTitle.isEmpty { return session.shellTitle }
+            return host.target.isEmpty ? host.summaryText : host.target
+        }
+    }
+
+    private var topBar: some View {
+        HStack(spacing: 6) {
+            Button {
+                tick()
+                leave()
+            } label: {
+                Image(systemName: "chevron.left")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.88))
+                    .frame(width: 36, height: 36)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(say("返回", "Back"))
+
+            serverHeaderButton
+
+            Spacer(minLength: 4)
+
+            if session.phase == .connected, let st = session.stats, st.hasLiveMetrics, (!showStatsStrip || typing) {
+                Button {
+                    tick()
+                    if typing {
+                        showStatsStrip.toggle()
+                    } else {
+                        togglePanel(.stats)
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Circle()
+                            .fill(SSHStats.meterColor(st.cpuFraction ?? 0))
+                            .frame(width: 5, height: 5)
+                        Text(st.cpuFraction.map { String(format: "%.0f%%", $0 * 100) } ?? "—")
+                            .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                    }
+                    .foregroundStyle(.white.opacity(0.85))
+                    .padding(.horizontal, 8)
+                    .frame(height: 26)
+                    .background(Color.white.opacity(0.09), in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(say("服务器状态", "Server Status"))
+            }
+
+            topMoreMenu
+        }
+        .padding(.horizontal, 6)
+        .frame(height: 44)
+        .background(TerminalTheme.background)
+    }
+
+    @ViewBuilder
+    private var serverHeaderButton: some View {
+        let label = HStack(spacing: 7) {
+            Circle()
+                .fill(statusDotColor)
+                .frame(width: 7, height: 7)
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(spacing: 4) {
+                    Text(host.displayTitle)
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                    if sshServers.count > 1 {
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(.white.opacity(0.5))
+                    }
+                }
+                Text(subtitleText)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.white.opacity(0.56))
+                    .lineLimit(1)
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 4)
+        .background(Color.white.opacity(sshServers.count > 1 ? 0.06 : 0), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .contentShape(Rectangle())
+
+        if sshServers.count > 1 {
+            if typing {
+                Menu {
+                    ForEach(sshServers) { s in
+                        Button {
+                            session.switchHost(s)
+                        } label: {
+                            if s.id == host.id {
+                                Label(s.displayTitle, systemImage: "checkmark")
+                            } else {
+                                Text("\(s.displayTitle) (\(s.summaryText))")
+                            }
+                        }
+                    }
+                } label: {
+                    label
+                }
+                .accessibilityLabel(say("切换服务器", "Switch server"))
+            } else {
+                Button {
+                    togglePanel(.servers)
+                } label: {
+                    label
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(say("切换服务器", "Switch server"))
+            }
+        } else {
+            label
+        }
+    }
+
+    private var topMoreMenu: some View {
+        Menu {
+            Button { session.paste() } label: {
+                Label(say("粘贴", "Paste"), systemImage: "doc.on.clipboard")
+            }
+            .disabled(session.phase != .connected)
+
+            Button { session.sendKey("\u{0c}") } label: {
+                Label(say("清屏 (^L)", "Clear (^L)"), systemImage: "sparkles")
+            }
+            .disabled(session.phase != .connected)
+
+            Toggle(isOn: $session.mouse) {
+                Label(say("触摸点击", "Touch mouse"), systemImage: "hand.draw")
+            }
+
+            Toggle(isOn: $showStatsStrip) {
+                Label(say("顶部状态条", "Top status strip"), systemImage: "chart.bar")
+            }
+
+            Menu {
+                if session.cols > 0 {
+                    Text(say("当前每行 \(session.cols) 列", "\(session.cols) columns"))
+                }
+                ForEach(TerminalFont.allCases) { f in
+                    Button { fontSize = f.rawValue } label: {
+                        if TerminalFont.from(fontSize) == f {
+                            Label(f.title, systemImage: "checkmark")
+                        } else {
+                            Text(f.title)
+                        }
+                    }
+                }
+            } label: {
+                Label(say("字号", "Font size"), systemImage: "textformat.size")
+            }
+
+            Divider()
+
+            Button {
+                UIPasteboard.general.string = host.target.isEmpty ? host.addr : host.target
+            } label: {
+                Label(say("复制服务器地址", "Copy host address"), systemImage: "link")
+            }
+
+            Button { showKey = true } label: {
+                Label(say("查看本机公钥", "Device public key"), systemImage: "key.horizontal")
+            }
+
+            Button { session.reconnect() } label: {
+                Label(say("重新连接", "Reconnect"), systemImage: "arrow.clockwise")
+            }
+
+            Divider()
+
+            Button(role: .destructive) { leave() } label: {
+                Label(say("断开并退出", "Disconnect"), systemImage: "xmark.circle")
+            }
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(.white.opacity(0.85))
+                .frame(width: 34, height: 36)
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel(say("SSH 选项", "SSH options"))
+    }
+
+    // MARK: - Bottom Bar (Capsule Dock when browsing, Key Bar when typing)
+
+    @ViewBuilder
+    private var bottomBar: some View {
+        if session.phase == .connected, voice.phase != .idle {
+            VoiceBar(voice: voice, target: .ssh)
+        } else if session.live {
+            if typing {
+                sshKeyRow
+            } else {
+                sshCapsuleDock
+            }
+        }
+    }
+
+    /// SnowRemote's signature capsule bottom bar (matching StreamView & RemoteDesktopScreen).
+    private var sshCapsuleDock: some View {
+        HStack(spacing: 0) {
+            dockButton(symbol: "chevron.left", title: say("返回", "Back")) {
+                leave()
+            }
+            dockButton(symbol: "square.grid.2x2", title: say("更多", "More"), on: panel == .more) {
+                togglePanel(.more)
+            }
+            dockButton(symbol: "terminal", title: say("快捷", "Quick"), on: panel == .quick) {
+                togglePanel(.quick)
+            }
+            dockButton(symbol: "chart.bar", title: say("状态", "Stats"), on: panel == .stats) {
+                togglePanel(.stats)
+            }
+            dockButton(symbol: "mic", title: say("听写", "Dictate")) {
+                panel = nil
+                voice.start(model)
+            }
+            dockButton(symbol: "keyboard", title: say("键盘", "Keyboard")) {
+                panel = nil
+                session.keyboard(true)
+            }
+        }
+        .foregroundStyle(.white)
+        .padding(.horizontal, 6)
+        .frame(height: streamRowHeight)
+        .environment(\.inGlassBar, true)
+        .barGlass(Capsule())
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+    }
+
+    private func dockButton(symbol: String, title: String, on: Bool = false, action: @escaping () -> Void) -> some View {
+        Button {
+            tick()
+            action()
+        } label: {
+            VStack(spacing: -3) {
+                BarIcon(symbol: symbol, on: on)
+                Text(title)
+                    .font(.system(size: 9.5, weight: .medium))
+                    .foregroundStyle(on ? Color.accentColor : Color.white.opacity(0.75))
+                    .lineLimit(1)
+                    .fixedSize()
+            }
+            .frame(maxWidth: .infinity)
+            .contentShape(Rectangle())
+        }
+        .glassButtonStyle()
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+
+    /// Unified SSH special-key bar shown flush above the keyboard while typing.
+    private var sshKeyRow: some View {
+        VStack(spacing: 0) {
+            Rectangle().fill(Color.white.opacity(0.08)).frame(height: 0.5)
+            HStack(spacing: 0) {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 5) {
+                        keyCap("Esc") { session.sendKey("\u{1b}") }
+                        keyCap("Tab") { session.sendKey("\t") }
+                        keyCap("Ctrl", on: session.control) { session.control.toggle() }
+                        keyCap("Alt", on: session.alt) { session.alt.toggle() }
+                        arrowCap("arrow.left", say("左", "Left"), "D")
+                        arrowCap("arrow.up", say("上", "Up"), "A")
+                        arrowCap("arrow.down", say("下", "Down"), "B")
+                        arrowCap("arrow.right", say("右", "Right"), "C")
+                        keyCap("↩\u{FE0E}", says: say("回车", "Enter")) { session.sendKey("\r") }
+                        keyCap("^C", says: "Control C") { session.sendKey("\u{03}") }
+                        keyCap("^D", says: "Control D") { session.sendKey("\u{04}") }
+                        ForEach(["|", "/", "-", "~", ":", "_", "$"], id: \.self) { c in
+                            keyCap(c) { session.typeText(c) }
+                        }
+                        keyCap("Home") { session.sendKey("\u{1b}[H") }
+                        keyCap("End") { session.sendKey("\u{1b}[F") }
+                        keyCap("PgUp") { session.sendKey("\u{1b}[5~") }
+                        keyCap("PgDn") { session.sendKey("\u{1b}[6~") }
+                        ForEach(Array(TerminalRemote.functionKeys.enumerated()), id: \.offset) { i, seq in
+                            keyCap("F\(i + 1)") { session.sendKey(seq) }
+                        }
+                    }
+                    .padding(.horizontal, 8)
+                }
+
+                Rectangle().fill(Color.white.opacity(0.08)).frame(width: 0.5, height: 22)
+
+                Menu {
+                    Button { session.paste() } label: {
+                        Label(say("粘贴剪贴板", "Paste"), systemImage: "doc.on.clipboard")
+                    }
+                    if !snippets.isEmpty {
+                        Section(say("快捷命令", "Quick Commands")) {
+                            ForEach(snippets) { item in
+                                Button { session.runSnippet(item.command, execute: true) } label: {
+                                    Text(item.title)
+                                }
+                            }
+                        }
+                    }
+                    Divider()
+                    Button { addingSnippet = true } label: {
+                        Label(say("添加快捷命令…", "New quick command…"), systemImage: "plus")
+                    }
+                } label: {
+                    Image(systemName: "bolt.fill")
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.88))
+                        .frame(width: 38, height: 42)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel(say("快捷命令与粘贴", "Quick commands & paste"))
+
+                pinnedKey("mic.fill", say("听写", "Dictate")) {
+                    voice.start(model)
+                }
+                pinnedKey("keyboard.chevron.compact.down", say("收起键盘", "Hide keyboard")) {
+                    session.keyboard(false)
+                }
+            }
+            .frame(height: 42)
+            .background(TerminalTheme.chrome)
+        }
+    }
+
+    private func keyCap(_ label: String, on: Bool = false, says: String? = nil, action: @escaping () -> Void) -> some View {
+        Button {
+            tick()
+            action()
+        } label: {
+            Text(label)
+                .font(.system(size: 13, weight: .medium, design: .rounded))
+                .foregroundStyle(.white.opacity(0.92))
+                .padding(.horizontal, 6)
+                .frame(minWidth: 34)
+                .frame(height: 30)
+                .background(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(on ? Color.accentColor : Color.white.opacity(0.09))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .strokeBorder(Color.white.opacity(on ? 0 : 0.08), lineWidth: 0.5)
+                )
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(says ?? label)
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+
+    private func arrowCap(_ symbol: String, _ name: String, _ code: String) -> some View {
+        Button { session.arrow(code) } label: {
+            Image(systemName: symbol)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(.white.opacity(0.92))
+                .frame(width: 34, height: 30)
+                .background(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(Color.white.opacity(0.09))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.08), lineWidth: 0.5)
+                )
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .buttonRepeatBehavior(.enabled)
+        .accessibilityLabel(name)
+    }
+
+    private func pinnedKey(_ symbol: String, _ name: String, action: @escaping () -> Void) -> some View {
+        Button {
+            tick()
+            action()
+        } label: {
+            Image(systemName: symbol)
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(.white.opacity(0.88))
+                .frame(width: 38, height: 42)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(name)
+    }
+
+    // MARK: - Floating Panels Above the Capsule Dock
+
+    @ViewBuilder
+    private func floatingPanel(_ what: SSHBottomPanel) -> some View {
+        Group {
+            switch what {
+            case .more: morePanel
+            case .quick: quickPanel
+            case .stats:
+                SSHStatsPanel(stats: session.stats, showTopStrip: $showStatsStrip) {
+                    withAnimation(.easeOut(duration: 0.15)) { panel = nil }
+                }
+            case .servers: serversPanel
+            }
+        }
+        .foregroundStyle(.white)
+        .padding(14)
+        .frame(maxWidth: 560)
+        .barGlass(RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.12), lineWidth: 0.5)
+        )
+    }
+
+    private var morePanel: some View {
+        let columns = Array(repeating: GridItem(.flexible(), spacing: 8), count: 4)
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text(say("终端工具", "Terminal Tools")).font(.headline)
+                Spacer()
+                PanelCloseButton { withAnimation(.easeOut(duration: 0.15)) { panel = nil } }
+            }
+
+            LazyVGrid(columns: columns, spacing: 8) {
+                panelTile("doc.on.clipboard", say("粘贴", "Paste")) {
+                    panel = nil
+                    session.paste()
+                }
+                if sshServers.count > 1 {
+                    panelTile("server.rack", say("切换主机", "Servers")) {
+                        withAnimation(Bounce.panel) { panel = .servers }
+                    }
+                }
+                panelTile("sparkles", say("清屏", "Clear")) {
+                    panel = nil
+                    session.sendKey("\u{0c}")
+                }
+                panelTile("arrow.clockwise", say("重连", "Reconnect")) {
+                    panel = nil
+                    session.reconnect()
+                }
+                panelTile("hand.draw", say("触摸点击", "Touch mouse"), on: session.mouse) {
+                    session.mouse.toggle()
+                }
+                panelTile("chart.bar", say("状态条", "Top strip"), on: showStatsStrip) {
+                    showStatsStrip.toggle()
+                }
+                panelTile("key.horizontal", say("本机公钥", "Public key")) {
+                    panel = nil
+                    showKey = true
+                }
+                panelTile(copiedAddr ? "checkmark" : "link", copiedAddr ? say("已复制", "Copied") : say("复制地址", "Copy host"), on: copiedAddr) {
+                    UIPasteboard.general.string = host.target.isEmpty ? host.addr : host.target
+                    copiedAddr = true
+                    Task {
+                        try? await Task.sleep(for: .seconds(1.5))
+                        copiedAddr = false
+                    }
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text(say("字号", "Font size"))
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.white.opacity(0.65))
+                    Spacer()
+                    if session.cols > 0 {
+                        Text(say("每行 \(session.cols) 列 × \(session.rows) 行", "\(session.cols) × \(session.rows)"))
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(.white.opacity(0.55))
+                    }
+                }
+                HStack(spacing: 8) {
+                    ForEach(TerminalFont.allCases) { f in
+                        let selected = TerminalFont.from(fontSize) == f
+                        Button {
+                            tick()
+                            fontSize = f.rawValue
+                        } label: {
+                            Text("\(f.rawValue)pt")
+                                .font(.footnote.weight(selected ? .semibold : .medium).monospacedDigit())
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 34)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                        .fill(selected ? Color.accentColor : Color.white.opacity(0.1))
+                                )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+    }
+
+    private var quickPanel: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text(say("快捷按键与命令", "Quick Keys & Snippets")).font(.headline)
+                Spacer()
+                Button {
+                    addingSnippet = true
+                } label: {
+                    Label(say("新建", "Add"), systemImage: "plus")
+                        .font(.caption.weight(.semibold))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(Color.white.opacity(0.12), in: Capsule())
+                }
+                .buttonStyle(.plain)
+                PanelCloseButton { withAnimation(.easeOut(duration: 0.15)) { panel = nil } }
+            }
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    quickChip("Esc") { session.sendKey("\u{1b}") }
+                    quickChip("Tab") { session.sendKey("\t") }
+                    quickChip("^C") { session.sendKey("\u{03}") }
+                    quickChip("^D") { session.sendKey("\u{04}") }
+                    quickChip("^Z") { session.sendKey("\u{1a}") }
+                    quickChip("^R") { session.sendKey("\u{12}") }
+                    quickChip("tmux ^B") { session.sendKey("\u{02}") }
+                    quickChip("↑") { session.arrow("A") }
+                    quickChip("↓") { session.arrow("B") }
+                    quickChip("PgUp") { session.sendKey("\u{1b}[5~") }
+                    quickChip("PgDn") { session.sendKey("\u{1b}[6~") }
+                }
+            }
+
+            ScrollView {
+                VStack(spacing: 6) {
+                    ForEach(snippets) { item in
+                        HStack(spacing: 8) {
+                            Button {
+                                tick()
+                                panel = nil
+                                session.runSnippet(item.command, execute: true)
+                            } label: {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(item.title)
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(.white)
+                                        .lineLimit(1)
+                                    Text(item.command)
+                                        .font(.system(.caption2, design: .monospaced))
+                                        .foregroundStyle(.white.opacity(0.58))
+                                        .lineLimit(1)
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+
+                            Button {
+                                tick()
+                                panel = nil
+                                session.runSnippet(item.command, execute: false)
+                                session.keyboard(true)
+                            } label: {
+                                Text(say("填入", "Insert"))
+                                    .font(.caption2.weight(.semibold))
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 5)
+                                    .background(Color.white.opacity(0.12), in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+
+                            Button {
+                                tick()
+                                snippetsRaw = SSHSnippets.remove(id: item.id, in: snippetsRaw)
+                            } label: {
+                                Image(systemName: "trash")
+                                    .font(.caption)
+                                    .foregroundStyle(.white.opacity(0.45))
+                                    .frame(width: 28, height: 28)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(say("删除 \(item.title)", "Delete \(item.title)"))
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    }
+                }
+            }
+            .frame(maxHeight: 220)
+        }
+    }
+
+    private var serversPanel: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text(say("切换 SSH 服务器", "Switch SSH Server")).font(.headline)
+                Spacer()
+                PanelCloseButton { withAnimation(.easeOut(duration: 0.15)) { panel = nil } }
+            }
+            ScrollView {
+                VStack(spacing: 6) {
+                    ForEach(sshServers) { s in
+                        let current = s.id == host.id
+                        Button {
+                            tick()
+                            panel = nil
+                            session.switchHost(s)
+                        } label: {
+                            HStack(spacing: 12) {
+                                Image(systemName: "terminal")
+                                    .font(.system(size: 16, weight: .semibold))
+                                    .foregroundStyle(current ? Color.accentColor : .white.opacity(0.8))
+                                    .frame(width: 28)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(s.displayTitle)
+                                        .font(.subheadline.weight(.semibold))
+                                        .lineLimit(1)
+                                    Text(s.target.isEmpty ? s.summaryText : s.target)
+                                        .font(.caption)
+                                        .foregroundStyle(.white.opacity(0.58))
+                                        .lineLimit(1)
+                                }
+                                Spacer(minLength: 4)
+                                if current {
+                                    Image(systemName: "checkmark.circle.fill")
+                                        .foregroundStyle(Color.accentColor)
+                                }
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 10)
+                            .background(Color.white.opacity(current ? 0.16 : 0.07), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+            .frame(maxHeight: 240)
+        }
+    }
+
+    private func panelTile(_ symbol: String, _ title: String, on: Bool = false, action: @escaping () -> Void) -> some View {
+        Button {
+            tick()
+            action()
+        } label: {
+            PanelTile(symbol: symbol, name: title, on: on)
+                .background(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .fill(on ? Color.accentColor : Color.white.opacity(0.09))
+                )
+        }
+        .buttonStyle(.bouncy)
+    }
+
+    private func quickChip(_ title: String, action: @escaping () -> Void) -> some View {
+        Button {
+            tick()
+            action()
+        } label: {
+            Text(title)
+                .font(.system(size: 13, weight: .semibold, design: .rounded))
+                .padding(.horizontal, 11)
+                .frame(height: 32)
+                .background(Color.white.opacity(0.11), in: Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+
+    // MARK: - Connection State Overlays
+
     @ViewBuilder
     private var overlay: some View {
         switch session.phase {
         case let .needPassword(message):
-            ServerPasswordPrompt(message: message) { password, remember in
+            ServerPasswordPrompt(message: message, remember: $remember) { password, remember in
                 session.connect(password: password, remember: remember)
             }
         case .connecting, .unknownHost, .hostChanged:
-            ProgressView().controlSize(.large).tint(.white).accessibilityLabel("正在连接")
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color.black)
+            ProgressView().controlSize(.large).tint(.white).accessibilityLabel(say("正在连接", "Connecting"))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(TerminalTheme.background)
         case let .failed(code, message):
             VStack(spacing: 16) {
                 Image(systemName: code == "auth" ? "lock.trianglebadge.exclamationmark" : "exclamationmark.triangle")
                     .font(.system(size: 40))
                     .foregroundStyle(.orange)
-                Text(code == "auth" ? "认证失败" : "连接失败")
+                Text(code == "auth" ? say("认证失败", "Authentication Failed") : say("连接失败", "Connection Failed"))
                     .font(.title3.weight(.semibold))
                     .foregroundStyle(.white)
                 Text(message)
@@ -1118,32 +2142,32 @@ struct SSHTerminalScreen: View {
                 Button {
                     session.connect()
                 } label: {
-                    Label("重试", systemImage: "arrow.clockwise").frame(minWidth: 140, minHeight: 34)
+                    Label(say("重试", "Retry"), systemImage: "arrow.clockwise").frame(minWidth: 140, minHeight: 34)
                 }
                 .glassProminentButtonStyle()
-                if host.auth != "password" {
-                    Button("查看本机公钥") { showKey = true }
+                if host.auth == "key" {
+                    Button(say("查看本机公钥", "View Device Public Key")) { showKey = true }
                         .foregroundStyle(.white.opacity(0.85))
                 }
             }
             .padding(.horizontal, 32)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color.black)
+            .background(TerminalTheme.background)
             .environment(\.colorScheme, .dark)
         case .reconnecting:
             notice {
                 HStack(spacing: 14) {
-                    ProgressView().accessibilityLabel("正在重新连接")
-                    Button("立即重连") { session.wake() }.font(.body.weight(.semibold))
-                    Button("停止") { session.stopReconnecting() }
+                    ProgressView().accessibilityLabel(say("正在重新连接", "Reconnecting"))
+                    Button(say("立即重连", "Reconnect Now")) { session.wake() }.font(.body.weight(.semibold))
+                    Button(say("停止", "Stop")) { session.stopReconnecting() }
                 }
             }
         case let .closed(message):
             notice {
                 VStack(spacing: 6) {
                     HStack(spacing: 12) {
-                        Label("连接已断开", systemImage: "bolt.horizontal.circle")
-                        Button("重新连接") { session.reconnect() }
+                        Label(say("连接已断开", "Disconnected"), systemImage: "bolt.horizontal.circle")
+                        Button(say("重新连接", "Reconnect")) { session.reconnect() }
                             .font(.body.weight(.semibold))
                     }
                     if !message.isEmpty {
@@ -1164,7 +2188,7 @@ struct SSHTerminalScreen: View {
                 .padding(.horizontal, 16).padding(.vertical, 10)
                 .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 22))
                 .padding(.horizontal, 16)
-                .padding(.bottom, 40)
+                .padding(.bottom, 16)
         }
         .environment(\.colorScheme, .dark)
     }

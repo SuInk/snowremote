@@ -129,3 +129,50 @@ func TestRememberedPassword(t *testing.T) {
 	}
 	_ = st.Remove(h.ID)
 }
+
+func TestPasswordBoundToLogin(t *testing.T) {
+	for name, change := range map[string]func(*Host){
+		"user":     func(h *Host) { h.User = "other" },
+		"server":   func(h *Host) { h.Addr = "other.example" },
+		"port":     func(h *Host) { h.Port = 2222 },
+		"protocol": func(h *Host) { h.Kind = KindRDP },
+		"key":      func(h *Host) { h.Auth = "key" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			st, err := Open(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			h, err := st.Save(Host{Addr: "host.example", User: "demo", Auth: "password"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := st.SetPassword(h.ID, "test"); err != nil {
+				t.Fatal(err)
+			}
+			h.Name = "Renamed"
+			if _, err := st.Save(h); err != nil {
+				t.Fatal(err)
+			}
+			if _, ok := st.Password(h.ID); !ok {
+				t.Fatal("rename forgot password")
+			}
+			old := h
+			change(&h)
+			if _, err := st.Save(h); err != nil {
+				t.Fatal(err)
+			}
+			if err := st.setDialPassword(old, "late"); err != nil {
+				t.Fatal(err)
+			}
+			st, err = Open(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, ok := st.Password(h.ID); ok {
+				t.Fatal("reused password with different login")
+			}
+		})
+	}
+}

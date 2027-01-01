@@ -1,4 +1,26 @@
 import SwiftUI
+import PhotosUI
+import UniformTypeIdentifiers
+
+struct FeedbackAttachment: Identifiable, Sendable {
+    let id = UUID()
+    let name: String
+    let data: Data
+
+    nonisolated static func read(_ url: URL, remaining: Int) throws -> FeedbackAttachment {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        guard try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
+            throw CocoaError(.fileReadUnknown)
+        }
+        let file = try FileHandle(forReadingFrom: url)
+        defer { try? file.close() }
+        let data = try file.read(upToCount: remaining + 1) ?? Data()
+        guard !data.isEmpty else { throw CocoaError(.fileReadUnknown) }
+        guard data.count <= remaining else { throw CocoaError(.fileReadTooLarge) }
+        return FeedbackAttachment(name: url.lastPathComponent, data: data)
+    }
+}
 
 /// A 反馈 that couldn't be sent, kept until it can: no network is when connecting fails, too.
 struct FeedbackDraft: Codable, Equatable {
@@ -64,6 +86,10 @@ struct FeedbackView: View {
     @State private var category = 0
     @State private var message = ""
     @State private var contact = ""
+    @State private var attachments: [FeedbackAttachment] = []
+    @State private var pickingFiles = false
+    @State private var photos: [PhotosPickerItem] = []
+    @State private var reading = false
     @State private var sending = false
     @State private var sent = false
     @State private var errorText: String?
@@ -130,6 +156,8 @@ struct FeedbackView: View {
                 Text("反馈内容")
             }
 
+            attachmentSection
+
             Section {
                 TextField(contactOptional ? "邮箱或其他联系方式" : "我们会回复到这个邮箱", text: $contact)
                     .keyboardType(.emailAddress)
@@ -162,12 +190,24 @@ struct FeedbackView: View {
                         Spacer()
                     }
                 }
-                .disabled(message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || sending)
+                .disabled(message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || sending || reading)
             }
 
             if let url = URL(string: "https://github.com/SuInk/snowremote/issues/new") {
                 Link(say("在 GitHub 提交公开 Issue", "Open a public issue on GitHub"), destination: url)
             }
+        }
+        .disabled(sending || reading)
+        .fileImporter(isPresented: $pickingFiles, allowedContentTypes: [.data], allowsMultipleSelection: true) { result in
+            switch result {
+            case .success(let urls): addFiles(urls, [])
+            case .failure(let error): errorText = error.localizedDescription
+            }
+        }
+        .onChange(of: photos) { _, items in
+            guard !items.isEmpty else { return }
+            photos = []
+            addFiles([], items)
         }
         .navigationTitle("反馈")
         .navigationBarTitleDisplayMode(.inline)
@@ -177,6 +217,71 @@ struct FeedbackView: View {
         .sheet(isPresented: $sent, onDismiss: { if aboutConnection { dismiss() } }) { NoticeSheet(title: "感谢你的反馈！回复可在本机消息中心查看。") }
         // A panel, not a line in the form: the keyboard would cover it.
         .noticeSheet("提交失败", text: $errorText)
+    }
+
+    private var attachmentSection: some View {
+        Section {
+            ForEach(attachments) { file in
+                HStack {
+                    Text(file.name).lineLimit(2).truncationMode(.middle)
+                    Spacer()
+                    Text("\((file.data.count + 1023) / 1024) KB").font(.caption).foregroundStyle(.secondary)
+                    Button(say("移除", "Remove")) { attachments.removeAll { $0.id == file.id } }
+                        .buttonStyle(.borderless)
+                }
+            }
+            if reading {
+                ProgressView()
+            } else if attachments.count < 5 {
+                PhotosPicker(selection: $photos, maxSelectionCount: 5 - attachments.count, matching: .images) {
+                    Label(say("添加图片", "Add images"), systemImage: "photo")
+                }
+                Button { pickingFiles = true } label: {
+                    Label(say("添加文件", "Add files"), systemImage: "paperclip")
+                }
+            }
+        } footer: {
+            Text(say("最多 5 个附件，共 10 MB，请先隐去敏感信息。草稿不保存附件。",
+                     "Up to 5 files, 10 MB total. Remove sensitive information first. Drafts exclude files."))
+        }
+    }
+
+    private func addFiles(_ urls: [URL], _ items: [PhotosPickerItem]) {
+        guard !reading, !sending else { return }
+        guard attachments.count + urls.count + items.count <= 5 else {
+            errorText = say("最多 5 个附件", "Choose up to 5 files.")
+            return
+        }
+        reading = true
+        Task {
+            defer { reading = false }
+            do {
+                let used = attachments.reduce(0) { $0 + $1.data.count }
+                let files = try await Task.detached {
+                    var remaining = 10 * 1024 * 1024 - used
+                    var files: [FeedbackAttachment] = []
+                    func append(_ url: URL) throws {
+                        let file = try FeedbackAttachment.read(url, remaining: remaining)
+                        remaining -= file.data.count
+                        files.append(file)
+                    }
+                    for url in urls { try append(url) }
+                    for item in items {
+                        guard let file = try await item.loadTransferable(type: PickedFile.self) else {
+                            throw CocoaError(.fileReadUnknown)
+                        }
+                        defer { try? FileManager.default.removeItem(at: file.url.deletingLastPathComponent()) }
+                        try append(file.url)
+                    }
+                    return files
+                }.value
+                attachments += files
+            } catch CocoaError.fileReadTooLarge {
+                errorText = say("附件合计不能超过 10 MB", "Files must total 10 MB or less.")
+            } catch {
+                errorText = say("无法读取附件，请选择非空文件", "Couldn’t read the attachment. Choose a non-empty file.")
+            }
+        }
     }
 
     private func submit() {
@@ -197,7 +302,7 @@ struct FeedbackView: View {
         let trail = withReport ? (report.isEmpty ? model.connectReport : report) : ""
         let logs = withReport ? "iOS \(UIDevice.current.systemVersion)\n" + trail : ""
         let submitted = FeedbackDraft(category: category, message: trimmed, contact: contact, report: trail)
-        let body: [String: String] = [
+        var body: [String: Any] = [
             "inbox_token": inbox,
             "category": categoryKeys[category],
             "message": Self.text(trimmed, report: logs),
@@ -207,8 +312,12 @@ struct FeedbackView: View {
             "device_id": model.deviceID,
             "account_id": model.signedIn ? (model.account?.accountID ?? "") : "",
         ]
-        guard let url = URL(string: AppModel.accountService + "/v1/feedback"),
-              let json = try? JSONSerialization.data(withJSONObject: body) else {
+        if !attachments.isEmpty {
+            body["attachments"] = attachments.map { ["name": $0.name, "data": $0.data.base64EncodedString()] }
+        }
+        let path = attachments.isEmpty ? "/v1/feedback" : "/v1/feedback/attachments"
+        guard let url = URL(string: AppModel.accountService + path),
+              let json = try? JSONSerialization.data(withJSONObject: body, options: .withoutEscapingSlashes) else {
             sending = false
             errorText = "请求失败"
             return
@@ -224,6 +333,7 @@ struct FeedbackView: View {
                 await MainActor.run {
                     sending = false
                     if let http = resp as? HTTPURLResponse, http.statusCode == 200 {
+                        attachments = []
                         sent = true
                         message = ""
                         contact = ""
@@ -244,6 +354,7 @@ struct FeedbackView: View {
                     draft = nil
                     ownsDraft = true
                     errorText = "当前无网络连接。反馈已保存为本机草稿，网络恢复后可在「设置 › 反馈」中点击「恢复草稿」重新提交。"
+                    if !attachments.isEmpty { errorText? += say("恢复草稿后请重新选择附件。", " Reattach files after restoring the draft.") }
                 }
             }
         }

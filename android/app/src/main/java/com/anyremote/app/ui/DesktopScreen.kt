@@ -774,32 +774,7 @@ private fun DesktopContent(model: AppModel, s: DesktopSession) {
     }
 
     s.askPassword?.let { msg ->
-        var pw by remember { mutableStateOf("") }
-        AlertDialog(
-            onDismissRequest = {},
-            title = { Text("输入密码") },
-            text = {
-                Column {
-                    Text(msg)
-                    Spacer(Modifier.height(12.dp))
-                    OutlinedTextField(
-                        pw, { pw = it }, label = { Text("密码") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
-                        visualTransformation = PasswordVisualTransformation(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Go),
-                        keyboardActions = KeyboardActions(onGo = { if (pw.isNotEmpty()) s.connect(pw) }),
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    Text("密码仅保存在本机", style = MaterialTheme.typography.bodySmall)
-                }
-            },
-            confirmButton = {
-                Row {
-                    TextButton(onClick = { s.connect(pw) }, enabled = pw.isNotEmpty()) { Text("连接") }
-                    TextButton(onClick = { s.connect(pw, remember = true) }, enabled = pw.isNotEmpty()) { Text("连接并记住") }
-                }
-            },
-            dismissButton = { TextButton(onClick = { model.ssh.close() }) { Text("取消") } },
-        )
+        PasswordDialog(msg, s.rememberPw, onCancel = { model.ssh.close() }, onSubmit = s::connect)
     }
 }
 

@@ -23,7 +23,7 @@ type sshHostJSON struct {
 	Addr   string `json:"addr"`
 	Port   int    `json:"port"`
 	User   string `json:"user"`
-	Auth   string `json:"auth"`   // "key" or "password"
+	Auth   string `json:"auth"`   // "key", "private" or "password"
 	Label  string `json:"label"`  // the name, or user@addr
 	Target string `json:"target"` // user@addr[:port]
 	Kind   string `json:"kind"`   // "ssh", "vnc" or "rdp"
@@ -62,6 +62,23 @@ func (c *Core) SSHHostsJSON() string {
 // SaveSSHHost adds a server, or changes the one with the same id, from {id?, name, addr, port,
 // user, auth}; it returns the server as kept, as SSHHostsJSON has it.
 func (c *Core) SaveSSHHost(hostJSON string) (string, error) {
+	return c.SaveSSHHostWithKey(hostJSON, "", "")
+}
+
+// SSHKeyVault is device-only storage provided by the mobile app.
+type SSHKeyVault interface {
+	ReadKey(slot string) string
+	WriteKey(slot, value string) bool
+}
+
+func (c *Core) SetSSHKeyVault(v SSHKeyVault) {
+	if st, err := c.sshStore(); err == nil {
+		st.SetKeyVault(v)
+	}
+}
+
+// SaveSSHHostWithKey keeps private input separate from serializable server settings.
+func (c *Core) SaveSSHHostWithKey(hostJSON, privateKey, passphrase string) (string, error) {
 	var in sshHostJSON
 	if err := json.Unmarshal([]byte(hostJSON), &in); err != nil {
 		return "", err
@@ -70,9 +87,19 @@ func (c *Core) SaveSSHHost(hostJSON string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	h, err := st.Save(sshconn.Host{ID: in.ID, Name: in.Name, Addr: in.Addr, Port: in.Port, User: in.User, Auth: in.Auth, Kind: in.Kind})
+	h, err := st.SaveWithPrivateKey(sshconn.Host{ID: in.ID, Name: in.Name, Addr: in.Addr, Port: in.Port, User: in.User, Auth: in.Auth, Kind: in.Kind}, privateKey, passphrase)
 	if err != nil {
 		switch {
+		case errors.Is(err, sshconn.ErrKeyBad):
+			return "", errors.New("私钥格式无效，请粘贴完整的 OpenSSH 或 PEM 私钥")
+		case errors.Is(err, sshconn.ErrKeyPassphrase):
+			return "", errors.New("请输入私钥口令")
+		case errors.Is(err, sshconn.ErrKeyPassphraseWrong):
+			return "", errors.New("私钥口令不正确")
+		case errors.Is(err, sshconn.ErrKeyRequired):
+			return "", errors.New("请为当前服务器和用户名提供私钥")
+		case errors.Is(err, sshconn.ErrKeyStorage):
+			return "", errors.New("无法在本机安全保存私钥")
 		case errors.Is(err, sshconn.ErrBadAddr):
 			return "", errors.New("地址格式无效。IPv6 携带端口时请使用 [2001:db8::1]:2222 格式")
 		case in.Addr == "":
@@ -215,12 +242,16 @@ func sshFailure(h sshconn.Host, err error) sshResult {
 	var unknown *sshconn.UnknownHostError
 	var changed *sshconn.HostKeyChangedError
 	switch {
+	case errors.Is(err, sshconn.ErrKeyRequired):
+		return sshResult{Code: "error", Message: "无法读取私钥，请解锁手机或编辑服务器重新导入"}
 	case errors.Is(err, sshconn.ErrNeedPassword):
 		return sshResult{Code: "need-password", Message: "请输入 " + h.Target() + " 的密码"}
 	case errors.Is(err, sshconn.ErrAuth):
 		msg := "服务器拒绝了本机密钥：请将公钥添加到服务器的 ~/.ssh/authorized_keys，或在「凭证」中导入对应私钥"
 		if h.Auth == "password" {
 			msg = "密码错误"
+		} else if h.Auth == "private" {
+			msg = "服务器拒绝了该私钥，请检查用户名和私钥"
 		}
 		return sshResult{Code: "auth", Message: msg}
 	case errors.As(err, &unknown):
