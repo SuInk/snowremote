@@ -61,8 +61,8 @@ struct NetworkAccountsView: View {
                         HeadscaleSignInView()
                     } label: {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("用自建服务器")
-                            Text("自己用 Headscale 搭的").font(.footnote).foregroundStyle(Color.secondary)
+                            Text("使用自建服务器")
+                            Text("自建 Headscale 控制服务器").font(.footnote).foregroundStyle(Color.secondary)
                         }
                     }
                     .disabled(model.tailnetLeaving)
@@ -119,7 +119,7 @@ struct NetworkAccountsView: View {
 
             VStack(alignment: .leading, spacing: 2) {
                 if ways {
-                    Text("在外面也能连上电脑").font(.headline)
+                    Text("跨网连接已就绪").font(.headline)
                     Text("\(up) 台电脑在线").font(.subheadline).foregroundStyle(Color.secondary)
                 } else if leaving {
                     Text("正在退出 \(service)…").font(.headline)
@@ -127,7 +127,7 @@ struct NetworkAccountsView: View {
                 } else if connecting {
                     let target = tailnetStarting && wgStarting ? "远程网络" : (tailnetStarting ? service : "WireGuard")
                     Text("正在连接 \(target)…").font(.headline)
-                    Text("连上后，在外面也能连电脑").font(.subheadline).foregroundStyle(Color.secondary)
+                    Text("连接成功后即可跨网络访问电脑").font(.subheadline).foregroundStyle(Color.secondary)
                 } else {
                     Text("跨网服务未连接").font(.headline)
                     Text(why(st, service: service)).font(.subheadline).foregroundStyle(Color.secondary)
@@ -142,12 +142,12 @@ struct NetworkAccountsView: View {
 
     private func why(_ st: TailnetStatus, service: String) -> String {
         if model.wireguardOn, model.wireguard.state == "error" {
-            return model.wireguard.error ?? "WireGuard 出错了"
+            return model.wireguard.error ?? "WireGuard 连接出错"
         }
         if !model.tailnetOn { return "\(service) 已关闭" }
         switch st.state {
-        case "error": return st.error ?? "\(service) 出错了"
-        case "needs_login": return (st.active ?? "").isEmpty ? "请检查设备组或启用其他网络" : "登录已过期，要重新登录"
+        case "error": return st.error ?? "\(service) 连接出错"
+        case "needs_login": return (st.active ?? "").isEmpty ? "请检查设备组或启用其他网络" : "登录已过期，请重新登录"
         default: return "请检查设备组或启用其他网络"
         }
     }
@@ -285,7 +285,7 @@ struct TailnetAccountView: View {
                 .frame(maxWidth: .infinity)
                 .listRowBackground(Color.clear)
             } footer: {
-                Text("头像和昵称来自 \(service)，在这里不能改。").multilineTextAlignment(.center).frame(maxWidth: .infinity)
+                Text("头像与昵称同步自 \(service)，无法在此修改。").multilineTextAlignment(.center).frame(maxWidth: .infinity)
             }
 
             Group {
@@ -351,7 +351,7 @@ struct TailnetAccountView: View {
                     dismiss()
                 }
             } message: {
-                Text("再用这个账号要重新登录。")
+                Text("退出后再次使用需重新登录。")
             }
         }
         .disabled(model.tailnetLeaving)
@@ -391,12 +391,12 @@ struct HeadscaleSignInView: View {
             } header: {
                 Text("服务器地址")
             } footer: {
-                Text("手机和电脑要填同一个服务器地址。")
+                Text("请在所有设备上填写相同的 Headscale 服务器地址。")
             }
             if began {
                 Section {
                     if model.tailnet.state == "error" {
-                        Text(model.tailnet.error ?? "出错了").foregroundStyle(.red)
+                        Text(model.tailnet.error ?? "连接出错").foregroundStyle(.red)
                     } else {
                         HStack(spacing: 10) {
                             ProgressView()
@@ -406,7 +406,7 @@ struct HeadscaleSignInView: View {
                 }
             }
         }
-        .navigationTitle("用自建服务器")
+        .navigationTitle("使用自建服务器")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .confirmationAction) { Button("登录", action: begin).disabled(!ready) }
@@ -436,7 +436,7 @@ struct OwnNetworksView: View {
                     Label {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("Headscale")
-                            Text("自己搭的 Tailscale 服务器").font(.footnote).foregroundStyle(Color.secondary)
+                            Text("自建 Headscale 控制服务器").font(.footnote).foregroundStyle(Color.secondary)
                         }
                     } icon: { Image(systemName: "server.rack") }
                 }
@@ -448,7 +448,7 @@ struct OwnNetworksView: View {
                 OtherNetworksLink()
             }
         }
-        .navigationTitle("自己的网络")
+        .navigationTitle("自建网络")
         .navigationBarTitleDisplayMode(.inline)
     }
 }

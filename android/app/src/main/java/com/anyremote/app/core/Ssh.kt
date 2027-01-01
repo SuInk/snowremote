@@ -127,7 +127,7 @@ class SshModel(private val core: Core?, private val scope: CoroutineScope) {
 
     /// Adds or changes a server; the core's message when it won't.
     suspend fun save(h: SshHost, saved: (SshHost) -> Unit = {}): String? {
-        val c = core ?: return "SnowRemote 没有启动"
+        val c = core ?: return "SnowRemote 核心未就绪"
         val body = sshJson.encodeToString(SshHost.serializer(), h)
         var kept = ""
         val err = withContext(Dispatchers.IO) {
@@ -178,8 +178,8 @@ internal data class SshStats(
     val disk_used: Long = 0, val disk_total: Long = 0, val rx_rate: Double = 0.0, val tx_rate: Double = 0.0,
 ) {
     fun summary(): String {
-        if (!ok) return "读不到服务器状态：$error"
-        if (!usage) return "只有 Linux 和 Mac 服务器能显示资源占用"
+        if (!ok) return "无法获取服务器状态：$error"
+        if (!usage) return "仅支持显示 Linux 与 macOS 服务器的资源占用"
         fun percent(value: Double) = if (!value.isFinite() || value < 0) "—" else "${value.toInt().coerceAtMost(100)}%"
         fun fraction(used: Long, total: Long) = if (total > 0) percent(used * 100.0 / total) else "—"
         fun rate(bytes: Double) = when {

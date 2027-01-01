@@ -118,7 +118,7 @@ internal fun NetworkAccountsPage(model: AppModel, close: () -> Unit) {
                     Column(Modifier.weight(1f)) {
                         when {
                             ways -> {
-                                Text("在外面也能连上电脑", fontWeight = FontWeight.SemiBold)
+                                Text("跨网连接已就绪", fontWeight = FontWeight.SemiBold)
                                 Small("$up 台电脑在线")
                             }
                             leaving -> {
@@ -128,7 +128,7 @@ internal fun NetworkAccountsPage(model: AppModel, close: () -> Unit) {
                             connecting -> {
                                 val target = if (tailnetStarting && wgStarting) "远程网络" else if (tailnetStarting) service else "WireGuard"
                                 Text("正在连接 $target…", fontWeight = FontWeight.SemiBold)
-                                Small("连上后，在外面也能连电脑")
+                                Small("连接成功后即可跨网络访问电脑")
                             }
                             else -> {
                                 Text("跨网服务未连接", fontWeight = FontWeight.SemiBold)
@@ -152,7 +152,7 @@ internal fun NetworkAccountsPage(model: AppModel, close: () -> Unit) {
                     else -> {
                         TwoLines("登录 Tailscale", if (tn.wantLogin) "正在等待登录…" else "应用内置节点，不占用系统 VPN", MaterialTheme.colorScheme.primary) { tn.login(ctx) }
                         Divider()
-                        IconRow(Icons.Outlined.Dns, "用自建服务器", "自己用 Headscale 搭的") { page = "headscale" }
+                        IconRow(Icons.Outlined.Dns, "使用自建服务器", "自建 Headscale 控制服务器") { page = "headscale" }
                     }
                 }
             }
@@ -177,19 +177,19 @@ internal fun NetworkAccountsPage(model: AppModel, close: () -> Unit) {
 private fun why(model: AppModel, service: String): String {
     val st = model.tailnet.status
     if (model.wireguard.on && model.wireguard.status.state == "error") {
-        return model.wireguard.status.error ?: "WireGuard 出错了"
+        return model.wireguard.status.error ?: "WireGuard 连接出错"
     }
     return when {
         !model.tailnet.on -> "$service 已关闭"
-        st.state == "error" -> st.error ?: "$service 出错了"
-        st.state == "needs_login" -> if (st.active.isNullOrEmpty()) "请检查设备组或启用其他网络" else "登录已过期，要重新登录"
+        st.state == "error" -> st.error ?: "$service 连接出错"
+        st.state == "needs_login" -> if (st.active.isNullOrEmpty()) "请检查设备组或启用其他网络" else "登录已过期，请重新登录"
         else -> "请检查设备组或启用其他网络"
     }
 }
 
 /// Under the AnyRemote account's name: how it was signed in to.
 internal fun accountSub(model: AppModel): String {
-    if (model.account.pending) return "等另一台设备批准"
+    if (model.account.pending) return "等待其他设备批准"
     val st = model.account.status
     val ways = st?.identities.orEmpty().map { it.provider }.ifEmpty { listOfNotNull(st?.provider?.takeIf { it.isNotEmpty() }) }.distinct()
     return if (ways.isEmpty()) "SnowRemote 账号" else ways.joinToString("、") { wayName(it) } + " 登录"
@@ -263,7 +263,7 @@ internal fun TailnetAccountPage(model: AppModel, close: () -> Unit) {
                 a?.login?.takeIf { it.isNotEmpty() && it != a.title }?.let { Small(it) }
                 a?.server?.takeIf { it.isNotEmpty() }?.let { Small(it) }
                 Spacer(Modifier.height(8.dp))
-                Small("头像和昵称来自 $service，在这里不能改。")
+                Small("头像与昵称同步自 $service，无法在此修改。")
             }
         }
         run {
@@ -315,7 +315,7 @@ internal fun TailnetAccountPage(model: AppModel, close: () -> Unit) {
     if (confirming) AlertDialog(
         onDismissRequest = { confirming = false },
         title = { Text("退出「${a?.title ?: service}」？") },
-        text = { Text("再用这个账号要重新登录。") },
+        text = { Text("退出后再次使用需重新登录。") },
         confirmButton = { TextButton(onClick = { confirming = false; tn.signOut(); close() }) { Text("退出", color = MaterialTheme.colorScheme.error) } },
         dismissButton = { TextButton(onClick = { confirming = false }) { Text("取消") } },
     )
@@ -358,7 +358,7 @@ internal fun HeadscaleSignInPage(model: AppModel, close: () -> Unit) {
     // Its page in the browser can't tell it was closed, so leaving this one is what gives up.
     val waiting by rememberUpdatedState(began && !st.running)
     DisposableEffect(Unit) { onDispose { if (waiting) tn.giveUp() } }
-    SubPage("用自建服务器", close, action = {
+    SubPage("使用自建服务器", close, action = {
         TextButton(onClick = { begin() }, enabled = ready) { Text("登录", fontWeight = FontWeight.SemiBold) }
     }) {
         item {
@@ -372,12 +372,12 @@ internal fun HeadscaleSignInPage(model: AppModel, close: () -> Unit) {
                     )
                 }
             }
-            Note("手机和电脑要填同一个服务器地址。")
+            Note("请在所有设备上填写相同的 Headscale 服务器地址。")
         }
         if (began) item {
             Group("") {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(16.dp)) {
-                    if (st.state == "error") Text(st.error ?: "出错了", color = MaterialTheme.colorScheme.error)
+                    if (st.state == "error") Text(st.error ?: "连接出错", color = MaterialTheme.colorScheme.error)
                     else {
                         CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
                         Spacer(Modifier.width(12.dp))
@@ -393,10 +393,10 @@ internal fun HeadscaleSignInPage(model: AppModel, close: () -> Unit) {
 @Composable
 internal fun OwnNetworksPage(model: AppModel, close: () -> Unit) {
     var page by remember { mutableStateOf<String?>(null) }
-    SubPage("自己的网络", close) {
+    SubPage("自建网络", close) {
         item {
             Group("") {
-                IconRow(Icons.Outlined.Dns, "Headscale", "自己搭的 Tailscale 服务器") { page = "headscale" }
+                IconRow(Icons.Outlined.Dns, "Headscale", "自建 Headscale 控制服务器") { page = "headscale" }
                 Divider(56.dp)
                 IconRow(Icons.Outlined.VpnLock, "WireGuard", if (model.wireguard.on) "已开启" else "未开启") { page = "wireguard" }
                 Divider(56.dp)

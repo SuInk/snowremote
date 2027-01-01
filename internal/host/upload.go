@@ -147,26 +147,26 @@ func (c *clientConn) handleFileChunk(ch protocol.FileChunk) {
 	if u == nil {
 		if ch.Offset != 0 {
 			c.uploads.mu.Unlock()
-			fail("文件的开头丢了，请重发")
+			fail("文件起始分片缺失，请重新发送")
 			return
 		}
 		dir, err := uploadDir()
 		if ch.Dir != "" {
 			dir, err = expandHome(ch.Dir), nil
 			if st, serr := os.Stat(dir); serr != nil || !st.IsDir() {
-				err = errors.New("没有这个文件夹")
+				err = errors.New("目标文件夹不存在")
 			}
 		}
 		if err != nil {
 			c.uploads.mu.Unlock()
-			fail("电脑上建不了下载文件夹：" + err.Error())
+			fail("无法在电脑上创建下载目录：" + err.Error())
 			return
 		}
 		path := freePath(dir, safeName(ch.Name))
 		f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
 		if err != nil {
 			c.uploads.mu.Unlock()
-			fail("电脑上存不了这个文件：" + err.Error())
+			fail("无法在电脑上创建文件：" + err.Error())
 			return
 		}
 		u = &upload{f: f, path: path, size: ch.Size}
@@ -175,11 +175,11 @@ func (c *clientConn) handleFileChunk(ch protocol.FileChunk) {
 	c.uploads.mu.Unlock()
 
 	if ch.Offset != u.wrote || u.wrote+int64(len(ch.Data)) > u.size {
-		fail("文件传到一半乱了，请重发")
+		fail("文件传输偏移异常，请重新发送")
 		return
 	}
 	if _, err := u.f.Write(ch.Data); err != nil {
-		fail("写文件失败：" + err.Error())
+		fail("写入文件失败：" + err.Error())
 		return
 	}
 	u.wrote += int64(len(ch.Data))

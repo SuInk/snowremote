@@ -176,14 +176,14 @@ struct FeedbackView: View {
         }
         .sheet(isPresented: $sent, onDismiss: { if aboutConnection { dismiss() } }) { NoticeSheet(title: "感谢你的反馈！回复可在本机消息中心查看。") }
         // A panel, not a line in the form: the keyboard would cover it.
-        .noticeSheet("没有提交成功", text: $errorText)
+        .noticeSheet("提交失败", text: $errorText)
     }
 
     private func submit() {
         let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         guard Self.contactOK(contact, signedIn: contactOptional) else {
-            errorText = "请填写正确的邮箱，方便我们回复你"
+            errorText = "请输入有效的邮箱地址，以便接收回复"
             return
         }
         sending = true
@@ -243,7 +243,7 @@ struct FeedbackView: View {
                     FeedbackDraft.save(submitted)
                     draft = nil
                     ownsDraft = true
-                    errorText = "现在没有网络。这条反馈已经存在手机里，有网后到「设置 › 反馈」里点「恢复草稿」后重新提交。"
+                    errorText = "当前无网络连接。反馈已保存为本机草稿，网络恢复后可在「设置 › 反馈」中点击「恢复草稿」重新提交。"
                 }
             }
         }

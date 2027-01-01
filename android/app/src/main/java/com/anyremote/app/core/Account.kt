@@ -415,12 +415,12 @@ class AccountModel(private val core: Core?, private val prefs: SharedPreferences
                         gitHubWaiting = true
                         leftForBrowser = false
                     } catch (e: ActivityNotFoundException) {
-                        error = "这台手机上没有能打开登录页面的浏览器"
+                        error = "未找到可用于打开登录页面的浏览器"
                         giveUpOAuth()
                     }
                 }
                 .onFailure {
-                    error = it.message ?: "出错了"
+                    error = it.message ?: "操作失败"
                     giveUpOAuth()
                 }
         }
@@ -484,7 +484,7 @@ class AccountModel(private val core: Core?, private val prefs: SharedPreferences
                 if (cred is CustomCredential && cred.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                     GoogleIdTokenCredential.createFrom(cred.data).idToken
                 } else {
-                    error = "Google 没有给出登录凭据，请重试"
+                    error = "未能获取 Google 登录凭据，请重试"
                     null
                 }
             } catch (e: GetCredentialCancellationException) {
@@ -497,7 +497,7 @@ class AccountModel(private val core: Core?, private val prefs: SharedPreferences
             } catch (e: GetCredentialException) {
                 Log.w("AccountModel", "google sign-in failed: ${e.type} ${e.errorMessage}", e)
                 val detail = e.errorMessage?.toString()?.trim()?.takeIf { it.isNotEmpty() }
-                error = "Google 登录没有完成" + (detail?.let { "：$it" } ?: "")
+                error = "Google 登录未完成" + (detail?.let { "：$it" } ?: "")
                 null
             }
             if (idToken == null) {
@@ -615,7 +615,7 @@ class AccountModel(private val core: Core?, private val prefs: SharedPreferences
             val r = io(f)
             busy = false
             always()
-            r.onSuccess(ok).onFailure { error = it.message ?: "出错了" }
+            r.onSuccess(ok).onFailure { error = it.message ?: "操作失败" }
         }
     }
 

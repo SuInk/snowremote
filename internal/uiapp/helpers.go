@@ -63,11 +63,11 @@ func (a *App) sendFilesToWindow(c *ui.Context, files []string, windowID uint32) 
 		a.runUI(func() {
 			switch {
 			case lastErr != nil && sent == 0:
-				a.pendingToast = tr("文件没发出去：") + lastErr.Error()
+				a.pendingToast = tr("文件发送失败：") + lastErr.Error()
 			case pasted:
-				a.pendingToast = fmt.Sprintf(tr("已发到电脑并粘贴（%d 个）"), sent)
+				a.pendingToast = fmt.Sprintf(tr("已发送至电脑并粘贴（%d 个）"), sent)
 			default:
-				a.pendingToast = fmt.Sprintf(tr("已存到电脑的 下载/SnowRemote（%d 个）"), sent)
+				a.pendingToast = fmt.Sprintf(tr("已保存至电脑的 下载/SnowRemote（%d 个）"), sent)
 			}
 		})
 	}()

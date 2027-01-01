@@ -11,32 +11,32 @@ final class DeletePlanTests: XCTestCase {
     func testTheOnesRememberedAreDeleted() {
         let plan = DeletePlan(picked: [computer("a"), computer("b")], current: "")
         XCTAssertEqual(plan.computers.map(\.id), ["a", "b"])
-        XCTAssertEqual(plan.note, "下次要重新连接。")
+        XCTAssertEqual(plan.note, "删除后下次访问需重新连接。")
     }
 
     func testTheOneConnectedAndThoseOnlyNearbyStay() {
         let plan = DeletePlan(picked: [computer("a"), computer("b"), computer("c", saved: false)], current: "a")
         XCTAssertEqual(plan.computers.map(\.id), ["b"])
-        XCTAssertTrue(plan.note.hasSuffix("另有 2 台正连着或没存在手机里，不删。"))
+        XCTAssertTrue(plan.note.hasSuffix("另有 2 台处于连接中或未保存在本机，已跳过。"))
     }
 
     func testSavedPasswordsGoWithThem() {
         let picked = [computer("a"), computer("b")]
-        XCTAssertTrue(DeletePlan(picked: picked, current: "", passwords: ["b"]).note.contains("开机密码也会删掉。"))
+        XCTAssertTrue(DeletePlan(picked: picked, current: "", passwords: ["b"]).note.contains("已保存的登录密码也将一并删除。"))
         // That of one which stays isn't said to go.
-        XCTAssertFalse(DeletePlan(picked: picked, current: "b", passwords: ["b"]).note.contains("开机密码"))
+        XCTAssertFalse(DeletePlan(picked: picked, current: "b", passwords: ["b"]).note.contains("已保存的登录密码"))
     }
 
     func testOneIsAskedAbout() {
-        XCTAssertEqual(DeletePlan.note(for: computer("a"), password: false), "下次要重新连接。")
+        XCTAssertEqual(DeletePlan.note(for: computer("a"), password: false), "删除后下次访问需重新连接。")
         XCTAssertEqual(DeletePlan.note(for: computer("a", onAccount: true), password: true),
-                       "开机密码也会删掉。会同时从当前账号或设备组中移除。")
+                       "已保存的登录密码也将一并删除。会同时从当前账号或设备组中移除。")
     }
 
     func testNoneToDeleteSaysWhy() {
         let plan = DeletePlan(picked: [computer("a", saved: false)], current: "")
         XCTAssertEqual(plan.title, "没有可删除的电脑")
-        XCTAssertEqual(plan.note, "正连着或没存在手机里的电脑不能删。")
+        XCTAssertEqual(plan.note, "当前已连接或未保存在本机的电脑无法删除。")
     }
 
     func testOnesOnTheAccountAreRemovedToo() {

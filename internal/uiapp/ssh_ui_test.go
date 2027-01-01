@@ -46,7 +46,7 @@ func TestSSHServerFromSidebar(t *testing.T) {
 	if err := tt.Click("连接"); err != nil {
 		t.Fatal(err)
 	}
-	if !pump(t, tt, 5*time.Second, func() bool { return tt.HasText("第一次连接这台服务器") }) {
+	if !pump(t, tt, 5*time.Second, func() bool { return tt.HasText("首次连接此服务器") }) {
 		t.Fatalf("no fingerprint asked; phase %+v texts: %v", a.sshTerms[h.ID], tt.Texts())
 	}
 	fp := a.sshTerms[h.ID].fp
@@ -104,11 +104,11 @@ func TestSSHReconnects(t *testing.T) {
 		t.Skipf("terminal view unavailable here: %s", term.msg)
 	}
 	srv.Drop()
-	if !pump(t, tt, 5*time.Second, func() bool { return tt.HasText("连接断开了，正在重新连接…") && tt.HasText("停止") }) {
+	if !pump(t, tt, 5*time.Second, func() bool { return tt.HasText("连接已断开，正在重新连接…") && tt.HasText("停止") }) {
 		t.Fatalf("not said; %+v texts: %v", term, tt.Texts())
 	}
 	snap(t, tt, "desktop_ssh_reconnecting.png")
-	if err := tt.Click("现在就连"); err != nil {
+	if err := tt.Click("立即重连"); err != nil {
 		t.Fatal(err)
 	}
 	if !pump(t, tt, 5*time.Second, func() bool { return term.retry == 0 }) || term.phase != "open" || srv.Served() != 2 {

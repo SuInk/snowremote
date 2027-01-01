@@ -283,7 +283,7 @@ func (a *App) renderMacConnecting(c *ui.Context) {
 			ui.Text(c, tr("第一次连接可能要几秒")).FontSize(12).TextColor(t.TextMuted)
 			return
 		}
-		ui.Text(c, tr("比平时慢，还在试")).FontSize(12).TextColor(t.TextMuted)
+		ui.Text(c, tr("连接耗时较长，正在重试…")).FontSize(12).TextColor(t.TextMuted)
 		ui.Row(c).Children(func() { a.connectionFeedbackLink(c, "fb-stuck") })
 	})
 }
@@ -313,9 +313,9 @@ func (a *App) renderMacRestoreBanner(c *ui.Context) {
 	if t.Dark {
 		text = ui.Hex("#FFD9A0")
 	}
-	msg := tr("有窗口还停在手机尺寸，是上次在手机上「跟随手机」留下的。")
+	msg := tr("检测到上次使用手机「跟随手机」调整的窗口仍保持窄屏尺寸。")
 	if n := a.shrunkWindowCount(); n > 0 {
-		msg = fmt.Sprintf(tr("有 %d 个窗口还停在手机尺寸，是上次在手机上「跟随手机」留下的。"), n)
+		msg = fmt.Sprintf(tr("检测到 %d 个窗口仍保持手机「跟随手机」窄屏尺寸。"), n)
 	}
 	ui.Row(c.Key("winhome-restore-all")).FillWidth().Padding(9, 12).Gap(10).Radius(10).AlignItems(ui.Center).
 		Background(orange.Alpha(0.12)).Border(1, orange.Alpha(0.25)).Children(func() {

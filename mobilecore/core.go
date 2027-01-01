@@ -745,7 +745,7 @@ func (c *Core) dial(ctx context.Context, seq uint64, endpoint string, cands []st
 				c.dial(ctx, seq, refusedAt, nil, expect, "", nil)
 				return
 			}
-			endpoint, code, msg = refusedAt, ErrCodeDenied, "Tailscale 连不通；局域网里，电脑还没允许这部手机"
+			endpoint, code, msg = refusedAt, ErrCodeDenied, "Tailscale 无法连通；局域网连接尚未获电脑授权"
 		}
 		c.failConnection(seq, StateEvent{Phase: PhaseFailed, Endpoint: endpoint, Host: snap.Host, ErrorCode: code, ErrorMessage: msg, UpdateTarget: updateTarget})
 		return
@@ -803,13 +803,13 @@ func classify(err error) (code, message, updateTarget string) {
 	case errors.Is(err, clientconn.ErrHostDisconnected):
 		return ErrCodeHostDisconnected, clientconn.ErrHostDisconnected.Error(), ""
 	case errors.Is(err, clientconn.ErrSelfConnect):
-		return ErrCodeSelf, "这是本机自己，不能连接并控制本机", ""
+		return ErrCodeSelf, "无法连接并控制本机自身", ""
 	case errors.Is(err, securechan.ErrLegacy):
 		return ErrCodeUpgradeRequired, "请在远端电脑上从官网下载并安装最新版 SnowRemote，再重新连接。", "host"
 	case errors.Is(err, clientconn.ErrHandshakeSealed):
 		return ErrCodeDenied, "连接安全校验未通过，请检查电脑和手机上的 SnowRemote 是否已更新。", ""
 	case errors.Is(err, securechan.ErrHostIDMismatch):
-		return ErrCodeWrongHost, "这个地址上不是你要连的那台电脑，已停止连接", ""
+		return ErrCodeWrongHost, "该地址响应的设备与目标电脑身份不符，已中止连接", ""
 	case errors.As(err, &denied) && (strings.Contains(denied.Reason, "SnowRemote 太旧") || strings.Contains(denied.Reason, "AnyRemote 太旧")):
 		if strings.Contains(denied.Reason, "电脑") {
 			return ErrCodeUpgradeRequired, denied.Reason, "host"

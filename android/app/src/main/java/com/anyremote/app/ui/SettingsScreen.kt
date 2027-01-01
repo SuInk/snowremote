@@ -159,8 +159,8 @@ fun SettingsScreen(model: AppModel) {
                         }
                     }
                     Column(Modifier.padding(horizontal = 16.dp)) {
-                        Text(say("开启后，切换 App 时用小窗继续看电脑。关闭后暂停画面。此设置适用于所有电脑。",
-                            "Keep watching in a small window when you switch apps. Turn off to pause the picture. Applies to all computers."),
+                        Text(say("开启后，切换应用时以画中画小窗继续显示远程画面；关闭后切换应用时暂停画面。此设置对所有电脑生效。",
+                            "Continue viewing in a floating window when switching apps, or turn off to pause the stream. Applies to all computers."),
                             color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp, lineHeight = 18.sp)
                         TextButton(onClick = { page = "display" }, contentPadding = PaddingValues(0.dp)) {
                             Text(display, fontSize = 14.sp)
@@ -432,7 +432,7 @@ private fun MyDevicesPage(model: AppModel, close: () -> Unit) {
                     else -> {
                         TwoLines("登录 Tailscale", if (tn.wantLogin) "正在等待登录…" else "应用内置节点，不占用系统 VPN", MaterialTheme.colorScheme.primary) { tn.login(ctx) }
                         Divider()
-                        IconRow(Icons.Outlined.Hub, "用自建服务器", "自己用 Headscale 搭的") { netSubPage = "headscale" }
+                        IconRow(Icons.Outlined.Hub, "使用自建服务器", "连接自建 Headscale 控制服务器") { netSubPage = "headscale" }
                     }
                 }
             }
@@ -519,7 +519,7 @@ private fun DisplayPreferencesPage(close: () -> Unit) {
                     }
                 }
             }
-            if (!pipSupported) Note(say("这台设备不支持画中画。", "This device does not support Picture in Picture."))
+            if (!pipSupported) Note(say("当前设备不支持画中画。", "This device does not support Picture in Picture."))
         }
         item {
             Group(say("默认画质", "Default quality")) {

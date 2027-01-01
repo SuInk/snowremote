@@ -16,10 +16,10 @@ import java.util.WeakHashMap
 enum class PowerAction(val id: String, val title: String, val confirm: String? = null) {
     LOCK("lock", "锁屏"),
     DISPLAY_SLEEP("display_sleep", "关闭屏幕"),
-    SLEEP("sleep", "睡眠", "唤醒后才能再连上。"),
-    RESTART("restart", "重新启动", "有没保存的文稿时，可能会停下来问。SnowRemote 设了开机打开，重启后才能连上。"),
-    SHUTDOWN("shutdown", "关机", "要有人在电脑旁开机，才能再连上。"),
-    LOGOUT("logout", "注销", "有没保存的文稿时，可能会停下来问。");
+    SLEEP("sleep", "睡眠", "进入睡眠后需唤醒电脑才能重新连接。"),
+    RESTART("restart", "重新启动", "若有未保存的文稿，系统可能会暂停重启并等待确认。需开启「开机时打开」才能在重启后自动恢复可连状态。"),
+    SHUTDOWN("shutdown", "关机", "关机后若未配置远程唤醒，需在电脑旁手动开机才能再次连接。"),
+    LOGOUT("logout", "注销", "若有未保存的文稿，系统可能会暂停注销并等待确认。");
 
     companion object {
         /// The ones a computer says it can do, in this order.

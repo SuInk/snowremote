@@ -138,7 +138,7 @@ func (a *App) dialSSHRemember(id, password, trust string, remember bool) {
 		return
 	}
 	go func() {
-		texts := sshconn.LinkTexts{Lost: tr("连接断开了，正在重新连接…"), Back: tr("已重新连接。这是新的终端，之前运行的程序不在这里。")}
+		texts := sshconn.LinkTexts{Lost: tr("连接已断开，正在重新连接…"), Back: tr("已重新连接。当前为新建终端会话，此前运行的进程未保留。")}
 		o := sshconn.Options{Password: password, Trust: trust, Remember: remember, Cols: 100, Rows: 30, UserKeys: true}
 		s, err := st.DialLink(context.Background(), h, o, texts, func(ls sshconn.LinkState) {
 			a.runUI(func() {
@@ -183,15 +183,15 @@ func (t *sshTerm) fail(h sshconn.Host, err error) {
 	case errors.Is(err, sshconn.ErrNeedPassword):
 		t.phase = "password"
 	case errors.Is(err, sshconn.ErrAuth) && h.Auth == "password":
-		t.phase, t.msg = "password", tr("密码不对，再试一次。")
+		t.phase, t.msg = "password", tr("密码错误，请重试。")
 	case errors.Is(err, sshconn.ErrAuth):
-		t.phase, t.msg = "failed", tr("服务器没有接受这台电脑的密钥。把下面的公钥加到服务器的 ~/.ssh/authorized_keys 里，或者改用密码登录。")
+		t.phase, t.msg = "failed", tr("服务器拒绝了本机密钥。请将下方公钥添加到服务器的 ~/.ssh/authorized_keys，或改用密码登录。")
 	case errors.As(err, &unknown):
 		t.phase, t.fp = "unknown", unknown.Fingerprint
 	case errors.As(err, &changed):
 		t.phase, t.fp = "changed", changed.Now
 	default:
-		t.phase, t.msg = "failed", fmt.Sprintf(tr("连不上 %s：%s"), h.Target(), err.Error())
+		t.phase, t.msg = "failed", fmt.Sprintf(tr("无法连接 %s：%s"), h.Target(), err.Error())
 	}
 	if t.phase != "unknown" && t.phase != "changed" {
 		t.pw = ""
@@ -403,25 +403,25 @@ func (a *App) renderSSHPage(c *ui.Context) {
 				a.dialSSHRemember(h.ID, pw, "", remember)
 			})
 		case "unknown":
-			title(tr("第一次连接这台服务器"))
-			note(tr("核对一下服务器的指纹。可以在服务器上运行 ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub 查看，一致再信任。"))
+			title(tr("首次连接此服务器"))
+			note(tr("请核对服务器指纹。可在服务器上运行 ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub 查看，确认一致后再信任。"))
 			fingerprintBox(c, term.fp)
 			buttons(func() {
 				ui.Spacer(c)
 				if macButton(c.Key("ssh-fp-cancel"), tr("取消"), false).Clicked() {
-					term.phase, term.msg, term.pw = "failed", tr("没有信任这台服务器，没有连接。"), ""
+					term.phase, term.msg, term.pw = "failed", tr("未信任该服务器，已取消连接。"), ""
 				}
 				if macButton(c.Key("ssh-fp-ok"), tr("信任并连接"), true).Clicked() {
 					a.dialSSH(h.ID, term.pw, term.fp)
 				}
 			})
 		case "changed":
-			ui.Text(c, tr("服务器的指纹变了")).FontSize(15).FontWeight(600).TextColor(t.Danger)
-			note(tr("这台服务器现在出示的指纹和以前信任的不一样。如果你没有重装过它，可能有人在中间冒充它，不要继续。"))
+			ui.Text(c, tr("服务器指纹已变更")).FontSize(15).FontWeight(600).TextColor(t.Danger)
+			note(tr("该服务器当前返回的指纹与之前信任的记录不一致。若服务器未曾重装，可能存在中间人风险，请勿继续连接。"))
 			fingerprintBox(c, term.fp)
 			buttons(func() {
 				ui.Spacer(c)
-				if macButton(c.Key("ssh-ch-forget"), tr("忘记旧指纹并重新连接"), false).Clicked() {
+				if macButton(c.Key("ssh-ch-forget"), tr("移除旧指纹并重连"), false).Clicked() {
 					_ = st.Forget(h)
 					a.dialSSH(h.ID, term.pw, "")
 				}
@@ -434,7 +434,7 @@ func (a *App) renderSSHPage(c *ui.Context) {
 				}
 			})
 		default:
-			title(tr("没有连上"))
+			title(tr("连接失败"))
 			if term.msg != "" {
 				ui.Text(c, term.msg).FontSize(12.5).LineHeight(1.45).TextColor(t.Danger).Selectable()
 			}
@@ -470,12 +470,12 @@ func (a *App) renderSSHLinkStrip(c *ui.Context, h sshconn.Host, term *sshTerm) {
 			return
 		}
 		ui.Spinner(c).Size(13, 13)
-		s := tr("连接断开了，正在重新连接…")
+		s := tr("连接已断开，正在重新连接…")
 		if term.retry > 1 {
 			s += fmt.Sprintf(tr("（第 %d 次）"), term.retry)
 		}
 		ui.Text(c, s).FontSize(12).TextColor(t.TextMuted).SingleLine().Grow(1).MinWidth(0)
-		if link("ssh-retry-now", tr("现在就连")) {
+		if link("ssh-retry-now", tr("立即重连")) {
 			term.sess.Wake()
 		}
 		if link("ssh-retry-stop", tr("停止")) {
@@ -518,7 +518,7 @@ func (a *App) renderServerPassword(c *ui.Context, h sshconn.Host, msg string, ti
 	in := macField(c, ui.TextInput(c.Key("ssh-pw-"+h.ID), &a.sshPassword).Password().
 		Autocorrect(false).Capitalize(ui.CapitalizeNone).Placeholder(tr("密码")).Label(tr("密码"))).Height(30).FillWidth()
 	in.AutoFocus()
-	note(tr("密码只存在这台电脑上"))
+	note(tr("密码仅保存在这台电脑上"))
 	buttons(func() {
 		macSwitch(c.Key("ssh-pw-remember"), &a.sshRemember).Label(tr("记住密码"))
 		ui.Spacer(c)
@@ -555,7 +555,7 @@ func (a *App) renderSSHPublicKey(c *ui.Context) {
 		ui.Box(c).FillWidth().Padding(8, 10).Radius(8).Background(t.Text.Alpha(0.06)).Children(func() {
 			ui.Text(c, key).Font("monospace").FontSize(11).TextColor(t.Text.Alpha(0.85)).Selectable()
 		})
-		ui.Text(c, tr("把这一行加到服务器的 ~/.ssh/authorized_keys")).FontSize(11.5).TextColor(t.TextMuted)
+		ui.Text(c, tr("将以上公钥添加到服务器的 ~/.ssh/authorized_keys")).FontSize(11.5).TextColor(t.TextMuted)
 	})
 }
 
@@ -566,7 +566,7 @@ func (a *App) renderSSHDialog(c *ui.Context) {
 	if f.id != "" {
 		title = tr("编辑服务器")
 	}
-	macDialog(c, &f.open, title, tr("没装 SnowRemote 也能连。"), func() {
+	macDialog(c, &f.open, title, tr("无需在目标主机安装 SnowRemote。"), func() {
 		t := c.Theme()
 		// The input is made inside its column, after the label: made as an argument, it would land
 		// in the row around.
@@ -591,9 +591,9 @@ func (a *App) renderSSHDialog(c *ui.Context) {
 		}
 		switch f.proto() {
 		case sshconn.KindVNC:
-			ui.Text(c, tr("用户名连 Mac 时才要填")).FontSize(11.5).TextColor(t.TextMuted)
+			ui.Text(c, tr("连接 Mac 屏幕共享时需填写系统用户名")).FontSize(11.5).TextColor(t.TextMuted)
 		case sshconn.KindRDP:
-			ui.Text(c, tr("Windows 的「远程桌面」。")).FontSize(11.5).TextColor(t.TextMuted)
+			ui.Text(c, tr("连接 Windows 远程桌面（默认端口 3389）。")).FontSize(11.5).TextColor(t.TextMuted)
 		}
 		ui.Row(c).FillWidth().Gap(10).Children(func() {
 			field(tr("地址"), func() ui.Element {
@@ -614,7 +614,7 @@ func (a *App) renderSSHDialog(c *ui.Context) {
 				return plain(ui.TextInput(c.Key("ssh-f-user"), &f.user)).Font("monospace").Placeholder("root").Label(tr("用户名"))
 			})
 			field(tr("名称（可选）"), func() ui.Element {
-				return ui.TextInput(c.Key("ssh-f-name"), &f.name).Placeholder(tr("比如 家里的 NAS")).Label(tr("名称"))
+				return ui.TextInput(c.Key("ssh-f-name"), &f.name).Placeholder(tr("例如：家里的 NAS")).Label(tr("名称"))
 			})
 		})
 		if f.hint != "" {
@@ -665,7 +665,7 @@ func (f *sshForm) takeCommand() {
 	}
 	t, err := sshconn.ParseTarget(f.addr)
 	if errors.Is(err, sshconn.ErrJump) {
-		f.err = tr("这条命令要经过跳板机，暂不支持")
+		f.err = tr("暂不支持包含跳板机（ProxyJump）的 SSH 命令")
 	}
 	if err != nil {
 		return
@@ -681,7 +681,7 @@ func (f *sshForm) takeCommand() {
 	}
 	if t.KeyFile != "" {
 		f.password = false
-		f.hint = fmt.Sprintf(tr("这条命令用密钥 %s 登录。如果连不上，在「密钥和密码」里添加它。"), t.KeyFile)
+		f.hint = fmt.Sprintf(tr("该命令指定了密钥 %s；若无法连接，请先在「密钥和密码」中导入该私钥。"), t.KeyFile)
 	}
 }
 
@@ -695,7 +695,7 @@ func (a *App) saveSSHForm() {
 	if p := strings.TrimSpace(f.port); p != "" {
 		n, err := strconv.Atoi(p)
 		if err != nil || n <= 0 || n > 65535 {
-			f.err = tr("端口要是 1 到 65535 之间的数字")
+			f.err = tr("端口号须为 1–65535 之间的数字")
 			return
 		}
 		port = n
@@ -707,10 +707,10 @@ func (a *App) saveSSHForm() {
 	}
 	switch {
 	case addr == "":
-		f.err = tr("填一下服务器地址")
+		f.err = tr("请输入服务器地址")
 		return
 	case user == "" && f.proto() != sshconn.KindVNC:
-		f.err = tr("填一下用户名")
+		f.err = tr("请输入用户名")
 		return
 	}
 	auth := "key"
@@ -719,13 +719,13 @@ func (a *App) saveSSHForm() {
 	}
 	st := a.sshStore()
 	if st == nil {
-		f.err = tr("保存不了服务器列表")
+		f.err = tr("无法保存服务器列表")
 		return
 	}
 	adding := f.id == ""
 	h, err := st.Save(sshconn.Host{ID: f.id, Name: f.name, Addr: addr, Port: port, User: user, Auth: auth, Kind: f.proto()})
 	if errors.Is(err, sshconn.ErrBadAddr) {
-		f.err = tr("地址写得不对。IPv6 带端口时要写成 [2001:db8::1]:2222")
+		f.err = tr("地址格式无效。IPv6 携带端口时请使用 [2001:db8::1]:2222 格式")
 		return
 	}
 	if err != nil {

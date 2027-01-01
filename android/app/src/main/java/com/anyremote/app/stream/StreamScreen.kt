@@ -400,7 +400,7 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
         if (hostInfo.os != "windows") model.setPrefs(hostId, model.prefsOf(hostId).copy(privacy = privacy))
     }
     fun pinHome() {
-        if (link != null && !model.appLinks.pin(link)) model.alert = "这个桌面不支持添加快捷方式；长按 SnowRemote 的图标，最近用过的应用在那里"
+        if (link != null && !model.appLinks.pin(link)) model.alert = "当前系统桌面不支持固定快捷方式；可长按应用图标从快捷菜单打开最近使用的窗口"
     }
     fun shareLink() {
         val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, (link ?: return).uri.toString())
@@ -734,7 +734,7 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                             PipMode.save(prefs, pickedMode)
                         }
                     }
-                    PanelHeading(if (pipMode == PipMode.OFF) "想边回消息边看电脑？选「自动开启」或「仅手动」。" else pipMode.detail)
+                    PanelHeading(if (pipMode == PipMode.OFF) "切换应用时以画中画小窗继续显示画面，可选择「自动开启」或「仅手动」。" else pipMode.detail)
                 }
                 val host = model.snapshot?.host
                 if (host?.spaces == true) {
@@ -744,11 +744,11 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                     SettingRow(overview) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             if (host.canStepSpace && !hasList) {
-                                IconButton({ model.switchSpace(-1L) }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "切到左边的桌面") }
+                                IconButton({ model.switchSpace(-1L) }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "切换到左侧桌面") }
                             }
                             TextButton({ close(); model.switchSpace(0L) }) { Text(overview) }
                             if (host.canStepSpace && !hasList) {
-                                IconButton({ model.switchSpace(1L) }) { Icon(Icons.AutoMirrored.Filled.ArrowForward, "切到右边的桌面") }
+                                IconButton({ model.switchSpace(1L) }) { Icon(Icons.AutoMirrored.Filled.ArrowForward, "切换到右侧桌面") }
                             }
                         }
                     }
@@ -822,7 +822,7 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
         // Which window goes in the lower half.
         if (over == Over.SPLIT && quiet) Panel(overPanel, panelMax) {
             PanelTitle(
-                if (split == null) "分屏：下半屏显示" else "下半屏换成",
+                if (split == null) "分屏：下半屏显示" else "切换下半屏画面",
                 if (split == null) null else "关闭分屏" to { over = null; closeSplit() }, "完成", close,
             )
             val others = model.snapshot?.apps.orEmpty().flatMap { app -> app.windows.filter { it.windowId != target.windowId }.map { app to it } }
@@ -891,12 +891,12 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
         } }
         if (over == Over.CUSTOMIZE) Panel(overPanel, panelMax) {
             PanelTitle("定制工具栏", "恢复默认" to { picked = null; changeBar(bar.standard) }, "完成") { over = null }
-            PanelHeading(if (otherItems.isEmpty()) "所有功能都在工具栏上了" else "点一下，加到工具栏")
+            PanelHeading(if (otherItems.isEmpty()) "全部工具均已添加至工具栏" else "轻点工具将其添加到工具栏")
             otherItems.chunked(4).forEach { row ->
                 PanelRow {
                     row.forEach { item ->
                         Box(Modifier.weight(1f)) {
-                            Row { PanelTile(item.icon(model.snapshot?.host?.os), item.title, description = "加上${item.title}") { changeBar(bar.append(item)) } }
+                            Row { PanelTile(item.icon(model.snapshot?.host?.os), item.title, description = "添加${item.title}") { changeBar(bar.append(item)) } }
                             Badge(Icons.Filled.AddCircle, Color(0xFF30D158), Modifier.align(Alignment.TopEnd).padding(5.dp))
                         }
                     }
@@ -908,10 +908,10 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
             if (p != null) PanelRow {
                 KeyTile("左移", enabled = p != shownItems.first()) { moveInRow(p, -1) }
                 KeyTile("右移", enabled = p != shownItems.last()) { moveInRow(p, 1) }
-                KeyTile("去掉", color = Color(0xFFFF8A80)) { picked = null; changeBar(bar.hide(p)) }
+                KeyTile("移除", color = Color(0xFFFF8A80)) { picked = null; changeBar(bar.hide(p)) }
             } else Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxWidth().height(48.dp)) {
                 Text(
-                    "拖动，或点一下选左移、右移", textAlign = TextAlign.Center,
+                    "长按拖动排序，或轻点图标调整位置", textAlign = TextAlign.Center,
                     color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.bodySmall,
                 )
             }
@@ -931,7 +931,7 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                         AppIcon(model, app.id, app.name, 32.dp)
                         Column(Modifier.weight(1f)) {
                             Text(w.title.ifEmpty { app.name }, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            (if (w.minimized) "已最小化" else if (w.otherSpace) "在别的桌面" else null)?.let {
+                            (if (w.minimized) "已最小化" else if (w.otherSpace) "位于其他桌面" else null)?.let {
                                 Text(it, color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.bodySmall)
                             }
                         }
@@ -1169,7 +1169,7 @@ private fun CustomRow(
                     Box(contentAlignment = Alignment.TopEnd, modifier = Modifier.offset(x = -(cell / 2 - 28.dp).coerceAtLeast(0.dp)).width(0.dp).height(ROW_HEIGHT).zIndex(2f)) { // by its icon, however wide the cell
                         Box(
                             contentAlignment = Alignment.TopEnd,
-                            modifier = Modifier.wrapContentWidth(Alignment.End, unbounded = true).size(20.dp).tapped("去掉${item.title}", false) { onTake(item) },
+                            modifier = Modifier.wrapContentWidth(Alignment.End, unbounded = true).size(20.dp).tapped("移除${item.title}", false) { onTake(item) },
                         ) { Badge(Icons.Filled.RemoveCircle, Color(0xFFFF453A), Modifier) }
                     }
                 }
@@ -1278,10 +1278,10 @@ internal fun SizeDialog(now: ScreenSize, onDismiss: () -> Unit, onPick: (ScreenS
                     OutlinedTextField(width, { width = it }, Modifier.weight(1f), label = { Text("宽") }, singleLine = true, keyboardOptions = numbers)
                     OutlinedTextField(height, { height = it }, Modifier.weight(1f), label = { Text("高") }, singleLine = true, keyboardOptions = numbers)
                 }
-                Text("宽和高都在 ${ScreenSize.SIDES.first} 到 ${ScreenSize.SIDES.last} 之间")
+                Text("宽和高均须为 ${ScreenSize.SIDES.first}–${ScreenSize.SIDES.last} 像素")
             }
         },
-        confirmButton = { TextButton({ typed?.let(onPick) }, enabled = typed != null) { Text("好") } },
+        confirmButton = { TextButton({ typed?.let(onPick) }, enabled = typed != null) { Text("确定") } },
         dismissButton = { TextButton(onDismiss) { Text("取消") } },
     )
 }
@@ -1376,13 +1376,13 @@ fun UploadCapsule(upload: Upload, modifier: Modifier = Modifier) {
                 upload.error != null -> {
                     Icon(Icons.Outlined.ErrorOutline, null, tint = Color(0xFFFF9F0A), modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text("${upload.name} 没发出去：${upload.error}", maxLines = 2, style = MaterialTheme.typography.bodySmall)
+                    Text("${upload.name} 发送失败：${upload.error}", maxLines = 2, style = MaterialTheme.typography.bodySmall)
                 }
                 upload.done -> {
                     Icon(Icons.Outlined.CheckCircle, null, tint = Color(0xFF30D158), modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        if (upload.pasted) "${upload.name} 已粘贴到电脑上" else "${upload.name} 已存到电脑的「下载/SnowRemote」",
+                        if (upload.pasted) "${upload.name} 已粘贴至远端窗口" else "${upload.name} 已保存至远端电脑的「下载/SnowRemote」",
                         maxLines = 2, style = MaterialTheme.typography.bodySmall,
                     )
                 }

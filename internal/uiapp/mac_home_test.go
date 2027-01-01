@@ -275,7 +275,7 @@ func TestHomeTerminals(t *testing.T) {
 	}
 
 	a, tt := deskWithAway(t, true)
-	if !tt.HasText("上次开着的终端") || !tt.HasText("一月 二月") || tt.HasText("菜谱") {
+	if !tt.HasText("上次打开的终端") || !tt.HasText("一月 二月") || tt.HasText("菜谱") {
 		t.Fatalf("no terminals: %v", tt.Texts())
 	}
 	if err := tt.Click("整理照片"); err != nil {

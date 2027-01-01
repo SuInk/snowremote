@@ -335,12 +335,12 @@ func (a *App) renderSignInMethods(c *ui.Context, which signInWaysShown) {
 					a.prefsSub = "signin-ways"
 				}
 			})
-			ui.Text(c, tr("用哪一个登录，进的都是这个账号。")).FontSize(12).TextColor(t.TextMuted).Padding(0, 2)
+			ui.Text(c, tr("使用以上任一已绑定方式均可登录此账号。")).FontSize(12).TextColor(t.TextMuted).Padding(0, 2)
 			return
 		}
 		if which == waysAll {
 			ui.Text(c, tr("绑定另一账号的登录方式，验证后可选择是否合并。")).FontSize(12).LineHeight(1.45).TextColor(t.TextMuted).FillWidth()
-			ui.Text(c, tr("至少留一种")).FontSize(12.5).TextColor(t.TextMuted).Padding(0, 4)
+			ui.Text(c, tr("至少保留一种登录方式")).FontSize(12.5).TextColor(t.TextMuted).Padding(0, 4)
 		}
 	})
 }

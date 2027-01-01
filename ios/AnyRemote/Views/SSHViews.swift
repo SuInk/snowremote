@@ -428,9 +428,9 @@ struct SSHHostEditor: View {
                 } footer: {
                     switch kind {
                     case "snowremote": Text("输入已打开 SnowRemote 的电脑 IP 或域名（支持局域网、系统 Tailscale 100.x、MagicDNS 等）。")
-                    case "vnc": Text("看整个桌面：Mac 的「屏幕共享」、Linux 的 VNC、树莓派。")
-                    case "rdp": Text("看整个桌面：Windows 远程桌面。")
-                    default: Text("不用在服务器上装 SnowRemote，开着 SSH 就行。")
+                    case "vnc": Text("远程桌面：支持 macOS「屏幕共享」、Linux VNC 及树莓派。")
+                    case "rdp": Text("远程桌面：支持 Windows 远程桌面（默认端口 3389）。")
+                    default: Text("无需在目标主机安装 SnowRemote，开启 SSH 服务即可连接。")
                     }
                 }
                 Section {
@@ -446,7 +446,7 @@ struct SSHHostEditor: View {
                     if kind != "snowremote" {
                         field("端口", String(Self.defaultPort(kind)), $port)
                             .keyboardType(.numberPad)
-                        field("用户名", kind == "vnc" ? "连 Mac 时填" : "必填", $user)
+                        field("用户名", kind == "vnc" ? "连接 Mac 必填" : "必填", $user)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
                             .textContentType(.username)
@@ -455,7 +455,7 @@ struct SSHHostEditor: View {
                                                  password: $password)
                         }
                     }
-                    field("名称", "可不填", $name)
+                    field("名称", "选填", $name)
                 } footer: {
                     if kind == "snowremote" {
                         if snowRemoteBusy, !model.connection.approvalCode.isEmpty {
@@ -469,7 +469,7 @@ struct SSHHostEditor: View {
                         }
                     } else if kind == "ssh" {
                         if !keyFile.isEmpty {
-                            Text("这条命令用密钥 \(keyFile) 登录，先在「凭证」里添加它。").foregroundStyle(.orange)
+                            Text("该命令指定了密钥 \(keyFile)，请先在「凭证」中导入该私钥。").foregroundStyle(.orange)
                         } else if isNew {
                             Text("可以直接粘贴整条 ssh 命令")
                         }
@@ -499,9 +499,9 @@ struct SSHHostEditor: View {
                     Section {
                         SSHPublicKeyView(key: model.sshPublicKey)
                     } header: {
-                        Text("这台手机的公钥")
+                        Text("本机公钥")
                     } footer: {
-                        Text("把这一行加到服务器的 ~/.ssh/authorized_keys 里")
+                        Text("将以上公钥添加到服务器的 ~/.ssh/authorized_keys")
                     }
                 }
                 }
@@ -581,7 +581,7 @@ struct SSHHostEditor: View {
         var portNumber = Self.defaultPort(kind)
         if !p.isEmpty {
             guard let n = Int(p), (1...65535).contains(n) else {
-                error = "端口要是 1 到 65535 之间的数字"
+                error = "端口号须为 1–65535 之间的数字"
                 return
             }
             portNumber = n
@@ -626,7 +626,7 @@ struct SSHPublicKeyView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(key.isEmpty ? "公钥还没准备好" : key)
+            Text(key.isEmpty ? "正在生成公钥…" : key)
                 .font(.system(.footnote, design: .monospaced))
                 .foregroundStyle(key.isEmpty ? Color.secondary : Color.primary)
                 .textSelection(.enabled)
@@ -1051,7 +1051,7 @@ struct SSHTerminalScreen: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in typing = false }
         .alert("核对服务器指纹", isPresented: unknownPrompt) {
-            Button("取消", role: .cancel) { session.cancelPrompt("没有信任这台服务器，没有连接") }
+            Button("取消", role: .cancel) { session.cancelPrompt("未信任该服务器，已取消连接") }
             Button("信任并连接") {
                 if case let .unknownHost(fp, _) = session.phase { session.trust(fp) }
             }
@@ -1060,14 +1060,14 @@ struct SSHTerminalScreen: View {
                 Text("\(message)\n\n\(fp)")
             }
         }
-        .alert("服务器指纹变了", isPresented: changedPrompt) {
+        .alert("服务器指纹已变更", isPresented: changedPrompt) {
             Button("取消", role: .cancel) {
                 if case let .hostChanged(_, message) = session.phase { session.cancelPrompt(message) }
             }
-            Button("忘记旧指纹并重新连接", role: .destructive) { session.forgetKeyAndRetry() }
+            Button("移除旧指纹并重连", role: .destructive) { session.forgetKeyAndRetry() }
         } message: {
             if case let .hostChanged(fp, message) = session.phase {
-                Text("\(message)\n\n现在的指纹：\n\(fp)")
+                Text("\(message)\n\n当前指纹：\n\(fp)")
             }
         }
         .sheet(isPresented: $showKey) {
@@ -1076,10 +1076,10 @@ struct SSHTerminalScreen: View {
                     Section {
                         SSHPublicKeyView(key: model.sshPublicKey)
                     } footer: {
-                        Text("把这一行加到服务器的 ~/.ssh/authorized_keys 里")
+                        Text("将以上公钥添加到服务器的 ~/.ssh/authorized_keys")
                     }
                 }
-                .navigationTitle("这台手机的公钥")
+                .navigationTitle("本机公钥")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .confirmationAction) {
@@ -1107,7 +1107,7 @@ struct SSHTerminalScreen: View {
                 Image(systemName: code == "auth" ? "lock.trianglebadge.exclamationmark" : "exclamationmark.triangle")
                     .font(.system(size: 40))
                     .foregroundStyle(.orange)
-                Text(code == "auth" ? "登录被拒绝" : "没有连上")
+                Text(code == "auth" ? "认证失败" : "连接失败")
                     .font(.title3.weight(.semibold))
                     .foregroundStyle(.white)
                 Text(message)
@@ -1134,7 +1134,7 @@ struct SSHTerminalScreen: View {
             notice {
                 HStack(spacing: 14) {
                     ProgressView().accessibilityLabel("正在重新连接")
-                    Button("现在就连") { session.wake() }.font(.body.weight(.semibold))
+                    Button("立即重连") { session.wake() }.font(.body.weight(.semibold))
                     Button("停止") { session.stopReconnecting() }
                 }
             }

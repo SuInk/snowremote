@@ -90,7 +90,7 @@ func TestTerminalTabs(t *testing.T) {
 	busy.AtPrompt = false
 	a.askKillTerm(busy)
 	tt.Frame()
-	if !tt.HasText("里面正在运行的程序也会停下。") || len(a.snapshot.Sessions) != 3 {
+	if !tt.HasText("该终端内正在运行的进程将一并终止。") || len(a.snapshot.Sessions) != 3 {
 		t.Fatalf("ends without asking: %v", tt.Texts())
 	}
 	saveSnap(t, tt, "term_end.png")

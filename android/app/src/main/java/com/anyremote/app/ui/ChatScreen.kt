@@ -126,7 +126,7 @@ fun ChatScreen(model: AppModel) {
         if (clearing) AlertDialog(
             onDismissRequest = { clearing = false },
             title = { Text("清空会话记录？") },
-            text = { Text("存到电脑的文件还在。") },
+            text = { Text("已保存到电脑的文件不会受影响。") },
             confirmButton = {
                 TextButton(onClick = { clearing = false; chat.clear(); selecting = false; selected = emptySet() }) {
                     Text("清空", color = MaterialTheme.colorScheme.error)
@@ -137,7 +137,7 @@ fun ChatScreen(model: AppModel) {
         if (deletingSelected) AlertDialog(
             onDismissRequest = { deletingSelected = false },
             title = { Text("删除选中的 ${selected.size} 条消息？") },
-            text = { Text("存到电脑的文件还在。") },
+            text = { Text("已保存到电脑的文件不会受影响。") },
             confirmButton = {
                 TextButton(onClick = {
                     deletingSelected = false
@@ -174,9 +174,9 @@ fun ChatScreen(model: AppModel) {
                         Modifier.weight(1f).fillMaxWidth().padding(horizontal = 40.dp),
                         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
                     ) {
-                        Text("和这台电脑互传文字、图片和文件", fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+                        Text("与远端电脑互传文本、图片与文件", fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
                         Text(
-                            "文件存到电脑的 下载/SnowRemote",
+                            "接收的文件保存在远端电脑的「下载/SnowRemote」",
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center, modifier = Modifier.padding(top = 8.dp),
                         )
@@ -311,7 +311,7 @@ private fun ChatRow(
                     if (it.state == ChatItem.State.SENDING) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
                 }
                 if (it.kind == ChatItem.Kind.GOT) GotStatus(model, it)
-                else Status(model, it, if (it.savedAs.isNotEmpty()) "已存到电脑：" + shortHomePath(it.savedAs) else "已存到电脑的 下载/SnowRemote")
+                else Status(model, it, if (it.savedAs.isNotEmpty()) "已保存至电脑：" + shortHomePath(it.savedAs) else "已保存至电脑的「下载/SnowRemote」")
             }
         }
         }
@@ -325,7 +325,7 @@ private fun GotStatus(model: AppModel, it: ChatItem) {
         when (it.state) {
             ChatItem.State.SENDING -> if (it.size > 0 && it.sent > 0) "正在接收… ${it.sent * 100 / it.size}%" else "正在接收…"
             ChatItem.State.DONE -> it.savedAs
-            ChatItem.State.FAILED -> "没收下：" + it.error
+            ChatItem.State.FAILED -> "接收失败：" + it.error
         },
         style = MaterialTheme.typography.labelSmall,
         color = if (it.state == ChatItem.State.FAILED) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -335,7 +335,7 @@ private fun GotStatus(model: AppModel, it: ChatItem) {
         it.local?.let { uri ->
             fun start(intent: Intent) {
                 intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                runCatching { context.startActivity(intent) }.onFailure { model.alert = "手机上没有能打开这个文件的应用" }
+                runCatching { context.startActivity(intent) }.onFailure { model.alert = "未找到可打开此类型文件的应用" }
             }
             TextButton(onClick = { start(Intent(Intent.ACTION_VIEW).setDataAndType(uri, mimeOf(it.name))) }) { Text("打开") }
             TextButton(onClick = {
@@ -369,7 +369,7 @@ private fun Status(model: AppModel, it: ChatItem, done: String) {
     val label = when (it.state) {
         ChatItem.State.SENDING -> if (it.size > 0 && it.sent > 0) "正在发送… ${it.sent * 100 / it.size}%" else "正在发送…"
         ChatItem.State.DONE -> done
-        ChatItem.State.FAILED -> "没发出去：" + it.error
+        ChatItem.State.FAILED -> "发送失败：" + it.error
     }
     if (label.isEmpty() && it.state == ChatItem.State.DONE) return
     Row(verticalAlignment = Alignment.CenterVertically) {

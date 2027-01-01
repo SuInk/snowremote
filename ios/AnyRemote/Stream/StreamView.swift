@@ -2178,7 +2178,7 @@ private struct StreamToolbar<Back: View, Face: View, ExtraButton: View, ExtraRow
                 Spacer()
                 Button(say("完成", "Done")) { over = nil }.fontWeight(.semibold).panelButtonStyle()
             }
-            Text(otherItems.isEmpty ? say("所有功能都在工具栏上了", "All tools are on the toolbar") : say("点一下，加到工具栏", "Tap to add to the toolbar"))
+            Text(otherItems.isEmpty ? say("全部工具均已添加至工具栏", "All tools are on the toolbar") : say("轻点工具将其添加到工具栏", "Tap a tool to add it to the toolbar"))
                 .font(.footnote).foregroundStyle(Color.white.opacity(0.65)).frame(maxWidth: .infinity, alignment: .leading)
             LazyVGrid(columns: columns, spacing: 8) {
                 ForEach(otherItems) { item in
@@ -2190,7 +2190,7 @@ private struct StreamToolbar<Back: View, Face: View, ExtraButton: View, ExtraRow
                             }
                     }
                     .buttonStyle(.bouncy)
-                    .accessibilityLabel("加上\(item.title)")
+                    .accessibilityLabel("添加\(item.title)")
                 }
             }
             Divider().overlay(Color.white.opacity(0.2))
@@ -2199,10 +2199,10 @@ private struct StreamToolbar<Back: View, Face: View, ExtraButton: View, ExtraRow
                     HStack(spacing: 8) {
                         customAction(say("左移", "Left")) { move(p, -1) }.disabled(p == shown.first)
                         customAction(say("右移", "Right")) { move(p, 1) }.disabled(p == shown.last)
-                        customAction(say("去掉", "Remove"), tint: Color(red: 1, green: 0.54, blue: 0.5)) { take(p) }
+                        customAction(say("移除", "Remove"), tint: Color(red: 1, green: 0.54, blue: 0.5)) { take(p) }
                     }
                 } else {
-                    Text(say("拖动，或点一下选左移、右移", "Drag a tool or tap it to move it"))
+                    Text(say("按住拖动调整顺序，或轻点工具移动与移除", "Drag to reorder, or tap a tool to move or remove it"))
                         .font(.footnote).foregroundStyle(Color.white.opacity(0.65)).multilineTextAlignment(.center)
                 }
             }
@@ -2315,7 +2315,7 @@ private struct StreamToolbar<Back: View, Face: View, ExtraButton: View, ExtraRow
                     .font(.system(size: 16)).frame(width: 20, height: 20, alignment: .topTrailing).contentShape(Rectangle())
             }
             .buttonStyle(.bouncyIcon)
-            .accessibilityLabel("去掉\(item.title)")
+            .accessibilityLabel("移除\(item.title)")
         }
         .accessibilityElement(children: .contain)
         // Under the finger, at once; the others make room.
@@ -2338,7 +2338,7 @@ private struct StreamToolbar<Back: View, Face: View, ExtraButton: View, ExtraRow
             }
             .glassButtonStyle()
             .buttonBorderShape(.circle)
-            .accessibilityLabel(typing ? "收起键盘" : "打字")
+            .accessibilityLabel(typing ? "收起键盘" : "打开键盘")
             .named(typing ? say("收起", "Hide") : item.title)
         case .enter: action("return", item.title) { key("enter", []) }
         case .rightClick: action("contextualmenu.and.cursorarrow", item.title, rightClick)
@@ -2368,18 +2368,18 @@ private struct StreamToolbar<Back: View, Face: View, ExtraButton: View, ExtraRow
     // clicks a single tap can't give.
     private var mousePanel: some View {
         VStack(spacing: 6) {
-            segments("手指怎么用", [true, false], $pointer) { $0 ? "鼠标" : "触摸" }
+            segments("触控模式", [true, false], $pointer) { $0 ? "鼠标" : "触摸" }
             panelRow("contextualmenu.and.cursorarrow", "右键") { rightClick() }
             Divider().padding(.leading, 40)
             panelRow("cursorarrow.click.2", "双击") { doubleClick() }
             if let wheel {
                 Divider().padding(.leading, 40)
                 HStack {
-                    panelRow("arrow.up", "滚上") { wheel(-3) }
-                    panelRow("arrow.down", "滚下") { wheel(3) }
+                    panelRow("arrow.up", "向上滚动") { wheel(-3) }
+                    panelRow("arrow.down", "向下滚动") { wheel(3) }
                 }
             }
-            Text(pointer ? "单指移动 · 轻点点击 · 双指滚动 · 长按拖动" : "点哪里就点哪里 · 长按拖动 · 双指点一下右键")
+            Text(pointer ? "单指滑动移动光标 · 轻点点击 · 双指滚动 · 长按拖动" : "直接点击目标位置 · 长按拖动 · 双指轻点触发右键")
                 .font(.footnote).foregroundStyle(Color.white.opacity(0.65)).padding(.top, 4)
         }
     }

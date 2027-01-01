@@ -49,10 +49,10 @@ internal fun GestureHintCard(arrow: Boolean, done: () -> Unit) = Box(
         modifier = Modifier.padding(24.dp).widthIn(max = 330.dp).background(Color(0xFF212123), RoundedCornerShape(20.dp))
             .verticalScroll(rememberScrollState()).padding(22.dp),
     ) {
-        Gesture(Icons.Outlined.Swipe, say("单指移动，点一下点击", "One finger moves, tap to click"))
+        Gesture(Icons.Outlined.Swipe, say("单指滑动移动光标，轻点触发点击", "Drag with one finger to move, tap to click"))
         Gesture(Icons.Outlined.SwapVert, say("双指滚动，捏合缩放，放大后双指平移", "Pinch to zoom. Two fingers scroll or pan when zoomed in."))
-        if (arrow) Gesture(Icons.AutoMirrored.Filled.KeyboardArrowLeft, say("打字和返回：点右边箭头", "Tap the arrow at the edge to type or go back"))
-        else Gesture(Icons.Outlined.CallToAction, say("打字和返回在底栏", "Type or go back from the bar below"))
+        if (arrow) Gesture(Icons.AutoMirrored.Filled.KeyboardArrowLeft, say("点击右侧边缘箭头可唤出键盘或返回", "Tap the edge arrow for keyboard and navigation"))
+        else Gesture(Icons.Outlined.CallToAction, say("使用底部工具栏唤出键盘或返回", "Use the bottom toolbar for keyboard and navigation"))
         Button(onClick = done, modifier = Modifier.fillMaxWidth().padding(top = 4.dp).height(48.dp)) { Text(say("知道了", "Got it")) }
     }
 }

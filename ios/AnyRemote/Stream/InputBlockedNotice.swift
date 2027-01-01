@@ -10,7 +10,7 @@ struct InputBlockedNotice: View {
         HStack(alignment: .top, spacing: 10) {
             Image(systemName: "exclamationmark.shield.fill").foregroundStyle(.orange)
             VStack(alignment: .leading, spacing: 3) {
-                Text(say("鼠标键盘暂时没反应", "Remote input blocked")).font(.subheadline.weight(.semibold))
+                Text(say("远程输入受阻", "Remote input blocked")).font(.subheadline.weight(.semibold))
                 Text(Self.reason(window)).font(.footnote).foregroundStyle(Color.white.opacity(0.85))
             }
             .frame(maxWidth: .infinity, alignment: .leading)

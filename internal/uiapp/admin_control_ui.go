@@ -116,7 +116,7 @@ func (a *App) turnAdmin(on bool) {
 			if err != nil && !errors.Is(err, platform.ErrAdminDeclined) {
 				log.Printf("admin control: %v", err)
 				a.admin.err = err.Error()
-				a.pendingToast = tr("没有设置成功，再试一次。")
+				a.pendingToast = tr("设置未成功，请重试。")
 			}
 		})
 	}()
@@ -125,13 +125,13 @@ func (a *App) turnAdmin(on bool) {
 func (a *App) adminSubtitle() string {
 	switch {
 	case a.admin.busy:
-		return tr("在 Windows 弹出的窗口里点「是」…")
+		return tr("请在 Windows 弹出的安全提示中点击「是」…")
 	case a.admin.err != "":
-		return tr("没有设置成功，再试一次。") + " " + strconv.Quote(a.admin.err)
+		return tr("设置未成功，请重试。") + " " + strconv.Quote(a.admin.err)
 	case a.admin.state == platform.AdminUpdate:
 		return tr("更新服务后，RDP 断开时可在 Windows 登录界面远程解锁。")
 	case a.admin.state == platform.AdminBroken:
-		return tr("没有生效。再打开一次，重新授权。")
+		return tr("授权未生效，请重新开启并确认授权。")
 	}
 	return tr("允许操作管理员窗口和锁屏。RDP 断开后可在 Windows 登录界面远程解锁。")
 }
@@ -184,7 +184,7 @@ func (a *App) adminAskShows() bool {
 
 func (a *App) renderAdminAsk(c *ui.Context) {
 	open := true
-	title, later, accept := tr("要让远程也能操作管理员窗口吗？"), tr("不开启"), tr("开启")
+	title, later, accept := tr("允许远程控制管理员窗口与锁屏？"), tr("不开启"), tr("开启")
 	if a.admin.state == platform.AdminUpdate {
 		title, later, accept = tr("更新服务以便 RDP 断开后自动切回登录界面？"), tr("暂不更新"), tr("更新服务")
 	}
@@ -195,7 +195,7 @@ func (a *App) renderAdminAsk(c *ui.Context) {
 		}
 	}
 	macDialog(c, &open, title,
-		tr("连上的设备可以操作管理员程序、确认框和锁屏。RDP 断开后，还可以在本机登录界面输入密码。登录后，现场的人也能看到和操作桌面。"), func() {
+		tr("授权后，已连接设备可操作管理员权限程序、系统安全提示及锁屏界面；RDP 断开后还可在本地登录界面输入密码。解锁后，电脑旁的人员也可查看和操作桌面。"), func() {
 			ui.Text(c, tr("请只为信任的设备开启此权限，并在本机确认 Windows 授权。")).
 				FontSize(12.5).LineHeight(1.45).TextColor(c.Theme().TextMuted)
 			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {

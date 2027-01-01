@@ -140,7 +140,7 @@ struct RootView: View {
             ChatView(chat: model.chat)
         }
         .modelPrompts(when: !model.showComputers && !model.chatSheet && model.streaming == nil) // over a remote screen, StreamView shows it
-        .alert("\(model.tailnetShown?.service ?? "Tailscale") 已登录，顺便登录 SnowRemote 吗？", isPresented: Binding(
+        .alert("\(model.tailnetShown?.service ?? "Tailscale") 已登录，是否同时登录 SnowRemote？", isPresented: Binding(
             get: { model.tailnetRemindAnyRemote && !model.signedIn && !showAnyRemoteSignIn },
             set: { if !$0 { model.tailnetRemindAnyRemote = false; model.tailnetRemindDismissed = true } }
         )) {
@@ -156,11 +156,11 @@ struct RootView: View {
         } message: {
             Text("同一账号设备自动互信；跨网搭配内置 Tailscale。")
         }
-        .alert("SnowRemote 已登录，顺便连接内置 Tailscale 吗？", isPresented: Binding(
+        .alert("SnowRemote 已登录，是否同时连接内置 Tailscale？", isPresented: Binding(
             get: { showTailscaleRemind && model.accountRemindTailscale && !model.tailnet.running && !model.wireguardOn && !showAnyRemoteSignIn && !model.showSignInSheet },
             set: { if !$0 { showTailscaleRemind = false; model.accountRemindTailscale = false; model.accountRemindTailscaleDismissed = true } }
         )) {
-            Button("用 Tailscale 登录") {
+            Button("登录 Tailscale") {
                 showTailscaleRemind = false
                 model.accountRemindTailscale = false
                 model.accountRemindTailscaleDismissed = true
@@ -172,7 +172,7 @@ struct RootView: View {
                 model.accountRemindTailscaleDismissed = true
             }
         } message: {
-            Text("已开启同账号自动互信；出门跨网连接，可继续登录内置 Tailscale。")
+            Text("已开启同账号自动互信；如需跨网络远程连接，请继续登录内置 Tailscale。")
         }
         .task(id: "\(model.accountRemindTailscale)-\(showAnyRemoteSignIn)-\(model.showSignInSheet)") {
             guard model.accountRemindTailscale && !showAnyRemoteSignIn && !model.showSignInSheet else {

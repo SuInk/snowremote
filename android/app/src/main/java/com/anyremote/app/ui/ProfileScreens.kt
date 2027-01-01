@@ -181,7 +181,7 @@ fun ProfileEditPage(acct: AccountModel, onClose: () -> Unit) {
                         val msg = when {
                             overLimit -> "昵称最多 32 个字"
                             acct.error != null -> acct.error!!
-                            else -> "只在你自己的设备上显示"
+                            else -> "仅在你已登录的设备上显示"
                         }
                         Text(
                             msg,
@@ -230,5 +230,5 @@ fun SignInHistoryGroup(acct: AccountModel) {
             Row2(if (all) "收起" else "显示全部 ${list.size} 条", "", color = MaterialTheme.colorScheme.primary) { all = !all }
         }
     }
-    Text("不认识的登录：移除那台设备，再修改密码。", style = MaterialTheme.typography.bodySmall, color = quiet, modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 20.dp))
+    Text("如发现异常登录记录，请立即移除对应设备并修改密码。", style = MaterialTheme.typography.bodySmall, color = quiet, modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 20.dp))
 }

@@ -33,7 +33,7 @@ func (a *App) renderInputBlocked(c *ui.Context) {
 				sf(c, "exclamationmark.shield", svgShield, 16).Color(ui.RGB(255, 179, 64))
 			})
 			ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
-				ui.Text(c, tr("鼠标键盘暂时没反应")).FontSize(13).FontWeight(600).TextColor(ui.RGB(245, 245, 248))
+				ui.Text(c, tr("远程输入受阻")).FontSize(13).FontWeight(600).TextColor(ui.RGB(245, 245, 248))
 				reason := tr("Windows 未能执行这次操作，可能需要管理员权限。")
 				if by != "?" {
 					reason = fmt.Sprintf(tr("「%s」以管理员身份运行，Windows 可能会阻止远程操作。"), shortName(by))

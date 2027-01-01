@@ -938,8 +938,8 @@ private fun GroupNameDialog(p: GroupPrompt, close: () -> Unit, done: (String) ->
     AlertDialog(
         onDismissRequest = close,
         title = { Text(if (p.renaming != null) say("重命名分组", "Rename group") else say("新建分组", "New group")) },
-        text = { OutlinedTextField(name, { name = it }, singleLine = true, placeholder = { Text(say("比如 家里、公司", "Home or work")) }) },
-        confirmButton = { TextButton(enabled = name.isNotBlank(), onClick = { done(name); close() }) { Text(say("好", "OK")) } },
+        text = { OutlinedTextField(name, { name = it }, singleLine = true, placeholder = { Text(say("例如：家里、公司", "e.g. Home, Work")) }) },
+        confirmButton = { TextButton(enabled = name.isNotBlank(), onClick = { done(name); close() }) { Text(say("确定", "OK")) } },
         dismissButton = { TextButton(onClick = close) { Text(say("取消", "Cancel")) } },
     )
 }
@@ -975,7 +975,7 @@ private fun GroupSection(
     if (deleting && g != null) AlertDialog(
         onDismissRequest = { deleting = false },
         title = { Text("删除分组「$g」？") },
-        text = { Text("里面的电脑不会删。") },
+        text = { Text("组内设备不会被移除。") },
         confirmButton = { TextButton(onClick = { deleting = false; model.deleteGroup(g) }) { Text("删除", color = MaterialTheme.colorScheme.error) } },
         dismissButton = { TextButton(onClick = { deleting = false }) { Text(say("取消", "Cancel")) } },
     )
@@ -1254,11 +1254,11 @@ internal fun ComputerEditPage(model: AppModel, c: Computer, close: () -> Unit) {
         item {
             Group("") {
                 OutlinedTextField(
-                    e.name, { e = e.copy(name = it) }, label = { Text("名字") }, singleLine = true,
+                    e.name, { e = e.copy(name = it) }, label = { Text("名称") }, singleLine = true,
                     modifier = Modifier.fillMaxWidth().padding(16.dp),
                 )
             }
-            Note("留空就用电脑自己的名字")
+            Note("留空则使用电脑主机名")
         }
         item {
             Group("") {
@@ -1274,10 +1274,10 @@ internal fun ComputerEditPage(model: AppModel, c: Computer, close: () -> Unit) {
                     }
                 }
             }
-            Note("自动：先用 SnowRemote，连不到再用电脑自带的。")
+            Note("自动：优先通过 SnowRemote 连接，不可用时尝试系统远程服务。")
         }
         item {
-            Group("看它的画面时") {
+            Group("远程画面与音频") {
                 val modeSummary = if (e.mode == PortraitMode.CUSTOM) "${e.mode.title} · ${e.size.title}" else e.mode.title
                 IconRow(Icons.Outlined.StayCurrentPortrait, "显示方式", value = modeSummary) { showing = true }
                 Divider(56.dp)
@@ -1286,7 +1286,7 @@ internal fun ComputerEditPage(model: AppModel, c: Computer, close: () -> Unit) {
                     QualityMenu(qualities, e.quality, { qualities = false }) { e = e.copy(quality = it); qualities = false }
                 }
                 Divider(56.dp)
-                SwitchRow("播放它的声音", null, e.sound, Icons.AutoMirrored.Outlined.VolumeUp) { e = e.copy(sound = it) }
+                SwitchRow("播放电脑音频", null, e.sound, Icons.AutoMirrored.Outlined.VolumeUp) { e = e.copy(sound = it) }
                 Divider(56.dp)
                 SwitchRow("隐私屏保", say("Windows 请在远程桌面的「更多」中单独开启", "On Windows, enable this from More in each desktop session."), e.privacy, Icons.Outlined.VisibilityOff) { e = e.copy(privacy = it) }
             }
@@ -1352,7 +1352,7 @@ private fun DisplayModePage(e: ComputerEdit, name: String, change: (ComputerEdit
             }
         }
         item {
-            Group("显示方向") { SwitchRow("横着看", "画面转 90°", e.turned, Icons.Outlined.ScreenRotation) { change(e.copy(turned = it)) } }
+            Group("显示方向") { SwitchRow("横屏显示", "将画面旋转 90°", e.turned, Icons.Outlined.ScreenRotation) { change(e.copy(turned = it)) } }
         }
     }
     if (typingSize) SizeDialog(e.size, { typingSize = false }) { typingSize = false; change(e.copy(size = it)) }

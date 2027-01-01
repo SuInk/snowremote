@@ -39,7 +39,7 @@ internal fun InputBlockedNotice(window: String, modifier: Modifier, onClose: () 
     ) {
         Icon(Icons.Filled.Warning, null, Modifier.size(20.dp), tint = Color(0xFFFFB340))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(say("鼠标键盘暂时没反应", "Remote input blocked"), color = Color.White, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
+            Text(say("远程输入受阻", "Remote input blocked"), color = Color.White, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
             Text(blockedReason(window), color = Color.White.copy(alpha = 0.85f), style = MaterialTheme.typography.bodySmall)
         }
         IconButton(onClick = onClose, modifier = Modifier.size(32.dp)) {

@@ -72,8 +72,8 @@ class WireGuardModel(private val core: Core?, private val prefs: SharedPreferenc
         runCatching {
             val tmp = File(file.path + ".new")
             tmp.writeText(text)
-            check(tmp.renameTo(file)) { "保存不了配置" }
-        }.onFailure { return it.message ?: "保存不了配置" }
+            check(tmp.renameTo(file)) { "无法保存配置" }
+        }.onFailure { return it.message ?: "无法保存配置" }
         config = text
         turn(true)
         return null
@@ -94,8 +94,8 @@ class WireGuardModel(private val core: Core?, private val prefs: SharedPreferenc
         fun template(): String {
             val keys = Mobilecore.wireGuardNewKey().split(" ")
             return """
-                # 这部手机的公钥：${keys.getOrElse(1) { "" }}
-                # 把它加到电脑或服务器 WireGuard 配置的 [Peer] 里。
+                # 本机公钥：${keys.getOrElse(1) { "" }}
+                # 请将此公钥添加到远端电脑或服务器 WireGuard 配置的 [Peer] 段中。
                 [Interface]
                 PrivateKey = ${keys.first()}
                 Address = 10.8.0.3/24

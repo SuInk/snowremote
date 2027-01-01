@@ -64,14 +64,14 @@ func (a *App) forwardList() []macForward {
 // that is taken) to remotePort on the connected computer, and says which local port it got.
 func (a *App) startForward(remotePort, localPort int) (int, error) {
 	if remotePort < 1 || remotePort > 65535 {
-		return 0, fmt.Errorf(tr("端口 %d 不对"), remotePort)
+		return 0, fmt.Errorf(tr("端口号 %d 无效"), remotePort)
 	}
 	if localPort < 0 || localPort > 65535 {
-		return 0, fmt.Errorf(tr("端口 %d 不对"), localPort)
+		return 0, fmt.Errorf(tr("端口号 %d 无效"), localPort)
 	}
 	host := a.snapshot.Host
 	if a.conn == nil || host.HostID == "" {
-		return 0, errors.New(tr("先连上一台电脑"))
+		return 0, errors.New(tr("请先连接电脑"))
 	}
 	a.fwdMu.Lock()
 	defer a.fwdMu.Unlock()
@@ -89,7 +89,7 @@ func (a *App) startForward(remotePort, localPort int) (int, error) {
 		ln, err = net.Listen("tcp", "127.0.0.1:0")
 	}
 	if err != nil {
-		return 0, fmt.Errorf(tr("本机端口 %d 用不了：%v"), try, err)
+		return 0, fmt.Errorf(tr("本机端口 %d 无法监听：%v"), try, err)
 	}
 	f := &macForward{hostID: host.HostID, hostName: host.Hostname, remotePort: remotePort, localPort: ln.Addr().(*net.TCPAddr).Port, ln: ln}
 	if a.fwds == nil {
@@ -168,12 +168,12 @@ func (a *App) clientForHost(hostID string) (*clientconn.Client, error) {
 		}
 		if got.cli != nil {
 			if got.host != hostID {
-				return nil, errors.New(tr("现在连着的是另一台电脑"))
+				return nil, errors.New(tr("当前已连接到另一台电脑"))
 			}
 			return got.cli, nil
 		}
 		if time.Now().After(deadline) {
-			return nil, errors.New(tr("没连上电脑"))
+			return nil, errors.New(tr("未连接到电脑"))
 		}
 		time.Sleep(250 * time.Millisecond)
 	}
@@ -237,7 +237,7 @@ func (a *App) renderMacPorts(c *ui.Context) {
 							case f.conns > 0:
 								sub += fmt.Sprintf(tr(" · %d 个连接"), f.conns)
 							case f.hostID != host:
-								sub += tr(" · 连上它时才通")
+								sub += tr(" · 连接该电脑后生效")
 							}
 							col := t.TextMuted
 							if f.lastErr != "" {
@@ -259,7 +259,7 @@ func (a *App) renderMacPorts(c *ui.Context) {
 					})
 				}
 			})
-			ui.Text(c, tr("只有这台 Mac 能打开，退出 SnowRemote 就停止。")).FontSize(11.5).TextColor(t.TextMuted).Padding(0, 4)
+			ui.Text(c, tr("仅限这台 Mac 本机（127.0.0.1）访问，退出 SnowRemote 后自动停止。")).FontSize(11.5).TextColor(t.TextMuted).Padding(0, 4)
 		})
 		if away { // the form needs the computer
 			return
@@ -268,7 +268,7 @@ func (a *App) renderMacPorts(c *ui.Context) {
 			ui.Column(c).FillWidth().Padding(14, 16, 16, 16).Gap(12).Children(func() {
 				ui.Column(c).FillWidth().Gap(2).Children(func() {
 					ui.Text(c, tr("转发一个端口")).FontSize(15).FontWeight(600)
-					ui.Text(c, tr("在这台 Mac 上用同一个端口打开")).FontSize(12).TextColor(t.TextMuted)
+					ui.Text(c, tr("将远端电脑本地端口映射到这台 Mac 访问")).FontSize(12).TextColor(t.TextMuted)
 				})
 				ui.Row(c).FillWidth().Gap(10).AlignItems(ui.End).Children(func() {
 					field := func(key, label, ph string, v *string) ui.Element {
@@ -292,7 +292,7 @@ func (a *App) renderMacPorts(c *ui.Context) {
 						}
 						switch {
 						case err != nil:
-							a.fwdFormErr = tr("端口要是数字")
+							a.fwdFormErr = tr("端口号须为数字")
 						default:
 							if got, err := a.startForward(rp, lp); err != nil {
 								a.fwdFormErr = err.Error()

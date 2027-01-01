@@ -56,10 +56,10 @@ struct UnlockSheet: View {
                     if let error {
                         Text(unlockSay(error)).foregroundStyle(.red)
                     } else if let s = model.unlockStatus, s.wrongPassword {
-                        Text(say("保存的密码不对了（可能在电脑上改过密码），请重新输入。",
+                        Text(say("已保存的密码验证未通过（电脑密码可能已更改），请重新输入。",
                                  "The saved password didn’t work (it may have changed on the computer). Enter it again.")).foregroundStyle(.red)
                     } else {
-                        Text(say("加密后只发给这台电脑", "Sent encrypted only to this computer"))
+                        Text(say("密码经端到端加密后仅发送至该电脑", "Sent end-to-end encrypted only to this computer"))
                     }
                 }
 
@@ -68,7 +68,7 @@ struct UnlockSheet: View {
                     Toggle(say("电脑锁屏时自动解锁", "Auto-unlock when locked"), isOn: $auto)
                         .disabled(!save)
                 } footer: {
-                    Text(say("密码加密存在电脑上，手机只留钥匙", "Encrypted on the computer; your phone only keeps the key"))
+                    Text(say("密码加密存储于远端电脑，本机仅保存解密密钥", "Encrypted on the computer; this device only stores the decryption key"))
                 }
             }
             .navigationTitle(say("解锁电脑", "Unlock Computer"))
@@ -182,9 +182,9 @@ struct LockPage: View {
                 Text(say("请在被控电脑上处理系统提示或解锁，然后在 SnowRemote 设置中开启「控制管理员窗口和锁屏」。",
                          "Unlock the PC or respond to the prompt locally, then enable “Control administrator windows and the lock screen” in SnowRemote settings."))
             } else if !canUnlock {
-                Text(say("在电脑上解锁后，才能看到和操作画面", "Unlock directly on the computer to view and control the screen"))
+                Text(say("需在远端电脑本地解锁后方可查看并操作画面", "Unlock directly on the computer to view and control the screen"))
             } else if !typed {
-                Text(say("已保存登录密码，点一下就能解锁", "Saved login password · tap once to unlock"))
+                Text(say("已保存登录密码，点击下方按钮即可解锁", "Saved login password · tap below to unlock"))
             } else {
                 let user = model.unlockSettings.loginUser
                 Text(user.isEmpty ? say("输入电脑的登录密码", "Enter the computer’s login password") : say("输入账户 \(user) 的登录密码", "Enter login password for \(user)"))
@@ -265,12 +265,12 @@ struct LockPage: View {
             Button {
                 if typed { keep.toggle() } else { model.setAutoUnlock(!on) }
             } label: {
-                Label(typed ? say("记住，下次自动解锁", "Remember & auto-unlock") : say("自动解锁", "Auto-unlock"), systemImage: on ? "checkmark.square.fill" : "square")
+                Label(typed ? say("记住密码并自动解锁", "Remember & auto-unlock") : say("自动解锁", "Auto-unlock"), systemImage: on ? "checkmark.square.fill" : "square")
                     .frame(minHeight: 44).contentShape(Rectangle())
             }
             .accessibilityAddTraits(on ? .isSelected : [])
             if model.unlockSettings.saved {
-                Button(typed ? say("取消", "Cancel") : say("换个密码", "Change password")) {
+                Button(typed ? say("取消", "Cancel") : say("更换密码", "Change password")) {
                     password = ""
                     error = nil
                     changing = !typed
@@ -315,11 +315,11 @@ struct UnlockPasswordDetail: View {
                 }
             } footer: {
                 if !connectedHere {
-                    Text(say("连上这台电脑后才能保存或修改密码：密码要交给电脑加密保管。",
-                             "Connect to this computer to save or change its password: the computer keeps it encrypted."))
+                    Text(say("请先连接该电脑再保存或修改密码（密码需在远端电脑上加密存储）。",
+                             "Connect to this computer first to save or change its password (stored encrypted on the computer)."))
                 } else {
-                    Text(say("密码加密存在电脑上，手机只留钥匙",
-                             "Encrypted on the computer; your phone only keeps the key"))
+                    Text(say("密码加密存储于远端电脑，本机仅保存解密密钥。",
+                             "Encrypted on the computer; this device only stores the decryption key."))
                 }
             }
             if cur.saved {
@@ -341,7 +341,7 @@ struct UnlockPasswordDetail: View {
                 dismiss()
             }
         } message: {
-            Text(say("以后不能自动解锁这台电脑。", "This computer won’t unlock automatically anymore."))
+            Text(say("删除后将无法自动解锁该电脑。", "This computer won’t unlock automatically anymore."))
         }
     }
 }

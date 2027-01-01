@@ -72,15 +72,15 @@ func (a *App) renderLANAskSheet(c *ui.Context) {
 		return
 	}
 	t := c.Theme()
-	note := tr("允许后，它能看到并操作这台电脑。")
+	note := tr("允许后，该设备可查看并控制这台电脑。")
 	if q.account {
-		note = tr("它登录了同一个 Tailscale 账号。允许后，它能看到并操作这台电脑。")
+		note = tr("该设备已登录同一 Tailscale 账号。允许后，可查看并控制这台电脑。")
 	}
 	macDialog(c, &q.open, fmt.Sprintf(tr("允许“%s”控制这台电脑吗？"), q.name),
 		note, func() {
 			ui.Column(c).FillWidth().Gap(6).Padding(6, 0).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, q.code).FontSize(34).FontWeight(600)
-				ui.Text(c, tr("先核对：对方设备上显示的也是这六个数字")).FontSize(12.5).TextColor(t.TextMuted)
+				ui.Text(c, tr("请先确认对方设备上显示的六位数字与此一致")).FontSize(12.5).TextColor(t.TextMuted)
 			})
 			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 				ui.Spacer(c)
@@ -100,7 +100,7 @@ func (a *App) renderLANAskSheet(c *ui.Context) {
 // while the other computer's person decides.
 func (a *App) renderAskingSheet(c *ui.Context) {
 	open := true
-	macDialog(c, &open, tr("等那台电脑点「允许」"),
+	macDialog(c, &open, tr("等待远端电脑确认连接"),
 		tr("请求已发送。请核对两端数字，无需输入。"), func() {
 			ui.Column(c).FillWidth().Gap(6).Padding(6, 0).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, a.askingCode).FontSize(34).FontWeight(600)

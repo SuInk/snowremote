@@ -91,7 +91,7 @@ val RemoteFolder.crumbs: List<Pair<String, String>>
 data class SeenApp(val id: String, val name: String, val title: String = "") {
     /// Its second line. 上次开着 comes first: a long title would push it off the row, which then reads
     /// as if the window were open now.
-    val lastOpen: String get() = if (title.isEmpty()) "上次开着" else "上次开着 · $title"
+    val lastOpen: String get() = if (title.isEmpty()) "上次打开" else "上次打开 · $title"
 
     companion object {
         const val LIMIT = 30

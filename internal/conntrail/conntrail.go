@@ -100,7 +100,7 @@ func (t *Trail) NoAnswer(cands []string, took time.Duration) {
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.add(step{candidates: len(cands), ways: ways, took: took, result: "没有回应"})
+	t.add(step{candidates: len(cands), ways: ways, took: took, result: "无响应"})
 }
 
 // Tried records a try at endpoint that failed with err.
@@ -115,7 +115,7 @@ func (t *Trail) Tried(endpoint string, took time.Duration, err error) {
 func (t *Trail) Connected(endpoint, hostID, version string, took time.Duration) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.add(step{way: route(endpoint), took: took, result: "连上了"})
+	t.add(step{way: route(endpoint), took: took, result: "已连接"})
 	t.until = time.Now()
 	t.key = hostID
 	t.saw(hostID, version)
@@ -148,7 +148,7 @@ func (t *Trail) Lost(hostID, endpoint string, err error) {
 		up = time.Since(t.until)
 	}
 	t.reset(hostID)
-	t.add(step{way: route(endpoint), took: up, result: "用着的时候断开", why: r, detail: detail})
+	t.add(step{way: route(endpoint), took: up, result: "会话中途断开", why: r, detail: detail})
 }
 
 // Waiting is how long it has been trying, 0 once connected or before the first try.
@@ -172,34 +172,34 @@ func (t *Trail) Report(tr func(string) string, tailscale bool) string {
 	var b strings.Builder
 	end := t.until
 	if end.IsZero() {
-		fmt.Fprintf(&b, tr("还没连上，从开始到现在 %s，试了 %d 次"), seconds(tr, time.Since(t.since)), t.tries)
+		fmt.Fprintf(&b, tr("尚未连接，已耗时 %s，尝试 %d 次"), seconds(tr, time.Since(t.since)), t.tries)
 	} else {
-		fmt.Fprintf(&b, tr("连上了，用了 %s，试了 %d 次"), seconds(tr, end.Sub(t.since)), t.tries)
+		fmt.Fprintf(&b, tr("已连接，耗时 %s，尝试 %d 次"), seconds(tr, end.Sub(t.since)), t.tries)
 	}
-	on := tr("没开")
+	on := tr("未启用")
 	if tailscale {
-		on = tr("开着")
+		on = tr("已启用")
 	}
-	b.WriteString("\n" + fmt.Sprintf(tr("这台设备的 Tailscale：%s"), on))
+	b.WriteString("\n" + fmt.Sprintf(tr("本机 Tailscale：%s"), on))
 	if v := t.versions[t.key]; v != "" {
-		b.WriteString("\n" + fmt.Sprintf(tr("电脑上的 SnowRemote：%s"), v))
+		b.WriteString("\n" + fmt.Sprintf(tr("远端 SnowRemote：%s"), v))
 	}
 	if d := t.direct; d != nil {
-		way := tr("还在试")
+		way := tr("协商中")
 		switch {
 		case d.Up:
-			way = tr("成功")
+			way = tr("已建立")
 		case d.Failed:
-			way = tr("没成功")
+			way = tr("未建立")
 		}
 		line := []string{way}
 		if d.Known {
-			line = append(line, fmt.Sprintf(tr("这台设备的网络%s"), tr(networks[d.Here])))
+			line = append(line, fmt.Sprintf(tr("本机网络：%s"), tr(networks[d.Here])))
 		}
 		if d.Told {
-			line = append(line, fmt.Sprintf(tr("电脑的网络%s"), tr(networks[d.There])))
+			line = append(line, fmt.Sprintf(tr("远端网络：%s"), tr(networks[d.There])))
 		}
-		b.WriteString("\n" + fmt.Sprintf(tr("画面直连：%s"), strings.Join(line, " · ")))
+		b.WriteString("\n" + fmt.Sprintf(tr("媒体直连：%s"), strings.Join(line, " · ")))
 	}
 	for i, s := range t.steps {
 		if i == keepFirst && t.left > 0 {
@@ -238,11 +238,11 @@ func (t *Trail) Direct(r transport.DirectReport) {
 
 // networks says how hard each kind of network is to get through.
 var networks = map[transport.NAT]string{
-	transport.NATOpen:    "有公网地址",
-	transport.NATSame:    "容易直连",
-	transport.NATVaries:  "很难直连（对称 NAT）",
-	transport.NATBlocked: "不通 UDP",
-	transport.NATUnknown: "看不出类型",
+	transport.NATOpen:    "公网直通",
+	transport.NATSame:    "易于直连（锥形 NAT）",
+	transport.NATVaries:  "较难直连（对称 NAT）",
+	transport.NATBlocked: "UDP 受阻",
+	transport.NATUnknown: "未知 NAT 类型",
 }
 
 func seconds(tr func(string) string, d time.Duration) string {
@@ -297,21 +297,21 @@ func result(err error) (word, detail string) {
 	msg := err.Error()
 	switch {
 	case errors.As(err, &denied):
-		return "电脑没有允许", ""
+		return "远端拒绝连接", ""
 	case errors.Is(err, clientconn.ErrPINRequired):
-		return "电脑没让这台设备连", ""
+		return "设备未获授权", ""
 	case errors.Is(err, securechan.ErrHostIDMismatch):
-		return "回应的是另一台电脑", ""
+		return "主机身份不匹配", ""
 	case errors.Is(err, clientconn.ErrSelfConnect):
-		return "是这台设备自己", ""
+		return "目标为本机自身", ""
 	case errors.Is(err, context.Canceled):
-		return "取消了", ""
+		return "已取消", ""
 	case errors.Is(err, syscall.ECONNREFUSED), strings.Contains(msg, "connection refused"):
-		return "地址通，但 SnowRemote 没在运行", ""
+		return "主机可达，但 SnowRemote 未运行", ""
 	case errors.Is(err, syscall.EHOSTUNREACH), errors.Is(err, syscall.ENETUNREACH), strings.Contains(msg, "no route to host"), strings.Contains(msg, "network is unreachable"), strings.Contains(msg, "host is down"):
-		return "网络到不了那里", ""
+		return "网络不可达", ""
 	case errors.As(err, &ne) && ne.Timeout(), errors.Is(err, context.DeadlineExceeded), strings.Contains(msg, "i/o timeout"), strings.Contains(msg, "deadline exceeded"):
-		return "没有回应", ""
+		return "无响应", ""
 	case errors.Is(err, syscall.ECONNRESET), strings.Contains(msg, "connection reset"), strings.Contains(msg, "websocket: close 1006"):
 		return "连接断开", ""
 	}

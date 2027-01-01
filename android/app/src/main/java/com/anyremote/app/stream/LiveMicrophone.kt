@@ -82,7 +82,7 @@ class LiveMicrophone : Service() {
         val notification = Notification.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setContentTitle(say("SnowRemote 正在共享麦克风", "SnowRemote is sharing your microphone"))
-            .setContentText(say("正在把手机的声音实时传到电脑", "Streaming audio to your computer"))
+            .setContentText(say("正在向远端电脑实时传输麦克风音频", "Streaming audio to your computer"))
             .addAction(Notification.Action.Builder(null, say("停止传音", "Stop sharing"), stop).build())
             .setOngoing(true).build()
         try {
@@ -154,7 +154,7 @@ internal fun LiveMicControls(model: AppModel, ask: Boolean, available: Boolean, 
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
         val target = requested
         requested = null
-        if (!allowed) model.alert = say("请在系统设置中允许麦克风", "Allow microphone access in Settings.")
+        if (!allowed) model.alert = say("请在系统设置中开启麦克风权限", "Allow microphone access in Settings.")
         else if (target == id && host.canShareMic(connected, available, LiveMicrophone.active)) {
             model.core?.let { LiveMicrophone.start(context, it, id) }
         }

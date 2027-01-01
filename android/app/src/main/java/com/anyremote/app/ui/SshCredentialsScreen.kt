@@ -131,11 +131,11 @@ internal fun SshCredentialsScreen(model: AppModel, onClose: () -> Unit) {
             LazyColumn(contentPadding = pad) {
                 item {
                     Group("") {
-                        if (known.isEmpty()) Row2("还没有信任的服务器", "", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (known.isEmpty()) Row2("暂无已信任的服务器", "", color = MaterialTheme.colorScheme.onSurfaceVariant)
                         known.forEachIndexed { i, s ->
                             if (i > 0) Divider()
                             ForgetRow(s.server, s.fingerprint, mono = true, action = "忘记") {
-                                asking = Forgetting("忘记「${s.server}」的指纹？", "下次连接要重新核对。", "忘记") { core?.forgetSSHKnown(s.server) }
+                                asking = Forgetting("忘记「${s.server}」的指纹？", "下次连接时需重新核对服务器指纹。", "忘记") { core?.forgetSSHKnown(s.server) }
                             }
                         }
                     }
@@ -145,27 +145,27 @@ internal fun SshCredentialsScreen(model: AppModel, onClose: () -> Unit) {
         }
         LazyColumn(contentPadding = pad, modifier = Modifier.fillMaxSize()) {
             item {
-                Group("电脑的开机密码") {
-                    if (computers.isEmpty()) Row2("没有记住的密码", "", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Group("电脑开机密码") {
+                    if (computers.isEmpty()) Row2("暂无已保存的密码", "", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     computers.forEachIndexed { i, e ->
                         if (i > 0) Divider()
                         ForgetRow(e.name, if (e.auto) "自动解锁" else "", mono = false, onClick = { unlocking = e.hostId }) {
-                            asking = Forgetting("删除「${e.name}」的开机密码？", "以后不能自动解锁这台电脑。", "删除") { model.unlock.forget(e.hostId) }
+                            asking = Forgetting("删除「${e.name}」的开机密码？", "删除后将无法自动解锁该电脑。", "删除") { model.unlock.forget(e.hostId) }
                         }
                     }
                 }
             }
             item {
-                Group("服务器的密码") {
-                    if (passwords.isEmpty()) Row2("没有记住的密码", "", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Group("服务器密码") {
+                    if (passwords.isEmpty()) Row2("暂无已保存的密码", "", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     passwords.forEachIndexed { i, p ->
                         if (i > 0) Divider()
                         ForgetRow(p.label, p.target, mono = false) {
-                            asking = Forgetting("删除「${p.label}」的密码？", "下次连接要重新输入。", "删除") { core?.setSSHPassword(p.id, "") }
+                            asking = Forgetting("删除「${p.label}」的密码？", "删除后下次连接需重新输入密码。", "删除") { core?.setSSHPassword(p.id, "") }
                         }
                     }
                 }
-                if (passwords.isNotEmpty()) Footer("只存在这台手机上。")
+                if (passwords.isNotEmpty()) Footer("密码仅保存在本机。")
             }
             item {
                 Group("SSH 密钥") {
@@ -194,7 +194,7 @@ internal fun SshCredentialsScreen(model: AppModel, onClose: () -> Unit) {
                     if (keys.isNotEmpty()) Divider()
                     Row2("添加密钥", "＋", color = MaterialTheme.colorScheme.primary, onClick = { adding = true })
                 }
-                Footer("把公钥加到服务器的 ~/.ssh/authorized_keys，登录就不用密码。")
+                Footer("将公钥添加到服务器的 ~/.ssh/authorized_keys 后即可免密登录。")
             }
             item { Group("") { IconRow(Icons.Outlined.VerifiedUser, "信任的服务器", value = "${known.size} 台") { trusted = true } } }
         }
@@ -204,7 +204,7 @@ internal fun SshCredentialsScreen(model: AppModel, onClose: () -> Unit) {
         AlertDialog(
             onDismissRequest = { removing = null },
             title = { Text("删除密钥「${k.name}」？") },
-            text = { Text("原来的密钥文件不受影响。") },
+            text = { Text("原始密钥文件不受影响。") },
             confirmButton = { TextButton(onClick = { core?.removeSSHKey(k.id); removing = null; load() }) { Text("删除密钥", color = MaterialTheme.colorScheme.error) } },
             dismissButton = { TextButton(onClick = { removing = null }) { Text("取消") } },
         )
@@ -254,7 +254,7 @@ private fun KeyDetail(k: SshKeyInfo) {
             }) { Text(if (copied) "已复制" else "复制") }
         }
     }
-    Footer("把这一行加到服务器的 ~/.ssh/authorized_keys 里，就能用这把密钥登录。")
+    Footer("将此公钥添加到服务器的 ~/.ssh/authorized_keys 后即可使用该密钥登录。")
     Group("详情") {
         Row2("类型", k.type)
         Divider()
@@ -280,7 +280,7 @@ private fun AddKeyDialog(core: Core?, onDone: () -> Unit) {
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         val s = runCatching { context.contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) } }.getOrNull()
-        if (s == null) error = "读不了这个文件" else {
+        if (s == null) error = "无法读取该文件" else {
             text = s
             if (name.isEmpty()) name = uri.lastPathSegment?.substringAfterLast('/') ?: ""
         }
@@ -290,13 +290,13 @@ private fun AddKeyDialog(core: Core?, onDone: () -> Unit) {
         title = { Text("添加密钥") },
         text = {
             Column {
-                OutlinedTextField(name, { name = it }, label = { Text("名字（可不填）") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(name, { name = it }, label = { Text("名称（选填）") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(
                     text, { text = it }, label = { Text("私钥") }, textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                     modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp, max = 200.dp),
                 )
-                Text("以 -----BEGIN 开头的整段内容，比如电脑上的 ~/.ssh/id_ed25519。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("粘贴以 -----BEGIN 开头的完整私钥内容（如 ~/.ssh/id_ed25519）。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Row {
                     TextButton(onClick = {
                         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -305,7 +305,7 @@ private fun AddKeyDialog(core: Core?, onDone: () -> Unit) {
                     TextButton(onClick = { picker.launch(arrayOf("*/*")) }) { Text("从文件导入") }
                 }
                 OutlinedTextField(
-                    passphrase, { passphrase = it }, label = { Text("密钥的密码（没有就不填）") }, singleLine = true,
+                    passphrase, { passphrase = it }, label = { Text("私钥口令（无口令可留空）") }, singleLine = true,
                     visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth(),
                 )
                 error?.let { Spacer(Modifier.height(6.dp)); Text(it, color = MaterialTheme.colorScheme.error) }
@@ -331,7 +331,7 @@ internal fun UnlockPasswordDialog(model: AppModel, hostId: String, leave: () -> 
     val here = model.connection.connected && model.connection.host.hostId == e.hostId
     val quiet = MaterialTheme.colorScheme.onSurfaceVariant
     var deleting by remember { mutableStateOf(false) }
-    if (deleting) return ConfirmDialog("删除开机密码？", "以后不能自动解锁这台电脑。", "删除", { deleting = false }) { u.forget(e.hostId); close() }
+    if (deleting) return ConfirmDialog("删除开机密码？", "删除后将无法自动解锁该电脑。", "删除", { deleting = false }) { u.forget(e.hostId); close() }
     AlertDialog(
         onDismissRequest = close,
         title = { Text("开机密码") },
@@ -340,8 +340,8 @@ internal fun UnlockPasswordDialog(model: AppModel, hostId: String, leave: () -> 
                 Text(if (e.saved) "密码已保存" else "密码未保存")
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    if (here) "密码加密存在电脑上，手机只留钥匙"
-                    else "连上这台电脑后才能保存或修改密码：密码要交给电脑加密保管。",
+                    if (here) "密码加密存储在远端电脑上，本机仅保留解锁密钥。"
+                    else "请先连接该电脑再保存或修改密码（密码需在远端电脑上加密存储）。",
                     style = MaterialTheme.typography.bodySmall, color = quiet,
                 )
                 if (e.saved) {

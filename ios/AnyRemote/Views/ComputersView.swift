@@ -447,8 +447,8 @@ struct ComputerList: View {
                     } label: {
                         Label {
                             VStack(alignment: .leading, spacing: 2) {
-                                Text("打开「本地网络」权限").foregroundStyle(Color.primary)
-                                Text("现在不能直接连同一个局域网里的电脑，会绕远路，很慢或连不上。").font(.footnote).foregroundStyle(Color.secondary)
+                                Text("未开启「本地网络」权限").foregroundStyle(Color.primary)
+                                Text("无法在局域网内直连电脑，跨网中转会导致延迟升高或无法连接。").font(.footnote).foregroundStyle(Color.secondary)
                             }
                         } icon: { Image(systemName: "wifi.exclamationmark") }
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -545,7 +545,7 @@ struct ComputerList: View {
                 Button("删除", role: .destructive) { model.deleteGroup(g) }
                 Button("取消", role: .cancel) {}
             } message: { _ in
-                Text("里面的电脑不会删。")
+                Text("分组内的电脑不会被删除，将移回未分组。")
             }
             .overlay {
                 if !q.isEmpty, all.isEmpty, autoCount == 0, !model.sshHosts.contains(where: { $0.matches(q) }) {
@@ -1328,12 +1328,12 @@ struct ComputerEditView: View {
                 }
                 Section {
                     LabeledContent {
-                        TextField(shown, text: $name).multilineTextAlignment(.trailing).accessibilityLabel("名字")
+                        TextField(shown, text: $name).multilineTextAlignment(.trailing).accessibilityLabel("名称")
                     } label: {
-                        Label("名字", systemImage: "pencil")
+                        Label("名称", systemImage: "pencil")
                     }
                 } footer: {
-                    Text("留空就用电脑自己的名字")
+                    Text("留空则使用电脑主机名")
                 }
                 if !computerIPs.isEmpty {
                     Section {
@@ -1368,7 +1368,7 @@ struct ComputerEditView: View {
                         Label("连接方式", systemImage: "point.3.connected.trianglepath.dotted")
                     }
                 } footer: {
-                    Text("自动：先用 SnowRemote，连不到再用电脑自带的。")
+                    Text("自动：优先通过 SnowRemote 连接，不可用时尝试系统远程服务。")
                 }
                 Section {
                     NavigationLink {
@@ -1381,17 +1381,17 @@ struct ComputerEditView: View {
                     } label: {
                         Label("画质", systemImage: "sparkles.tv")
                     }
-                    Toggle(isOn: $edit.sound) { Label("播放它的声音", systemImage: "speaker.wave.2") }
+                    Toggle(isOn: $edit.sound) { Label("播放电脑音频", systemImage: "speaker.wave.2") }
                     Toggle(isOn: $edit.privacy) {
                         Label {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("隐私屏保")
-                                Text("电脑自己的屏幕保持黑屏").font(.footnote).foregroundStyle(Color.secondary)
+                                Text("控制期间将远端显示器设为黑屏").font(.footnote).foregroundStyle(Color.secondary)
                             }
                         } icon: { Image(systemName: "eye.slash") }
                     }
                 } header: {
-                    Text("看它的画面时")
+                    Text("远程画面与音频")
                 }
                 Section {
                     Toggle(isOn: $edit.clipboard) { Label("剪贴板同步", systemImage: "doc.on.clipboard") }

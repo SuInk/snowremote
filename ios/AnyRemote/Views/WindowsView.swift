@@ -199,7 +199,7 @@ enum PinnedApps {
 
     /// The second line of an app that isn't connected. 上次开着 comes first: a long title would push it
     /// off the row, which then reads as if the window were open now.
-    static func lastOpen(_ title: String) -> String { title.isEmpty ? "上次开着" : "上次开着 · " + title }
+    static func lastOpen(_ title: String) -> String { title.isEmpty ? "上次打开" : "上次打开 · " + title }
 
     static let titlesKey = "windowsTitles"
 
@@ -498,10 +498,10 @@ struct AddWindowsSheet: View {
                     Section {
                         let titles = PinnedApps.titles()
                         ForEach(before.filter { match($0.appName) }) { l in
-                            row(l, titles[l.id] ?? "上次开着") { SavedAppIcon(link: l).frame(width: 30, height: 30) }
+                            row(l, titles[l.id] ?? "上次打开") { SavedAppIcon(link: l).frame(width: 30, height: 30) }
                         }
                     } footer: {
-                        Text(before.isEmpty ? "连接后，这里会列出电脑上的应用" : "上次开着的应用。要选别的，先连接。")
+                        Text(before.isEmpty ? "连接电脑后将在此列出可添加的应用" : "以上为上次连接时运行的应用；如需选择其他应用，请先连接电脑。")
                     }
                     if let c = model.computers.mine.first(where: { $0.id == host.id }), c.reach != .offline || model.canWake(c) {
                         Button("连接这台电脑") {
@@ -632,7 +632,7 @@ private struct WindowList: View {
             }
 
             if !urgentWins.isEmpty {
-                Section("等你处理") {
+                Section("待处理") {
                     ForEach(urgentWins, id: \.1.windowID) { app, w in
                         AppRow(app: app, window: w, showStatus: true, query: q)
                     }
@@ -670,7 +670,7 @@ private struct WindowList: View {
                     }
                 } footer: {
                     if open, everything, !pinned.isEmpty, !groups.isEmpty, q.isEmpty {
-                        Text("添加的应用都没打开")
+                        Text("已固定的应用当前均未打开窗口")
                     }
                 }
             }
@@ -683,7 +683,7 @@ private struct WindowList: View {
                         Label("电脑上没有打开的窗口", systemImage: "macwindow")
                     } actions: {
                         if let d = model.preferredDisplay(snapshot.displays) {
-                            Button("看整个桌面") { model.streaming = .desktop(d) }
+                            Button("查看整个桌面") { model.streaming = .desktop(d) }
                                 .glassProminentButtonStyle()
                         }
                     }
@@ -726,7 +726,7 @@ struct AppRow: View {
                         Text(found(query, in: app.name)).font(.body.weight(.semibold)).lineLimit(1)
                         if showStatus, let status { AIStatusBadge(status: status) }
                     }
-                    let base = w.minimized ? "已最小化" : w.otherSpace ? "\(subtitle) · 在别的桌面" : subtitle
+                    let base = w.minimized ? "已最小化" : w.otherSpace ? "\(subtitle) · 位于其他桌面" : subtitle
                     Text(found(query, in: [hostName, base].filter { !$0.isEmpty }.joined(separator: " · ")))
                         .font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                 }
@@ -805,7 +805,7 @@ private struct WindowActions: View {
         } else {
             Button { pick { if let h = hostInfo { PinnedApps.toggle(&pinnedRaw, host: h, app: app) } } } label: {
                 // With none added yet the page has every window: adding the first leaves only it.
-                Label(PinnedApps.ids(pinnedRaw, host: host).isEmpty ? "窗口页只显示它" : "添加到窗口页", systemImage: "plus.circle")
+                Label(PinnedApps.ids(pinnedRaw, host: host).isEmpty ? "仅在窗口页显示此应用" : "添加到窗口页", systemImage: "plus.circle")
             }
         }
         Button { pick { model.focus(w) } } label: { Label("在电脑上置于最前", systemImage: "macwindow.on.rectangle") }
@@ -944,7 +944,7 @@ struct WindowsLockBanner: View {
             LockGlyph(phase: phase)
             VStack(alignment: .leading, spacing: 2) {
                 Text(host.sessionDisconnected ? say("Windows 会话已断开", "Windows session disconnected") : phase.title).font(.subheadline.weight(.semibold))
-                Text(phase == .opened ? say("可以看到和操作窗口了", "You can now view and control windows") : detail).font(.footnote).foregroundStyle(.secondary)
+                Text(phase == .opened ? say("已解锁，现在可查看并操作窗口", "Unlocked. You can now view and control windows.") : detail).font(.footnote).foregroundStyle(.secondary)
             }
             Spacer()
             if host.canUnlock {
@@ -961,7 +961,7 @@ struct WindowsLockBanner: View {
                         Label(model.unlockSettings.saved ? say("解锁", "Unlock") : say("输入密码解锁", "Enter password to unlock"), systemImage: "lock.open")
                     }
                     if model.unlockSettings.saved {
-                        Button { pick { model.unlockSheet = true } } label: { Label(say("换个密码", "Change password"), systemImage: "key") }
+                        Button { pick { model.unlockSheet = true } } label: { Label(say("更换密码", "Change password"), systemImage: "key") }
                     }
                 }
             }
@@ -976,7 +976,7 @@ struct WindowsLockBanner: View {
     private var detail: String {
         if host.sessionDisconnected { return LockPage.sessionHelp }
         if let s = model.unlockStatus, s.phase != .done, !s.message.isEmpty { return unlockSay(s.message) }
-        return model.unlockSettings.auto ? say("已开启自动解锁", "Auto-unlock enabled") : say("解锁后才能看到和操作窗口", "Unlock to view and control windows")
+        return model.unlockSettings.auto ? say("已开启自动解锁", "Auto-unlock enabled") : say("解锁电脑后可查看并操作窗口", "Unlock to view and control windows")
     }
 }
 
@@ -1072,8 +1072,8 @@ struct PermissionBanner: View {
 
     private var lines: [(String, String)] {
         var l: [(String, String)] = []
-        if !host.screenRecordingGranted { l.append(("屏幕录制", "看不到窗口画面和缩略图")) }
-        if !host.accessibilityGranted { l.append(("辅助功能", "点击、打字、「\(PortraitMode.reflow.title)」都用不了")) }
+        if !host.screenRecordingGranted { l.append(("屏幕录制", "无法采集窗口画面与缩略图")) }
+        if !host.accessibilityGranted { l.append(("辅助功能", "无法执行点击、键盘输入及「\(PortraitMode.reflow.title)」")) }
         return l
     }
 
@@ -1091,7 +1091,7 @@ struct PermissionBanner: View {
                 }
             }
             if !compact, host.os == "darwin" {
-                Text("在电脑上打开「系统设置 › 隐私与安全性」，在对应的项目里打开 SnowRemote；已经打开的，先关掉再重新打开。")
+                Text("请在远端电脑打开「系统设置 › 隐私与安全性」，在对应权限中允许 SnowRemote；若开关已开启，请先关闭后重新开启。")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)

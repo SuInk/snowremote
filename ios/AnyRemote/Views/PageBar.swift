@@ -111,7 +111,7 @@ struct SortPage: View {
                 } header: {
                     g.header
                 } footer: {
-                    if sort == .manual, g.id == groups.last?.id { Text("按住右边的横线，上下拖动换位置。") }
+                    if sort == .manual, g.id == groups.last?.id { Text("按住右侧图标上下拖动以调整顺序。") }
                 }
             }
         }

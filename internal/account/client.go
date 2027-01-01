@@ -37,7 +37,7 @@ type Client struct {
 }
 
 // ErrUnreachable means the service could not be reached at all.
-var ErrUnreachable = errors.New("连不上账号服务，请检查网络")
+var ErrUnreachable = errors.New("无法连接账号服务，请检查网络")
 
 // IsUnauthorized reports whether err means the token no longer works (sign in again, or refresh).
 func IsUnauthorized(err error) bool {
@@ -80,7 +80,7 @@ func (c *Client) call(ctx context.Context, method, path, access string, body, ou
 			return nil
 		}
 		if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
-			return errors.New("账号服务返回的内容看不懂，App 可能需要更新")
+			return errors.New("无法解析账号服务响应，请检查应用更新")
 		}
 		return nil
 	}

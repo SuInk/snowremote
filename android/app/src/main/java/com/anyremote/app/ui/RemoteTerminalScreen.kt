@@ -179,10 +179,10 @@ fun RemoteTerminalScreen(model: AppModel, t: RemoteTerminal) {
                     when {
                         t.phase == RemoteTerminal.Phase.WAITING || t.phase == RemoteTerminal.Phase.OPENING ->
                             CircularProgressIndicator(Modifier.align(Alignment.Center))
-                        t.phase == RemoteTerminal.Phase.FAILED -> Banner(Modifier.align(Alignment.Center), "没有打开这个终端", t.failure) {
+                        t.phase == RemoteTerminal.Phase.FAILED -> Banner(Modifier.align(Alignment.Center), "无法打开该终端", t.failure) {
                             Button(onClick = { t.open() }) { Text("重试") }
                         }
-                        ended -> Banner(Modifier.align(Alignment.BottomCenter), "这个终端已经结束", null) {
+                        ended -> Banner(Modifier.align(Alignment.BottomCenter), "该终端会话已结束", null) {
                             Button(onClick = { model.closeTerminal() }) { Text("返回") }
                         }
                     }
@@ -194,7 +194,7 @@ fun RemoteTerminalScreen(model: AppModel, t: RemoteTerminal) {
                     when (panel) {
                         Open.TERMINALS -> TerminalsPanel(model, tabs, s.sessionId, place, ::go) { panel = null }
                         Open.ACTIONS -> Panel(place) {
-                            PanelHeading("动作")
+                            PanelHeading("操作")
                             PanelRow {
                                 PanelTile(Icons.Outlined.AttachFile, "传文件") { panel = null; pickFiles.launch("*/*") }
                                 PanelTile(Icons.Outlined.Cancel, "结束终端") {
@@ -206,7 +206,7 @@ fun RemoteTerminalScreen(model: AppModel, t: RemoteTerminal) {
                                 PanelHeading("字号")
                                 Spacer(Modifier.weight(1f))
                                 t.terminal.version // the size changed
-                                PanelHeading("一行 ${t.terminal.emulator.cols} 个字符")
+                                PanelHeading("每行 ${t.terminal.emulator.cols} 列")
                             }
                             PanelRow {
                                 TerminalFont.entries.forEach { f ->

@@ -97,7 +97,7 @@ func TestSidebarInProgress(t *testing.T) {
 	tt := ui.NewTesterWith(func(c *ui.Context) { a.renderSidebarInProgress(c) }, 280, 220, ui.TesterOptions{})
 	tt.SetScale(2)
 	tt.Frame()
-	for _, want := range []string{"等你回复", "等你确认", "工作中", "运行中", "空闲"} {
+	for _, want := range []string{"待回复", "待确认", "工作中", "运行中", "空闲"} {
 		if !tt.HasText(want) {
 			t.Errorf("no %q in %v", want, tt.Texts())
 		}

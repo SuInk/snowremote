@@ -91,14 +91,14 @@ func (a *App) lanRowShows() bool {
 }
 
 func (a *App) lanFirewallRow(c *ui.Context) {
-	sub := tr("同一网络里的设备连不上这台电脑")
+	sub := tr("同一局域网内的设备无法连接这台电脑")
 	switch {
 	case a.lan.busy:
-		sub = tr("在 Windows 弹出的窗口里点「是」…")
+		sub = tr("请在 Windows 弹出的安全提示中点击「是」…")
 	case a.lan.err != "":
-		sub = tr("没有设置成功，再试一次。") + " " + strconv.Quote(a.lan.err)
+		sub = tr("设置未成功，请重试。") + " " + strconv.Quote(a.lan.err)
 	}
-	macSettingRow(c, tr("被 Windows 防火墙挡住了"), sub, func() {
+	macSettingRow(c, tr("已受 Windows 防火墙拦截"), sub, func() {
 		if macButton(c.Key("gen-lan-open"), tr("放行"), true).Clicked() {
 			a.answerLANFirewall()
 			a.openLAN()
@@ -123,8 +123,8 @@ func (a *App) lanFirewallAskShows() bool {
 
 func (a *App) renderLANFirewallAsk(c *ui.Context) {
 	open := true
-	macDialog(c, &open, tr("让同一网络里的设备能连上这台电脑？"),
-		tr("Windows 防火墙现在挡着它们。"), func() {
+	macDialog(c, &open, tr("允许同一局域网内的设备连接这台电脑？"),
+		tr("当前连接请求正受到 Windows 防火墙拦截。"), func() {
 			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 				ui.Spacer(c)
 				if macButton(c.Key("lan-later"), tr("不放行"), false).Clicked() {

@@ -73,7 +73,7 @@ class ClipboardShare(private val app: Application, private val model: AppModel) 
         }
         cm.setPrimaryClip(ClipData.newPlainText("SnowRemote", text))
         prefs.edit().putString(hostKey, fingerprint).putString(KEY, fingerprint).apply()
-        if (!explicit) show("已拿到电脑上复制的文字")
+        if (!explicit) show("已同步远端电脑剪贴板")
     }
 
     private fun show(s: String) {

@@ -82,7 +82,7 @@ struct ChatView: View {
                     selected = []
                 }
             } message: {
-                Text("存到电脑的文件还在。")
+                Text("已保存的文件不会被删除。")
             }
             .alert("删除选中的 \(selected.count) 条消息？", isPresented: $deletingSelected) {
                 Button("取消", role: .cancel) {}
@@ -95,7 +95,7 @@ struct ChatView: View {
                     }
                 }
             } message: {
-                Text("存到电脑的文件还在。")
+                Text("已保存的文件不会被删除。")
             }
         }
         .modelPrompts(when: true)
@@ -120,7 +120,7 @@ struct ChatView: View {
     private var empty: some View {
         VStack(spacing: 8) {
             Text("和这台电脑互传文字、图片和文件").fontWeight(.semibold)
-            Text("文件存到电脑的 下载/SnowRemote")
+            Text("接收的文件保存在电脑的 下载/SnowRemote")
                 .font(.footnote).foregroundStyle(Color.secondary)
         }
         .multilineTextAlignment(.center)

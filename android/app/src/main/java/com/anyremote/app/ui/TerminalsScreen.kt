@@ -1050,7 +1050,7 @@ private fun TerminalList(model: AppModel, snap: StateSnapshot?, others: List<Com
             modifier = Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 48.dp),
         )
         if (urgent.isNotEmpty()) {
-            GroupTitle("等你处理")
+            GroupTitle("待处理")
             TerminalCard(urgent) { SessionRow(model, it, q) }
         }
         if (snap != null && (q.isEmpty() || calm.isNotEmpty())) {
@@ -1134,7 +1134,7 @@ private fun SavedTerminalRow(model: AppModel, c: Computer, t: SavedTerminal, q: 
         Column(Modifier.weight(1f)) {
             Text(found(q, t.name), style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(
-                if (opening && c.id in model.tools.waking) "正在唤醒电脑…" else "${c.name} · 上次开着",
+                if (opening && c.id in model.tools.waking) "正在唤醒电脑…" else "${c.name} · 上次打开",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
@@ -1179,12 +1179,12 @@ private fun SessionRow(model: AppModel, s: TermSession, q: String, hostName: Str
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
             if (s.running) {
                 val kept = model.isKept(s)
-                DropdownMenuItem(text = { Text(if (kept) "不留在列表" else "留在列表") }, onClick = {
+                DropdownMenuItem(text = { Text(if (kept) "取消固定在列表" else "固定在列表") }, onClick = {
                     menu = false
                     if (kept) model.removeSaved(s.sessionId, model.snapshot?.host?.hostId.orEmpty()) else model.keepTerminal(s)
                 })
             }
-            DropdownMenuItem(text = { Text("结束这个终端", color = MaterialTheme.colorScheme.error) }, onClick = { menu = false; end() })
+            DropdownMenuItem(text = { Text("结束终端", color = MaterialTheme.colorScheme.error) }, onClick = { menu = false; end() })
         }
     }
 }
@@ -1195,7 +1195,7 @@ internal fun EndTerminalDialog(name: String, onDismiss: () -> Unit, onEnd: () ->
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("结束「$name」？") },
-        text = { Text("里面运行的程序会一起停掉。") },
+        text = { Text("该终端内正在运行的进程将一并终止。") },
         confirmButton = { TextButton(onClick = { onDismiss(); onEnd() }) { Text("结束", color = MaterialTheme.colorScheme.error) } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
     )

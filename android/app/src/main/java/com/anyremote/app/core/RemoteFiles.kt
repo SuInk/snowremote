@@ -88,7 +88,7 @@ class RemoteFilesModel private constructor(private val model: AppModel) {
         listing = model.viewModelScope.launch {
             val r = withContext(Dispatchers.IO) { runCatching { json.decodeFromString(RemoteFolder.serializer(), core.listDir(path)) } }
             loading = false
-            r.onSuccess { folder = it; error = null }.onFailure { error = it.message ?: "打不开这个文件夹" }
+            r.onSuccess { folder = it; error = null }.onFailure { error = it.message ?: "无法打开该文件夹" }
         }
     }
 
@@ -140,9 +140,9 @@ class RemoteFilesModel private constructor(private val model: AppModel) {
         val f = downloaded ?: return
         model.viewModelScope.launch {
             val r = withContext(Dispatchers.IO) {
-                runCatching { (app.contentResolver.openOutputStream(to) ?: error("写不进去")).use { out -> f.inputStream().use { it.copyTo(out) } } }
+                runCatching { (app.contentResolver.openOutputStream(to) ?: error("无法写入目标文件")).use { out -> f.inputStream().use { it.copyTo(out) } } }
             }
-            r.onSuccess { downloaded = null }.onFailure { error = "没存成：${it.message ?: ""}" }
+            r.onSuccess { downloaded = null }.onFailure { error = "保存失败：${it.message ?: ""}" }
         }
     }
 

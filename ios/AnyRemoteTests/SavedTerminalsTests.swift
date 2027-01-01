@@ -34,8 +34,8 @@ final class SavedTerminalsTests: XCTestCase {
     }
 
     func testLastOpenComesBeforeTheTitle() {
-        XCTAssertEqual(PinnedApps.lastOpen(""), "上次开着")
-        XCTAssertEqual(PinnedApps.lastOpen("收件箱"), "上次开着 · 收件箱")
+        XCTAssertEqual(PinnedApps.lastOpen(""), "上次打开")
+        XCTAssertEqual(PinnedApps.lastOpen("收件箱"), "上次打开 · 收件箱")
     }
 
     func testAFoldedComputerIsFoldedOnThatPageOnly() {

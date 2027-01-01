@@ -80,8 +80,8 @@ func TestRemotePermsNeeded(t *testing.T) {
 		want     []string
 		not      []string
 	}{
-		{"darwin", false, false, []string{"Studio 缺少权限", "屏幕录制：看不到画面", "辅助功能：点击和打字都用不了"}, []string{"去开启…"}},
-		{"darwin", true, false, []string{"辅助功能：点击和打字都用不了"}, []string{"屏幕录制：看不到画面"}},
+		{"darwin", false, false, []string{"Studio 缺少权限", "屏幕录制：无法采集屏幕与窗口画面", "辅助功能：无法执行鼠标点击与键盘输入"}, []string{"去开启…"}},
+		{"darwin", true, false, []string{"辅助功能：无法执行鼠标点击与键盘输入"}, []string{"屏幕录制：无法采集屏幕与窗口画面"}},
 		{"darwin", true, true, nil, []string{"Studio 缺少权限"}},
 		{"linux", true, false, nil, []string{"Studio 缺少权限"}},
 	} {

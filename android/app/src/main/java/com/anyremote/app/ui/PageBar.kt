@@ -312,7 +312,7 @@ fun SortPage(model: AppModel, sort: ListSort, onSort: (ListSort) -> Unit, groups
             }
         }
         if (sort == ListSort.MANUAL && groups.isNotEmpty()) Text(
-            "按住右边的横线，上下拖动换位置。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            "按住右侧图标上下拖动即可调整顺序。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 32.dp, vertical = 8.dp),
         )
     }

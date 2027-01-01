@@ -93,12 +93,12 @@ fun PortForwardScreen(model: AppModel) {
         }) { inner ->
             Column(Modifier.padding(inner).padding(16.dp).fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 val quiet = MaterialTheme.colorScheme.onSurfaceVariant
-                Text("打开电脑上的网页", style = MaterialTheme.typography.titleSmall, color = quiet, modifier = Modifier.padding(horizontal = 16.dp))
+                Text("访问远端本地服务", style = MaterialTheme.typography.titleSmall, color = quiet, modifier = Modifier.padding(horizontal = 16.dp))
                 Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceContainer, contentColor = MaterialTheme.colorScheme.onSurface) {
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(end = 12.dp)) {
                         TextField(
                             value = portText, onValueChange = { s -> portText = s.filter { it.isDigit() }.take(5) }, singleLine = true,
-                            placeholder = { Text("电脑上的端口，如 3000") },
+                            placeholder = { Text("远端端口号，如 3000") },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Go),
                             keyboardActions = KeyboardActions(onGo = { add() }),
                             colors = TextFieldDefaults.colors(
@@ -126,7 +126,7 @@ fun PortForwardScreen(model: AppModel) {
                             }
                         }
                     }
-                    Text("切到别的 App 时会停止。", style = MaterialTheme.typography.bodySmall, color = quiet, modifier = Modifier.padding(horizontal = 16.dp))
+                    Text("应用退至后台时端口转发将自动暂停。", style = MaterialTheme.typography.bodySmall, color = quiet, modifier = Modifier.padding(horizontal = 16.dp))
                 }
             }
         }
@@ -150,7 +150,7 @@ private fun ForwardRow(f: PortForward, open: () -> Unit, stop: () -> Unit) {
                 val (sub, bad) = when {
                     f.lastError.isNotEmpty() && f.connections == 0 -> f.lastError to true
                     f.connections > 0 -> "${f.connections} 个连接" to false
-                    else -> "点一下打开" to false
+                    else -> "轻点打开" to false
                 }
                 Text(
                     sub, maxLines = 1, style = MaterialTheme.typography.bodySmall,

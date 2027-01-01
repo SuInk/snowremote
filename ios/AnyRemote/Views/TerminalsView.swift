@@ -153,7 +153,7 @@ enum WorkspaceItem: Identifiable {
             return title.isEmpty || title == app.name ? "窗口" : title
         case .pinnedApp: return "未打开"
         case .liveTerminal(let session, _, _): return session.doing
-        case .savedTerminal: return "上次开着"
+        case .savedTerminal: return "上次打开"
         }
     }
 
@@ -627,7 +627,7 @@ struct WorkspaceView: View {
             }
 
             if showUrgent, editing ? !reminders.isEmpty : (!urgentSessions.isEmpty || !urgentWins.isEmpty) {
-                Section("等你处理") {
+                Section("待处理") {
                     // Keep each window's identity across the transition, with just one selectable row per app.
                     let shown = editing ? reminders.compactMap { item -> (AppEntry, WindowInfo)? in
                         guard case .liveApp(let app, _, _) = item, let window = app.windows.first else { return nil }
@@ -1018,7 +1018,7 @@ private struct SavedTerminalRow: View {
                     .frame(width: 32)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(terminal.name).foregroundStyle(Color.primary)
-                    let state = opening && model.waking[computer.id] != nil ? "正在唤醒电脑…" : "上次开着"
+                    let state = opening && model.waking[computer.id] != nil ? "正在唤醒电脑…" : "上次打开"
                     Text(!showHost || computer.name.isEmpty ? state : "\(computer.name) · \(state)")
                         .font(.subheadline).foregroundStyle(Color.secondary)
                 }
@@ -1101,8 +1101,8 @@ private struct SessionRow: View {
                 pick {
                     if kept { SavedTerminals.remove(s.sessionID, of: host) } else if let snap = model.snapshot { SavedTerminals.add(s.sessionID, in: snap) }
                 }
-            } label: { Label(kept ? "不留在列表" : "留在列表", systemImage: kept ? "pin.slash" : "pin") }
-            Button(role: .destructive) { pick { ending = true } } label: { Label("结束这个终端", systemImage: "xmark.circle") }
+            } label: { Label(kept ? "取消固定在列表" : "固定在列表", systemImage: kept ? "pin.slash" : "pin") }
+            Button(role: .destructive) { pick { ending = true } } label: { Label("结束终端", systemImage: "xmark.circle") }
         }
         .endTerminalConfirmation($ending, name: s.title.isEmpty ? "终端" : s.title) { model.killTerminal(s) }
     }
@@ -1115,7 +1115,7 @@ extension View {
             Button("结束", role: .destructive, action: end)
             Button("取消", role: .cancel) {}
         } message: {
-            Text("里面运行的程序会一起停掉。")
+            Text("该终端内正在运行的进程将一并终止。")
         }
     }
 }

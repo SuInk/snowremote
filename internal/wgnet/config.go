@@ -77,14 +77,14 @@ func Parse(text string) (*Config, error) {
 					peer.Name = comment
 				}
 			default:
-				return nil, fmt.Errorf("第 %d 行：不认识的段 [%s]", line, section)
+				return nil, fmt.Errorf("第 %d 行：未知配置段 [%s]", line, section)
 			}
 			comment = ""
 			continue
 		}
 		k, v, ok := strings.Cut(raw, "=")
 		if !ok {
-			return nil, fmt.Errorf("第 %d 行：应该是「键 = 值」", line)
+			return nil, fmt.Errorf("第 %d 行：格式应为「键 = 值」", line)
 		}
 		k, v = strings.ToLower(strings.TrimSpace(k)), strings.TrimSpace(v)
 		var err error
@@ -144,7 +144,7 @@ func Parse(text string) (*Config, error) {
 		return nil, errors.New("缺少 [Interface] 的 Address")
 	}
 	if len(c.Peers) == 0 {
-		return nil, errors.New("没有 [Peer]")
+		return nil, errors.New("缺少 [Peer] 配置段")
 	}
 	for i, p := range c.Peers {
 		if p.PublicKey == ([32]byte{}) {
@@ -158,7 +158,7 @@ func parseKey(s string) ([32]byte, error) {
 	var k [32]byte
 	b, err := base64.StdEncoding.DecodeString(s)
 	if err != nil || len(b) != 32 {
-		return k, errors.New("密钥应该是 44 个字符的 base64")
+		return k, errors.New("密钥格式无效（须为 44 位 Base64 字符串）")
 	}
 	copy(k[:], b)
 	return k, nil

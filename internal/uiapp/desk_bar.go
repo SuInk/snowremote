@@ -387,7 +387,7 @@ func (a *App) renderComputerTabs(c *ui.Context, d sideDevice, cur navPage) {
 }
 
 func fileSorts() []sortChoice {
-	return []sortChoice{{"name", tr("名称")}, {"time", tr("最近改过的在前")}, {"size", tr("大的在前")}}
+	return []sortChoice{{"name", tr("名称")}, {"time", tr("按修改时间")}, {"size", tr("按文件大小")}}
 }
 
 func windowSorts() []sortChoice {
@@ -395,7 +395,7 @@ func windowSorts() []sortChoice {
 }
 
 func portSorts() []sortChoice {
-	return []sortChoice{{"remote", tr("电脑上的端口")}, {"local", tr("本机端口")}, {"busy", tr("有连接的在前")}}
+	return []sortChoice{{"remote", tr("远端端口")}, {"local", tr("本机端口")}, {"busy", tr("活动连接优先")}}
 }
 
 // renderBarActions is what the page can do.

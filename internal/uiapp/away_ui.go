@@ -30,7 +30,7 @@ func (a *App) wakeAndOpen(d sideDevice, pg navPage) { a.wakeFor(d, wakeWish{page
 func (a *App) wakeFor(d sideDevice, w wakeWish) {
 	id := d.offline.DeviceID
 	if !a.canWake(id) {
-		a.pendingToast = tr("它不在线，也没法从这里唤醒。它上线后再点一次。")
+		a.pendingToast = tr("设备当前离线且不支持远程唤醒，请待设备上线后重试。")
 		return
 	}
 	w.host = id
@@ -74,7 +74,7 @@ func (a *App) renderOfflineHome(c *ui.Context, d sideDevice) {
 				})
 			}
 			ui.Column(c).Absolute().Fill().Center().Padding(0, 24).Gap(12).Children(func() {
-				ui.Text(c, tr("不在线，可能睡着了，或没打开 SnowRemote")).FontSize(13.5).FontWeight(500).
+				ui.Text(c, tr("设备当前离线，可能已睡眠、关机或未运行 SnowRemote")).FontSize(13.5).FontWeight(500).
 					TextColor(ui.RGB(255, 255, 255)).TextAlign(ui.Center)
 				if !a.canWake(id) {
 					return
@@ -87,7 +87,7 @@ func (a *App) renderOfflineHome(c *ui.Context, d sideDevice) {
 					a.wakeFor(d, wakeWish{desktop: true})
 				}
 				if a.isWaking(id) {
-					ui.Text(c, tr("它上线后会自动连上，关机的电脑可能要等一两分钟。")).FontSize(12).
+					ui.Text(c, tr("已发送唤醒指令，设备上线后将自动连接（关机启动约需 1–2 分钟）。")).FontSize(12).
 						TextColor(ui.RGBA(255, 255, 255, 0.75)).TextAlign(ui.Center)
 				}
 			})
@@ -109,7 +109,7 @@ func (a *App) renderAwayPage(c *ui.Context, d sideDevice) {
 	case navWindows:
 		a.renderAwayWindows(c, d)
 	default:
-		msg := tr("它上线后才能看它的文件")
+		msg := tr("设备上线后可浏览文件")
 		if a.page == navPorts {
 			a.renderMacPorts(c)
 			return
@@ -131,7 +131,7 @@ func (a *App) renderAwayTerminals(c *ui.Context, d sideDevice) {
 	texts := a.termTextsOf(id)
 	list := a.settings.LastTerminals[id]
 	if len(list) == 0 {
-		a.renderAwayNote(c, tr("上次连接时没有开着的终端"))
+		a.renderAwayNote(c, tr("上次断开时没有活动终端"))
 		return
 	}
 	cur := list[len(list)-1]
@@ -159,7 +159,7 @@ func (a *App) renderAwayTerminals(c *ui.Context, d sideDevice) {
 			}
 		})
 		if wakes {
-			label := tr("唤醒后接着用")
+			label := tr("唤醒并恢复会话")
 			if a.isWaking(id) {
 				label = tr("正在唤醒…")
 			}
@@ -169,7 +169,7 @@ func (a *App) renderAwayTerminals(c *ui.Context, d sideDevice) {
 		}
 	}, func() {
 		if text.Text == "" {
-			a.renderAwayNote(c, tr("这个终端没在这台 Mac 上打开过，没有存下内容"))
+			a.renderAwayNote(c, tr("此终端未在这台 Mac 上打开过，暂无本地缓存记录"))
 			return
 		}
 		if a.awayScrollOf != id+cur.ID { // from its end, as it was left
@@ -182,7 +182,7 @@ func (a *App) renderAwayTerminals(c *ui.Context, d sideDevice) {
 		})
 	}, shortHomePath(text.Cwd), func() {
 		if text.Text != "" {
-			termFootText(c, fmt.Sprintf(tr("%s的内容，只能看"), savedWhen(text.At)))
+			termFootText(c, fmt.Sprintf(tr("%s的终端记录（只读）"), savedWhen(text.At)))
 		}
 	})
 }
@@ -201,7 +201,7 @@ func (a *App) renderAwayWindows(c *ui.Context, d sideDevice) {
 		}
 	}
 	if len(wins) == 0 {
-		msg := tr("上次连接时没有开着的窗口")
+		msg := tr("上次断开时没有打开的窗口")
 		if q != "" {
 			msg = tr("没有匹配的应用或窗口")
 		}
@@ -214,9 +214,9 @@ func (a *App) renderAwayWindows(c *ui.Context, d sideDevice) {
 	ui.Scroll(c).Grow(1).Basis(0).FillWidth().Children(func() {
 		ui.Column(c).FillWidth().Padding(20).Gap(14).Children(func() {
 			ui.Row(c).FillWidth().Gap(10).Children(func() {
-				ui.Text(c, fmt.Sprintf(tr("上次开着 · %s"), savedWhen(kept.At))).FontSize(13).FontWeight(600).Grow(1).SingleLine()
+				ui.Text(c, fmt.Sprintf(tr("上次打开 · %s"), savedWhen(kept.At))).FontSize(13).FontWeight(600).Grow(1).SingleLine()
 				if a.canWake(id) {
-					ui.Text(c, tr("点一个，会先唤醒电脑再打开它")).FontSize(12).TextColor(t.TextMuted).SingleLine()
+					ui.Text(c, tr("点击窗口将先唤醒电脑，上线后自动打开")).FontSize(12).TextColor(t.TextMuted).SingleLine()
 				}
 			})
 			a.tileGrid(c, len(wins), func(i int) {

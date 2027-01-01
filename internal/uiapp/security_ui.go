@@ -297,7 +297,7 @@ func (a *App) renderPhonePrefs(c *ui.Context) {
 // the sidebar both are in a remote window's ⋯ menu.
 func (a *App) renderControlPrefs(c *ui.Context) {
 	groupedCard(c, func() {
-		macSettingRow(c, tr("播放电脑的声音"), tr("看别的电脑时，把它的声音也放出来。"), func() {
+		macSettingRow(c, tr("播放电脑的声音"), tr("远程控制时同步播放远端电脑的音频。"), func() {
 			on := !a.settings.SoundOff
 			if macSwitch(c.Key("gen-sound"), &on).Label(tr("播放电脑的声音")).Changed() {
 				a.settings.SoundOff = !on
@@ -489,9 +489,9 @@ func (a *App) clipboardRow(c *ui.Context) {
 
 // portMappingRow: see host.SetPortMapping.
 func (a *App) portMappingRow(c *ui.Context) {
-	macSettingRow(c, tr("让路由器帮忙直连"), "", func() {
+	macSettingRow(c, tr("自动端口映射（UPnP / NAT-PMP）"), "", func() {
 		on := !a.settings.PortMappingOff
-		if macSwitch(c.Key("gen-portmap"), &on).Label(tr("让路由器帮忙直连")).Changed() {
+		if macSwitch(c.Key("gen-portmap"), &on).Label(tr("自动端口映射（UPnP / NAT-PMP）")).Changed() {
 			a.settings.PortMappingOff = !on
 			a.saveSettings()
 			if a.localHost != nil {
@@ -512,7 +512,7 @@ func (a *App) micRows() []func(*ui.Context) {
 // lanAskRow is for devices on none of this computer's accounts, on the same network or on one made
 // by ZeroTier, EasyTier and the like. Off, the ones connected so are cut off.
 func (a *App) lanAskRow(c *ui.Context) {
-	macSettingRow(c, tr("局域网里的陌生设备可以请求连接"), tr("每台第一次都要你点允许"), func() {
+	macSettingRow(c, tr("局域网里的陌生设备可以请求连接"), tr("新设备首次连接时需在本机点击允许"), func() {
 		on := !a.settings.LANAskOff
 		if macSwitch(c.Key("gen-lanask"), &on).Label(tr("局域网里的陌生设备可以请求连接")).Changed() {
 			a.settings.LANAskOff = !on
@@ -655,7 +655,7 @@ func (a *App) sshServerRows() []func(*ui.Context) {
 }
 
 func (a *App) addServerRow(c *ui.Context) {
-	macSettingRow(c, tr("添加服务器"), tr("没装 SnowRemote 的电脑：SSH、VNC 或远程桌面"), func() {
+	macSettingRow(c, tr("添加服务器"), tr("无需安装 SnowRemote：支持 SSH、VNC 或远程桌面"), func() {
 		if macButton(c.Key("adv-ssh-add"), tr("添加…"), true).Clicked() {
 			a.editSSH("")
 		}

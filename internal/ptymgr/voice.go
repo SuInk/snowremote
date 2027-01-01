@@ -29,7 +29,7 @@ func (s *Session) SendVoice(data []byte, ext string) error {
 	codex, running := s.codex, s.info.Running
 	s.mu.Unlock()
 	if !running {
-		return errors.New("这个终端已经结束")
+		return errors.New("该终端会话已结束")
 	}
 	if codex == nil {
 		return ErrCantHear
@@ -44,18 +44,18 @@ func (s *Session) SendVoice(data []byte, ext string) error {
 func (s *Session) SendPrompt(text string) error {
 	text = PromptText(text)
 	if text == "" {
-		return errors.New("没听到说话")
+		return errors.New("未检测到语音内容")
 	}
 	info := s.Info()
 	if !info.Running {
-		return errors.New("这个终端已经结束")
+		return errors.New("该终端会话已结束")
 	}
 	if info.Voice == "" {
-		return errors.New("这个终端里没有 AI 在运行")
+		return errors.New("该终端当前没有运行中的 AI 会话")
 	}
 	if info.AIStatus == protocol.AIApproval {
 		// The Enter would answer its question.
-		return errors.New("它在等你确认，先回答再说话")
+		return errors.New("当前 AI 正在等待确认操作，请先处理确认提示")
 	}
 	// Wrap in bracketed paste only when the TUI asked for DECSET 2004 (\x1b[?2004h); plain REPLs
 	// and shells without it would receive literal "^[[200~" escape characters around the prompt.

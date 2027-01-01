@@ -445,7 +445,7 @@ func (a *App) buildDesktopStreamMenu(c *ui.Context, m *ui.Menu, win protocol.Win
 		}
 	})
 	if protocol.IsDisplayStream(win.WindowID) && a.snapshot.Host.OS == "darwin" {
-		check(tr("隐私屏保（那边的屏幕变黑）"), a.settings.PrivacyCurtain, func() {
+		check(tr("隐私屏保（远端显示器黑屏）"), a.settings.PrivacyCurtain, func() {
 			a.settings.PrivacyCurtain = !a.settings.PrivacyCurtain
 			if a.conn != nil {
 				a.conn.SetPrivacy(a.settings.PrivacyCurtain)

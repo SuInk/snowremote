@@ -83,7 +83,7 @@ internal fun FeedbackPage(model: AppModel, report: String? = null, close: () -> 
     val contactOptional = signedIn || aboutConnection || went.isNotEmpty()
     fun submit() {
         if (!feedbackContactOk(contact, contactOptional)) {
-            result = "请填写正确的邮箱，方便我们回复你"
+            result = "请输入有效的邮箱地址以便接收回复"
             return
         }
         val token = model.announcements.feedbackToken(model.messageIdentity)
@@ -109,7 +109,7 @@ internal fun FeedbackPage(model: AppModel, report: String? = null, close: () -> 
                     ownsDraft = true
                 }
             }
-            result = if (r == NO_NETWORK) "现在没有网络。这条反馈已经存在手机里，有网后到「设置 › 反馈」里点「恢复草稿」后重新提交。" else r
+            result = if (r == NO_NETWORK) "当前无网络连接。反馈已保存为本地草稿，恢复网络后可在「设置 › 反馈」中点击「恢复草稿」重新提交。" else r
             sending = false
         }
     }
@@ -148,7 +148,7 @@ internal fun FeedbackPage(model: AppModel, report: String? = null, close: () -> 
                     )
                 }
             }
-            Note("会附带版本、平台和设备 ID（登录后还有账号 ID）")
+            Note("提交时将附带应用版本、系统平台与设备 ID（已登录时含账号 ID）")
         }
         item {
             Group("") {
@@ -170,6 +170,6 @@ internal fun FeedbackPage(model: AppModel, report: String? = null, close: () -> 
         }
     }
     result?.let { r ->
-        NoticeSheet(if (r.isEmpty()) "感谢你的反馈！回复可在本机消息中心查看。" else "没有提交成功", r) { result = null; if (r.isEmpty()) close() }
+        NoticeSheet(if (r.isEmpty()) "感谢反馈，后续回复可在本机消息中心查看。" else "提交失败", r) { result = null; if (r.isEmpty()) close() }
     }
 }

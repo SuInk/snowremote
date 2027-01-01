@@ -38,7 +38,7 @@ type oauthPending struct {
 	appleN  oauth.Nonce // the iPhone's system sheet
 }
 
-var errNoProvider = errors.New("账号服务没有开启这种登录方式")
+var errNoProvider = errors.New("账号服务当前未启用该登录方式")
 
 // AccountProvidersJSON answers how the service at serviceURL can be signed in to (account.Providers).
 func (c *Core) AccountProvidersJSON(serviceURL string) (string, error) {

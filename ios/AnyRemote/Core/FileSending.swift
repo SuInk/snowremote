@@ -136,10 +136,10 @@ struct UploadCapsule: View {
         HStack(spacing: 10) {
             if let error = upload.error {
                 Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-                Text("\(upload.name) 没发出去：\(error)").lineLimit(2)
+                Text("\(upload.name) 发送失败：\(error)").lineLimit(2)
             } else if upload.done {
                 Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
-                Text(upload.pasted ? "已发到电脑并粘贴" : "已存到电脑的 下载/SnowRemote").lineLimit(1)
+                Text(upload.pasted ? "已发送至电脑并粘贴" : "已保存至电脑的 下载/SnowRemote").lineLimit(1)
             } else {
                 ProgressView(value: upload.fraction).progressViewStyle(.circular).controlSize(.small)
                 Text("正在发送 \(upload.name)  \(Int(upload.fraction * 100))%").lineLimit(1)
@@ -222,8 +222,8 @@ struct IncomingFilesView: View {
                 }
                 if model.connection.phase == .connected {
                     Section {
-                        Picker("发到", selection: $target) {
-                            Text("只存到电脑的 下载/SnowRemote").tag(UInt32(0))
+                        Picker("发送目标", selection: $target) {
+                            Text("仅保存至电脑的 下载/SnowRemote").tag(UInt32(0))
                             ForEach(windows, id: \.1.windowID) { app, w in
                                 Text(w.title.isEmpty || w.title == app.name ? "粘贴到 \(app.name)" : "粘贴到 \(app.name) · \(w.title)")
                                     .tag(w.windowID)
@@ -232,11 +232,11 @@ struct IncomingFilesView: View {
                         .pickerStyle(.inline)
                         .labelsHidden()
                     } header: {
-                        Text("发到 \(model.connection.host.hostname)")
+                        Text("发送至 \(model.connection.host.hostname)")
                     }
                 } else {
                     Section {
-                        Text("还没有连接电脑。先在「电脑」里连上一台，再从其他 App 分享过来。").foregroundStyle(Color.secondary)
+                        Text("尚未连接电脑。请先在「电脑」页面连接目标电脑，再从其他应用分享文件。").foregroundStyle(Color.secondary)
                     }
                 }
             }

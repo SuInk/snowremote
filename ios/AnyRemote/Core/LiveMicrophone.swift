@@ -142,11 +142,11 @@ struct LiveMicPrompts: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .alert("把手机当电脑的麦克风？", isPresented: $ask) {
+            .alert("开启远程麦克风？", isPresented: $ask) {
                 Button("取消", role: .cancel) {}
-                Button("开始说话") { mic.toggle(model) }
+                Button("开始传输") { mic.toggle(model) }
             } message: {
-                Text(listeners + "声音实时传到电脑，锁屏或切换应用时也继续。点「停止传音」或退出远程画面结束。")
+                Text(listeners + "麦克风音频将实时传输至远端电脑，锁屏或切换应用期间保持运行。点击「停止传音」或退出远程画面即可结束。")
             }
             .alert("说话", isPresented: Binding(get: { mic.message != nil }, set: { if !$0 { mic.message = nil } })) {
                 Button("知道了", role: .cancel) {}

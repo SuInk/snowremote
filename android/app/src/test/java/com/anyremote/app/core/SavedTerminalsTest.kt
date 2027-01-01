@@ -27,7 +27,7 @@ class SavedTerminalsTest {
     }
 
     @Test fun lastOpenComesBeforeTheTitle() {
-        assertEquals("上次开着", SeenApp("qq", "QQ").lastOpen)
-        assertEquals("上次开着 · 收件箱", SeenApp("mail", "邮件", "收件箱").lastOpen)
+        assertEquals("上次打开", SeenApp("qq", "QQ").lastOpen)
+        assertEquals("上次打开 · 收件箱", SeenApp("mail", "邮件", "收件箱").lastOpen)
     }
 }

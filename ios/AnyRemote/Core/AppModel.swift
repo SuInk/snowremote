@@ -44,16 +44,16 @@ struct DeletePlan {
         computers = picked.filter { ($0.saved != nil || $0.onAccount) && $0.id != current }
         let kept = picked.count - computers.count
         title = computers.isEmpty ? "没有可删除的电脑" : "删除 \(computers.count) 台电脑？"
-        note = computers.isEmpty ? "正连着或没存在手机里的电脑不能删。" : (computers.contains { passwords.contains($0.id) } ? Self.passwordToo : "")
-            + (computers.contains(where: \.onAccount) ? "会同时从当前账号或设备组中移除。" : "下次要重新连接。")
-            + (kept > 0 ? "另有 \(kept) 台正连着或没存在手机里，不删。" : "")
+        note = computers.isEmpty ? "当前已连接或未保存在本机的电脑无法删除。" : (computers.contains { passwords.contains($0.id) } ? Self.passwordToo : "")
+            + (computers.contains(where: \.onAccount) ? "会同时从当前账号或设备组中移除。" : "删除后下次访问需重新连接。")
+            + (kept > 0 ? "另有 \(kept) 台处于连接中或未保存在本机，已跳过。" : "")
     }
 
-    static let passwordToo = "开机密码也会删掉。"
+    static let passwordToo = "已保存的登录密码也将一并删除。"
 
     /// What is said before one computer is deleted.
     static func note(for c: Computer, password: Bool) -> String {
-        (password ? passwordToo : "") + (c.onAccount ? "会同时从当前账号或设备组中移除。" : "下次要重新连接。")
+        (password ? passwordToo : "") + (c.onAccount ? "会同时从当前账号或设备组中移除。" : "删除后下次访问需重新连接。")
     }
 }
 
@@ -894,7 +894,7 @@ final class AppModel: ObservableObject {
                     // One being woken is tried a few times before it answers.
                     if let w = wantedTerminal, waking[w.hostID] == nil {
                         wantedTerminal = nil
-                        promptFailure(s, name: w.hostName, note: "没能打开「\(w.terminal.name)」。") { [weak self] in
+                        promptFailure(s, name: w.hostName, note: "无法打开「\(w.terminal.name)」。") { [weak self] in
                             guard let self, let c = self.computer(w.hostID) else { return }
                             self.open(terminal: w.terminal, on: c)
                         }
@@ -905,7 +905,7 @@ final class AppModel: ObservableObject {
                 rttMs = nil
                 if let p = pendingApp {
                     pendingApp = nil
-                    promptFailure(s, name: p.link.hostName, note: "没能打开「\(p.link.appName)」。") { [weak self] in self?.open(app: p.link) }
+                    promptFailure(s, name: p.link.hostName, note: "无法打开「\(p.link.appName)」。") { [weak self] in self?.open(app: p.link) }
                 }
             case .idle:
                 if !openDesktopNext { enteringDesktop = false } // else: only the old connection let go
@@ -966,7 +966,7 @@ final class AppModel: ObservableObject {
                     streamFailure = reason.isEmpty ? "电脑未能启动画面采集" : "画面启动失败 · " + reason
                     refreshState()
                 } else {
-                    alert = r["code"] == "launch_failed" ? "没打开：\(r["message"] ?? "")" : r["message"]
+                    alert = r["code"] == "launch_failed" ? "启动失败：\(r["message"] ?? "")" : r["message"]
                 }
             }
         case MobilecoreEventAppIcon:
@@ -1203,7 +1203,7 @@ final class AppModel: ObservableObject {
     /// `named`: what to call it on this phone, once connected; "" its own name.
     func connect(address: String, named: String = "") -> String? {
         let ep = MobilecoreAddressEndpoint(address)
-        if ep.isEmpty { return "这不像一个地址，应该像 10.147.17.20 这样" }
+        if ep.isEmpty { return "地址格式无效，示例：10.147.17.20" }
         wantedTerminal = nil
         wantedPlace = nil
         streaming = nil
@@ -1813,7 +1813,7 @@ final class AppModel: ObservableObject {
             connect(c, ask: !restoring)
         } else {
             pendingApp = nil
-            alert = "没找到\(link.hostName.isEmpty ? "这台电脑" : link.hostName)，先在「电脑」里连上它"
+            alert = "未找到\(link.hostName.isEmpty ? "该电脑" : link.hostName)，请先在「电脑」列表中连接"
         }
     }
 
@@ -1836,7 +1836,7 @@ final class AppModel: ObservableObject {
             ?? (p.launched || installedApps.contains { $0.id == p.link.appID } ? AppEntry(id: p.link.appID, name: p.link.appName) : nil)
         guard let app = known else {
             pendingApp = nil
-            alert = "电脑上没有 \(p.link.appName)"
+            alert = "远端电脑未安装 \(p.link.appName)"
             return
         }
         let wins = app.windows.sorted { ($0.focused ? 0 : $0.minimized ? 2 : 1) < ($1.focused ? 0 : $1.minimized ? 2 : 1) }
@@ -1853,7 +1853,7 @@ final class AppModel: ObservableObject {
             refreshSoon()
         } else if Date().timeIntervalSince(p.since) > 25 {
             pendingApp = nil
-            alert = "\(p.link.appName) 没有打开窗口"
+            alert = "\(p.link.appName) 未打开任何窗口"
         } else {
             refreshSoon()
         }
@@ -1950,7 +1950,7 @@ final class AppModel: ObservableObject {
         if let t = s.sessions.first(where: { $0.sessionID == w.terminal.id && $0.running }) {
             terminalPath = [t]
         } else {
-            alert = "「\(w.terminal.name)」已经结束了，可以新建一个。"
+            alert = "终端「\(w.terminal.name)」已结束，请新建终端会话。"
         }
     }
 
