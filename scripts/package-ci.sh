@@ -4,10 +4,11 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 platform="${1:?expected linux, windows, macos, android or ios}"
 out="${2:?specify an empty artifact directory}"
-version="$(python3 -c 'import json;print(json.load(open("mygo.json"))["version"])')"
-[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 2
-tag="v$version"
-if [[ -n "${GITHUB_REF:-}" && "$GITHUB_REF" == refs/tags/* && "$GITHUB_REF" != "refs/tags/$tag" ]]; then
+source_version="$(python3 -c 'import json;print(json.load(open("mygo.json"))["version"])')"
+[[ "$source_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 2
+version="${PACKAGE_VERSION:-$source_version}"
+tag="v$source_version"
+if [[ -n "${GITHUB_REF:-}" && "$GITHUB_REF" == refs/tags/* && "$GITHUB_REF" != "refs/tags/$tag" && "$GITHUB_REF" != "refs/tags/$tag-"* ]]; then
   echo "Expected tag $tag from mygo.json" >&2
   exit 1
 fi
@@ -24,25 +25,35 @@ case "$platform" in
     for arch in amd64 arm64; do
       rpm_arch=x86_64
       if [[ "$arch" == arm64 ]]; then rpm_arch=aarch64; fi
-      cp "dist/linux-$arch/snowremote_${version}_$arch.deb" "$out/snowremote-linux-$arch-$version.deb"
-      cp "dist/linux-$arch/snowremote-$version-1.$rpm_arch.rpm" "$out/snowremote-linux-$arch-$version.rpm"
+      cp "dist/linux-$arch/snowremote_${source_version}_$arch.deb" "$out/snowremote-linux-$arch-$version.deb"
+      cp "dist/linux-$arch/snowremote-$source_version-1.$rpm_arch.rpm" "$out/snowremote-linux-$arch-$version.rpm"
     done
     ;;
   windows)
     make build-windows-app
     for arch in amd64 arm64; do
-      cp "dist/windows-$arch/snowremote-setup-$version-$arch.exe" "$out/snowremote-windows-$arch-$version.exe"
+      cp "dist/windows-$arch/snowremote-setup-$source_version-$arch.exe" "$out/snowremote-windows-$arch-$version.exe"
     done
     ;;
   macos)
-    if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
-      : "${MACOS_SIGN_IDENTITY:?missing release identity}"
-    fi
-    identity="$(./scripts/macos-identity.sh)"
-    ./scripts/check-macos-notary.sh
     make build-app-libs
-    GOFLAGS="-tags=$(cat scripts/go-build-tags.txt)" CGO_ENABLED=0 \
-      go run github.com/egoist/mygo/cmd/mygo@v0.10.0 build \
+    if [[ "${MACOS_UNSIGNED_CANARY:-}" == 1 ]]; then
+      GOFLAGS="-tags=$(cat scripts/go-build-tags.txt)" CGO_ENABLED=0 \
+        go run github.com/egoist/mygo/cmd/mygo@v0.10.0 build \
+        -platform darwin/arm64,darwin/amd64 -skip-notarize -sign - -o ./dist
+      for arch in arm64 amd64; do
+        image="dist/darwin-$arch/snowremote-$source_version-$arch.dmg"
+        hdiutil verify "$image"
+        cp "$image" "$out/snowremote-macos-$arch-$version.dmg"
+      done
+    else
+      if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+        : "${MACOS_SIGN_IDENTITY:?missing release identity}"
+      fi
+      identity="$(./scripts/macos-identity.sh)"
+      ./scripts/check-macos-notary.sh
+      GOFLAGS="-tags=$(cat scripts/go-build-tags.txt)" CGO_ENABLED=0 \
+        go run github.com/egoist/mygo/cmd/mygo@v0.10.0 build \
       -platform darwin/arm64,darwin/amd64 -sign "$identity" -o ./dist
     verify_identity() {
       local info
@@ -60,12 +71,13 @@ case "$platform" in
       for file in "$app" "$app"/Contents/Resources/*.dylib; do
         verify_identity "$file"
       done
-      image="dist/darwin-$arch/snowremote-$version-$arch.dmg"
+      image="dist/darwin-$arch/snowremote-$source_version-$arch.dmg"
       ./scripts/check-macos-notary.sh "dist/darwin-$arch"
       verify_identity "$image"
       hdiutil verify "$image"
       cp "$image" "$out/snowremote-macos-$arch-$version.dmg"
     done
+    fi
     ;;
   android)
     ./scripts/build-android.sh build

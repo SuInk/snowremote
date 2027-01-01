@@ -36,9 +36,12 @@ def entry(commit, url):
 
 def main():
     repo = os.environ["GITHUB_REPOSITORY"]
-    tag = os.environ["GITHUB_REF_NAME"]
+    tag = os.environ.get("RELEASE_TAG") or os.environ["GITHUB_REF_NAME"]
     sha = os.environ["GITHUB_SHA"]
+    is_canary = os.environ.get("IS_CANARY") == "true" or "-canary." in tag
     url = f"https://github.com/{repo}"
+    if is_canary:
+        print("> **Canary 预览版**：`main` 每次合并自动构建，未经人工验证；正式版请下载带 `Latest` 标记的版本。\n")
     print(Path(".github/release-notes.md").read_text(encoding="utf-8").rstrip())
 
     # Use GitHub's choice of base, but include direct pushes as well as PRs.
