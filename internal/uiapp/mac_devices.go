@@ -95,7 +95,9 @@ func (a *App) knownSidebarDevices() []groupDevice {
 
 	for i, d := range devices {
 		if name, ok := hosts[d.DeviceID]; ok {
-			devices[i].DeviceName = firstNonEmpty(d.DeviceName, name)
+			if d.DeviceName == "" || d.DeviceName == d.DeviceID {
+				devices[i].DeviceName = name
+			}
 			if d.LastSeen == 0 {
 				devices[i].LastSeen = a.settings.LastUsed[d.DeviceID]
 			}
@@ -138,6 +140,9 @@ func (a *App) offlineSidebarComputers(online []sideComputer) []groupDevice {
 		}
 		if ep, _ := a.groupDeviceEndpoint(d); ep != "" {
 			continue
+		}
+		if d.DeviceName == "" || d.DeviceName == d.DeviceID {
+			d.DeviceName = tr("未命名设备")
 		}
 		out = append(out, d)
 	}

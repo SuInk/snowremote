@@ -411,6 +411,9 @@ func TestSidebarAllKnownComputers(t *testing.T) {
 	for _, section := range a.computerSections() {
 		for _, row := range section.rows {
 			id := orderID(row)
+			if id == "sleeping" && row.name != tr("未命名设备") {
+				t.Errorf("unnamed offline host: %q", row.name)
+			}
 			if kind, ok := want[id]; !ok || row.kind != kind {
 				t.Errorf("unexpected row %q, kind %v", id, row.kind)
 			}
