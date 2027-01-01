@@ -15,7 +15,6 @@ import (
 	"net/netip"
 	"runtime"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -843,6 +842,11 @@ func (s *Server) Start(ctx context.Context) error {
 		if err := discovery.StartAdvertiser(ctx, s.HostInfo); err != nil {
 			log.Printf("[snowremoted] UDP LAN advertiser notice: %v", err)
 		}
+		discovery.StartWebAdvertiser(ctx, func() protocol.HostInfo {
+			hi := s.HostInfo()
+			hi.Port = s.Port()
+			return hi
+		})
 		go func() {
 			if ctx.Err() == nil {
 				s.startBonjour()
@@ -882,49 +886,48 @@ func (s *Server) Port() int {
 	return s.cfg.Port
 }
 
-// startBonjour registers the host as a Bonjour service (protocol.BonjourType), which is how iPhones
-// find it: they may not send or hear the UDP broadcast without Apple's multicast entitlement. The
-// TXT record carries what the phone needs to list and reach the host without resolving it.
+// startBonjour registers the host as a Bonjour/mDNS service (_snowremote._tcp, plus _anyremote._tcp
+// for older controllers), which is how iPhones and iPads find it without Apple's multicast
+// entitlement. On macOS it registers with the system's mDNSResponder; on Windows, Linux and
+// headless hosts without a native ServiceAdvertiser it runs SnowRemote's built-in mDNS responder.
 func (s *Server) startBonjour() {
-	adv, ok := s.plat.(platform.ServiceAdvertiser)
-	if !ok {
-		return
-	}
 	info := s.HostInfo()
-	gui := "0"
-	if info.HasGUI {
-		gui = "1"
+	info.Port = s.Port()
+	txt := discovery.BonjourTXT(info, s.Port())
+	if adv, ok := s.plat.(platform.ServiceAdvertiser); ok {
+		var stops []func()
+		for _, regtype := range []string{protocol.BonjourType, protocol.LegacyBonjourType} {
+			stop, err := adv.AdvertiseService(info.Hostname, regtype, s.Port(), txt)
+			if err != nil {
+				log.Printf("[snowremoted] Bonjour notice (%s): %v", regtype, err)
+				continue
+			}
+			stops = append(stops, stop)
+		}
+		if len(stops) > 0 {
+			s.bonjourMu.Lock()
+			s.bonjourStop = func() {
+				for _, fn := range stops {
+					fn()
+				}
+			}
+			s.bonjourMu.Unlock()
+			return
+		}
 	}
-	txt := map[string]string{
-		"id":    info.HostID,
-		"name":  info.Hostname,
-		"gui":   gui,
-		"port":  strconv.Itoa(s.Port()),
-		"addrs": strings.Join(reachableAddrs(discovery.LocalIPv4Addresses()), ","),
-		"v":     "1",
-	}
-	stop, err := adv.AdvertiseService(info.Hostname, protocol.BonjourType, s.Port(), txt)
-	if err != nil {
-		log.Printf("[snowremoted] Bonjour notice: %v", err)
+	bctx, cancel := context.WithCancel(context.Background())
+	if err := discovery.AdvertiseMDNS(bctx, func() protocol.HostInfo {
+		hi := s.HostInfo()
+		hi.Port = s.Port()
+		return hi
+	}); err != nil {
+		cancel()
+		log.Printf("[snowremoted] mDNS advertiser notice: %v", err)
 		return
 	}
 	s.bonjourMu.Lock()
-	s.bonjourStop = stop
+	s.bonjourStop = cancel
 	s.bonjourMu.Unlock()
-}
-
-// reachableAddrs drops addresses another device can't reach: 198.18.0.0/15, which proxy tools
-// (Clash, Surge) give their virtual interface.
-func reachableAddrs(addrs []string) []string {
-	_, bench, _ := net.ParseCIDR("198.18.0.0/15")
-	var out []string
-	for _, a := range addrs {
-		if ip := net.ParseIP(a); ip != nil && bench.Contains(ip) {
-			continue
-		}
-		out = append(out, a)
-	}
-	return out
 }
 
 func (s *Server) stopBonjour() {

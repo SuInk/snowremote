@@ -22,9 +22,15 @@ import (
 )
 
 const (
-	DiscoveryUDPPort = 7891
-	BeaconMagic      = "ANYREMOTE_V1"
+	DiscoveryUDPPort       = protocol.DefaultPort + 1 // 24947, paired with TCP DefaultPort 24946 (avoids Clash 7890/7891)
+	LegacyDiscoveryUDPPort = 7891                     // kept best-effort so older <=1.0.4 peers still meet
+	BeaconMagic            = "SNOWREMOTE_V1"
+	LegacyBeaconMagic      = "ANYREMOTE_V1"
 )
+
+func isValidBeaconMagic(m string) bool {
+	return m == BeaconMagic || m == LegacyBeaconMagic
+}
 
 type BeaconPacket struct {
 	Magic string            `json:"magic"`
@@ -82,17 +88,23 @@ func LocalIPv4Addresses() []string {
 	return out
 }
 
-// StartAdvertiser broadcasts UDP presence beacons on LAN and answers active queries.
+// StartAdvertiser broadcasts UDP presence beacons on LAN (port 24947, plus best-effort legacy 7891)
+// and answers active queries.
 func StartAdvertiser(ctx context.Context, infoProvider func() protocol.HostInfo) error {
 	addr := &net.UDPAddr{IP: net.IPv4zero, Port: DiscoveryUDPPort}
 	conn, err := net.ListenUDP("udp4", addr)
 	if err != nil {
 		return err
 	}
+	// Best-effort legacy port 7891 listener; ignored when occupied (e.g. local SOCKS5 proxy on 7891).
+	legacyConn, _ := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4zero, Port: LegacyDiscoveryUDPPort})
 
-	sendAnnounce := func(dst *net.UDPAddr) {
+	sendAnnounce := func(c *net.UDPConn, magic string, dst *net.UDPAddr) {
+		if c == nil {
+			return
+		}
 		pkt := BeaconPacket{
-			Magic: BeaconMagic,
+			Magic: magic,
 			Kind:  "announce",
 			Host:  infoProvider(),
 		}
@@ -100,41 +112,61 @@ func StartAdvertiser(ctx context.Context, infoProvider func() protocol.HostInfo)
 		if err != nil {
 			return
 		}
-		_, _ = conn.WriteToUDP(raw, dst)
+		_, _ = c.WriteToUDP(raw, dst)
 	}
 
 	go func() {
 		<-ctx.Done()
 		_ = conn.Close()
+		if legacyConn != nil {
+			_ = legacyConn.Close()
+		}
 	}()
 
-	// Respond to active query broadcasts immediately.
-	go func() {
+	serveQueries := func(c *net.UDPConn, defaultMagic string) {
+		if c == nil {
+			return
+		}
 		buf := make([]byte, 4096)
 		for {
-			n, remote, err := conn.ReadFromUDP(buf)
+			n, remote, err := c.ReadFromUDP(buf)
 			if err != nil {
 				return
 			}
 			var pkt BeaconPacket
-			if json.Unmarshal(buf[:n], &pkt) == nil && pkt.Magic == BeaconMagic && pkt.Kind == "query" {
-				sendAnnounce(remote)
+			if json.Unmarshal(buf[:n], &pkt) == nil && isValidBeaconMagic(pkt.Magic) && pkt.Kind == "query" {
+				replyMagic := pkt.Magic
+				if replyMagic == "" {
+					replyMagic = defaultMagic
+				}
+				sendAnnounce(c, replyMagic, remote)
 			}
 		}
-	}()
+	}
+	go serveQueries(conn, BeaconMagic)
+	go serveQueries(legacyConn, LegacyBeaconMagic)
 
-	// Periodic LAN broadcast every 3 seconds.
+	// Periodic LAN broadcast every 3 seconds on 24947 (and legacy 7891 for older controllers).
 	go func() {
 		bcast := &net.UDPAddr{IP: net.IPv4bcast, Port: DiscoveryUDPPort}
+		legacyBcast := &net.UDPAddr{IP: net.IPv4bcast, Port: LegacyDiscoveryUDPPort}
+		bcastConn := legacyConn
+		if bcastConn == nil {
+			bcastConn = conn
+		}
+		broadcastBoth := func() {
+			sendAnnounce(conn, BeaconMagic, bcast)
+			sendAnnounce(bcastConn, LegacyBeaconMagic, legacyBcast)
+		}
 		ticker := time.NewTicker(3 * time.Second)
 		defer ticker.Stop()
-		sendAnnounce(bcast)
+		broadcastBoth()
 		for {
 			select {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				sendAnnounce(bcast)
+				broadcastBoth()
 			}
 		}
 	}()
@@ -148,9 +180,11 @@ type Scanner struct {
 	hosts map[string]DiscoveredHost // keyed by HostID
 	// bySource is what each way of finding a computer (local network, Tailscale) found last, so
 	// that one doesn't wipe out the other's addresses: away from home only Tailscale's work.
-	bySource   map[string]map[string]DiscoveredHost // HostID → source → entry
-	knownNames map[string]KnownName
-	known      []string // see SetKnown
+	bySource     map[string]map[string]DiscoveredHost // HostID → source → entry
+	groupDevices []devicegroup.Device
+	groupKick    chan struct{}
+	knownNames   map[string]KnownName
+	known        []string // see SetKnown
 
 	subMu  sync.Mutex
 	subs   map[int]chan struct{}
@@ -159,10 +193,21 @@ type Scanner struct {
 
 func NewScanner() *Scanner {
 	return &Scanner{
-		hosts:    make(map[string]DiscoveredHost),
-		bySource: make(map[string]map[string]DiscoveredHost),
-		subs:     make(map[int]chan struct{}),
+		hosts:     make(map[string]DiscoveredHost),
+		bySource:  make(map[string]map[string]DiscoveredHost),
+		groupKick: make(chan struct{}, 1),
+		subs:      make(map[int]chan struct{}),
 	}
+}
+
+func (s *Scanner) groupKickChan() <-chan struct{} {
+	s.mu.Lock()
+	if s.groupKick == nil {
+		s.groupKick = make(chan struct{}, 1)
+	}
+	ch := s.groupKick
+	s.mu.Unlock()
+	return ch
 }
 
 // Subscribe returns a channel signaled whenever a host is added or refreshed; call stop when done.
@@ -297,6 +342,8 @@ func (s *Scanner) Start(ctx context.Context, defaultPort int) {
 		go s.listenForComputers(ctx)
 	}
 	go s.listenAndQueryLAN(ctx)
+	go s.listenAndQueryMDNS(ctx)
+	go s.pollWebAndGroupLAN(ctx)
 	go s.pollTailscaleAndLoopback(ctx, defaultPort)
 	go s.pollKnown(ctx)
 }
@@ -319,7 +366,7 @@ func (s *Scanner) listenAndQueryLAN(ctx context.Context) {
 				return
 			}
 			var pkt BeaconPacket
-			if json.Unmarshal(buf[:n], &pkt) == nil && pkt.Magic == BeaconMagic && pkt.Kind == "announce" && pkt.Host.HostID != "" {
+			if json.Unmarshal(buf[:n], &pkt) == nil && isValidBeaconMagic(pkt.Magic) && pkt.Kind == "announce" && pkt.Host.HostID != "" {
 				port := pkt.Host.Port
 				if port == 0 {
 					port = protocol.DefaultPort
@@ -336,6 +383,8 @@ func (s *Scanner) listenAndQueryLAN(ctx context.Context) {
 	sendQuery := func() {
 		raw, _ := json.Marshal(BeaconPacket{Magic: BeaconMagic, Kind: "query"})
 		_, _ = conn.WriteToUDP(raw, &net.UDPAddr{IP: net.IPv4bcast, Port: DiscoveryUDPPort})
+		legacyRaw, _ := json.Marshal(BeaconPacket{Magic: LegacyBeaconMagic, Kind: "query"})
+		_, _ = conn.WriteToUDP(legacyRaw, &net.UDPAddr{IP: net.IPv4bcast, Port: LegacyDiscoveryUDPPort})
 	}
 	sendQuery()
 	ticker := time.NewTicker(5 * time.Second)
@@ -656,10 +705,10 @@ func tailscalePeerIPs() []string {
 	return ips
 }
 
-// SetGroup replaces the coordinator's candidates without disturbing LAN and VPN paths.
+// SetGroup replaces the coordinator's candidates without disturbing LAN and VPN paths, and
+// triggers a verified local LAN probe when any online group host advertises private LANAddrs.
 func (s *Scanner) SetGroup(state devicegroup.State) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	for id, srcs := range s.bySource {
 		delete(srcs, "group")
 		if len(srcs) == 0 {
@@ -667,11 +716,27 @@ func (s *Scanner) SetGroup(state devicegroup.State) {
 			delete(s.hosts, id)
 		}
 	}
+	hasLAN := false
+	s.groupDevices = append(s.groupDevices[:0], state.Devices...)
 	for _, d := range state.Devices {
 		if d.Self || !d.Host || !d.Online {
 			continue
 		}
+		if len(d.LANAddrs) > 0 {
+			hasLAN = true
+		}
 		s.upsert(DiscoveredHost{Host: protocol.HostInfo{HostID: d.ID, Hostname: d.Name, OS: d.Platform, HasGUI: d.GUI}, Endpoint: devicegroup.Endpoint(d.ID), Source: "group"})
+	}
+	if s.groupKick == nil {
+		s.groupKick = make(chan struct{}, 1)
+	}
+	kick := s.groupKick
+	s.mu.Unlock()
+	if hasLAN {
+		select {
+		case kick <- struct{}{}:
+		default:
+		}
 	}
 	s.notify()
 }

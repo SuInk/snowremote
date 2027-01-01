@@ -11,9 +11,10 @@ import (
 )
 
 const (
-	ProtocolVersion = "3.0.0"
-	DefaultPort     = 24946             // 0x6172, ASCII "ar"
-	BonjourType     = "_anyremote._tcp" // the Bonjour service hosts register, for iPhones to find
+	ProtocolVersion   = "3.0.0"
+	DefaultPort       = 24946              // 0x6172, ASCII "ar"
+	BonjourType       = "_snowremote._tcp" // the Bonjour service hosts register, for iPhones/iPads to find
+	LegacyBonjourType = "_anyremote._tcp"  // kept alongside BonjourType so older controllers and hosts still meet
 )
 
 // MessageType enumerates control and signaling messages exchanged between Client and Host.
