@@ -65,47 +65,85 @@ const canaryTag = "canary"
 // Open reads a file the manifest names: https://github.com/SuInk/anyremote-releases/releases/download/<tag>/<name>,
 // which the mirror serves as <mirror>/download/<tag>/<name>.
 func (s *mirrorSource) Open(ctx context.Context, rawURL string) (io.ReadCloser, error) {
-	if rest, ok := strings.CutPrefix(rawURL, s.release+"download/"); ok && strings.Count(rest, "/") == 1 {
-		return s.first(ctx, s.mirror+"/download/"+rest, rawURL)
-	}
-	return s.get(ctx, rawURL)
+	body, _, err := s.openRange(ctx, rawURL, 0, 0)
+	return body, err
 }
 
-// first returns the first of urls that answers.
+func (s *mirrorSource) openRange(ctx context.Context, rawURL string, offset, size int64) (io.ReadCloser, bool, error) {
+	urls := []string{rawURL}
+	if rest, ok := strings.CutPrefix(rawURL, s.release+"download/"); ok && strings.Count(rest, "/") == 1 {
+		urls = []string{s.mirror + "/download/" + rest, rawURL}
+	}
+	return s.firstRange(ctx, offset, size, urls...)
+}
+
 func (s *mirrorSource) first(ctx context.Context, urls ...string) (io.ReadCloser, error) {
+	body, _, err := s.firstRange(ctx, 0, 0, urls...)
+	return body, err
+}
+
+func (s *mirrorSource) firstRange(ctx context.Context, offset, size int64, urls ...string) (io.ReadCloser, bool, error) {
 	var errs []error
 	for _, u := range urls {
-		r, err := s.get(ctx, u)
+		body, partial, err := s.request(ctx, u, offset, size)
+		// Retry this origin once without Range if it rejected the offset or
+		// sent inconsistent bounds. A 200 already contains the whole file.
+		if offset > 0 && errors.Is(err, errBadUpdateRange) {
+			body, partial, err = s.request(ctx, u, 0, 0)
+		}
 		if err == nil {
-			return r, nil
+			return body, partial, nil
 		}
 		if ctx.Err() != nil {
-			return nil, ctx.Err()
+			return nil, false, ctx.Err()
 		}
 		log.Printf("updates: %v", err)
 		errs = append(errs, err)
 	}
-	return nil, errors.Join(errs...)
+	return nil, false, errors.Join(errs...)
 }
 
 func (s *mirrorSource) get(ctx context.Context, rawURL string) (io.ReadCloser, error) {
+	body, _, err := s.request(ctx, rawURL, 0, 0)
+	return body, err
+}
+
+var errBadUpdateRange = errors.New("invalid update range")
+
+func (s *mirrorSource) request(ctx context.Context, rawURL string, offset, size int64) (io.ReadCloser, bool, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
 		cancel()
-		return nil, err
+		return nil, false, err
+	}
+	if offset > 0 {
+		req.Header.Set("Range", fmt.Sprintf("bytes=%d-", offset))
+		req.Header.Set("Accept-Encoding", "identity")
 	}
 	resp, err := s.client.Do(req)
 	if err != nil {
 		cancel()
-		return nil, err
+		return nil, false, err
+	}
+	if offset > 0 && resp.StatusCode == http.StatusPartialContent {
+		want := fmt.Sprintf("bytes %d-%d/%d", offset, size-1, size)
+		if resp.Header.Get("Content-Range") == want && (resp.ContentLength < 0 || resp.ContentLength == size-offset) {
+			return newIdleBody(resp.Body, s.stall, cancel), true, nil
+		}
+		resp.Body.Close()
+		cancel()
+		return nil, false, errBadUpdateRange
 	}
 	if resp.StatusCode != http.StatusOK {
 		resp.Body.Close()
 		cancel()
-		return nil, fmt.Errorf("GET %s: %s", rawURL, resp.Status)
+		if resp.StatusCode == http.StatusRequestedRangeNotSatisfiable {
+			return nil, false, errBadUpdateRange
+		}
+		return nil, false, fmt.Errorf("GET %s: %s", rawURL, resp.Status)
 	}
-	return newIdleBody(resp.Body, s.stall, cancel), nil
+	return newIdleBody(resp.Body, s.stall, cancel), false, nil
 }
 
 // idleBody cancels its request when a read waits longer than stall: a

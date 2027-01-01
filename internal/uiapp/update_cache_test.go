@@ -107,7 +107,7 @@ func TestUpdateCache(t *testing.T) {
 		payload.Store(bad)
 		read(src.Open(ctx, "app"))
 	}
-	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 1 || entries[0].Name() != ".lock" {
 		t.Fatalf("kept incomplete or invalid packages: %v %v", entries, err)
 	}
 	payload.Store(archive)
