@@ -51,6 +51,37 @@ type desktopStreamState struct {
 	stagePhysH        int       // current physical pixel height of the stream stage on the local monitor
 	sentPictureW      int       // picture width used for the last stream size request
 	stageResizeSeq    uint64    // debounce generation for window-resize stream resolution updates
+
+	// True fullscreen stream state (auto-hides top bar so remote screen fills 100% of display 1:1)
+	fsTest      bool    // simulates win.IsFullScreen() in headless UI tests
+	wasStreamFS bool    // previous frame's isStreamFullScreen() state
+	fsBarShown  bool    // whether the floating overlay bar is revealed at the top edge
+	fsPointerY  float32 // latest pointer Y in window/stage DIPs while streaming
+	fsFrameSeq  uint64  // incremented each fullscreen overlay frame
+	fsMenuSeq   uint64  // set to fsFrameSeq whenever a bar popover menu is open
+}
+
+func (a *App) isStreamFullScreen() bool {
+	return a.mode == modeWindowStream && (a.fsTest || a.win != nil && a.win.IsFullScreen())
+}
+
+func (a *App) toggleStreamFullScreen() {
+	if a.win != nil {
+		a.win.ToggleFullScreen()
+		return
+	}
+	a.fsTest = !a.fsTest
+}
+
+func (a *App) syncStreamFullScreenState() {
+	fs := a.isStreamFullScreen()
+	if fs && !a.wasStreamFS {
+		a.fsBarShown = false
+		a.fsPointerY = 9999
+	} else if !fs && a.wasStreamFS {
+		a.fsBarShown = false
+	}
+	a.wasStreamFS = fs
 }
 
 // localDisplayScale returns the physical pixel backing scale (1.0 on 1x QHD monitors, 2.0 on Retina)
@@ -88,7 +119,9 @@ func (a *App) computeInitialStagePhysW(win protocol.WindowInfo) int {
 	}
 	a.stagePhysW = int(math.Round(float64(cw) * sc))
 	a.stagePhysH = 0
-	if a.viewer && ch >= ViewerBarHeight+200 {
+	if a.isStreamFullScreen() && ch >= 200 {
+		a.stagePhysH = int(math.Round(float64(ch) * sc))
+	} else if a.viewer && ch >= ViewerBarHeight+200 {
 		a.stagePhysH = int(math.Round(float64(ch-ViewerBarHeight) * sc))
 	}
 	a.sentPictureW = a.stagePictureWidth()
@@ -193,46 +226,59 @@ func displayWindow(d protocol.DisplayInfo) protocol.WindowInfo {
 }
 
 // renderDesktopStreamBar is the main area's bar while a window is open: back and the tabs on the left,
-// then how it is doing (the delay and frame rate; click it for the rest), 快捷键, 传文件 and ⋯.
-func (a *App) renderDesktopStreamBar(c *ui.Context, rightInset float32) {
+// then how it is doing (the delay and frame rate; click it for the rest), 快捷键, 传文件, 全屏 and ⋯.
+// When floating is true (in fullscreen), it overlays the top of the screen without pushing the stage down.
+func (a *App) renderDesktopStreamBar(c *ui.Context, rightInset float32, floating bool) ui.Element {
 	t := c.Theme()
 	if !a.viewer { // a viewer does it itself, once its window is up
 		a.syncViewerTabs()
 	}
 	barH := float32(44)
-	if a.viewer {
-		barH = ViewerBarHeight // a window of its own: a slim bar, the picture gets the rest
+	if a.viewer || floating {
+		barH = ViewerBarHeight // a window of its own or fullscreen overlay: a slim bar
 	}
-	bar := ui.Box(c.Key("ds-bar")).FillWidth().Height(barH).Shrink(0).DragWindow()
+	bar := ui.Box(c.Key("ds-bar")).FillWidth().Height(barH).Shrink(0)
+	if floating {
+		bar.Radius(10).Background(ui.RGBA(24, 24, 28, 0.92)).
+			Border(1, ui.RGBA(255, 255, 255, 0.14)).
+			Shadow(0, 8, 24, 0, ui.RGBA(0, 0, 0, 0.38))
+	} else {
+		bar.DragWindow()
+	}
 	w := bar.Bounds().W // 0 before the first layout
 	compact := w > 0 && w-rightInset < 520
 	bar.Children(func() {
 		ui.Row(c).FillWidth().FillHeight().Padding(0, rightInset+10, 0, 12).Gap(6).AlignItems(ui.Center).Children(func() {
-			taken := float32(330) // what the rest of the bar takes, at most
+			taken := float32(362) // what the rest of the bar takes, at most
 			if compact {
-				taken = 280
+				taken = 312
 			}
-			switch {
-			case a.viewer:
-				ui.Box(c).Width(60).Shrink(0) // the traffic lights
-				taken += 60
-			case a.narrow:
-				ui.Box(c).Width(56).Shrink(0) // the traffic lights; no room for the sidebar
-				taken += 60
-			case a.sideHidden:
-				ui.Box(c).Width(56).Shrink(0)
-				if sideToggleButton(c, "side-show", tr("展开侧栏")).Clicked() {
-					a.sideHidden = false
+			if !floating {
+				switch {
+				case a.viewer:
+					ui.Box(c).Width(60).Shrink(0) // the traffic lights
+					taken += 60
+				case a.narrow:
+					ui.Box(c).Width(56).Shrink(0) // the traffic lights; no room for the sidebar
+					taken += 60
+				case a.sideHidden:
+					ui.Box(c).Width(56).Shrink(0)
+					if sideToggleButton(c, "side-show", tr("展开侧栏")).Clicked() {
+						a.sideHidden = false
+					}
+					taken += 90
 				}
-				taken += 90
 			}
 			if !a.viewer { // a viewer is closed, not left
 				if barIcon(c, "ds-back", "chevron.left", svgBack, tr("返回电脑"), false).Clicked() {
+					if a.isStreamFullScreen() {
+						a.toggleStreamFullScreen()
+					}
 					a.leaveStreamToBrowser()
 					return
 				}
 				taken += 36
-				if a.sideHidden && !a.narrow {
+				if (a.sideHidden || floating) && !a.narrow {
 					// The sidebar's switcher is out of sight: the same menu, from the bar.
 					a.computerCapsule(c)
 					taken += 150
@@ -280,8 +326,14 @@ func (a *App) renderDesktopStreamBar(c *ui.Context, rightInset float32) {
 				a.saveSettings()
 			}
 			win := *a.activeWindow // maybe the tab just chosen
+			fs := a.isStreamFullScreen()
+			fsLabel, fsSym, fsSVG := tr("进入全屏"), "arrow.up.left.and.arrow.down.right", svgExpand
+			if fs {
+				fsLabel, fsSym, fsSVG = tr("退出全屏"), "arrow.down.right.and.arrow.up.left", svgShrink
+			}
 			ui.Row(c).Gap(2).Shrink(0).AlignItems(ui.Center).Children(func() {
 				barMenu(barIcon(c, "ds-keys", "keyboard", svgKeyboard, tr("快捷键"), false), 200, func(m *ui.Menu) {
+					a.fsMenuSeq = a.fsFrameSeq
 					v := a.focusedPane()
 					if v.activeWindow != nil {
 						v.buildShortcutsMenu(m, *v.activeWindow)
@@ -290,14 +342,56 @@ func (a *App) renderDesktopStreamBar(c *ui.Context, rightInset float32) {
 				if !a.rightFocused && barIcon(c, "ds-send", "square.and.arrow.up", svgUpload, tr("传文件"), false).Clicked() {
 					a.pickAndSendFiles(a.computerChat())
 				}
+				if barIcon(c, "ds-fs", fsSym, fsSVG, fsLabel, fs).Clicked() {
+					a.toggleStreamFullScreen()
+				}
 				more := barIcon(c, "ds-more", "ellipsis", svgMore, tr("更多"), false)
 				if more.Clicked() && !a.rightFocused && protocol.IsDisplayStream(win.WindowID) && a.snapshot.Host.Spaces {
 					a.RefreshCurrentHost()
 				}
-				barMenu(more, 228, func(m *ui.Menu) { a.buildDesktopStreamMenu(c, m, win) })
+				barMenu(more, 260, func(m *ui.Menu) {
+					a.fsMenuSeq = a.fsFrameSeq
+					a.buildDesktopStreamMenu(c, m, win)
+				})
 			})
 		})
 	})
+	return bar
+}
+
+// renderFullScreenStreamOverlay reveals the floating stream toolbar when the pointer moves to the
+// top edge of the screen in fullscreen, without shrinking or shifting the 1:1 remote screen canvas.
+func (a *App) renderFullScreenStreamOverlay(c *ui.Context) {
+	if a.activeWindow == nil {
+		return
+	}
+	a.fsFrameSeq++
+	topOffset := float32(8)
+	if localOS == "darwin" {
+		// Leave room for macOS's auto-sliding system Menu Bar at the very top of native fullscreen.
+		topOffset = 30
+	}
+	if a.dsButton == 0 && a.fsPointerY >= 0 && a.fsPointerY <= 4 {
+		a.fsBarShown = true
+	}
+	show := a.fsBarShown || a.streamBitmap == nil
+	if !show {
+		return
+	}
+	dark := *c.Theme()
+	dark.Dark = true
+	dark.Text = ui.Hex("#f5f5f7")
+	dark.TextMuted = ui.RGBA(235, 235, 245, 0.62)
+	wrap := ui.Themed(c, &dark).Absolute().Top(topOffset).Left(12).Right(12)
+	hovered := false
+	wrap.Children(func() {
+		bar := a.renderDesktopStreamBar(c, 0, true)
+		hovered = bar.Hovered() || bar.FocusWithin()
+	})
+	menuOpen := a.fsMenuSeq == a.fsFrameSeq
+	if a.fsBarShown && !menuOpen && !hovered && a.fsPointerY > topOffset+ViewerBarHeight+20 {
+		a.fsBarShown = false
+	}
 }
 
 // frameRateText is the pictures shown a second. A still screen sends none, and the last count would
@@ -344,18 +438,22 @@ func (a *App) buildDesktopStreamMenu(c *ui.Context, m *ui.Menu, win protocol.Win
 		return
 	}
 	m.Submenu(tr("画质"), func(sub *ui.Menu) {
+		cur := a.settings.Preset
+		if cur == qualityHD60 {
+			cur = qualityRetina
+		}
 		presets := []struct {
-			p   qualityPreset
-			lbl string
+			p    qualityPreset
+			lbl  string
+			desc string
 		}{
-			{qualityAuto, tr("自动")},
-			{qualityTurbo60, tr("流畅 60FPS")},
-			{qualityHD60, tr("高清")},
-			{qualityRetina, tr("Retina 原画")},
-			{qualityDataSaver, tr("省流量")},
+			{qualityAuto, tr("自动"), tr("局域网与直连自动原画，弱网自动平衡流畅度")},
+			{qualityRetina, tr("原画（最清晰）"), tr("始终保持原始最高分辨率，代码与文字最清晰")},
+			{qualityTurbo60, tr("流畅"), tr("1080p 60 帧，降低带宽占用，优先低延迟操作")},
+			{qualityDataSaver, tr("省流量"), tr("720p 15 帧，适合移动热点与计费网络")},
 		}
 		for _, p := range presets {
-			if sub.Item(p.lbl).Radio(a.settings.Preset == p.p).Chosen() {
+			if sub.Item(p.lbl).Subtitle(p.desc).Radio(cur == p.p).Chosen() {
 				a.settings.Preset = p.p
 				a.saveSettings()
 				a.pushStreamSettings()
@@ -365,10 +463,21 @@ func (a *App) buildDesktopStreamMenu(c *ui.Context, m *ui.Menu, win protocol.Win
 			fw, fh := a.streamBitmap.Size()
 			if fw > 0 && fh > 0 && a.stagePhysW > 0 && a.stagePhysH > 0 {
 				sub.Separator()
-				sub.Item(fmt.Sprintf(tr("画面像素：%d×%d → 窗口 %d×%d"), fw, fh, a.stagePhysW, a.stagePhysH)).Disabled(true)
+				info := fmt.Sprintf(tr("画面像素：%d×%d → 窗口 %d×%d"), fw, fh, a.stagePhysW, a.stagePhysH)
+				if codec := codecText(a.streamStats.Codec); codec != "" {
+					info = codec + " · " + info
+				}
+				sub.Item(info).Disabled(true)
 			}
 		}
 	})
+	fsMenuLabel := tr("进入全屏")
+	if a.isStreamFullScreen() {
+		fsMenuLabel = tr("退出全屏")
+	}
+	if m.Item(fsMenuLabel).Chosen() {
+		a.toggleStreamFullScreen()
+	}
 	if a.viewer && a.win != nil && a.streamBitmap != nil {
 		m.Submenu(tr("画面大小"), func(sub *ui.Menu) {
 			if win.Bounds.Width > 0 && win.Bounds.Height > 0 && sub.Item(tr("1:1 原始大小（最清晰）")).Chosen() {
@@ -533,8 +642,18 @@ func (a *App) renderDesktopStream(c *ui.Context) {
 		cx, cy := unmapContainedCoords(rx, ry, box.W, box.H, fw, fh)
 		stage.TextCaret(ui.Rect{X: box.X + cx, Y: box.Y + cy, W: 1, H: 18})
 		stage.HandleInput(func(ev ui.InputEvent) bool {
+			if ev.Kind == ui.InputPointerMove || ev.Kind == ui.InputPointerDown {
+				a.fsPointerY = ev.Y
+			}
 			ev.X, ev.Y = ev.X-box.X, ev.Y-box.Y
 			return a.desktopStreamInput(ev, win.WindowID, box.W, box.H, fw, fh)
+		})
+	} else if a.isStreamFullScreen() {
+		stage.HandleInput(func(ev ui.InputEvent) bool {
+			if ev.Kind == ui.InputPointerMove || ev.Kind == ui.InputPointerDown {
+				a.fsPointerY = ev.Y
+			}
+			return false
 		})
 	}
 	locked := a.snapshot.Host.ScreenLocked && !a.settings.ViewOnly

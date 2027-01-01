@@ -37,7 +37,9 @@ func (a *App) desktopLayout(winW float32) bool {
 }
 
 // sideShown reports whether the sidebar takes room beside the page.
-func (a *App) sideShown() bool { return a.desktop && !a.sideHidden && !a.narrow }
+func (a *App) sideShown() bool {
+	return a.desktop && !a.sideHidden && !a.narrow && !a.isStreamFullScreen()
+}
 
 // mainWidth is the width the current page gets: the window less the sidebar on desktop.
 func (a *App) mainWidth(c *ui.Context) float32 {
@@ -96,13 +98,22 @@ func (a *App) renderDesktopShell(c *ui.Context, winW, winH, rightInset, bottomSa
 			}
 			if a.mode == modeWindowStream {
 				// A window open: its picture fills the main area, beside the sidebar.
-				a.renderDesktopStreamBar(c, rightInset)
-				a.renderBanners(c)
+				// In fullscreen, hide the fixed top bar so the remote screen fills 100% of the monitor 1:1.
+				a.syncStreamFullScreenState()
+				if !a.isStreamFullScreen() {
+					a.renderDesktopStreamBar(c, rightInset, false)
+					a.renderBanners(c)
+				}
 				a.renderPanes(c)
+				if a.isStreamFullScreen() {
+					a.renderFullScreenStreamOverlay(c)
+				}
 				a.renderInputBlocked(c)
 			} else if still := a.openingStill(); still != nil {
+				a.wasStreamFS = false
 				a.renderOpeningStill(c, still)
 			} else {
+				a.wasStreamFS = false
 				d, sideW, showSide := a.homeSideState(c)
 				ui.Row(c.Key("home-split")).Grow(1).Basis(0).FillWidth().FillHeight().Children(func() {
 					ui.Column(c).Grow(1).Basis(0).MinWidth(0).FillHeight().Children(func() {
@@ -126,7 +137,7 @@ func (a *App) renderDesktopShell(c *ui.Context, winW, winH, rightInset, bottomSa
 			}
 			a.renderMacDialogs(c)
 		})
-		if !a.narrow {
+		if !a.narrow && !a.isStreamFullScreen() {
 			a.renderSideHandle(c, winW) // last: over the gap between the two
 		}
 	})
