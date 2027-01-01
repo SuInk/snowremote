@@ -26,7 +26,13 @@ import (
 
 func testClient(t *testing.T, cfg config) *mcp.ClientSession {
 	t.Helper()
+	return testLoggedClient(t, cfg, "")
+}
+
+func testLoggedClient(t *testing.T, cfg config, dir string) *mcp.ClientSession {
+	t.Helper()
 	b := newBridge(cfg)
+	b.logDir = dir
 	t.Cleanup(b.shutdown)
 	s, c := mcp.NewInMemoryTransports()
 	ss, err := b.server().Connect(t.Context(), s, nil)
@@ -131,7 +137,7 @@ func TestSSH(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cs := testClient(t, cfg)
+	cs := testLoggedClient(t, cfg, dir)
 	var targets targetsResult
 	call(t, cs, "targets_list", struct{}{}, &targets)
 	id := "ssh:" + h.ID
@@ -148,6 +154,21 @@ func TestSSH(t *testing.T) {
 	waitText(t, cs, opened.Handle, "HELLO\r")
 	call(t, cs, "terminal_close", handleArgs{opened.Handle}, &closed{})
 	call(t, cs, "terminal_read", readArgs{Handle: opened.Handle}, nil)
+	events, err := AccessLog(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{}
+	for _, e := range events {
+		if e.OK && e.Target == TargetTag(id) {
+			seen[e.Action] = true
+		}
+	}
+	for _, action := range []string{"terminal_open", "terminal_read", "terminal_write", "terminal_close"} {
+		if !seen[action] {
+			t.Errorf("missing log for %s", action)
+		}
+	}
 	server.SetPassword("changed")
 	call(t, cs, "terminal_open", openArgs{Target: id}, nil)
 	reloaded, err := sshconn.Open(filepath.Join(dir, "ssh"))

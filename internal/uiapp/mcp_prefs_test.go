@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"anyremote/internal/discovery"
+	"anyremote/internal/protocol"
 	"anyremote/internal/sshconn"
 	"anyremote/internal/terminalmcp"
 )
@@ -85,4 +87,49 @@ func TestMCPSettings(t *testing.T) {
 	tt.SetSize(430, 780)
 	wait(func() bool { return !a.desktop && tt.HasText("启用 MCP") && tt.HasText("已暂停") })
 	snap(t, tt, "mcp-narrow.png")
+}
+
+func TestMCPSameName(t *testing.T) {
+	a, tt := adminApp(t)
+	tt.SetSize(1100, 1150)
+	const first, second = "0123456789abcdef", "abcdef0123456789"
+	for _, id := range []string{first, second} {
+		a.authStore.PinHostKey(id, "test-"+id)
+		if err := a.authStore.TrustApproved(id, "Studio", "test-"+id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := terminalmcp.SaveAccess(a.configDir, terminalmcp.Access{Enabled: true, Devices: []string{first, second}}); err != nil {
+		t.Fatal(err)
+	}
+	a.settings.GroupOf = map[string]string{first: "Office", second: "Home"}
+	a.settings.LastUsed = map[string]int64{second: time.Date(2026, 1, 2, 13, 42, 0, 0, time.Local).Unix()}
+	a.discovered = []discovery.DiscoveredHost{{Host: protocol.HostInfo{HostID: first, Hostname: "Studio", OS: "darwin"}, Endpoint: "192.0.2.11:7890", Source: "lan", LastSeen: time.Now().Add(time.Hour)}}
+	a.OpenPreferences()
+	if !pump(t, tt, 3*time.Second, func() bool { return tt.HasText("MCP") }) {
+		t.Fatal(tt.Texts())
+	}
+	click := func(s string) {
+		t.Helper()
+		if err := tt.Click(s); err != nil {
+			t.Fatal(err, tt.Texts())
+		}
+		tt.Frame()
+	}
+	click("MCP")
+	if !pump(t, tt, 3*time.Second, func() bool { return tt.HasText("Studio · Office") && tt.HasText("Studio · Home") }) || !tt.HasText(first) || !tt.HasText(second) || !tt.HasText("macOS · 局域网 · 192.0.2.11") || !tt.HasText("未发现 · 上次连接 2026-01-02 13:42") {
+		t.Fatal(tt.Texts())
+	}
+	click("Studio · Office")
+	got, err := terminalmcp.LoadAccess(a.configDir)
+	if err != nil || !slices.Equal(got.Devices, []string{second}) {
+		t.Fatal(got, err)
+	}
+	a.mcpPrefs.events = []terminalmcp.AccessEvent{{Time: time.Now(), Client: "MCP", Action: "terminal_write", OK: true, Target: terminalmcp.TargetTag("host:" + second)}}
+	defer english.Store(english.Load())
+	setShownLanguage("en")
+	tt.Frame()
+	if !tt.HasText("Not detected · Last connected 2026-01-02 13:42") || !tt.HasText("Access log") || !tt.HasText("MCP · Send input") || !tt.HasText("Succeeded") {
+		t.Fatal(tt.Texts())
+	}
 }
