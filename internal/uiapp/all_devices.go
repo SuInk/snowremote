@@ -73,7 +73,7 @@ func (a *App) renderAllDevicesOverview(c *ui.Context) {
 	}
 	if q == "" && !others && !a.tailnetSignedIn() && !a.grouped() && !a.signedIn() {
 		ui.Column(c).Grow(1).Basis(0).FillWidth().Center().Padding(0, 20, 40, 20).Children(func() {
-			ui.Column(c).Width(340).Gap(14).Children(func() {
+			ui.Column(c).FillWidth().MaxWidth(540).Gap(14).Children(func() {
 				a.renderPairingIntro(c)
 				if a.failedMsg != "" && !a.connecting && a.conn == nil { // no row to say it on
 					ui.Text(c, a.failedMsg).FontSize(12.5).LineHeight(1.45).TextColor(t.Danger).TextAlign(ui.Center)
@@ -205,8 +205,8 @@ func (a *App) renderPairingIntro(c *ui.Context) {
 	}
 	ui.Column(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
 		ui.Text(c, tr("连接你的电脑与手机")).FontSize(17).FontWeight(600)
-		ui.Text(c, tr("在其他设备上访问 snowremote.com 安装客户端。同一 Wi-Fi 下可自动发现电脑，首次连接时请在电脑上点「允许」。")).FontSize(13).LineHeight(1.45).TextColor(c.Theme().TextMuted).TextAlign(ui.Center)
-		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, tr("在其他设备上访问 snowremote.com 安装客户端。同一 Wi-Fi 下可自动发现电脑，首次连接时请在电脑上点「允许」。")).FillWidth().MaxWidth(340).FontSize(13).LineHeight(1.45).TextColor(c.Theme().TextMuted).TextAlign(ui.Center)
+		ui.Row(c).FillWidth().Wrap().Gap(10).Justify(ui.Center).AlignItems(ui.Center).Children(func() {
 			if macButton(c.Key("card-account"), tr("登录 SnowRemote"), true).Clicked() {
 				a.openSignIn()
 			}

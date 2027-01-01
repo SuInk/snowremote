@@ -21,6 +21,8 @@ class ReleaseManifestTest(unittest.TestCase):
             self.expected["windows", arch, "exe"] = f"snowremote-windows-{arch}-1.2.3.exe"
             for fmt in ("deb", "rpm"):
                 self.expected["linux", arch, fmt] = f"snowremote-linux-{arch}-1.2.3.{fmt}"
+        for arch in ("386", "amd64"):
+            self.expected["windows", arch, "zip"] = f"snowremote-windows-win7-{arch}-1.2.3.zip"
         sums = []
         for name in sorted(set(self.expected.values())):
             data = name.encode()
@@ -62,6 +64,10 @@ class ReleaseManifestTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(result.stdout, "")
         self.assertIn(reason, result.stderr)
+
+    def test_reject_missing_32_bit_client(self):
+        (self.directory / "snowremote-windows-win7-386-1.2.3.zip").unlink()
+        self.assert_rejected("Missing packages")
 
     def test_reject_x64_alias_in_filename(self):
         path = self.directory / "snowremote-windows-amd64-1.2.3.exe"

@@ -35,6 +35,9 @@ type winConPTY struct {
 }
 
 func ptyStart(cmdPath string, args []string, cwd string, env []string, cols, rows uint16) (ptyBackend, error) {
+	if windows.NewLazySystemDLL("kernel32.dll").NewProc("CreatePseudoConsole").Find() != nil {
+		return nil, errors.New("ConPTY requires Windows 10 version 1809 or later")
+	}
 	resolved := cmdPath
 	if lp, err := exec.LookPath(cmdPath); err == nil && lp != "" {
 		resolved = lp

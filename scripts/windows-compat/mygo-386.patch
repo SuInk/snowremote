@@ -1,0 +1,1034 @@
+--- a/audio/output_other.go
++++ b/audio/output_other.go
+@@ -1,4 +1,4 @@
+-//go:build !(darwin && !ios) && !(linux && !android && (amd64 || arm64)) && !(windows && (amd64 || arm64)) && !js && !ios && !android
++//go:build !(darwin && !ios) && !(linux && !android && (amd64 || arm64)) && !(windows && (amd64 || arm64 || 386)) && !js && !ios && !android
+ 
+ package audio
+ 
+--- a/audio/output_windows.go
++++ b/audio/output_windows.go
+@@ -1,4 +1,4 @@
+-//go:build windows && (amd64 || arm64)
++//go:build windows && (amd64 || arm64 || 386)
+ 
+ package audio
+ 
+--- a/backend_other.go
++++ b/backend_other.go
+@@ -1,4 +1,4 @@
+-//go:build !(darwin && !ios) && !(linux && !android && (amd64 || arm64)) && !(windows && (amd64 || arm64)) && !js && !ios && !android
++//go:build !(darwin && !ios) && !(linux && !android && (amd64 || arm64)) && !(windows && (amd64 || arm64 || 386)) && !js && !ios && !android
+ 
+ package mygo
+ 
+--- a/backend_windows.go
++++ b/backend_windows.go
+@@ -1,4 +1,4 @@
+-//go:build windows && (amd64 || arm64)
++//go:build windows && (amd64 || arm64 || 386)
+ 
+ package mygo
+ 
+--- a/content_rules_other.go
++++ b/content_rules_other.go
+@@ -1,4 +1,4 @@
+-//go:build !(darwin && !ios) && !(linux && !android && (amd64 || arm64)) && !(windows && (amd64 || arm64))
++//go:build !(darwin && !ios) && !(linux && !android && (amd64 || arm64)) && !(windows && (amd64 || arm64 || 386))
+ 
+ package mygo
+ 
+--- a/context_menu_other.go
++++ b/context_menu_other.go
+@@ -1,4 +1,4 @@
+-//go:build !(darwin && !ios) && !(linux && !android && (amd64 || arm64)) && !(windows && (amd64 || arm64))
++//go:build !(darwin && !ios) && !(linux && !android && (amd64 || arm64)) && !(windows && (amd64 || arm64 || 386))
+ 
+ package mygo
+ 
+--- a/ffi/dl_windows.go
++++ b/ffi/dl_windows.go
+@@ -1,4 +1,4 @@
+-//go:build windows && (amd64 || arm64)
++//go:build windows && (amd64 || arm64 || 386)
+ 
+ package ffi
+ 
+--- a/internal/text/dwrite_objects_windows.go
++++ b/internal/text/dwrite_objects_windows.go
+@@ -1,4 +1,4 @@
+-//go:build windows && (amd64 || arm64)
++//go:build windows && (amd64 || arm64 || 386)
+ 
+ package text
+ 
+@@ -120,8 +120,7 @@
+ 				o := &lo.objects[k]
+ 				*o = dwObject{vtbl: vtbl, w: sp.ObjectWidth, h: sp.ObjectHeight, d: sp.ObjectDescent}
+ 				k++
+-				r := uintptr(units[i]) | uintptr(units[i+1]-units[i])<<32
+-				call(layout, layoutSetInlineObject, uintptr(unsafe.Pointer(o)), r)
++				call(layout, layoutSetInlineObject, uintptr(unsafe.Pointer(o)), uintptr(units[i]), uintptr(units[i+1]-units[i]))
+ 			}
+ 		}
+ 		from = to
+--- a/internal/text/dwrite_windows.go
++++ b/internal/text/dwrite_windows.go
+@@ -1,4 +1,4 @@
+-//go:build windows && (amd64 || arm64)
++//go:build windows && (amd64 || arm64 || 386)
+ 
+ package text
+ 
+@@ -1232,8 +1232,8 @@
+ 			units[i+1]++
+ 		}
+ 	}
+-	textRange := func(from, to int) uintptr {
+-		return uintptr(units[from]) | uintptr(units[to]-units[from])<<32
++	textRange := func(from, to int) [2]uintptr {
++		return [2]uintptr{uintptr(units[from]), uintptr(units[to] - units[from])}
+ 	}
+ 	all := textRange(0, len(text))
+ 	e.spacing(layout, style.LetterSpacing, false, all)
+@@ -1243,24 +1243,24 @@
+ 		to := max(from, min(sp.End, len(text)))
+ 		r := textRange(from, to)
+ 		from = to
+-		if r>>32 == 0 {
++		if r[1] == 0 {
+ 			continue
+ 		}
+ 		if sp.Family != "" {
+ 			family, custom := e.family(sp.Family)
+ 			name := utf16z(family)
+-			call(layout, layoutSetFontCollection, e.collection(custom), r)
+-			call(layout, layoutSetFontFamilyName, uintptr(unsafe.Pointer(&name[0])), r)
++			call(layout, layoutSetFontCollection, e.collection(custom), r[0], r[1])
++			call(layout, layoutSetFontFamilyName, uintptr(unsafe.Pointer(&name[0])), r[0], r[1])
+ 			runtime.KeepAlive(name)
+ 		}
+ 		if sp.Weight > 0 {
+-			call(layout, layoutSetFontWeight, uintptr(min(sp.Weight, 999)), r)
++			call(layout, layoutSetFontWeight, uintptr(min(sp.Weight, 999)), r[0], r[1])
+ 		}
+ 		if sp.Italic {
+-			call(layout, layoutSetFontStyle, fontStyleItalic, r)
++			call(layout, layoutSetFontStyle, fontStyleItalic, r[0], r[1])
+ 		}
+ 		if sp.Size > 0 {
+-			method[func(this uintptr, size float32, r uintptr) uintptr](layout, layoutSetFontSize)(layout, sp.Size, r)
++			method[func(this uintptr, size float32, r0, r1 uintptr) uintptr](layout, layoutSetFontSize)(layout, sp.Size, r[0], r[1])
+ 		}
+ 		e.spacing(layout, sp.LetterSpacing, sp.SpacingSet, r)
+ 		e.typography(layout, sp.Features, r)
+@@ -1270,7 +1270,7 @@
+ 	// the user's locale.
+ 	for _, run := range langRuns(text, style.Lang, spans) {
+ 		name := e.localeName(run.lang)
+-		call(layout, layoutSetLocaleName, uintptr(unsafe.Pointer(&name[0])), textRange(run.start, run.end))
++		call(layout, layoutSetLocaleName, uintptr(unsafe.Pointer(&name[0])), uintptr(units[run.start]), uintptr(units[run.end]-units[run.start]))
+ 		runtime.KeepAlive(name)
+ 	}
+ 	// Han characters left in the user's locale take the first of the
+@@ -1280,7 +1280,7 @@
+ 		if runs := userHanRuns(text, style.Lang, spans); len(runs) > 0 {
+ 			if han := e.userHan(); han != nil {
+ 				for _, run := range runs {
+-					call(layout, layoutSetLocaleName, uintptr(unsafe.Pointer(&han[0])), textRange(run.start, run.end))
++					call(layout, layoutSetLocaleName, uintptr(unsafe.Pointer(&han[0])), uintptr(units[run.start]), uintptr(units[run.end]-units[run.start]))
+ 				}
+ 			}
+ 		}
+@@ -1290,19 +1290,19 @@
+ 
+ // spacing adds letter spacing to a range of a text layout, or, set, makes
+ // it that of the range, zero included.
+-func (e *dwrite) spacing(layout uintptr, spacing float32, set bool, r uintptr) {
++func (e *dwrite) spacing(layout uintptr, spacing float32, set bool, r [2]uintptr) {
+ 	if spacing == 0 && !set {
+ 		return
+ 	}
+ 	// IDWriteTextLayout1 came with Windows 8.
+ 	if l1 := queryInterface(layout, &iidIDWriteTextLayout1); l1 != 0 {
+-		method[func(this uintptr, leading, trailing, minAdvance float32, r uintptr) uintptr](l1, layout1SetCharacterSpacing)(l1, 0, spacing, 0, r)
++		method[func(this uintptr, leading, trailing, minAdvance float32, r0, r1 uintptr) uintptr](l1, layout1SetCharacterSpacing)(l1, 0, spacing, 0, r[0], r[1])
+ 		release(l1)
+ 	}
+ }
+ 
+ // typography sets OpenType features over a range of a text layout.
+-func (e *dwrite) typography(layout uintptr, list string, r uintptr) {
++func (e *dwrite) typography(layout uintptr, list string, r [2]uintptr) {
+ 	fs := features(list)
+ 	if len(fs) == 0 {
+ 		return
+@@ -1316,9 +1316,9 @@
+ 		// DWRITE_FONT_FEATURE{nameTag, parameter}, the tag in the byte order
+ 		// of DWRITE_MAKE_OPENTYPE_TAG.
+ 		tag := uint32(f.tag[0]) | uint32(f.tag[1])<<8 | uint32(f.tag[2])<<16 | uint32(f.tag[3])<<24
+-		call(typography, typographyAddFontFeature, uintptr(tag)|uintptr(f.value)<<32)
+-	}
+-	call(layout, layoutSetTypography, typography, r)
++		call(typography, typographyAddFontFeature, uintptr(tag), uintptr(f.value))
++	}
++	call(layout, layoutSetTypography, typography, r[0], r[1])
+ }
+ 
+ // run positions the glyphs of a run of a layout of u16 whose origin, on
+--- a/internal/text/engine_other.go
++++ b/internal/text/engine_other.go
+@@ -1,4 +1,4 @@
+-//go:build !(windows && (amd64 || arm64)) && !darwin && !(linux && !android && (amd64 || arm64)) && !js && !android
++//go:build !(windows && (amd64 || arm64 || 386)) && !darwin && !(linux && !android && (amd64 || arm64)) && !js && !android
+ 
+ package text
+ 
+--- a/internal/text/numbers_windows.go
++++ b/internal/text/numbers_windows.go
+@@ -1,4 +1,4 @@
+-//go:build windows && (amd64 || arm64)
++//go:build windows && (amd64 || arm64 || 386)
+ 
+ package text
+ 
+--- a/internal/text/wrap_windows.go
++++ b/internal/text/wrap_windows.go
+@@ -1,4 +1,4 @@
+-//go:build windows && (amd64 || arm64)
++//go:build windows && (amd64 || arm64 || 386)
+ 
+ package text
+ 
+--- /dev/null
++++ b/internal/windows/abi_386.go
+@@ -0,0 +1,15 @@
++//go:build windows
++
++package windows
++
++import "math"
++
++func putBounds(controller uintptr, r rect) {
++	comCall(controller, ctlPutBounds, uintptr(r.Left), uintptr(r.Top), uintptr(r.Right), uintptr(r.Bottom))
++}
++func putZoom(w *window, f float64) {
++	bits := math.Float64bits(f)
++	comCall(w.controller, ctlPutZoomFactor, uintptr(bits), uintptr(bits>>32))
++}
++
++const zoomByScript = false
+--- a/internal/windows/app.go
++++ b/internal/windows/app.go
+@@ -1,4 +1,4 @@
+-//go:build windows && (amd64 || arm64)
++//go:build windows && (amd64 || arm64 || 386)
+ 
+ package windows
+ 
+--- a/internal/windows/apps.go
++++ b/internal/windows/apps.go
+@@ -1,4 +1,4 @@
+-//go:build windows && (amd64 || arm64)
++//go:build windows && (amd64 || arm64 || 386)
+ 
+ package windows
+ 
+--- a/internal/windows/auth.go
++++ b/internal/windows/auth.go
+@@ -1,4 +1,4 @@
+-//go:build windows && (amd64 || arm64)
++//go:build windows && (amd64 || arm64 || 386)
+ 
+ package windows
+ 
+--- a/internal/windows/clipboard.go
++++ b/internal/windows/clipboard.go
+@@ -1,4 +1,4 @@
+-//go:build windows && (amd64 || arm64)
++//go:build windows && (amd64 || arm64 || 386)
+ 
+ package windows
+ 
+--- a/internal/windows/clipboard_watch.go
++++ b/internal/windows/clipboard_watch.go
+@@ -1,4 +1,4 @@
+-//go:build windows && (amd64 || arm64)
++//go:build windows && (amd64 || arm64 || 386)
+ 
+ package windows
+ 
+--- a/internal/windows/com.go
++++ b/internal/windows/com.go
+@@ -1,4 +1,4 @@
+-//go:build windows && (amd64 || arm64)
++//go:build windows && (amd64 || arm64 || 386)
+ 
+ package windows
+ 
+--- a/internal/windows/compositor.go
++++ b/internal/windows/compositor.go
+@@ -1,4 +1,4 @@
+-//go:build windows && (amd64 || arm64)
++//go:build windows && (amd64 || arm64 || 386)
+ 
+ package windows
+ 
+--- a/internal/windows/content_rules.go
++++ b/internal/windows/content_rules.go
+@@ -1,4 +1,4 @@
+-//go:build windows && (amd64 || arm64)
++//go:build windows && (amd64 || arm64 || 386)
+ 
+ package windows
+ 
+--- a/internal/windows/context_menu.go
++++ b/internal/windows/context_menu.go
+@@ -1,4 +1,4 @@
+-//go:build windows && (amd64 || arm64)
++//go:build windows && (amd64 || arm64 || 386)
+ 
+ package windows
+ 
+--- a/internal/windows/cookies.go
++++ b/internal/windows/cookies.go
+@@ -1,4 +1,4 @@
+-//go:build windows && (amd64 || arm64)
++//go:build windows && (amd64 || arm64 || 386)
+ 
+ package windows
+ 
+--- a/internal/windows/cursor.go
++++ b/internal/windows/cursor.go
+@@ -1,4 +1,4 @@
+-//go:build windows && (amd64 || arm64)
++//go:build windows && (amd64 || arm64 || 386)
+ 
+ package windows
+ 
+--- a/internal/windows/darkmenu.go
++++ b/internal/windows/darkmenu.go
+@@ -1,4 +1,4 @@
+-//go:build windows && (amd64 || arm64)
++//go:build windows && (amd64 || arm64 || 386)
+ 
+ package windows
+ 
+--- a/internal/windows/deeplink.go
++++ b/internal/windows/deeplink.go
+@@ -1,4 +1,4 @@
+-//go:build windows && (amd64 || arm64)
++//go:build windows && (amd64 || arm64 || 386)
+ 
+ package windows
+ 
+--- a/internal/windows/dialog.go
++++ b/internal/windows/dialog.go
+@@ -1,4 +1,4 @@
+-//go:build windows && (amd64 || arm64)
++//go:build windows && (amd64 || arm64 || 386)
+ 
+ package windows
+ 
+--- a/internal/windows/flyout.go
++++ b/internal/windows/flyout.go
+@@ -1,4 +1,4 @@
+-//go:build windows && (amd64 || arm64)
++//go:build windows && (amd64 || arm64 || 386)
+ 
+ package windows
+ 
+@@ -74,7 +74,7 @@
+ 		var shows bool
+ 		if a, shows = t.rect(); !shows {
+ 			// In the middle of the primary monitor's work area.
+-			mon, _, _ := procMonitorFromPoint.Call(0, monitorDefaultToPrimary)
++			mon, _, _ := procMonitorFromPoint.Call(0, 0, monitorDefaultToPrimary)
+ 			dpi = monitorDPI(mon)
+ 			r := platform.Centered(platform.Size{Width: int(toPx(size.Width, dpi)), Height: int(toPx(size.Height, dpi))}, rectOf(monitorWorkArea(mon)))
+ 			procSetWindowPos.Call(w.hwnd, 0, uintptr(r.X), uintptr(r.Y), uintptr(r.Width), uintptr(r.Height), swpNoZOrder|swpNoActivate)
+--- a/internal/windows/icon.go
++++ b/internal/windows/icon.go
+@@ -1,4 +1,4 @@
+-//go:build windows && (amd64 || arm64)
++//go:build windows && (amd64 || arm64 || 386)
+ 
+ package windows
+ 
+@@ -68,8 +68,7 @@
+ func factoryIcon(factory uintptr, size int, path string) ([]byte, error) {
+ 	const iconOnly = 0x4 // SIIGBF_ICONONLY
+ 	var hbm uintptr
+-	sz := uintptr(uint32(size)) | uintptr(uint32(size))<<32                                           // SIZE, by value
+-	if r := comCall(factory, 3, sz, iconOnly, uintptr(unsafe.Pointer(&hbm))); failed(r) || hbm == 0 { // GetImage
++	if r := comCall(factory, 3, uintptr(size), uintptr(size), iconOnly, uintptr(unsafe.Pointer(&hbm))); failed(r) || hbm == 0 { // GetImage
+ 		return nil, hresultError(fmt.Sprintf("the icon of %q", path), r)
+ 	}
+ 	defer procDeleteObject.Call(hbm)
+--- a/internal/windows/input_region.go
++++ b/internal/windows/input_region.go
+@@ -1,4 +1,4 @@
+-//go:build windows && (amd64 || arm64)
++//go:build windows && (amd64 || arm64 || 386)
+ 
+ package windows
+ 
+--- a/internal/windows/jumplist.go
++++ b/internal/windows/jumplist.go
+@@ -1,4 +1,4 @@
+-//go:build windows && (amd64 || arm64)
++//go:build windows && (amd64 || arm64 || 386)
+ 
+ package windows
+ 
+--- a/internal/windows/locale.go
++++ b/internal/windows/locale.go
+@@ -1,4 +1,4 @@
+-//go:build windows && (amd64 || arm64)
++//go:build windows && (amd64 || arm64 || 386)
+ 
+ package windows
+ 
+--- a/internal/windows/login.go
++++ b/internal/windows/login.go
+@@ -1,4 +1,4 @@
+-//go:build windows && (amd64 || arm64)
++//go:build windows && (amd64 || arm64 || 386)
+ 
+ package windows
+ 
+--- a/internal/windows/menu.go
++++ b/internal/windows/menu.go
+@@ -1,4 +1,4 @@
+-//go:build windows && (amd64 || arm64)
++//go:build windows && (amd64 || arm64 || 386)
+ 
+ package windows
+ 
+--- a/internal/windows/menudraw.go
++++ b/internal/windows/menudraw.go
+@@ -1,4 +1,4 @@
+-//go:build windows && (amd64 || arm64)
++//go:build windows && (amd64 || arm64 || 386)
+ 
+ package windows
+ 
+@@ -875,8 +875,8 @@
+ 	procSetWindowsHookExW   = user32.NewProc("SetWindowsHookExW")
+ 	procUnhookWindowsHookEx = user32.NewProc("UnhookWindowsHookEx")
+ 	procCallNextHookEx      = user32.NewProc("CallNextHookEx")
+-	procGetClassLongPtrW    = user32.NewProc("GetClassLongPtrW")
+-	procSetClassLongPtrW    = user32.NewProc("SetClassLongPtrW")
++	procGetClassLongPtrW    = user32.NewProc("GetClassLongW")
++	procSetClassLongPtrW    = user32.NewProc("SetClassLongW")
+ 	procCallWindowProcW     = user32.NewProc("CallWindowProcW")
+ 	procSaveDC              = gdi32.NewProc("SaveDC")
+ 	procRestoreDC           = gdi32.NewProc("RestoreDC")
+--- a/internal/windows/menuicon.go
++++ b/internal/windows/menuicon.go
+@@ -1,4 +1,4 @@
+-//go:build windows && (amd64 || arm64)
++//go:build windows && (amd64 || arm64 || 386)
+ 
+ package windows
+ 
+--- a/internal/windows/mimetypes.go
++++ b/internal/windows/mimetypes.go
+@@ -1,4 +1,4 @@
+-//go:build windows && (amd64 || arm64)
++//go:build windows && (amd64 || arm64 || 386)
+ 
+ package windows
+ 
+--- a/internal/windows/network.go
++++ b/internal/windows/network.go
+@@ -1,4 +1,4 @@
+-//go:build windows && (amd64 || arm64)
++//go:build windows && (amd64 || arm64 || 386)
+ 
+ package windows
+ 
+--- a/internal/windows/notify_image.go
++++ b/internal/windows/notify_image.go
+@@ -1,4 +1,4 @@
+-//go:build windows && (amd64 || arm64)
++//go:build windows && (amd64 || arm64 || 386)
+ 
+ package windows
+ 
+--- a/internal/windows/nowplaying.go
++++ b/internal/windows/nowplaying.go
+@@ -1,4 +1,4 @@
+-//go:build windows && (amd64 || arm64)
++//go:build windows && (amd64 || arm64 || 386)
+ 
+ package windows
+ 
+--- a/internal/windows/pointer.go
++++ b/internal/windows/pointer.go
+@@ -1,4 +1,4 @@
+-//go:build windows && (amd64 || arm64)
++//go:build windows && (amd64 || arm64 || 386)
+ 
+ package windows
+ 
+--- a/internal/windows/power.go
++++ b/internal/windows/power.go
+@@ -1,4 +1,4 @@
+-//go:build windows && (amd64 || arm64)
++//go:build windows && (amd64 || arm64 || 386)
+ 
+ package windows
+ 
+--- a/internal/windows/registry.go
++++ b/internal/windows/registry.go
+@@ -1,4 +1,4 @@
+-//go:build windows && (amd64 || arm64)
++//go:build windows && (amd64 || arm64 || 386)
+ 
+ package windows
+ 
+--- a/internal/windows/replace.go
++++ b/internal/windows/replace.go
+@@ -1,4 +1,4 @@
+-//go:build windows && (amd64 || arm64)
++//go:build windows && (amd64 || arm64 || 386)
+ 
+ package windows
+ 
+--- a/internal/windows/scheme_stream.go
++++ b/internal/windows/scheme_stream.go
+@@ -1,4 +1,4 @@
+-//go:build windows && (amd64 || arm64)
++//go:build windows && (amd64 || arm64 || 386)
+ 
+ package windows
+ 
+--- a/internal/windows/secrets.go
++++ b/internal/windows/secrets.go
+@@ -1,4 +1,4 @@
+-//go:build windows && (amd64 || arm64)
++//go:build windows && (amd64 || arm64 || 386)
+ 
+ package windows
+ 
+--- a/internal/windows/session.go
++++ b/internal/windows/session.go
+@@ -1,4 +1,4 @@
+-//go:build windows && (amd64 || arm64)
++//go:build windows && (amd64 || arm64 || 386)
+ 
+ package windows
+ 
+--- a/internal/windows/surface.go
++++ b/internal/windows/surface.go
+@@ -1,4 +1,4 @@
+-//go:build windows && (amd64 || arm64)
++//go:build windows && (amd64 || arm64 || 386)
+ 
+ package windows
+ 
+--- a/internal/windows/surface_access.go
++++ b/internal/windows/surface_access.go
+@@ -1,4 +1,4 @@
+-//go:build windows && (amd64 || arm64)
++//go:build windows && (amd64 || arm64 || 386)
+ 
+ package windows
+ 
+@@ -58,12 +58,6 @@
+ 	uiaFromPointCallback, uiaSetValueCallback uintptr
+ )
+ 
+-// uiaThunks returns the entries of the methods that take doubles.
+-func uiaThunks() (fromPoint, setValue uintptr)
+-
+-// The thunks, in assembly, called by UI Automation only.
+-func uiaFromPointThunk()
+-func uiaSetValueThunk()
+ 
+ // The interfaces of elements.
+ const (
+@@ -969,22 +963,22 @@
+ 		}),
+ 	)
+ 
+-	uiaFromPointCallback = cb(func(this, x, y, p uintptr) uintptr { // ElementProviderFromPoint
++	uiaFromPointCallback = cb(func(this, x, xhi, y, yhi, p uintptr) uintptr { // ElementProviderFromPoint
+ 		out(p, nil, 0)
+ 		e, hr := live(this)
+ 		if e == nil {
+ 			return hr
+ 		}
+-		return out(p, e.tree.at(math.Float64frombits(uint64(x)), math.Float64frombits(uint64(y))), ifaceFragment)
++		return out(p, e.tree.at(math.Float64frombits(uint64(x)|uint64(xhi)<<32), math.Float64frombits(uint64(y)|uint64(yhi)<<32)), ifaceFragment)
+ 	})
+-	uiaSetValueCallback = cb(func(this, v uintptr) uintptr { // IRangeValueProvider::SetValue
++	uiaSetValueCallback = cb(func(this, v, vhi uintptr) uintptr { // IRangeValueProvider::SetValue
+ 		e, hr := live(this)
+ 		if e == nil {
+ 			return hr
+ 		}
+-		return e.setRangeValue(math.Float64frombits(uint64(v)))
++		return e.setRangeValue(math.Float64frombits(uint64(v)|uint64(vhi)<<32))
+ 	})
+-	fromPoint, setValue := uiaThunks()
++	fromPoint, setValue := uiaFromPointCallback, uiaSetValueCallback
+ 
+ 	uiaVtbls[ifaceHwndOverride] = vtbl(
+ 		cb(func(this, hwnd, p uintptr) uintptr { // GetOverrideProviderForHwnd
+--- a/internal/windows/surface_drag.go
++++ b/internal/windows/surface_drag.go
+@@ -1,4 +1,4 @@
+-//go:build windows && (amd64 || arm64)
++//go:build windows && (amd64 || arm64 || 386)
+ 
+ package windows
+ 
+--- a/internal/windows/surface_drop.go
++++ b/internal/windows/surface_drop.go
+@@ -1,4 +1,4 @@
+-//go:build windows && (amd64 || arm64)
++//go:build windows && (amd64 || arm64 || 386)
+ 
+ package windows
+ 
+@@ -104,7 +104,8 @@
+ 			return uintptr(t.refs)
+ 		}),
+ 		// DragEnter(data, keys, point, effect)
+-		syscall.NewCallback(func(this, data, keys, pt, effect uintptr) uintptr {
++		syscall.NewCallback(func(this, data, keys, px, py, effect uintptr) uintptr {
++			pt := uint64(px) | uint64(py)<<32
+ 			t := target(this)
+ 			allowed := *(*uint32)(native(effect))
+ 			t.enter(data, allowed, keys)
+@@ -115,7 +116,8 @@
+ 			return sOK
+ 		}),
+ 		// DragOver(keys, point, effect)
+-		syscall.NewCallback(func(this, keys, pt, effect uintptr) uintptr {
++		syscall.NewCallback(func(this, keys, px, py, effect uintptr) uintptr {
++			pt := uint64(px) | uint64(py)<<32
+ 			t := target(this)
+ 			if !t.overPage(keys, pt, effect) {
+ 				t.over(keys, pt, effect)
+@@ -139,7 +141,8 @@
+ 			return sOK
+ 		}),
+ 		// Drop(data, keys, point, effect)
+-		syscall.NewCallback(func(this, data, keys, pt, effect uintptr) uintptr {
++		syscall.NewCallback(func(this, data, keys, px, py, effect uintptr) uintptr {
++			pt := uint64(px) | uint64(py)<<32
+ 			t := target(this)
+ 			if t.data != data {
+ 				t.enter(data, *(*uint32)(native(effect)), keys)
+@@ -148,7 +151,8 @@
+ 				if v != t.page {
+ 					t.overPage(keys, pt, effect) // enters it
+ 				}
+-				comCall(v.comp3, comp3Drop, data, keys, v.pagePoint(pt), effect)
++				pLocal := v.pagePoint(pt)
++				comCall(v.comp3, comp3Drop, data, keys, uintptr(pLocal.X), uintptr(pLocal.Y), effect)
+ 				t.page = nil
+ 			} else {
+ 				t.leavePage()
+@@ -186,13 +190,14 @@
+ // overPage passes the drag at a point of the screen on to the page of the
+ // web view there, if one takes it, and reports whether one does: entering
+ // it, the content hears that the drag left, and leaving it, the page.
+-func (t *dropTarget) overPage(keys, pt, effect uintptr) bool {
++func (t *dropTarget) overPage(keys uintptr, pt uint64, effect uintptr) bool {
+ 	v := t.pageAt(pt)
+ 	if v == t.page {
+ 		if v == nil {
+ 			return false
+ 		}
+-		comCall(v.comp3, comp3DragOver, keys, v.pagePoint(pt), effect)
++		pLocal := v.pagePoint(pt)
++		comCall(v.comp3, comp3DragOver, keys, uintptr(pLocal.X), uintptr(pLocal.Y), effect)
+ 		return true
+ 	}
+ 	if !t.leavePage() {
+@@ -202,13 +207,14 @@
+ 		return false
+ 	}
+ 	t.page = v
+-	comCall(v.comp3, comp3DragEnter, t.data, keys, v.pagePoint(pt), effect)
++	pLocal := v.pagePoint(pt)
++	comCall(v.comp3, comp3DragEnter, t.data, keys, uintptr(pLocal.X), uintptr(pLocal.Y), effect)
+ 	return true
+ }
+ 
+ // pageAt returns the web view whose page takes a drag at a point of the
+ // screen, if one does.
+-func (t *dropTarget) pageAt(pt uintptr) *window {
++func (t *dropTarget) pageAt(pt uint64) *window {
+ 	if t.data == 0 {
+ 		return nil
+ 	}
+@@ -235,7 +241,7 @@
+ 
+ // over answers whether the content takes the files dragged to a point of
+ // the screen, by the effect it lets the drop have.
+-func (t *dropTarget) over(keys, pt, effect uintptr) {
++func (t *dropTarget) over(keys uintptr, pt uint64, effect uintptr) {
+ 	t.legacyLink = false
+ 	allowed := *(*uint32)(native(effect))
+ 	*(*uint32)(native(effect)) = dropEffectNone
+@@ -271,14 +277,14 @@
+ 	t.data, t.drag, t.formats = 0, nil, nil
+ 	release(data)
+ }
+-func (t *dropTarget) helperEnter(data, pt, effect uintptr) {
++func (t *dropTarget) helperEnter(data uintptr, pt uint64, effect uintptr) {
+ 	if t.helper == 0 {
+ 		return
+ 	}
+ 	p := point{int32(uint32(pt)), int32(uint32(pt >> 32))}
+ 	comCall(t.helper, 3, t.s.hwnd, data, uintptr(unsafe.Pointer(&p)), uintptr(*(*uint32)(native(effect))))
+ }
+-func (t *dropTarget) drop(data, pt, effect uintptr) {
++func (t *dropTarget) drop(data uintptr, pt uint64, effect uintptr) {
+ 	if t.legacyLink {
+ 		*(*uint32)(native(effect)) = 0
+ 		x, y := t.s.screenDIP(pt)
+@@ -362,7 +368,7 @@
+ 
+ // screenDIP converts a POINTL of the screen, passed by value, to DIPs
+ // relative to the surface.
+-func (s *surface) screenDIP(pt uintptr) (float64, float64) {
++func (s *surface) screenDIP(pt uint64) (float64, float64) {
+ 	p := point{int32(uint32(pt)), int32(uint32(pt >> 32))}
+ 	procScreenToClient.Call(s.hwnd, uintptr(unsafe.Pointer(&p)))
+ 	return s.toDIP(p.X), s.toDIP(p.Y)
+--- a/internal/windows/surface_input.go
++++ b/internal/windows/surface_input.go
+@@ -1,4 +1,4 @@
+-//go:build windows && (amd64 || arm64)
++//go:build windows && (amd64 || arm64 || 386)
+ 
+ package windows
+ 
+--- a/internal/windows/system.go
++++ b/internal/windows/system.go
+@@ -1,4 +1,4 @@
+-//go:build windows && (amd64 || arm64)
++//go:build windows && (amd64 || arm64 || 386)
+ 
+ package windows
+ 
+--- a/internal/windows/taskbar.go
++++ b/internal/windows/taskbar.go
+@@ -1,4 +1,4 @@
+-//go:build windows && (amd64 || arm64)
++//go:build windows && (amd64 || arm64 || 386)
+ 
+ package windows
+ 
+--- a/internal/windows/testhooks.go
++++ b/internal/windows/testhooks.go
+@@ -1,4 +1,4 @@
+-//go:build windows && (amd64 || arm64)
++//go:build windows && (amd64 || arm64 || 386)
+ 
+ package windows
+ 
+@@ -388,7 +388,7 @@
+ // windowAt describes the top-level window at a point of the screen, in
+ // physical pixels: its class, title and process.
+ func windowAt(pt point) string {
+-	h, _, _ := user32.NewProc("WindowFromPoint").Call(uintptr(uint32(pt.X)) | uintptr(uint32(pt.Y))<<32)
++	h, _, _ := user32.NewProc("WindowFromPoint").Call(uintptr(pt.X), uintptr(pt.Y))
+ 	if h == 0 {
+ 		return "no window"
+ 	}
+@@ -856,7 +856,7 @@
+ 		y += c.Bottom
+ 	}
+ 	const cwpSkipInvisible = 1
+-	child, _, _ := user32.NewProc("ChildWindowFromPointEx").Call(hwnd, uintptr(uint32(x))|uintptr(uint32(y))<<32, cwpSkipInvisible)
++	child, _, _ := user32.NewProc("ChildWindowFromPointEx").Call(hwnd, uintptr(x), uintptr(y), cwpSkipInvisible)
+ 	if child == 0 {
+ 		child = hwnd
+ 	}
+--- a/internal/windows/testhooks_surface.go
++++ b/internal/windows/testhooks_surface.go
+@@ -1,4 +1,4 @@
+-//go:build windows && (amd64 || arm64)
++//go:build windows && (amd64 || arm64 || 386)
+ 
+ package windows
+ 
+--- a/internal/windows/titlebar.go
++++ b/internal/windows/titlebar.go
+@@ -1,4 +1,4 @@
+-//go:build windows && (amd64 || arm64)
++//go:build windows && (amd64 || arm64 || 386)
+ 
+ package windows
+ 
+@@ -594,7 +594,7 @@
+ func cursorOver(hwnd uintptr) bool {
+ 	var pt point
+ 	procGetCursorPos.Call(uintptr(unsafe.Pointer(&pt)))
+-	h, _, _ := procWindowFromPoint.Call(uintptr(uint32(pt.X)) | uintptr(uint32(pt.Y))<<32)
++	h, _, _ := procWindowFromPoint.Call(uintptr(pt.X), uintptr(pt.Y))
+ 	return h == hwnd
+ }
+ 
+--- a/internal/windows/topedge.go
++++ b/internal/windows/topedge.go
+@@ -1,4 +1,4 @@
+-//go:build windows && (amd64 || arm64)
++//go:build windows && (amd64 || arm64 || 386)
+ 
+ package windows
+ 
+--- a/internal/windows/trash.go
++++ b/internal/windows/trash.go
+@@ -1,4 +1,4 @@
+-//go:build windows && (amd64 || arm64)
++//go:build windows && (amd64 || arm64 || 386)
+ 
+ package windows
+ 
+--- a/internal/windows/tray.go
++++ b/internal/windows/tray.go
+@@ -1,4 +1,4 @@
+-//go:build windows && (amd64 || arm64)
++//go:build windows && (amd64 || arm64 || 386)
+ 
+ package windows
+ 
+--- a/internal/windows/uia_grid.go
++++ b/internal/windows/uia_grid.go
+@@ -1,4 +1,4 @@
+-//go:build windows && (amd64 || arm64)
++//go:build windows && (amd64 || arm64 || 386)
+ 
+ package windows
+ 
+--- a/internal/windows/uia_text.go
++++ b/internal/windows/uia_text.go
+@@ -1,4 +1,4 @@
+-//go:build windows && (amd64 || arm64)
++//go:build windows && (amd64 || arm64 || 386)
+ 
+ package windows
+ 
+--- a/internal/windows/watch.go
++++ b/internal/windows/watch.go
+@@ -1,4 +1,4 @@
+-//go:build windows && (amd64 || arm64)
++//go:build windows && (amd64 || arm64 || 386)
+ 
+ package windows
+ 
+--- a/internal/windows/webview.go
++++ b/internal/windows/webview.go
+@@ -1,4 +1,4 @@
+-//go:build windows && (amd64 || arm64)
++//go:build windows && (amd64 || arm64 || 386)
+ 
+ package windows
+ 
+--- a/internal/windows/webview2.go
++++ b/internal/windows/webview2.go
+@@ -1,4 +1,4 @@
+-//go:build windows && (amd64 || arm64)
++//go:build windows && (amd64 || arm64 || 386)
+ 
+ package windows
+ 
+--- a/internal/windows/webview2_env.go
++++ b/internal/windows/webview2_env.go
+@@ -1,4 +1,4 @@
+-//go:build windows && (amd64 || arm64) && !mygo_nowebview
++//go:build windows && (amd64 || arm64 || 386) && !mygo_nowebview
+ 
+ package windows
+ 
+--- a/internal/windows/webview2_env_off.go
++++ b/internal/windows/webview2_env_off.go
+@@ -1,4 +1,4 @@
+-//go:build windows && (amd64 || arm64) && mygo_nowebview
++//go:build windows && (amd64 || arm64 || 386) && mygo_nowebview
+ 
+ package windows
+ 
+--- a/internal/windows/webview2_options.go
++++ b/internal/windows/webview2_options.go
+@@ -1,4 +1,4 @@
+-//go:build windows && (amd64 || arm64)
++//go:build windows && (amd64 || arm64 || 386)
+ 
+ package windows
+ 
+--- a/internal/windows/webview_embed.go
++++ b/internal/windows/webview_embed.go
+@@ -1,4 +1,4 @@
+-//go:build windows && (amd64 || arm64)
++//go:build windows && (amd64 || arm64 || 386)
+ 
+ package windows
+ 
+@@ -317,12 +317,12 @@
+ 
+ // pagePoint converts a point of the screen, a POINTL as OLE passes it, to
+ // the web view's pixels, as its composition controller takes them.
+-func (w *window) pagePoint(pt uintptr) uintptr {
++func (w *window) pagePoint(pt uint64) point {
+ 	s := w.host.surface
+ 	p := point{int32(uint32(pt)), int32(uint32(pt >> 32))}
+ 	procScreenToClient.Call(s.hwnd, uintptr(unsafe.Pointer(&p)))
+ 	p.X, p.Y = w.toPage(p.X, p.Y)
+-	return uintptr(uint32(p.X)) | uintptr(uint32(p.Y))<<32
++	return p
+ }
+ 
+ // PlaceWebViews shows the window's web views where the content shows
+@@ -512,8 +512,7 @@
+ 		}
+ 	}
+ 	lx, ly := v.toPage(pt.X, pt.Y)
+-	local := uintptr(uint32(lx)) | uintptr(uint32(ly))<<32
+-	comCall(v.comp, compSendMouseInput, uintptr(m), keys, uintptr(data), local)
++	comCall(v.comp, compSendMouseInput, uintptr(m), keys, uintptr(data), uintptr(lx), uintptr(ly))
+ 	switch m {
+ 	case wmLButtonUp, wmRButtonUp, wmMButtonUp, wmXButtonUp:
+ 		if keys&(0x01|0x02|0x10|0x20|0x40) == 0 { // MK_LBUTTON, MK_RBUTTON, MK_MBUTTON, MK_XBUTTON1, MK_XBUTTON2
+--- a/internal/windows/webview_keys.go
++++ b/internal/windows/webview_keys.go
+@@ -1,4 +1,4 @@
+-//go:build windows && (amd64 || arm64)
++//go:build windows && (amd64 || arm64 || 386)
+ 
+ package windows
+ 
+--- a/internal/windows/win32.go
++++ b/internal/windows/win32.go
+@@ -1,4 +1,4 @@
+-//go:build windows && (amd64 || arm64)
++//go:build windows && (amd64 || arm64 || 386)
+ 
+ // Package windows implements the MyGo backend for Windows: Win32 windows
+ // hosting WebView2, called through the syscall package (no cgo).
+@@ -118,8 +118,8 @@
+ 	procSetWindowTextW                = user32.NewProc("SetWindowTextW")
+ 	procGetWindowTextW                = user32.NewProc("GetWindowTextW")
+ 	procGetWindowTextLengthW          = user32.NewProc("GetWindowTextLengthW")
+-	procGetWindowLongPtrW             = user32.NewProc("GetWindowLongPtrW")
+-	procSetWindowLongPtrW             = user32.NewProc("SetWindowLongPtrW")
++	procGetWindowLongPtrW             = user32.NewProc("GetWindowLongW")
++	procSetWindowLongPtrW             = user32.NewProc("SetWindowLongW")
+ 	procSetForegroundWindow           = user32.NewProc("SetForegroundWindow")
+ 	procAllowSetForegroundWindow      = user32.NewProc("AllowSetForegroundWindow")
+ 	procGetForegroundWindow           = user32.NewProc("GetForegroundWindow")
+--- a/internal/windows/window.go
++++ b/internal/windows/window.go
+@@ -1,4 +1,4 @@
+-//go:build windows && (amd64 || arm64)
++//go:build windows && (amd64 || arm64 || 386)
+ 
+ package windows
+ 
+@@ -357,7 +357,7 @@
+ 	var dpi int
+ 	var work rect
+ 	if o.Center {
+-		mon, _, _ := procMonitorFromPoint.Call(0, monitorDefaultToPrimary)
++		mon, _, _ := procMonitorFromPoint.Call(0, 0, monitorDefaultToPrimary)
+ 		dpi, work = monitorDPI(mon), monitorWorkArea(mon)
+ 		p = platform.Rect{Width: int(toPx(o.Width, dpi)), Height: int(toPx(o.Height, dpi))}
+ 	} else {
+@@ -453,8 +453,7 @@
+ 
+ // monitorAt returns the monitor at x, y in pixels, or the nearest.
+ func monitorAt(x, y int) uintptr {
+-	pt := uintptr(uint32(int32(x))) | uintptr(uint32(int32(y)))<<32
+-	m, _, _ := procMonitorFromPoint.Call(pt, monitorDefaultToNearest)
++	m, _, _ := procMonitorFromPoint.Call(uintptr(x), uintptr(y), monitorDefaultToNearest)
+ 	return m
+ }
+ 
+--- a/internal/windows/window_state.go
++++ b/internal/windows/window_state.go
+@@ -1,4 +1,4 @@
+-//go:build windows && (amd64 || arm64)
++//go:build windows && (amd64 || arm64 || 386)
+ 
+ package windows
+ 
+--- a/menuicon_other.go
++++ b/menuicon_other.go
+@@ -1,4 +1,4 @@
+-//go:build !(darwin && !ios) && !(linux && !android && (amd64 || arm64)) && !(windows && (amd64 || arm64))
++//go:build !(darwin && !ios) && !(linux && !android && (amd64 || arm64)) && !(windows && (amd64 || arm64 || 386))
+ 
+ package mygo
+ 
+--- a/notification_image_other.go
++++ b/notification_image_other.go
+@@ -1,4 +1,4 @@
+-//go:build !(darwin && !ios) && !(linux && !android && (amd64 || arm64)) && !(windows && (amd64 || arm64))
++//go:build !(darwin && !ios) && !(linux && !android && (amd64 || arm64)) && !(windows && (amd64 || arm64 || 386))
+ 
+ package mygo
+ 
+--- a/nowplaying_other.go
++++ b/nowplaying_other.go
+@@ -1,4 +1,4 @@
+-//go:build !(darwin && !ios) && !(linux && !android && (amd64 || arm64)) && !(windows && (amd64 || arm64))
++//go:build !(darwin && !ios) && !(linux && !android && (amd64 || arm64)) && !(windows && (amd64 || arm64 || 386))
+ 
+ package mygo
+ 
+--- a/plugins/automation/menu_other.go
++++ b/plugins/automation/menu_other.go
+@@ -1,4 +1,4 @@
+-//go:build !(darwin && !ios) && !(linux && !android && (amd64 || arm64)) && !(windows && (amd64 || arm64)) && !mygo_noinspector
++//go:build !(darwin && !ios) && !(linux && !android && (amd64 || arm64)) && !(windows && (amd64 || arm64 || 386)) && !mygo_noinspector
+ 
+ package automation
+ 
+--- a/plugins/automation/menu_windows.go
++++ b/plugins/automation/menu_windows.go
+@@ -1,4 +1,4 @@
+-//go:build windows && (amd64 || arm64) && !mygo_noinspector
++//go:build windows && (amd64 || arm64 || 386) && !mygo_noinspector
+ 
+ package automation
+ 
+--- a/plugins/game/gamepad/gamepad_other.go
++++ b/plugins/game/gamepad/gamepad_other.go
+@@ -1,4 +1,4 @@
+-//go:build !(darwin && !ios) && !(linux && !android && (amd64 || arm64)) && !(windows && (amd64 || arm64)) && !js
++//go:build !(darwin && !ios) && !(linux && !android && (amd64 || arm64)) && !(windows && (amd64 || arm64 || 386)) && !js
+ 
+ package gamepad
+ 
+--- a/plugins/game/gamepad/gamepad_windows.go
++++ b/plugins/game/gamepad/gamepad_windows.go
+@@ -1,4 +1,4 @@
+-//go:build windows && (amd64 || arm64)
++//go:build windows && (amd64 || arm64 || 386)
+ 
+ package gamepad
+ 
+--- a/ui/video/mf_windows.go
++++ b/ui/video/mf_windows.go
+@@ -1,4 +1,4 @@
+-//go:build windows && (amd64 || arm64)
++//go:build windows && (amd64 || arm64 || 386)
+ 
+ package video
+ 
+--- a/ui/video/other.go
++++ b/ui/video/other.go
+@@ -1,4 +1,4 @@
+-//go:build !(linux && !android && (amd64 || arm64)) && !darwin && !(windows && (amd64 || arm64)) && !js
++//go:build !(linux && !android && (amd64 || arm64)) && !darwin && !(windows && (amd64 || arm64 || 386)) && !js
+ 
+ package video
+ 
