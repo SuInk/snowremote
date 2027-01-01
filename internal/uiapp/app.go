@@ -76,7 +76,8 @@ type App struct {
 	legacyCleanup, legacyCleanupChecked bool
 	multiDevice
 	// shownOrder is the sidebar's computers, by host ID, as last drawn: where a dragged one goes.
-	shownOrder []string
+	shownOrder   []string
+	computerEdit computerNameEdit
 	// groupAsk is the sheet asking a group's name: a new one, or a new name for one.
 	groupAsk             groupAsk
 	tn                   tailnetUI                    // tailnet_ui.go: the app's own Tailscale node

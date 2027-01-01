@@ -95,6 +95,7 @@ func (a *App) deleteComputer(id string) error {
 		a.authStore.RemoveTrustedPeer(id)
 	}
 	a.clearRecords(id)
+	delete(a.settings.ComputerAliases, id)
 	delete(a.settings.LastUsed, id)
 	delete(a.settings.WakeTargets, id)
 	delete(a.settings.GroupOf, id)
