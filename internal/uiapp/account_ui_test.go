@@ -88,7 +88,7 @@ func TestMacSignInHomeAllWays(t *testing.T) {
 	}
 	github, _ := tt.Find("使用 GitHub 登录")
 	google, _ := tt.Find("使用 Google 登录")
-	if github.Y != google.Y {
+	if github.X != google.X || github.Y >= google.Y {
 		t.Fatalf("GitHub %v, Google %v", github, google)
 	}
 	if tt.HasText("使用 Discord 登录") || tt.HasText("使用 Vercel 登录") {
@@ -166,16 +166,16 @@ func TestMacSignInOrderAndAccountPage(t *testing.T) {
 	a.oauth.providersAt = time.Now()
 	tt.Frame()
 	snap(t, tt, "desktop_account_signed_out.png")
-	var xs []float32
+	var ys []float32
 	for _, s := range []string{"使用 GitHub 登录", "使用 Google 登录", "使用 Passkey 登录"} {
 		r, ok := tt.Find(s)
 		if !ok {
 			t.Fatalf("no %s; texts: %v", s, tt.Texts())
 		}
-		xs = append(xs, r.X)
+		ys = append(ys, r.Y)
 	}
-	if !(xs[0] < xs[1] && xs[1] < xs[2]) {
-		t.Fatalf("ways out of order: %v", xs)
+	if !(ys[0] < ys[1] && ys[1] < ys[2]) {
+		t.Fatalf("ways out of order: %v", ys)
 	}
 	if tt.HasText("忘记密码？") || tt.HasText("用户名") {
 		t.Fatalf("account page shows the password form; texts: %v", tt.Texts())
@@ -197,16 +197,16 @@ func TestMacSignInWithApple(t *testing.T) {
 	tt := ui.NewTesterWith(a.View, 1120, 820, ui.TesterOptions{})
 	tt.SetScale(2)
 	tt.Frame()
-	var xs []float32
+	var ys []float32
 	for _, s := range []string{"使用 GitHub 登录", "使用 Google 登录", "使用 Apple 登录"} {
 		r, ok := tt.Find(s)
 		if !ok {
 			t.Fatalf("no %s; texts: %v", s, tt.Texts())
 		}
-		xs = append(xs, r.X)
+		ys = append(ys, r.Y)
 	}
-	if !(xs[0] < xs[1] && xs[1] < xs[2]) {
-		t.Fatalf("ways out of order: %v", xs)
+	if !(ys[0] < ys[1] && ys[1] < ys[2]) {
+		t.Fatalf("ways out of order: %v", ys)
 	}
 	snap(t, tt, "desktop_signin_apple.png")
 	if err := tt.Click("使用 Apple 登录"); err != nil {
@@ -244,13 +244,22 @@ func TestMacLastSignInWayFirst(t *testing.T) {
 	tt.Frame()
 	last, ok := tt.Find("使用 Google 登录")
 	next, _ := tt.Find("使用 GitHub 登录")
-	if !ok || last.X >= next.X || !tt.HasText("上次使用") {
+	if !ok || last.Y >= next.Y || !tt.HasText("上次使用") {
 		t.Fatalf("Google %v, GitHub %v; texts: %v", last, next, tt.Texts())
 	}
 	if tt.HasText("使用 Discord 登录") || tt.HasText("使用 Vercel 登录") {
 		t.Fatal("Discord or Vercel is offered")
 	}
 	snap(t, tt, "desktop_signin_last.png")
+
+	previous := english.Load()
+	defer english.Store(previous)
+	setShownLanguage("en")
+	tt.Frame()
+	if !tt.HasText("Last used") || !tt.HasText("Sign in with Google") {
+		t.Fatalf("missing English sign-in labels: %v", tt.Texts())
+	}
+	snap(t, tt, "desktop_signin_last_en.png")
 }
 
 // On Tailscale alone, 设置 in a narrow window shows it as signed in; 管理… opens Tailscale's page, which
