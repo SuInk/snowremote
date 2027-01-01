@@ -6,8 +6,15 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.graphicsLayer
+import com.anyremote.app.core.say
+import com.anyremote.app.stream.PictureTransform
+import com.anyremote.app.stream.ScrollRest
+import com.anyremote.app.stream.TwoFingers
+import com.anyremote.app.stream.TwoTouches
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -112,12 +119,20 @@ fun DesktopScreen(model: AppModel, s: DesktopSession) {
     var typing by remember { mutableStateOf(false) }
     var panel by remember { mutableStateOf<DesktopPanel?>(null) }
     var command by remember { mutableStateOf(false) }
-    var lastCursor by remember { mutableStateOf(Offset.Zero) }
+    var lastCursor by remember(s) { mutableStateOf<Offset?>(null) }
     val blank = remember { TextFieldValue(CaretPad.blank, TextRange(CaretPad.SIDE)) }
     var field by remember { mutableStateOf(blank) }
     val text = remember(field.text) { CaretPad.strip(field.text) }
     val focus = remember { FocusRequester() }
     var box by remember { mutableStateOf(IntSize.Zero) }
+    val frame = s.frame
+    val dimensions = frame?.let { IntSize(it.width, it.height) } ?: IntSize.Zero
+    val picture = PictureTransform.fit(box, dimensions)
+    var transform by remember(s, dimensions) { mutableStateOf(PictureTransform()) }
+    // Opening the keyboard or a toolbar changes the available height, not the remote frame.
+    LaunchedEffect(box, dimensions) {
+        transform = transform.change(box, picture, Offset.Zero, Offset.Zero, 1f)
+    }
     val desktopOS = remember(h.kind, h.user) {
         if (h.kind == "rdp") "windows" else if (h.user.isEmpty()) "linux" else "darwin"
     }
@@ -156,20 +171,15 @@ fun DesktopScreen(model: AppModel, s: DesktopSession) {
         }
     }
 
-    fun send(kind: String, at: Offset? = null, button: Int = 0, key: String = "", mods: List<String> = emptyList(), txt: String = "", dy: Double = 0.0) {
-        val bmp = s.frame
+    fun send(kind: String, at: Offset? = null, button: Int = 0, key: String = "", mods: List<String> = emptyList(), txt: String = "", dx: Double = 0.0, dy: Double = 0.0) {
+        if (at != null && kind != "mouse_scroll") lastCursor = at
         val ev = buildJsonObject {
             put("kind", kind)
-            if (at != null && bmp != null && box.width > 0 && box.height > 0) {
-                // Where the picture sits in the box, fitted and centred.
-                val scale = minOf(box.width.toFloat() / bmp.width, box.height.toFloat() / bmp.height)
-                val w = bmp.width * scale
-                val hh = bmp.height * scale
-                val x0 = (box.width - w) / 2
-                val y0 = (box.height - hh) / 2
-                put("rx", ((at.x - x0) / w).coerceIn(0f, 1f).toDouble())
-                put("ry", ((at.y - y0) / hh).coerceIn(0f, 1f).toDouble())
+            if (at != null) {
+                put("rx", at.x.toDouble())
+                put("ry", at.y.toDouble())
             }
+            if (dx != 0.0) put("delta_x", dx)
             if (button != 0) put("button", button)
             if (key.isNotEmpty()) put("key", key)
             if (mods.isNotEmpty()) putJsonArray("modifiers") { mods.forEach { add(kotlinx.serialization.json.JsonPrimitive(it)) } }
@@ -203,28 +213,79 @@ fun DesktopScreen(model: AppModel, s: DesktopSession) {
                     .weight(1f)
                     .fillMaxWidth()
                     .testTag("desktop")
+                    .clipToBounds()
                     .onSizeChanged { box = it }
-                    .pointerInput(s) {
-                        detectTapGestures(
-                            onTap = { lastCursor = it; send("mouse_down", it); send("mouse_up", it) },
-                            onLongPress = { lastCursor = it; send("mouse_down", it, button = 1); send("mouse_up", it, button = 1) },
-                        )
-                    }
-                    .pointerInput(s) {
-                        var last = Offset.Zero
-                        detectDragGestures(
-                            onDragStart = { last = it; lastCursor = it; send("mouse_down", it) },
-                            onDrag = { ch, d -> last += d; lastCursor = last; ch.consume(); send("mouse_drag", last) },
-                            onDragEnd = { send("mouse_up", last) },
-                            onDragCancel = { send("mouse_up", last) },
-                        )
+                    .pointerInput(s, box, dimensions) {
+                        if (picture.width <= 0 || picture.height <= 0) return@pointerInput
+                        fun click(point: Offset, button: Int) {
+                            val at = transform.relative(box, picture, point) ?: return
+                            send("mouse_down", at, button)
+                            send("mouse_up", at, button)
+                        }
+                        awaitEachGesture {
+                            val down = awaitFirstDown()
+                            down.consume()
+                            var drag: Offset? = null
+                            var pair: TwoTouches? = null
+                            var twoTap = true
+                            val wheel = ScrollRest()
+                            try {
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val pressed = event.changes.filter { it.pressed }
+                                    event.changes.forEach { it.consume() }
+                                    if (pressed.isEmpty()) {
+                                        val elapsed = event.changes.first().uptimeMillis - down.uptimeMillis
+                                        val two = pair
+                                        if (two == null && drag == null) {
+                                            click(down.position, if (elapsed >= viewConfiguration.longPressTimeoutMillis) 1 else 0)
+                                        } else if (two != null && twoTap && elapsed < 500L) {
+                                            click(two.middle, 1)
+                                        }
+                                        break
+                                    }
+                                    if (pressed.size >= 2) {
+                                        // Never leave the remote button held when a drag becomes a pinch.
+                                        drag?.let { send("mouse_up", it); twoTap = false; drag = null }
+                                        val two = pair?.takeIf { it.holds(pressed) }
+                                            ?: TwoTouches(pressed, density).also { pair = it }
+                                        two.feed(pressed)
+                                        if (two.kind == null) continue
+                                        twoTap = false
+                                        if (two.kind == TwoFingers.Kind.PINCH || transform.scale > 1.01f) {
+                                            transform = transform.change(box, picture, two.focus, two.pan, two.zoom)
+                                        } else {
+                                            val at = transform.relative(box, picture, two.middle) ?: continue
+                                            val motion = two.along(two.pan)
+                                            val (x, y) = wheel.take(-motion.x / (48f * density), -motion.y / (48f * density))
+                                            if (x != 0 || y != 0) send("mouse_scroll", at, dx = x.toDouble(), dy = y.toDouble())
+                                        }
+                                    } else if (pair == null) {
+                                        val pos = pressed.first().position
+                                        if (drag == null) {
+                                            if ((pos - down.position).getDistance() <= viewConfiguration.touchSlop) continue
+                                            val start = transform.relative(box, picture, down.position) ?: continue
+                                            send("mouse_down", start)
+                                        }
+                                        drag = transform.relative(box, picture, pos, clamp = true)
+                                        send("mouse_drag", drag)
+                                    }
+                                }
+                            } finally {
+                                drag?.let { send("mouse_up", it) }
+                            }
+                        }
                     },
             ) {
-                val bmp = s.frame
-                if (bmp != null) {
-                    // frameVersion: redraw on every picture.
+                if (frame != null) {
                     key(s.frameVersion) {
-                        Image(bmp.asImageBitmap(), "远程桌面", contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
+                        Image(frame.asImageBitmap(), say("远程桌面", "Remote desktop"), contentScale = ContentScale.Fit,
+                            modifier = Modifier.fillMaxSize().graphicsLayer {
+                                scaleX = transform.scale
+                                scaleY = transform.scale
+                                translationX = transform.offset.x
+                                translationY = transform.offset.y
+                            })
                     }
                 }
                 when (s.phase) {
@@ -339,7 +400,7 @@ fun DesktopScreen(model: AppModel, s: DesktopSession) {
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp, vertical = 8.dp),
                             ) {
-                                val clickAt = lastCursor.takeIf { it != Offset.Zero }
+                                val clickAt = lastCursor
                                 FilledTonalButton(onClick = { send("mouse_down", clickAt, button = 1); send("mouse_up", clickAt, button = 1) }) { Text("右键") }
                                 FilledTonalButton(onClick = { repeat(2) { send("mouse_down", clickAt); send("mouse_up", clickAt) } }) { Text("双击") }
                                 FilledTonalButton(onClick = { send("mouse_scroll", dy = -3.0) }) { Text("上滚") }

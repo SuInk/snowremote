@@ -60,8 +60,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.calculatePan
-import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -1775,7 +1773,16 @@ private fun ColumnScope.StreamPane(
     // things); one finger scrolls the computer's window or, sideways, moves a picture wider than the
     // screen (ScreenDrag); two pinch to reposition or zoom, slide together to scroll, and
     // tapped, right-click.
-    val touchGestures = Modifier.pointerInput(target.windowId) {
+    fun transform(two: TwoTouches) {
+        val next = PictureTransform(scale, offset).change(
+            boxSize, androidx.compose.ui.geometry.Size(base.width.toFloat(), base.height.toFloat()),
+            two.focus, two.pan, two.zoom, minScale,
+        )
+        scale = next.scale
+        offset = next.offset
+    }
+
+    val touchGestures = Modifier.pointerInput(target.windowId, input, pointerOn) {
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false)
             if (down.isConsumed) return@awaitEachGesture // a control over the picture
@@ -1791,7 +1798,7 @@ private fun ColumnScope.StreamPane(
                     var dragging = false
                     var last = at
                     try {
-                        held(down) { ch ->
+                        val secondFinger = held(down) { ch ->
                             if (!dragging && (ch.position - down.position).getDistance() > dragSlop) {
                                 dragging = true
                                 input.mouseDown(at)
@@ -1801,11 +1808,13 @@ private fun ColumnScope.StreamPane(
                                 input.mouseDrag(last)
                             }
                         }
-                        if (!dragging) input.click(at, 1)
+                        if (!secondFinger) {
+                            if (!dragging) input.click(at, 1)
+                            return@awaitEachGesture
+                        }
                     } finally {
                         if (dragging) input.mouseUp(last) // also when the touch is taken away
                     }
-                    return@awaitEachGesture
                 }
             }
             var from = down.position
@@ -1830,20 +1839,18 @@ private fun ColumnScope.StreamPane(
                     }
                     val was = two.kind
                     two.feed(pressed)
-                    val pan = ev.calculatePan()
+                    val pan = two.pan
                     if (two.kind != was) {
-                        scrollAt = if (two.kind == TwoFingers.Kind.SCROLL) relative(two.middle) else null
+                        val fits = base.width * scale <= boxSize.width + 1 && base.height * scale <= boxSize.height + 1
+                        scrollAt = if (two.kind == TwoFingers.Kind.SCROLL && fits) relative(two.middle) else null
                     }
                     val at = scrollAt
                     if (at != null) {
                         val d = two.along(pan) * pointsPerPixel()
                         input.scroll(at, d.x, d.y)
                         speed.add(ended, d.x, d.y)
-                    } else if (two.kind == TwoFingers.Kind.PINCH) {
-                        val z = ev.calculateZoom()
-                        val ns = (scale * z).coerceIn(minScale, 5f)
-                        scale = ns
-                        offset = clamp(offset + pan, ns)
+                    } else if (two.kind != null) {
+                        transform(two)
                     }
                     ev.changes.forEach { it.consume() }
                     drag = null
@@ -1896,8 +1903,8 @@ private fun ColumnScope.StreamPane(
     }
     // 鼠标, worked like a trackpad (the iPhone's too): one finger moves the cursor, a tap clicks at
     // it, a two-finger tap right-clicks, a long press right-clicks or, moved, drags from the cursor;
-    // two fingers scroll where the cursor is, even when zoomed in. Pinching can still reposition the picture.
-    val pointerGestures = Modifier.pointerInput(target.windowId) {
+    // two fingers scroll at the cursor or move the magnified picture, as on iOS.
+    val pointerGestures = Modifier.pointerInput(target.windowId, input, pointerOn) {
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false)
             if (down.isConsumed) return@awaitEachGesture // a control over the picture
@@ -1912,7 +1919,7 @@ private fun ColumnScope.StreamPane(
                     var at = down.position
                     var dragging = false
                     try {
-                        held(down) { ch ->
+                        val secondFinger = held(down) { ch ->
                             if (dragging) {
                                 trackpad(ch.position - at, 0f, dragging = true)
                                 at = ch.position
@@ -1922,59 +1929,58 @@ private fun ColumnScope.StreamPane(
                                 at = ch.position // the cursor doesn't jump by what it took to tell
                             }
                         }
-                        if (!dragging) cursor?.value?.let { input.click(it, 1) }
+                        if (!secondFinger) {
+                            if (!dragging) cursor?.value?.let { input.click(it, 1) }
+                            return@awaitEachGesture
+                        }
                     } finally {
                         if (dragging) cursor?.value?.let { input.mouseUp(it) } // also when the touch is taken away
                     }
                 }
-                else -> {
-                    var two = first == "two"
-                    var fingers: TwoTouches? = null
-                    val began = down.uptimeMillis
-                    var ended = began
-                    val scrollSpeed = ScrollSpeed()
-                    var scrolled = false
-                    var ev = currentEvent
-                    while (true) {
-                        val pressed = ev.changes.filter { it.pressed }
-                        ended = ev.changes.maxOf { it.uptimeMillis }
-                        if (pressed.isEmpty()) break
-                        if (pressed.size >= 2) {
-                            two = true
-                            val touches = fingers?.takeIf { it.holds(pressed) } ?: TwoTouches(pressed, density.density).also { fingers = it }
-                            touches.feed(pressed)
-                            val pan = ev.calculatePan()
-                            if (touches.kind == TwoFingers.Kind.SCROLL) {
-                                // Two fingers scroll where the cursor is, as on a trackpad.
-                                val d = touches.along(pan) * pointsPerPixel()
-                                cursor?.value?.let { input.scroll(it, d.x, d.y) }
-                                scrollSpeed.add(ended, d.x, d.y)
-                                scrolled = true
-                            } else if (touches.kind == TwoFingers.Kind.PINCH) {
-                                val z = ev.calculateZoom()
-                                val ns = (scale * z).coerceIn(minScale, 5f)
-                                scale = ns
-                                offset = clamp(offset + pan, ns)
-                                scrolled = false
-                            }
-                        } else if (!two) {
-                            val ch = pressed[0]
-                            val d = ch.positionChange()
-                            val dt = (ch.uptimeMillis - ch.previousUptimeMillis).coerceAtLeast(1L)
-                            val speed = d.getDistance() / density.density / dt * 1000f
-                            trackpad(d, speed, dragging = false)
-                        }
-                        ev.changes.forEach { it.consume() }
-                        ev = awaitPointerEvent()
+            }
+            if (first == "tap") return@awaitEachGesture
+            var two = first == "two"
+            var fingers: TwoTouches? = null
+            val began = down.uptimeMillis
+            var ended = began
+            val scrollSpeed = ScrollSpeed()
+            var scrolled = false
+            var ev = currentEvent
+            while (true) {
+                val pressed = ev.changes.filter { it.pressed }
+                ended = ev.changes.maxOf { it.uptimeMillis }
+                if (pressed.isEmpty()) break
+                if (pressed.size >= 2) {
+                    two = true
+                    val touches = fingers?.takeIf { it.holds(pressed) } ?: TwoTouches(pressed, density.density).also { fingers = it }
+                    touches.feed(pressed)
+                    val pan = touches.pan
+                    if (touches.kind == TwoFingers.Kind.SCROLL && scale <= 1.01f) {
+                        // Two fingers scroll where the cursor is, as on a trackpad.
+                        val d = touches.along(pan) * pointsPerPixel()
+                        cursor?.value?.let { input.scroll(it, d.x, d.y) }
+                        scrollSpeed.add(ended, d.x, d.y)
+                        scrolled = true
+                    } else if (touches.kind != null) {
+                        transform(touches)
+                        scrolled = false
                     }
-                    if (scrolled) {
-                        cursor?.value?.let { c -> input.fling(c, scrollSpeed.at(ended)) }
-                    } else if (first == "two" && fingers?.kind == null && !input.stoppedFling && ended - began < TWO_TAP_MS) {
-                        // Two fingers down and up again, hardly moved: a right click.
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        cursor?.value?.let { input.click(it, 1) }
-                    }
+                } else if (!two) {
+                    val ch = pressed[0]
+                    val d = ch.positionChange()
+                    val dt = (ch.uptimeMillis - ch.previousUptimeMillis).coerceAtLeast(1L)
+                    val speed = d.getDistance() / density.density / dt * 1000f
+                    trackpad(d, speed, dragging = false)
                 }
+                ev.changes.forEach { it.consume() }
+                ev = awaitPointerEvent()
+            }
+            if (scrolled) {
+                cursor?.value?.let { c -> input.fling(c, scrollSpeed.at(ended)) }
+            } else if (first == "two" && fingers?.kind == null && !input.stoppedFling && ended - began < TWO_TAP_MS) {
+                // Two fingers down and up again, hardly moved: a right click.
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                cursor?.value?.let { input.click(it, 1) }
             }
         }
     }
@@ -2267,32 +2273,49 @@ private suspend fun AwaitPointerEventScope.firstMove(down: PointerInputChange, l
     first
 }
 
-/// Follows the finger of down, held until now, until it lifts.
-private suspend fun AwaitPointerEventScope.held(down: PointerInputChange, moved: (PointerInputChange) -> Unit) {
+/// True if a second finger takes over. Release the remote button before starting the pinch.
+private suspend fun AwaitPointerEventScope.held(down: PointerInputChange, moved: (PointerInputChange) -> Unit): Boolean {
     while (true) {
         val ev = awaitPointerEvent()
+        if (ev.changes.count { it.pressed } >= 2) return true
         val ch = ev.changes.firstOrNull { it.id == down.id }
         if (ch != null && ch.pressed) moved(ch)
         ev.changes.forEach { it.consume() }
-        if (ch == null || !ch.pressed) return
+        if (ch == null || !ch.pressed) return false
     }
 }
 
 /// The two fingers now down, measured from where they came down, for TwoFingers.
-private class TwoTouches(pressed: List<PointerInputChange>, private val density: Float) {
+internal class TwoTouches(pressed: List<PointerInputChange>, private val density: Float) {
     private val ids = pressed.take(2).map { it.id }
     private val apart = (pressed[0].position - pressed[1].position).getDistance()
     private val rule = TwoFingers()
     /// Between the two, where they came down.
     val middle = (pressed[0].position + pressed[1].position) / 2f
     val kind get() = rule.kind
+    var focus = middle
+        private set
+    var pan = Offset.Zero
+        private set
+    private var previousSpan = apart
+    var zoom = 1f
+        private set
 
     fun holds(pressed: List<PointerInputChange>) = ids.all { id -> pressed.any { it.id == id } }
 
     fun feed(pressed: List<PointerInputChange>) {
         val (a, b) = ids.map { id -> pressed.first { it.id == id }.position }
-        val gone = ((a + b) / 2f - middle) / density
-        rule.feed(gone.x, gone.y, ((a - b).getDistance() - apart) / density)
+        val span = (a - b).getDistance()
+        val center = (a + b) / 2f
+        val gone = (center - middle) / density
+        rule.feed(gone.x, gone.y, (span - apart) / density)
+        // Keep the initial spread until the gesture is identified, including a one-event pinch.
+        pan = center - focus
+        zoom = if (kind == TwoFingers.Kind.PINCH && previousSpan > 0f) span / previousSpan else 1f
+        if (kind != null) {
+            focus = center
+            previousSpan = span
+        }
     }
 
     /// What of a move by pan a scroll follows.

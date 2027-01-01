@@ -16,6 +16,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -91,6 +93,7 @@ import com.anyremote.app.core.ConnectWay
 import com.anyremote.app.core.ListSort
 import com.anyremote.app.core.ManualOrder
 import com.anyremote.app.core.lists
+import com.anyremote.app.core.say
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.anyremote.app.core.SshCommandTarget
 import com.anyremote.app.core.SshHost
@@ -107,7 +110,7 @@ import kotlinx.coroutines.launch
 
 /// Servers reached over SSH, under the computers: tap for a terminal, hold to edit or delete.
 internal fun orderedServers(model: AppModel, sort: ListSort, query: String = ""): List<SshHost> = model.lists.sorted(
-    model.ssh.hosts.filter { query.isEmpty() || it.label.contains(query, true) || it.addr.contains(query, true) },
+    model.ssh.hosts.filter { it.matches(query) },
     sort, ManualOrder.SERVERS, false, { it.id }, { it.displayTitle },
 )
 
@@ -175,17 +178,18 @@ internal fun FoundServersSection(model: AppModel) {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-internal fun ServerRow(h: SshHost, onOpen: () -> Unit, onEdit: () -> Unit, onDelete: () -> Unit) {
-    var menu by remember { mutableStateOf(false) }
+internal fun ServerRow(h: SshHost, onOpen: () -> Unit, onEdit: () -> Unit, onDelete: () -> Unit, edit: RowEdit? = null) {
+    var menu by remember(edit != null) { mutableStateOf(false) }
     Box {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .fillMaxWidth()
-                .tapOrHold(onTap = onOpen, onMenu = { menu = true })
+                .then(if (edit != null) Modifier.toggleable(edit.ticked, role = Role.Checkbox) { edit.toggle() }
+                    else Modifier.tapOrHold(onTap = onOpen, onMenu = { menu = true }))
                 .padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp).heightIn(min = 48.dp),
         ) {
-            Icon(if (h.isDesktop) Icons.Outlined.DesktopWindows else Icons.Outlined.Terminal, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(28.dp))
+            if (edit != null) RowTick(edit) else Icon(if (h.isDesktop) Icons.Outlined.DesktopWindows else Icons.Outlined.Terminal, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(28.dp))
             Spacer(Modifier.width(16.dp))
             Column(Modifier.weight(1f)) {
                 Text(h.displayTitle, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -195,9 +199,9 @@ internal fun ServerRow(h: SshHost, onOpen: () -> Unit, onEdit: () -> Unit, onDel
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
             }
-            Box {
+            if (edit != null) RowHandle(edit, h.displayTitle) else Box {
                 val quiet = MaterialTheme.colorScheme.onSurfaceVariant
-                IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreHoriz, "${h.displayTitle} 的更多操作", tint = quiet) }
+                IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreHoriz, say("${h.displayTitle} 的更多操作", "More options for ${h.displayTitle}"), tint = quiet) }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                     DropdownMenuItem(
                         text = { Text(if (h.isDesktop) "桌面" else "新建终端") },
