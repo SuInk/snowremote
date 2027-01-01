@@ -908,6 +908,9 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     /// The computer's desktop on the left (-1) or right (1), or all its windows (0).
     fun switchSpace(way: Long) = core?.switchSpace(way)
 
+    /// Jumps directly to a 1-based virtual desktop index on the computer.
+    fun switchSpaceTo(index: Long) = core?.switchSpaceTo(index)
+
     /// An installed app's icon came into view: from this phone, else from the computer.
     fun needIcon(id: String) {
         val core = core ?: return

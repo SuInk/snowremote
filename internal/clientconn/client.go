@@ -732,6 +732,10 @@ func (c *Client) SwitchSpace(way int) error {
 	return c.sendControl(protocol.MsgSwitchSpace, protocol.SwitchSpaceRequest{Way: way})
 }
 
+func (c *Client) SwitchSpaceTo(index int) error {
+	return c.sendControl(protocol.MsgSwitchSpace, protocol.SwitchSpaceRequest{Index: index})
+}
+
 func (c *Client) FocusWindow(windowID uint32) error {
 	return c.sendControl(protocol.MsgFocusWindow, protocol.FocusWindowRequest{WindowID: windowID})
 }

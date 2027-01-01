@@ -736,18 +736,40 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                     PanelHeading(if (pipMode == PipMode.OFF) "想边回消息边看电脑？选「自动开启」或「仅手动」。" else pipMode.detail)
                 }
                 val host = model.snapshot?.host
-                if (isDesktop && host?.spaces == true) {
+                if (host?.spaces == true) {
                     LaunchedEffect(host.hostId) { model.refreshState() }
-                    SettingRow(if (host.canStepSpace) "${host.spaceCount} 个桌面" else "桌面") {
+                    val overview = if (host.os == "linux") "显示桌面" else "所有窗口"
+                    val hasList = host.canStepSpace && host.currentSpace > 0
+                    SettingRow(overview) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (host.canStepSpace) {
+                            if (host.canStepSpace && !hasList) {
                                 IconButton({ model.switchSpace(-1L) }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "切到左边的桌面") }
                             }
-                            TextButton({ close(); model.switchSpace(0L) }) {
-                                Text(if (host.os == "linux") "显示桌面" else "所有窗口")
-                            }
-                            if (host.canStepSpace) {
+                            TextButton({ close(); model.switchSpace(0L) }) { Text(overview) }
+                            if (host.canStepSpace && !hasList) {
                                 IconButton({ model.switchSpace(1L) }) { Icon(Icons.AutoMirrored.Filled.ArrowForward, "切到右边的桌面") }
+                            }
+                        }
+                    }
+                    if (hasList) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 6.dp),
+                        ) {
+                            for (i in 1..host.spaceCount) {
+                                val active = i == host.currentSpace
+                                Surface(
+                                    onClick = { if (!active) model.switchSpaceTo(i.toLong()) },
+                                    shape = RoundedCornerShape(50),
+                                    color = if (active) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.12f),
+                                ) {
+                                    Text(
+                                        "桌面 $i",
+                                        color = if (active) MaterialTheme.colorScheme.onPrimary else Color.White.copy(alpha = 0.88f),
+                                        style = MaterialTheme.typography.labelLarge,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                    )
+                                }
                             }
                         }
                     }

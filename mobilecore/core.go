@@ -1758,6 +1758,13 @@ func (c *Core) SwitchSpace(way int) {
 	}
 }
 
+// SwitchSpaceTo jumps directly to a 1-based virtual desktop index on the computer.
+func (c *Core) SwitchSpaceTo(index int) {
+	if cli := c.client(); cli != nil {
+		_ = cli.SwitchSpaceTo(index)
+	}
+}
+
 func (c *Core) LaunchApp(appID string) {
 	if cli := c.client(); cli != nil {
 		_ = cli.LaunchApp(appID, "")

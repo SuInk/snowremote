@@ -316,6 +316,13 @@ type SpaceSwitcher interface {
 	SwitchSpace(way int) error
 }
 
+// SpaceIndexer is an optional SpaceSwitcher extension that reports the 1-based index of the
+// active virtual desktop and jumps directly to a 1-based desktop index.
+type SpaceIndexer interface {
+	CurrentSpace() int
+	SwitchSpaceTo(index int) error
+}
+
 // InstalledApp is an app that can be opened, running or not.
 type InstalledApp struct {
 	BundleID string `json:"bundle_id"`

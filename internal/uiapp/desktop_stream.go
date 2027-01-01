@@ -383,7 +383,7 @@ func (a *App) buildDesktopStreamMenu(c *ui.Context, m *ui.Menu, win protocol.Win
 	if m.Item(tr("刷新画面")).Chosen() && a.conn != nil {
 		_ = a.conn.RequestKeyframe(win.WindowID)
 	}
-	if h := a.snapshot.Host; protocol.IsDisplayStream(win.WindowID) && h.Spaces && !a.settings.ViewOnly && a.conn != nil {
+	if h := a.snapshot.Host; h.Spaces && !a.settings.ViewOnly && a.conn != nil {
 		overview := tr("所有窗口")
 		if h.OS == "linux" {
 			overview = tr("显示桌面")
@@ -392,14 +392,22 @@ func (a *App) buildDesktopStreamMenu(c *ui.Context, m *ui.Menu, win protocol.Win
 			_ = a.conn.SwitchSpace(0)
 		}
 		if h.SpaceCount > 1 {
-			m.Submenu(fmt.Sprintf(tr("%d 个桌面"), h.SpaceCount), func(sub *ui.Menu) {
-				if sub.Item(tr("上一个桌面")).Chosen() {
-					_ = a.conn.SwitchSpace(-1)
+			if h.CurrentSpace > 0 {
+				for i := 1; i <= h.SpaceCount; i++ {
+					if m.Item(fmt.Sprintf(tr("桌面 %d"), i)).Checked(i == h.CurrentSpace).Chosen() {
+						_ = a.conn.SwitchSpaceTo(i)
+					}
 				}
-				if sub.Item(tr("下一个桌面")).Chosen() {
-					_ = a.conn.SwitchSpace(1)
-				}
-			})
+			} else {
+				m.Submenu(fmt.Sprintf(tr("%d 个桌面"), h.SpaceCount), func(sub *ui.Menu) {
+					if sub.Item(tr("上一个桌面")).Chosen() {
+						_ = a.conn.SwitchSpace(-1)
+					}
+					if sub.Item(tr("下一个桌面")).Chosen() {
+						_ = a.conn.SwitchSpace(1)
+					}
+				})
+			}
 		}
 	}
 	if m.Item(tr("在电脑上置于最前")).Chosen() && a.conn != nil {

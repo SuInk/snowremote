@@ -628,6 +628,7 @@
   "把电脑剪贴板换成本机的": "Send this Mac's clipboard to the computer",
   "在电脑上置于最前": "Bring to front on the computer",
   "所有窗口": "All Windows",
+  "桌面 %d": "Desktop %d",
   "显示桌面": "Show Desktop",
   "%d 个桌面": "Desktops (%d)",
   "上一个桌面": "Previous Desktop",

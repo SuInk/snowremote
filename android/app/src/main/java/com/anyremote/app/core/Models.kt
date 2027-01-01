@@ -35,6 +35,7 @@ data class HostInfo(
     /// It goes between its desktops (Spaces) when asked, and lists its installed apps.
     val spaces: Boolean = false,
     @SerialName("space_count") val spaceCount: Int = 0,
+    @SerialName("current_space") val currentSpace: Int = 0,
     @SerialName("app_list") val appList: Boolean = false,
     /// It tells when another window is in front.
     @SerialName("front_window") val frontWindow: Boolean = false,

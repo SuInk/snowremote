@@ -3,13 +3,12 @@ package platform
 import (
 	"errors"
 	"fmt"
+	"time"
 
 	"golang.org/x/sys/windows/registry"
 )
 
-// Explorer stores an ordered list of 16-byte desktop GUIDs. Some versions keep
-// it under the current session instead. Task View works even without the list.
-func (*winProvider) SpaceCount() int {
+func winDesktopRegistry() (ids, current []byte) {
 	const explorer = `Software\Microsoft\Windows\CurrentVersion\Explorer\`
 	for _, path := range []string{
 		fmt.Sprintf(explorer+`SessionInfo\%d\VirtualDesktops`, ownSession()),
@@ -19,15 +18,56 @@ func (*winProvider) SpaceCount() int {
 		if err != nil {
 			continue
 		}
-		ids, _, err := key.GetBinaryValue("VirtualDesktopIDs")
+		vIDs, _, err := key.GetBinaryValue("VirtualDesktopIDs")
+		vCur, _, _ := key.GetBinaryValue("CurrentVirtualDesktop")
 		key.Close()
-		if err == nil {
-			if n := winSpaceCount(ids); n > 0 {
-				return n
-			}
+		if err == nil && winSpaceCount(vIDs) > 0 {
+			return vIDs, vCur
 		}
 	}
+	return nil, nil
+}
+
+// Explorer stores an ordered list of 16-byte desktop GUIDs. Some versions keep
+// it under the current session instead. Task View works even without the list.
+func (*winProvider) SpaceCount() int {
+	ids, _ := winDesktopRegistry()
+	if n := winSpaceCount(ids); n > 0 {
+		return n
+	}
 	return 1
+}
+
+func (*winProvider) CurrentSpace() int {
+	ids, cur := winDesktopRegistry()
+	return winCurrentSpace(ids, cur)
+}
+
+func (p *winProvider) SwitchSpaceTo(index int) error {
+	total := p.SpaceCount()
+	if index < 1 || index > total {
+		return errors.New("目标桌面不存在")
+	}
+	cur := p.CurrentSpace()
+	delta := index - cur
+	if delta == 0 {
+		return nil
+	}
+	way := 1
+	steps := delta
+	if delta < 0 {
+		way = -1
+		steps = -delta
+	}
+	for i := 0; i < steps; i++ {
+		if err := p.SwitchSpace(way); err != nil {
+			return err
+		}
+		if i+1 < steps {
+			time.Sleep(60 * time.Millisecond)
+		}
+	}
+	return nil
 }
 
 // Send each shortcut in one batch so pointer or keyboard input cannot split it.
