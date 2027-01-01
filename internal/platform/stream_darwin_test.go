@@ -54,3 +54,23 @@ func TestPhoneCaptureDoneAfterNativeRelease(t *testing.T) {
 	}
 	ctrl.(DisplayFitter).SetDisplayFit(852, 393, true)
 }
+
+func TestPhoneCaptureExplicitStop(t *testing.T) {
+	for _, tc := range []struct{ phone, explicit, immediate bool }{
+		{true, true, true}, {true, false, false}, {false, true, false},
+	} {
+		var immediate bool
+		p := &darwinProvider{streamStop: func(uint64) {}, streamStopNow: func(uint64) { immediate = true }}
+		ctrl := darwinStreamCtrl{prov: p, phone: tc.phone, done: make(chan struct{})}
+		ctx, cancel := context.WithCancelCause(t.Context())
+		if tc.explicit {
+			cancel(ErrViewerStopped)
+		} else {
+			cancel(nil)
+		}
+		ctrl.stop(ctx)
+		if immediate != tc.immediate {
+			t.Errorf("phone=%t explicit=%t: immediate=%t", tc.phone, tc.explicit, immediate)
+		}
+	}
+}

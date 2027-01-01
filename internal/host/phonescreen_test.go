@@ -20,18 +20,20 @@ const fakeDisplay = protocol.DisplayStreamFlag | 1
 // virtual screens are given.
 type fitProvider struct {
 	mockLockableMacProvider
-	mu     sync.Mutex
-	starts []platform.StreamOptions
-	fits   [][2]int
+	mu       sync.Mutex
+	starts   []platform.StreamOptions
+	captures []context.Context
+	fits     [][2]int
 }
 
 func (p *fitProvider) ListDisplays() ([]protocol.DisplayInfo, error) {
 	return []protocol.DisplayInfo{{DisplayID: fakeDisplay, Name: "Fake", Main: true, Bounds: protocol.Rect{Width: 1920, Height: 1080}}}, nil
 }
 
-func (p *fitProvider) StartWindowStream(_ context.Context, opts platform.StreamOptions, _ func(platform.CapturedFrame)) (platform.StreamController, error) {
+func (p *fitProvider) StartWindowStream(ctx context.Context, opts platform.StreamOptions, _ func(platform.CapturedFrame)) (platform.StreamController, error) {
 	p.mu.Lock()
 	p.starts = append(p.starts, opts)
+	p.captures = append(p.captures, ctx)
 	p.mu.Unlock()
 	return fitCtrl{p}, nil
 }
@@ -62,6 +64,12 @@ func (p *fitProvider) wait(t *testing.T, what string, done func() bool) {
 
 func connectDisplay(t *testing.T, plat platform.Provider, callbacks clientconn.Callbacks) *clientconn.Client {
 	t.Helper()
+	cli, _ := displaySession(t, plat, callbacks)
+	return cli
+}
+
+func displaySession(t *testing.T, plat platform.Provider, callbacks clientconn.Callbacks) (*clientconn.Client, func()) {
+	t.Helper()
 	srv, err := host.NewServer(host.Config{ListenAddr: "127.0.0.1:0", ConfigDir: t.TempDir(), FixedPIN: "246810", Platform: plat})
 	if err != nil {
 		t.Fatal(err)
@@ -83,7 +91,54 @@ func connectDisplay(t *testing.T, plat platform.Provider, callbacks clientconn.C
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { cli.Close() })
-	return cli
+	return cli, func() { srv.DisconnectClient(store.Identity().DeviceID) }
+}
+
+func TestDisplayRestoreIntent(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		immediate bool
+	}{{"host", true}, {"viewer", true}, {"stop", true}, {"network", false}, {"background", true}, {"restart", false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := &fitProvider{}
+			cli, disconnectHost := displaySession(t, p, clientconn.Callbacks{})
+			cli.SetDisplayFit(393, 852)
+			start := func() error { return cli.StartWindowStreamEx(fakeDisplay, 30, 1200, 80, false, false) }
+			if err := start(); err != nil {
+				t.Fatal(err)
+			}
+			p.wait(t, "capture started", func() bool { return len(p.captures) > 0 })
+			p.mu.Lock()
+			ctx := p.captures[0]
+			p.mu.Unlock()
+			var err error
+			switch tc.name {
+			case "host":
+				disconnectHost()
+			case "viewer":
+				cli.Disconnect()
+			case "stop":
+				err = cli.StopWindowStream()
+			case "network":
+				err = cli.Close()
+			case "background":
+				err = cli.StopStreamsAway()
+			case "restart":
+				err = start()
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case <-ctx.Done():
+				if (context.Cause(ctx) == platform.ErrViewerStopped) != tc.immediate {
+					t.Fatalf("capture stopped with %v, want immediate restore %v", context.Cause(ctx), tc.immediate)
+				}
+			case <-time.After(3 * time.Second):
+				t.Fatal("capture still running")
+			}
+		})
+	}
 }
 
 // A phone that asks for a display shaped like its screen gets the host to show the display through

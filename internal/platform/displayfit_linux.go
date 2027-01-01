@@ -9,6 +9,10 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"time"
+
+	"github.com/jezek/xgb/screensaver"
+	"github.com/jezek/xgb/xproto"
 )
 
 // Compile-time assertions for Linux phase-3 optional interfaces.
@@ -82,6 +86,8 @@ func (p *linuxProvider) SetPrivacyLook(look CurtainLook) {
 // linuxDisplayFit temporarily applies a phone-shaped or custom resolution on an X11 output via xrandr,
 // and restores the original mode when streaming stops or the host exits.
 type linuxDisplayFit struct {
+	owner     *x11StreamCtrl
+	pending   *time.Timer
 	mu        sync.Mutex
 	output    string
 	origMode  string
@@ -90,17 +96,65 @@ type linuxDisplayFit struct {
 	activeH   int
 }
 
-func (p *linuxProvider) applyDisplayFit(displayID uint32, width, height int, exact bool) {
-	if p.wl != nil {
+// A late resize or teardown from an old stream must not change a new viewer's display.
+func (p *linuxProvider) beginDisplayFit(c *x11StreamCtrl, opts StreamOptions) {
+	p.fit.mu.Lock()
+	defer p.fit.mu.Unlock()
+	if p.fit.pending != nil {
+		p.fit.pending.Stop()
+		p.fit.pending = nil
+	}
+	if opts.FitWidth <= 0 || opts.FitHeight <= 0 {
+		if p.fit.owner == nil {
+			p.fit.owner = c // a later fit update can resize this stream
+			p.restoreCurrentFitLocked()
+		}
 		return
 	}
-	if width <= 0 || height <= 0 {
-		p.restoreDisplayFit()
+	p.fit.owner = c
+	p.applyFitLocked(opts.WindowID, opts.FitWidth, opts.FitHeight, opts.FitExact)
+}
+
+func (p *linuxProvider) endDisplayFit(c *x11StreamCtrl, x *x11Session, explicit bool) {
+	p.fit.mu.Lock()
+	defer p.fit.mu.Unlock()
+	if p.fit.owner != c {
 		return
 	}
+	p.fit.owner = nil
+	if explicit || p.fit.output == "" {
+		p.restoreCurrentFitLocked()
+		return
+	}
+	since := time.Now()
+	var retry *time.Timer
+	const interval = 500 * time.Millisecond
+	retry = time.AfterFunc(interval, func() {
+		restore := time.Since(since) >= displayReconnectGrace
+		if !restore && x.hasScreenSaver && !x.dead.Load() {
+			if info, err := screensaver.QueryInfo(x.c, xproto.Drawable(x.root)).Reply(); err == nil && info != nil {
+				restore = time.Duration(info.MsSinceUserInput)*time.Millisecond < time.Since(since)
+			}
+		}
+		p.fit.mu.Lock()
+		defer p.fit.mu.Unlock()
+		if p.fit.pending != retry {
+			return
+		}
+		if !restore {
+			retry.Reset(interval)
+			return
+		}
+		p.fit.pending = nil
+		p.restoreCurrentFitLocked()
+	})
+	p.fit.pending = retry
+}
+
+func (p *linuxProvider) applyFitLocked(displayID uint32, width, height int, exact bool) {
 	pw, ph := FitScreenSize(width, height, exact)
 	if pw <= 0 || ph <= 0 {
-		p.restoreDisplayFit()
+		p.restoreCurrentFitLocked()
 		return
 	}
 	bin, err := exec.LookPath("xrandr")
@@ -109,14 +163,8 @@ func (p *linuxProvider) applyDisplayFit(displayID uint32, width, height int, exa
 	}
 	env := p.guiEnv()
 
-	p.fit.mu.Lock()
-	defer p.fit.mu.Unlock()
-	if p.fit.output != "" && p.fit.activeW == pw && p.fit.activeH == ph {
-		return
-	}
-
 	targetOut := p.resolveOutputName(displayID, bin, env)
-	if targetOut == "" {
+	if targetOut == "" || (p.fit.output == targetOut && p.fit.activeW == pw && p.fit.activeH == ph) {
 		return
 	}
 
@@ -189,6 +237,15 @@ func (p *linuxProvider) restoreDisplayFit() {
 	}
 	p.fit.mu.Lock()
 	defer p.fit.mu.Unlock()
+	p.fit.owner = nil
+	if p.fit.pending != nil {
+		p.fit.pending.Stop()
+		p.fit.pending = nil
+	}
+	p.restoreCurrentFitLocked()
+}
+
+func (p *linuxProvider) restoreCurrentFitLocked() {
 	if p.fit.output == "" {
 		return
 	}
@@ -223,7 +280,7 @@ func (p *linuxProvider) resolveOutputName(displayID uint32, xrandrBin string, en
 	}
 	if x, err := p.session(); err == nil {
 		mons := x.randrMonitors()
-		idx := int(displayID &^ 0x80000000) - 1
+		idx := int(displayID&^0x80000000) - 1
 		if idx >= 0 && idx < len(mons) && mons[idx].name != "" {
 			return mons[idx].name
 		}

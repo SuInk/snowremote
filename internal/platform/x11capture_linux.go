@@ -238,7 +238,11 @@ func (c *x11StreamCtrl) SetDisplayFit(width, height int, exact bool) {
 	p := c.p
 	c.mu.Unlock()
 	if p != nil && id&protocol.DisplayStreamFlag != 0 {
-		go p.applyDisplayFit(id, width, height, exact)
+		p.fit.mu.Lock()
+		defer p.fit.mu.Unlock()
+		if p.fit.owner == c {
+			p.applyFitLocked(id, width, height, exact)
+		}
 	}
 }
 
@@ -287,15 +291,15 @@ func (p *linuxProvider) StartWindowStream(ctx context.Context, opts StreamOption
 	}
 	ctrl := &x11StreamCtrl{opts: normalizeX11Stream(opts), p: p}
 	isDisplay := opts.WindowID&protocol.DisplayStreamFlag != 0
-	if isDisplay && opts.FitWidth > 0 && opts.FitHeight > 0 {
-		p.applyDisplayFit(opts.WindowID, opts.FitWidth, opts.FitHeight, opts.FitExact)
+	if isDisplay {
+		p.beginDisplayFit(ctrl, opts)
 	}
 	g := x.newGrabber()
 	capName := p.CaptureName()
 	go func() {
 		defer g.close()
 		if isDisplay {
-			defer p.restoreDisplayFit()
+			defer func() { p.endDisplayFit(ctrl, x, context.Cause(ctx) == ErrViewerStopped) }()
 		}
 		var seq atomic.Uint64
 		var lastSum uint64

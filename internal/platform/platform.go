@@ -2,10 +2,15 @@ package platform
 
 import (
 	"context"
+	"errors"
 	"runtime"
+	"time"
 
 	"anyremote/internal/protocol"
 )
+
+// ErrViewerStopped marks a deliberate end of capture, as opposed to a lost connection or restart.
+var ErrViewerStopped = errors.New("viewer stopped capture")
 
 // SkydiveController targets the dedicated Skydive composer, independent of desktop focus.
 type SkydiveController interface {
@@ -92,12 +97,8 @@ type PhoneScreenReadier interface {
 	PhoneScreenReady(windowID uint32) bool
 }
 
-// PhoneScreenAwayer is a Provider that keeps a display's phone-shaped screen for longer when the
-// device watching it only went to its background, so that coming back is quick. Windows; a Mac keeps
-// it for a while anyway.
-type PhoneScreenAwayer interface {
-	PhoneScreenAway()
-}
+// Keep a fitted display briefly across transport loss or capture replacement.
+const displayReconnectGrace = 10 * time.Second
 
 type DisplayFitter interface {
 	SetDisplayFit(width, height int, exact bool)

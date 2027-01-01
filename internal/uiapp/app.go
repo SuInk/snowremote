@@ -2250,7 +2250,7 @@ func (a *App) endRemote(keep bool) {
 		if keep {
 			a.sessions().Keep(c)
 		} else {
-			_ = c.Close()
+			c.Disconnect()
 		}
 	}
 	a.activeWindow = nil
