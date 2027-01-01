@@ -146,7 +146,7 @@ func (a *App) homeSideWidth(c *ui.Context, d sideDevice) float32 {
 	below := false
 	if d.kind == devPC {
 		connected := a.sideConnected(d.pc) && a.conn != nil
-		aspect = a.remoteScreenAspect(d.pc.ep, connected, nil)
+		aspect = a.homePreviewAspect(d, connected, nil)
 		below = a.showsStats(d)
 	}
 	return a.homeFrameOf(c, aspect, below).chatW

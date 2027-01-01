@@ -608,9 +608,23 @@ const (
 	previewMinH = 244 // what the lock overlay needs above the button docked at the bottom
 )
 
-// remoteScreenAspect is the shape of the preview: the screen's own, known from the peek before
-// connecting too, so connecting and unlocking don't resize it (the desktop picture shown while
-// locked can have another shape).
+// A locked preview shows only the wallpaper, which may be wider than the
+// display. Use its shape for both the preview and the adjacent drawer.
+func (a *App) homePreviewAspect(d sideDevice, connected bool, screen *ui.Bitmap) float32 {
+	if a.isDeviceLocked(d) {
+		if wall := a.wallpaperOf(d.pc.id); wall != nil {
+			w, h := wall.Size()
+			if w > 0 && h > 0 {
+				// Keep space for the unlock controls on unusually shaped images.
+				return min(2.4, max(1.25, float32(w)/float32(h)))
+			}
+		}
+		screen = nil // don't size a locked preview from a cached desktop
+	}
+	return a.remoteScreenAspect(d.pc.ep, connected, screen)
+}
+
+// remoteScreenAspect prefers the actual display over a cached thumbnail.
 func (a *App) remoteScreenAspect(ep string, connected bool, screen *ui.Bitmap) float32 {
 	if connected {
 		if disp, ok := a.chosenDisplay(); ok && disp.Bounds.Width > 0 && disp.Bounds.Height > 0 {
@@ -684,7 +698,7 @@ func (a *App) runRemotePower(c *ui.Context, action, doneToast string) {
 
 // previewSize is the size of the preview on a computer's page.
 func (a *App) previewSize(c *ui.Context, d sideDevice, connected bool, screen *ui.Bitmap) (previewW, previewH float32) {
-	f := a.homeFrameOf(c, a.remoteScreenAspect(d.pc.ep, connected, screen), true)
+	f := a.homeFrameOf(c, a.homePreviewAspect(d, connected, screen), true)
 	return f.picW, f.picH
 }
 
@@ -697,7 +711,7 @@ func (a *App) renderMacComputerDashboard(c *ui.Context, d sideDevice, screen *ui
 	openSubpage := func(pg navPage) { a.openDevicePage(d, pg) }
 	openDesktopMode := func(viewOnly bool) { a.enterDeviceDesktop(d, viewOnly) }
 
-	f := a.homeFrameOf(c, a.remoteScreenAspect(d.pc.ep, connected, screen), a.showsStats(d))
+	f := a.homeFrameOf(c, a.homePreviewAspect(d, connected, screen), a.showsStats(d))
 	a.renderHome(c, d, f, func() {
 		if a.failedMsg != "" && !connected && !connecting {
 			ui.Row(c).FillWidth().Padding(9, 14).Gap(8).Radius(10).AlignItems(ui.Center).Background(t.Danger.Alpha(0.10)).Children(func() {
@@ -821,11 +835,12 @@ func (a *App) renderDesktopPreviewStage(
 		}
 		veil := stage.AnimateTo("lock-veil", veilTo, ui.Animation{Duration: lockFade, NonMotion: true})
 		if screen != nil {
-			label := tr("屏幕预览")
+			img := ui.Image(c.Key("dev-preview-img"), screen).Fill()
 			if locked {
-				label = tr("桌面壁纸")
+				img.Fit(ui.Contain).Label(tr("桌面壁纸"))
+			} else {
+				img.Fit(ui.Cover).Label(tr("屏幕预览"))
 			}
-			img := ui.Image(c.Key("dev-preview-img"), screen).Fill().Fit(ui.Cover).Label(label)
 			if veil > 0.01 {
 				img.Blur(14 * veil)
 			}
