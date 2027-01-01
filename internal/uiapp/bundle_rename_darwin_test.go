@@ -157,3 +157,124 @@ func TestBundleRenameRelaunchArguments(t *testing.T) {
 		t.Fatalf("unexpected relaunch arguments %v", got)
 	}
 }
+
+func TestBundleRenameRegistration(t *testing.T) {
+	r, home := legacyMacInstall(t)
+	var calls []string
+	run := func(tool string, args ...string) error {
+		if len(args) != 2 {
+			t.Fatalf("unexpected arguments: %q", args)
+		}
+		if !sameBundle(args[1], r.original) {
+			t.Fatal("registration must use the live bundle")
+		}
+		calls = append(calls, filepath.Base(tool)+" "+args[0]+" "+args[1])
+		return nil
+	}
+	if err := r.migrate(run, func() error { return r.move(r.old, r.new) }); err != nil {
+		t.Fatal(err)
+	}
+	exe := filepath.Join(r.new, "Contents/MacOS/SnowRemote")
+	path, info := installedBundle(exe, home, "SnowRemote.app")
+	if path != r.new || info == nil {
+		t.Fatal("missed upgraded bundle")
+	}
+	marker := filepath.Join(home, "data", "registration")
+	for range 2 {
+		if err := refreshInstalledBundle(path, info, marker, run); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := []string{"lsregister -u " + r.old, "lsregister -f " + r.new, "mdimport -i " + r.new}
+	if !slices.Equal(calls, want) {
+		t.Fatalf("got %q, want %q", calls, want)
+	}
+}
+
+func TestBundleRenameRestoreRegistration(t *testing.T) {
+	for _, cancel := range []bool{false, true} {
+		r, _ := legacyMacInstall(t)
+		var calls []string
+		run := func(tool string, args ...string) error {
+			if tool != lsregisterPath || args[1] != r.old || !sameBundle(r.old, r.original) {
+				t.Fatal("wrong registration target")
+			}
+			calls = append(calls, args[0])
+			return nil
+		}
+		err := r.migrate(run, func() error {
+			if cancel {
+				return r.move(r.old, r.new)
+			}
+			return os.ErrPermission
+		})
+		if cancel {
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := r.move(r.new, r.old); err != nil {
+				t.Fatal(err)
+			}
+			r.restoreRegistration(run)
+		} else if !errors.Is(err, os.ErrPermission) {
+			t.Fatal(err)
+		}
+		if !slices.Equal(calls, []string{"-u", "-f"}) {
+			t.Fatalf("registration not restored: %v", calls)
+		}
+	}
+}
+
+func TestBundleRegistrationRetry(t *testing.T) {
+	r, home := legacyMacInstall(t)
+	if err := r.move(r.old, r.new); err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(home, "registration")
+	calls := 0
+	run := func(tool string, args ...string) error {
+		calls++
+		if calls == 1 || calls == 3 {
+			return os.ErrPermission
+		}
+		return nil
+	}
+	for range 2 {
+		if err := refreshInstalledBundle(r.new, r.original, marker, run); err == nil {
+			t.Fatal("missed failed tool")
+		}
+		if _, err := os.Stat(marker); !os.IsNotExist(err) {
+			t.Fatal("marked failed refresh complete")
+		}
+	}
+	if err := refreshInstalledBundle(r.new, r.original, marker, run); err != nil {
+		t.Fatal(err)
+	}
+	if calls != 5 {
+		t.Fatalf("unexpected calls %d", calls)
+	}
+	if err := os.Rename(r.new, r.new+".backup"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(r.new, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := refreshInstalledBundle(r.new, r.original, marker, run); err == nil || calls != 5 {
+		t.Fatal("registered replacement")
+	}
+}
+
+func TestBundleRenameInterruptedUnregister(t *testing.T) {
+	r, _ := legacyMacInstall(t)
+	var calls []string
+	err := r.migrate(func(tool string, args ...string) error {
+		calls = append(calls, args[0])
+		if args[0] == "-u" {
+			r.blocked.Store(true)
+		}
+		return nil
+	}, func() error { t.Fatal("should not move during shutdown"); return nil })
+	if err != nil || !slices.Equal(calls, []string{"-u", "-f"}) {
+		t.Fatalf("restore interrupted migration: %v %v", calls, err)
+	}
+}

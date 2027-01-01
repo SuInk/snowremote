@@ -3,7 +3,9 @@
 package uiapp
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"log"
 	"os"
 	"os/exec"
@@ -26,21 +28,106 @@ type bundleRename struct {
 	blocked  atomic.Bool // another update staged, or shutdown already in progress
 }
 
-func planBundleRename(exe, home string) *bundleRename {
-	parent, ok := strings.CutSuffix(exe, "/AnyRemote.app/Contents/MacOS/SnowRemote")
+const lsregisterPath = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+
+type registrationCommand func(string, ...string) error
+
+func runRegistrationTool(tool string, args ...string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	return exec.CommandContext(ctx, tool, args...).Run()
+}
+
+func installedBundle(exe, home, name string) (string, os.FileInfo) {
+	parent, ok := strings.CutSuffix(exe, "/"+name+"/Contents/MacOS/SnowRemote")
 	if !ok || (parent != "/Applications" && (home == "" || parent != filepath.Join(home, "Applications"))) {
-		return nil
+		return "", nil
 	}
-	old := filepath.Join(parent, "AnyRemote.app")
 	real, err := filepath.EvalSymlinks(exe)
 	if err != nil || real != exe {
-		return nil
+		return "", nil
 	}
-	info, err := os.Lstat(old)
+	path := filepath.Join(parent, name)
+	info, err := os.Lstat(path)
 	if err != nil || !info.IsDir() {
+		return "", nil
+	}
+	return path, info
+}
+
+func planBundleRename(exe, home string) *bundleRename {
+	old, info := installedBundle(exe, home, "AnyRemote.app")
+	if info == nil {
 		return nil
 	}
-	return &bundleRename{old: old, new: filepath.Join(parent, "SnowRemote.app"), original: info}
+	return &bundleRename{old: old, new: filepath.Join(filepath.Dir(old), "SnowRemote.app"), original: info}
+}
+
+func isSnowRemoteBundle(path string) bool {
+	id, err := exec.Command("/usr/bin/plutil", "-extract", "CFBundleIdentifier", "raw", "-o", "-", filepath.Join(path, "Contents/Info.plist")).Output()
+	return err == nil && strings.TrimSpace(string(id)) == "com.snowremote.app"
+}
+
+// Also repair already-renamed installs. Run after health confirmation in the
+// new process, never from a quit callback that might still be canceled.
+func refreshInstalledBundle(path string, original os.FileInfo, marker string, run registrationCommand) error {
+	var stat unix.Stat_t
+	if err := unix.Lstat(path, &stat); err != nil {
+		return err
+	}
+	stamp := fmt.Sprintf("%s:%d:%d:%d", path, stat.Dev, stat.Ino, original.ModTime().UnixNano())
+	if b, err := os.ReadFile(marker); err == nil && string(b) == stamp {
+		return nil
+	}
+	if !sameBundle(path, original) || !isSnowRemoteBundle(path) {
+		return errors.New("unexpected installed app")
+	}
+	if err := run(lsregisterPath, "-f", path); err != nil {
+		return fmt.Errorf("register SnowRemote: %w", err)
+	}
+	if !sameBundle(path, original) {
+		return errors.New("app replaced during registration")
+	}
+	if err := run("/usr/bin/mdimport", "-i", path); err != nil {
+		return fmt.Errorf("request Spotlight import: %w", err)
+	}
+	if err := os.MkdirAll(filepath.Dir(marker), 0700); err != nil {
+		return err
+	}
+	return os.WriteFile(marker, []byte(stamp), 0600)
+}
+
+func sameBundle(path string, original os.FileInfo) bool {
+	info, err := os.Lstat(path)
+	return err == nil && os.SameFile(original, info)
+}
+
+// lsregister -u needs the bundle to still exist. Never unregister a
+// different copy or block an upgrade if Launch Services is unavailable.
+func (r *bundleRename) migrate(run registrationCommand, rename func() error) error {
+	if !sameBundle(r.old, r.original) {
+		return errors.New("installation replaced before unregister")
+	}
+	if err := run(lsregisterPath, "-u", r.old); err != nil {
+		log.Printf("updates: unregister old app: %v", err)
+	}
+	// A remote session may have started while lsregister was running.
+	if r.blocked.Load() || (updateBusy != nil && updateBusy()) {
+		r.restoreRegistration(run)
+		return nil
+	}
+	err := rename()
+	r.restoreRegistration(run)
+	return err
+}
+
+// A successful move leaves no original bundle at the old path.
+func (r *bundleRename) restoreRegistration(run registrationCommand) {
+	if sameBundle(r.old, r.original) {
+		if e := run(lsregisterPath, "-f", r.old); e != nil {
+			log.Printf("updates: restore app registration: %v", e)
+		}
+	}
 }
 
 // Rename the signed bundle intact. RENAME_EXCL also protects an empty
@@ -64,13 +151,21 @@ func prepareBundleRename() func() {
 	home, _ := os.UserHomeDir()
 	r := planBundleRename(exe, home)
 	if r == nil {
-		return nil
+		path, info := installedBundle(exe, home, "SnowRemote.app")
+		if info == nil {
+			return nil
+		}
+		return func() {
+			if err := refreshInstalledBundle(path, info, updatePath("mac-app-registration-v1"), runRegistrationTool); err != nil {
+				log.Printf("updates: retry app registration on next launch: %v", err)
+			}
+		}
 	}
 	// A manual update may already have a helper waiting for this path on exit.
 	updater.OnInstalled(func() { r.blocked.Store(true) })
 	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) { r.blocked.Store(true) })
 	return func() {
-		if err := r.whenIdle(r.renameAndRestart); err != nil {
+		if err := r.whenIdle(func() error { return r.migrate(runRegistrationTool, r.renameAndRestart) }); err != nil {
 			log.Printf("updates: keeping the current app path: %v", err)
 		}
 	}
@@ -80,8 +175,7 @@ func (r *bundleRename) whenIdle(rename func() error) error {
 	if _, err := os.Lstat(r.new); !errors.Is(err, os.ErrNotExist) {
 		return errors.New("SnowRemote.app already exists or cannot be checked")
 	}
-	id, err := exec.Command("/usr/bin/plutil", "-extract", "CFBundleIdentifier", "raw", "-o", "-", filepath.Join(r.old, "Contents/Info.plist")).Output()
-	if err != nil || strings.TrimSpace(string(id)) != "com.snowremote.app" {
+	if !isSnowRemoteBundle(r.old) {
 		return errors.New("unexpected app identifier")
 	}
 	for !r.blocked.Load() {
@@ -117,6 +211,8 @@ func (r *bundleRename) renameAndRestart() error {
 			off()
 			if err := r.move(r.new, r.old); err != nil {
 				log.Printf("updates: restoring the app name after canceled quit: %v", err)
+			} else {
+				go r.restoreRegistration(runRegistrationTool)
 			}
 		})
 		mygo.App.Quit()

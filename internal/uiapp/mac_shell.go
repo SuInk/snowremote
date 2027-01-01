@@ -205,6 +205,8 @@ func (a *App) renderMacDialogs(c *ui.Context) {
 	}
 	if a.lanFirewallAskShows() {
 		a.renderLANFirewallAsk(c)
+	} else if a.legacyCleanup && !a.announceOpen && !a.signInOpen && !a.adminAskShows() && a.lanAsk == nil {
+		a.renderLegacyCleanup(c)
 	}
 }
 
