@@ -25,15 +25,19 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.outlined.AdsClick
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Keyboard
+import androidx.compose.material.icons.outlined.KeyboardHide
 import androidx.compose.material.icons.outlined.LockOpen
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -49,8 +53,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TextField
-import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -61,30 +63,38 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import kotlinx.coroutines.delay
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.anyremote.app.core.AppModel
 import com.anyremote.app.core.DesktopSession
+import com.anyremote.app.stream.CaretPad
+import com.anyremote.app.stream.StreamKey
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
+
+private enum class DesktopPanel { MOUSE, KEYS }
 
 /// A VNC or RDP server's whole screen on black: tap to click, hold for a right click, drag to drag,
 /// and a row of keys with the keyboard for typing. Leaving it ends the connection.
@@ -100,9 +110,22 @@ fun DesktopScreen(model: AppModel, s: DesktopSession) {
     var keyMenu by remember { mutableStateOf(false) }
     var passwordNotice by remember { mutableStateOf<String?>(null) }
     var typing by remember { mutableStateOf(false) }
-    var text by remember { mutableStateOf("") }
+    var panel by remember { mutableStateOf<DesktopPanel?>(null) }
+    var command by remember { mutableStateOf(false) }
+    var lastCursor by remember { mutableStateOf(Offset.Zero) }
+    val blank = remember { TextFieldValue(CaretPad.blank, TextRange(CaretPad.SIDE)) }
+    var field by remember { mutableStateOf(blank) }
+    val text = remember(field.text) { CaretPad.strip(field.text) }
     val focus = remember { FocusRequester() }
     var box by remember { mutableStateOf(IntSize.Zero) }
+    val desktopOS = remember(h.kind, h.user) {
+        if (h.kind == "rdp") "windows" else if (h.user.isEmpty()) "linux" else "darwin"
+    }
+    fun mapMods(mods: List<String>): List<String> =
+        mods.map { if (it == "cmd" && StreamKey.pc(desktopOS)) "ctrl" else it }
+
+    LaunchedEffect(typing) { if (typing) panel = null }
+    LaunchedEffect(panel, typing) { if (panel != DesktopPanel.KEYS && !typing) command = false }
 
     fun fillPassword(submit: Boolean) {
         if (s.typePassword(submit)) {
@@ -160,49 +183,18 @@ fun DesktopScreen(model: AppModel, s: DesktopSession) {
 
     CompositionLocalProvider(LocalContentColor provides Color.White) {
         Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding().navigationBarsPadding().imePadding()) {
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(end = 12.dp, top = 2.dp, bottom = 2.dp)) {
-                IconButton(onClick = { model.ssh.close() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") }
-                Column(Modifier.weight(1f)) {
-                    Text(h.displayTitle, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    val sub = when (s.phase) {
-                        DesktopSession.Phase.CONNECTING, DesktopSession.Phase.CONNECTED -> h.summaryText
-                        DesktopSession.Phase.CLOSED -> "连接已断开"
-                        DesktopSession.Phase.FAILED -> "没有连上"
-                    }
-                    Text(sub, style = MaterialTheme.typography.bodySmall, color = Color(0xFFAAAAAA), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                if (s.phase == DesktopSession.Phase.CONNECTED) {
-                    if (s.hasPassword) {
-                        Box {
-                            IconButton(onClick = { keyMenu = true }) { Icon(Icons.Outlined.Key, "自动输入密码") }
-                            DropdownMenu(expanded = keyMenu, onDismissRequest = { keyMenu = false }) {
-                                DropdownMenuItem(
-                                    text = { Text("填入密码并回车") },
-                                    leadingIcon = { Icon(Icons.Outlined.Key, null) },
-                                    onClick = { keyMenu = false; fillPassword(true) },
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("仅填入密码") },
-                                    leadingIcon = { Icon(Icons.Outlined.Key, null) },
-                                    onClick = { keyMenu = false; fillPassword(false) },
-                                )
-                                if (h.kind == "vnc") {
-                                    HorizontalDivider()
-                                    DropdownMenuItem(
-                                        text = { Text("连接时自动解锁") },
-                                        leadingIcon = { Icon(Icons.Outlined.LockOpen, null) },
-                                        trailingIcon = { if (autoUnlock) Icon(Icons.Filled.Check, null, tint = MaterialTheme.colorScheme.primary) },
-                                        onClick = {
-                                            keyMenu = false
-                                            autoUnlock = !autoUnlock
-                                            prefs.edit().putBoolean(autoUnlockKey, autoUnlock).apply()
-                                        },
-                                    )
-                                }
-                            }
+            if (s.phase != DesktopSession.Phase.CONNECTED) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(end = 12.dp, top = 2.dp, bottom = 2.dp)) {
+                    IconButton(onClick = { model.ssh.close() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") }
+                    Column(Modifier.weight(1f)) {
+                        Text(h.displayTitle, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        val sub = when (s.phase) {
+                            DesktopSession.Phase.CONNECTING, DesktopSession.Phase.CONNECTED -> h.summaryText
+                            DesktopSession.Phase.CLOSED -> "连接已断开"
+                            DesktopSession.Phase.FAILED -> "没有连上"
                         }
+                        Text(sub, style = MaterialTheme.typography.bodySmall, color = Color(0xFFAAAAAA), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    IconButton(onClick = { typing = !typing }) { Icon(Icons.Outlined.Keyboard, "键盘") }
                 }
             }
 
@@ -214,15 +206,15 @@ fun DesktopScreen(model: AppModel, s: DesktopSession) {
                     .onSizeChanged { box = it }
                     .pointerInput(s) {
                         detectTapGestures(
-                            onTap = { send("mouse_down", it); send("mouse_up", it) },
-                            onLongPress = { send("mouse_down", it, button = 1); send("mouse_up", it, button = 1) },
+                            onTap = { lastCursor = it; send("mouse_down", it); send("mouse_up", it) },
+                            onLongPress = { lastCursor = it; send("mouse_down", it, button = 1); send("mouse_up", it, button = 1) },
                         )
                     }
                     .pointerInput(s) {
                         var last = Offset.Zero
                         detectDragGestures(
-                            onDragStart = { last = it; send("mouse_down", it) },
-                            onDrag = { ch, d -> last += d; ch.consume(); send("mouse_drag", last) },
+                            onDragStart = { last = it; lastCursor = it; send("mouse_down", it) },
+                            onDrag = { ch, d -> last += d; lastCursor = last; ch.consume(); send("mouse_drag", last) },
                             onDragEnd = { send("mouse_up", last) },
                             onDragCancel = { send("mouse_up", last) },
                         )
@@ -290,43 +282,158 @@ fun DesktopScreen(model: AppModel, s: DesktopSession) {
             }
 
             if (s.phase == DesktopSession.Phase.CONNECTED) {
+                fun sendKey(name: String, mods: List<String> = emptyList()) {
+                    val m = if (command) StreamKey.held(mods) else mods
+                    if (command) command = false
+                    send("key_shortcut", key = name, mods = mapMods(m))
+                }
                 if (typing) {
-                    // What is typed goes to the desktop as it is typed: what was added as text, what
-                    // was taken away as backspaces. The keyboard keeps its own copy of the field, so
-                    // it is only emptied on Enter.
-                    TextField(
-                        text,
-                        { v ->
-                            val same = text.commonPrefixWith(v).length
-                            repeat(text.length - same) { send("key_down", key = "backspace") }
-                            if (v.length > same) send("ime_text", txt = v.substring(same))
-                            text = v
+                    // Direct typing matching iOS DesktopControls + DirectTyping: invisible 1dp field
+                    // sending committed IME text, Backspace, Enter and spacebar-slide arrows straight to VNC/RDP.
+                    BasicTextField(
+                        value = field,
+                        onValueChange = { v ->
+                            val now = CaretPad.strip(v.text)
+                            val held = if (command && text.isEmpty()) StreamKey.typed(now) else null
+                            when {
+                                held != null -> {
+                                    sendKey(held.name, held.modifiers)
+                                    field = blank
+                                }
+                                now.isNotEmpty() && v.composition != null -> field = v
+                                now.isNotEmpty() -> {
+                                    val submit = now.endsWith("\n")
+                                    val body = now.trimEnd('\n')
+                                    if (body.isNotEmpty()) send("ime_text", txt = body)
+                                    if (submit) sendKey("enter")
+                                    field = blank
+                                }
+                                text.isNotEmpty() -> field = blank
+                                else -> {
+                                    if (v.selection.collapsed) CaretPad.keys(field.text.length, field.selection.start, v.text.length, v.selection.start)
+                                        .forEach { sendKey(it) }
+                                    field = if (v.text.length != blank.text.length) blank else v
+                                }
+                            }
                         },
-                        placeholder = { Text("在这里打字") },
+                        keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Send),
+                        keyboardActions = KeyboardActions(onSend = {
+                            if (text.isNotEmpty()) send("ime_text", txt = text)
+                            sendKey("enter")
+                            field = blank
+                        }),
                         singleLine = true,
-                        modifier = Modifier.fillMaxWidth().focusRequester(focus),
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                        keyboardActions = KeyboardActions(onSend = { send("key_down", key = "enter"); text = "" }),
-                        colors = TextFieldDefaults.colors(focusedContainerColor = Color(0xFF1C1C1E), unfocusedContainerColor = Color(0xFF1C1C1E)),
+                        modifier = Modifier.size(1.dp).alpha(0f).focusRequester(focus),
                     )
                 }
+
+                // Expandable panel above the bottom bar (matching iOS DesktopControls / StreamToolbar).
+                when (panel) {
+                    DesktopPanel.MOUSE -> {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = Color(0xFF1C1C1E),
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
+                        ) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp, vertical = 8.dp),
+                            ) {
+                                val clickAt = lastCursor.takeIf { it != Offset.Zero }
+                                FilledTonalButton(onClick = { send("mouse_down", clickAt, button = 1); send("mouse_up", clickAt, button = 1) }) { Text("右键") }
+                                FilledTonalButton(onClick = { repeat(2) { send("mouse_down", clickAt); send("mouse_up", clickAt) } }) { Text("双击") }
+                                FilledTonalButton(onClick = { send("mouse_scroll", dy = -3.0) }) { Text("上滚") }
+                                FilledTonalButton(onClick = { send("mouse_scroll", dy = 3.0) }) { Text("下滚") }
+                            }
+                        }
+                    }
+                    DesktopPanel.KEYS -> {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = Color(0xFF1C1C1E),
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
+                        ) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp, vertical = 8.dp),
+                            ) {
+                                StreamKey.all(desktopOS).forEach { k ->
+                                    val on = k.isCommand && command
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = if (on) MaterialTheme.colorScheme.primary else Color(0xFF2C2C2E),
+                                        modifier = Modifier.clickable {
+                                            if (k.isCommand) command = !command
+                                            else sendKey(k.name, k.modifiers)
+                                        },
+                                    ) {
+                                        Text(
+                                            k.label,
+                                            color = if (on) MaterialTheme.colorScheme.onPrimary else Color.White,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                        )
+                                    }
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = Color(0xFF2C2C2E),
+                                    modifier = Modifier.clickable { send("key_shortcut", key = "delete", mods = listOf("ctrl", "alt")) },
+                                ) {
+                                    Text("Ctrl+Alt+Del", color = Color.White, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp))
+                                }
+                            }
+                        }
+                    }
+                    null -> Unit
+                }
+
+                // Bottom control bar matching iOS DesktopControls & Android StreamScreen.
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth().background(Color(0xFF141416)).padding(horizontal = 8.dp, vertical = 6.dp),
                 ) {
-                    @Composable fun k(label: String, onClick: () -> Unit) =
-                        FilledTonalButton(onClick = onClick, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp)) { Text(label) }
-                    k("Esc") { send("key_down", key = "escape") }
-                    k("Tab") { send("key_down", key = "tab") }
-                    k("⌫") { send("key_down", key = "backspace") }
-                    k("↵") { send("key_down", key = "enter") }
-                    k("←") { send("key_down", key = "left") }
-                    k("↑") { send("key_down", key = "up") }
-                    k("↓") { send("key_down", key = "down") }
-                    k("→") { send("key_down", key = "right") }
-                    k("滚上") { send("mouse_scroll", dy = -3.0) }
-                    k("滚下") { send("mouse_scroll", dy = 3.0) }
-                    k("Ctrl+Alt+Del") { send("key_shortcut", key = "delete", mods = listOf("ctrl", "alt")) }
+                    DeskBarItem(Icons.AutoMirrored.Filled.ArrowBack, "返回", false) { model.ssh.close() }
+                    DeskBarItem(Icons.Outlined.AdsClick, "鼠标", panel == DesktopPanel.MOUSE) {
+                        panel = if (panel == DesktopPanel.MOUSE) null else DesktopPanel.MOUSE
+                    }
+                    DeskBarItem(Icons.Outlined.Tune, "快捷键", panel == DesktopPanel.KEYS || command) {
+                        panel = if (panel == DesktopPanel.KEYS) null else DesktopPanel.KEYS
+                    }
+                    if (s.hasPassword) {
+                        Box {
+                            DeskBarItem(Icons.Outlined.Key, "密码", keyMenu) { keyMenu = true }
+                            DropdownMenu(expanded = keyMenu, onDismissRequest = { keyMenu = false }) {
+                                DropdownMenuItem(
+                                    text = { Text("填入密码并回车") },
+                                    leadingIcon = { Icon(Icons.Outlined.Key, null) },
+                                    onClick = { keyMenu = false; fillPassword(true) },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("仅填入密码") },
+                                    leadingIcon = { Icon(Icons.Outlined.Key, null) },
+                                    onClick = { keyMenu = false; fillPassword(false) },
+                                )
+                                if (h.kind == "vnc") {
+                                    HorizontalDivider()
+                                    DropdownMenuItem(
+                                        text = { Text("连接时自动解锁") },
+                                        leadingIcon = { Icon(Icons.Outlined.LockOpen, null) },
+                                        trailingIcon = { if (autoUnlock) Icon(Icons.Filled.Check, null, tint = MaterialTheme.colorScheme.primary) },
+                                        onClick = {
+                                            keyMenu = false
+                                            autoUnlock = !autoUnlock
+                                            prefs.edit().putBoolean(autoUnlockKey, autoUnlock).apply()
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    DeskBarItem(if (typing) Icons.Outlined.KeyboardHide else Icons.Outlined.Keyboard, if (typing) "收起" else "键盘", typing) {
+                        typing = !typing
+                    }
                 }
             }
         }
@@ -359,6 +466,23 @@ fun DesktopScreen(model: AppModel, s: DesktopSession) {
             },
             dismissButton = { TextButton(onClick = { model.ssh.close() }) { Text("取消") } },
         )
+    }
+}
+
+@Composable
+private fun DeskBarItem(icon: ImageVector, label: String, on: Boolean, onClick: () -> Unit) {
+    val bg = if (on) MaterialTheme.colorScheme.primary.copy(alpha = 0.22f) else Color.Transparent
+    val fg = if (on) MaterialTheme.colorScheme.primary else Color.White
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier
+            .background(bg, RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+    ) {
+        Icon(icon, label, tint = fg, modifier = Modifier.size(20.dp))
+        Spacer(Modifier.height(2.dp))
+        Text(label, color = fg, style = MaterialTheme.typography.labelSmall, maxLines = 1)
     }
 }
 
