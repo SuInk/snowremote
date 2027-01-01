@@ -106,8 +106,7 @@ struct StreamView: View {
             } controls: {
                 VStack(spacing: 0) {
                     if mic.active { LiveMicStatus(mic: mic) }
-                    // Bottom in portrait, or a compact vertical rail on the trailing short edge in
-                    // landscape so the remote picture keeps 100% of vertical screen height.
+                    // Keep the controls on the trailing edge when the landscape layout allows it.
                     Group {
                         if skydive {
                             SkydiveBar(mic: mic, askMic: $askMic) { skydive = false }
@@ -987,8 +986,6 @@ struct StreamWorkspace<Picture: View, Controls: View>: View {
                     ) : nil)
             }
         }
-        // Use the short edge on a landscape phone without suppressing keyboard insets.
-        .ignoresSafeArea(.container, edges: height == .compact && allowSidebar ? [.horizontal, .bottom] : [])
     }
 }
 
