@@ -188,7 +188,7 @@ private struct MyDevicesView: View {
     }
 
     private var thisDevice: GroupDevice {
-        GroupDevice(id: model.deviceID, name: UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone",
+        GroupDevice(id: model.deviceID, name: model.localDeviceName,
                     platform: "ios", isSelf: true, online: true)
     }
 
@@ -471,12 +471,16 @@ private struct DeviceEditSheet: View {
                 }
                 Section {
                     LabeledContent {
-                        TextField(shown, text: $name).multilineTextAlignment(.trailing)
+                        TextField(device.isSelf ? AppModel.defaultDeviceName : shown, text: $name).multilineTextAlignment(.trailing)
                     } label: {
-                        Label("名字", systemImage: "pencil")
+                        Label(device.isSelf ? say("本机名称", "Device name") : say("名字", "Name"), systemImage: "pencil")
                     }
                 } footer: {
-                    Text("留空就用设备原本的名字")
+                    if device.isSelf {
+                        Text(say("用于连接请求和内置 Tailscale。留空使用系统提供的名称。", "Shown in connection requests and built-in Tailscale. Leave blank to use the name provided by iOS."))
+                    } else {
+                        Text("留空就用设备原本的名字")
+                    }
                 }
                 if !ips.isEmpty {
                     let builtinTS = device.isSelf && model.tailnet.running ? Set(model.tailnet.ips ?? []) : []
@@ -525,13 +529,17 @@ private struct DeviceEditSheet: View {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("保存") {
-                        if name != shown { model.rename(id: device.deviceID, to: name) }
+                        if device.isSelf {
+                            model.setLocalDeviceName(name)
+                        } else if name != shown {
+                            model.rename(id: device.deviceID, to: name)
+                        }
                         dismiss()
                     }
                 }
             }
         }
-        .onAppear { name = shown }
+        .onAppear { name = device.isSelf ? (model.computerNames[device.deviceID] ?? model.localNameOverride) : shown }
     }
 }
 

@@ -6,6 +6,7 @@ import SwiftUI
 /// permission. Computers on the same tailnet are found and reached through it.
 struct TailnetStatus: Codable, Equatable {
     struct Peer: Codable, Equatable, Identifiable {
+        var nodeID: String?
         var name: String = ""
         var dnsName: String?
         var os: String?
@@ -14,7 +15,7 @@ struct TailnetStatus: Codable, Equatable {
         /// "direct", "derp" (through a Tailscale relay) or nil before anything went to it.
         var path: String?
         var pathAddr: String?
-        var id: String { ips.first ?? name }
+        var id: String { nodeID.map { "ts:" + $0 } ?? ips.first ?? name }
     }
 
     /// off, starting, needs_login, running, error
@@ -23,6 +24,7 @@ struct TailnetStatus: Codable, Equatable {
     var authURL: String?
     var name: String?
     var dnsName: String?
+    var nodeName: String?
     var ips: [String]?
     var tailnet: String?
     var login: String?

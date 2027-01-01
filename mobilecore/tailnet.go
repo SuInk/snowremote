@@ -17,14 +17,23 @@ const EventTailnet = "tailnet"
 // ("" while another is being added).
 type TailnetEvent struct {
 	tailnet.Status
+	NodeName string            `json:"nodeName,omitempty"`
 	Accounts []tailnet.Account `json:"accounts"`
 	Active   string            `json:"active"`
 }
 
 func (c *Core) tailnetEvent(st tailnet.Status) TailnetEvent {
-	ev := TailnetEvent{Status: st}
+	ev := TailnetEvent{Status: st, NodeName: st.NodeName()}
 	ev.Accounts, ev.Active = c.tailnets.List()
 	return ev
+}
+
+// SetLocalDeviceName updates future connection requests and the built-in
+// node without signing out or interrupting existing remote sessions.
+func (c *Core) SetLocalDeviceName(name string) error {
+	c.store.SetDeviceName(name)
+	id := c.store.Identity()
+	return c.tailnets.SetHostname(tailnet.Hostname(id.DeviceName, id.DeviceID))
 }
 
 // TailnetStart runs this app's own Tailscale node (no Tailscale app or VPN needed), with the account

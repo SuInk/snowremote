@@ -127,12 +127,31 @@ func (a *Accounts) start() error {
 	return Start(Config{Dir: a.dir(acc.ID), Hostname: a.hostname, ControlURL: acc.ControlURL})
 }
 
+// SetHostname updates the active node in place. Other accounts pick up the
+// new name the next time they start, each with its original state directory.
+func (a *Accounts) SetHostname(hostname string) error {
+	a.run.Lock()
+	defer a.run.Unlock()
+	a.hostname = hostname
+	a.mu.Lock()
+	dir := a.dir(a.active)
+	a.mu.Unlock()
+	return renameRunning(dir, hostname)
+}
+
 // Add starts signing in to another account, at Headscale's controlURL or Tailscale's own (""). The one
 // in use is stopped meanwhile; Cancel goes back to it.
 func (a *Accounts) Add(controlURL string) error {
 	a.run.Lock()
 	defer a.run.Unlock()
+	controlURL = CleanControlURL(controlURL)
 	a.mu.Lock()
+	// A second click (or restoring a login after restart) must not delete the
+	// machine key while the browser is still authorizing it.
+	if i := a.indexLocked(a.active); i >= 0 && !a.list[i].SignedIn() && a.list[i].ControlURL == controlURL {
+		a.mu.Unlock()
+		return a.start()
+	}
 	if i := a.indexLocked(a.active); i >= 0 && a.list[i].SignedIn() {
 		a.back = a.active
 	}
@@ -144,7 +163,7 @@ func (a *Accounts) Add(controlURL string) error {
 	if len(a.list) > 0 {
 		id = newAccountID()
 	}
-	a.list = append(a.list, Account{ID: id, ControlURL: CleanControlURL(controlURL)})
+	a.list = append(a.list, Account{ID: id, ControlURL: controlURL})
 	a.active = id
 	a.saveLocked()
 	a.mu.Unlock()
@@ -206,11 +225,11 @@ func (a *Accounts) Remove(id string) error {
 	a.mu.Unlock()
 
 	if id != was {
-		_ = Start(Config{Dir: a.dir(id), Hostname: a.hostname, ControlURL: acc.ControlURL})
-		waitUp(signOutWait)
+		if err := Start(Config{Dir: a.dir(id), Hostname: a.hostname, ControlURL: acc.ControlURL}); err == nil {
+			waitUp(signOutWait)
+		}
 	}
-	err := Logout()
-	_ = os.RemoveAll(a.dir(id)) // also when its node wasn't running
+	err := logoutDir(a.dir(id))
 
 	a.mu.Lock()
 	a.list = slices.DeleteFunc(a.list, func(x Account) bool { return x.ID == id })
@@ -227,7 +246,12 @@ func (a *Accounts) Remove(id string) error {
 		a.back = ""
 	}
 	if a.active == "" { // the last one: ready for a first sign-in again
-		a.list, a.active = []Account{{ID: firstAccount}}, firstAccount
+		// Stay in the same slot and on the same control server. The next
+		// sign-in should reuse the machine, never the previous authorization.
+		a.list, a.active = []Account{{ID: id, ControlURL: acc.ControlURL}}, id
+	} else {
+		// A removed secondary slot will never be used again.
+		err = errors.Join(err, os.RemoveAll(a.dir(id)))
 	}
 	a.saveLocked()
 	a.mu.Unlock()

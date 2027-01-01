@@ -40,7 +40,7 @@ var tailnetDo = func(accts *tailnet.Accounts, op, arg string) error {
 
 func (a *App) tailnets() *tailnet.Accounts {
 	if a.tn.accounts == nil {
-		a.tn.accounts = tailnet.OpenAccounts(a.tailnetDir(), tailnet.Hostname(devname.Get()))
+		a.tn.accounts = tailnet.OpenAccounts(a.tailnetDir(), tailnet.Hostname(devname.Get(), a.authStore.Identity().DeviceID))
 	}
 	return a.tn.accounts
 }
@@ -84,7 +84,11 @@ func (a *App) changeTailnet(op, arg string) {
 		a.disconnectRemote() // it goes through the node that is about to change
 	}
 	a.tn.err, a.tn.adding, a.tn.wantLogin = "", op == "add", op == "add"
-	a.tn.opened = tailnet.Current().AuthURL // of the sign-in before, not the one to open
+	st := tailnet.Current()
+	a.tn.opened = st.AuthURL
+	if op == "add" && st.ControlURL == tailnet.CleanControlURL(arg) {
+		a.tn.opened = "" // Reopen the pending sign-in without making another node.
+	}
 	a.tn.page = nil
 	a.tn.addSeq++
 	switch seq := a.tn.addSeq; op {
@@ -357,17 +361,6 @@ func (a *App) renderTailnetAccount(c *ui.Context) {
 				a.tailnetSwitchRow(c, tr("启用内置 Tailscale"), tr("关掉后仍然保持登录"))
 			},
 		}
-		if a.settings.TailnetOn && len(a.tn.status.IPs) > 0 {
-			ip := a.tn.status.IPs[0]
-			rows = append(rows, func(c *ui.Context) {
-				macSettingRow(c, tr("这台电脑的地址"), ip, func() {
-					if macButton(c.Key("tn-self-ip-copy"), tr("复制"), false).Clicked() {
-						c.WriteClipboard(ip)
-						c.Toast(tr("已复制") + " " + ip)
-					}
-				})
-			})
-		}
 		prefsRows(c, rows...)
 		if x.Name != "" || x.Picture != "" {
 			from := "Tailscale"
@@ -378,6 +371,9 @@ func (a *App) renderTailnetAccount(c *ui.Context) {
 				FontSize(12).TextColor(t.TextMuted).Padding(0, 2)
 		}
 	})
+	if a.settings.TailnetOn && a.tn.status.State == tailnet.StateRunning {
+		renderLocalNode(c, a.tn.status, x.ControlURL != "")
+	}
 	if peers := onlinePeers(a.tn.status); a.settings.TailnetOn && len(peers) > 0 {
 		ui.Column(c).FillWidth().Gap(8).Children(func() {
 			sectionHeader(c, tr("在线的设备"), "")
@@ -389,6 +385,42 @@ func (a *App) renderTailnetAccount(c *ui.Context) {
 			a.tn.askOpen = true
 		}
 		ui.Text(c, tr("要换一个账号，先退出再登录。")).FontSize(12).TextColor(t.TextMuted).Padding(0, 2)
+	})
+}
+
+func renderLocalNode(c *ui.Context, st tailnet.Status, selfHosted bool) {
+	name := st.NodeName()
+	if name == "" && len(st.IPs) == 0 {
+		return
+	}
+	ui.Column(c).FillWidth().Gap(8).Children(func() {
+		sectionHeader(c, tr("本机节点"), "")
+		groupedCard(c, func() {
+			row := func(key, value, label string) {
+				ui.Row(c).FillWidth().MinHeight(44).Padding(8, 16).Gap(12).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, value).FontSize(13).Grow(1).MinWidth(0)
+					if macButton(c.Key(key), label, false).Clicked() {
+						c.WriteClipboard(value)
+						c.Toast(tr("已复制") + " " + value)
+					}
+				})
+			}
+			if name != "" {
+				row("tn-self-name-copy", name, tr("复制名称"))
+			}
+			if len(st.IPs) > 0 {
+				if name != "" {
+					macRowDivider(c)
+				}
+				row("tn-self-ip-copy", st.IPs[0], tr("复制 IP"))
+			}
+		})
+		service := "Tailscale"
+		if selfHosted {
+			service = "Headscale"
+		}
+		ui.Text(c, fmt.Sprintf(tr("在 %s 管理后台用名称或 IP 查找本机。"), service)).
+			FontSize(12).TextColor(c.Theme().TextMuted).Padding(0, 2)
 	})
 }
 

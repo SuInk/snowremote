@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -247,6 +248,7 @@ private fun MyDevicesPage(model: AppModel, close: () -> Unit) {
     val acct = model.group
     var editingComputer by remember { mutableStateOf<Computer?>(null) }
     var removing by remember { mutableStateOf<GroupDevice?>(null) }
+    var editingName by remember { mutableStateOf(false) }
     val local = GroupDevice(model.deviceId, model.deviceName(), "android", isSelf = true, online = true)
     val computersById = model.computers.first.associateBy { it.id }
     val baseLinked = model.linkedDevices
@@ -322,7 +324,7 @@ private fun MyDevicesPage(model: AppModel, close: () -> Unit) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.fillMaxWidth().heightIn(min = 72.dp)
-                                .clickable { if (pc != null) editingComputer = pc else menu = true }
+                                .clickable { if (d.isSelf) editingName = true else if (pc != null) editingComputer = pc else menu = true }
                                 .padding(start = 16.dp, top = 8.dp, bottom = 8.dp),
                         ) {
                             val icon = when (d.platform) {
@@ -346,6 +348,7 @@ private fun MyDevicesPage(model: AppModel, close: () -> Unit) {
                             Box {
                                 IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "$title 的更多操作", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
                                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                                    if (d.isSelf) DropdownMenuItem(text = { Text(say("本机名称", "Device name")) }, onClick = { menu = false; editingName = true })
                                     if (pc != null) DropdownMenuItem(text = { Text("编辑") }, onClick = { menu = false; editingComputer = pc })
                                     ips.forEach { ip ->
                                         val suffix = when {
@@ -444,6 +447,22 @@ private fun MyDevicesPage(model: AppModel, close: () -> Unit) {
         "headscale" -> HeadscaleSignInPage(model) { netSubPage = null }
         "wireguard" -> WireGuardPage(model) { netSubPage = null }
         "address" -> OtherNetworkPage(model) { netSubPage = null }
+    }
+    if (editingName) {
+        var draft by remember { mutableStateOf(model.localNameOverride) }
+        AlertDialog(
+            onDismissRequest = { editingName = false },
+            title = { Text(say("本机名称", "Device name")) },
+            text = {
+                OutlinedTextField(
+                    value = draft, onValueChange = { if (it.length <= 64) draft = it },
+                    singleLine = true, placeholder = { Text(model.defaultDeviceName) },
+                    supportingText = { Text(say("用于连接请求和内置 Tailscale。留空使用系统提供的名称。", "Shown in connection requests and built-in Tailscale. Leave blank to use the system name.")) },
+                )
+            },
+            confirmButton = { TextButton(onClick = { model.setLocalDeviceName(draft); editingName = false }) { Text(say("保存", "Save")) } },
+            dismissButton = { TextButton(onClick = { editingName = false }) { Text(say("取消", "Cancel")) } },
+        )
     }
     editingComputer?.let { c -> ComputerEditPage(model, c) { editingComputer = null } }
     removing?.let { d ->

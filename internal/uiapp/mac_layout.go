@@ -112,6 +112,7 @@ func (a *App) selfStatus(c *ui.Context) (string, ui.Color) {
 // myPhone is a phone in 我的设备: paired with this computer, or connected here.
 type myPhone struct {
 	id, name, status string
+	tailnetIP        string
 	on               bool
 	paired           bool // remembered by this computer's host: it can be forgotten
 }
@@ -125,6 +126,10 @@ func (p myPhone) col(t *ui.Theme) ui.Color {
 
 // myPhones are the devices paired with this computer, then the others connected here; connected first.
 func (a *App) myPhones() []myPhone {
+	return a.phonesWithPeers(tailnet.Current().Peers)
+}
+
+func (a *App) phonesWithPeers(peers []tailnet.Peer) []myPhone {
 	active := map[string]bool{}
 	if a.localHost != nil {
 		for _, cl := range a.localHost.ActiveClients() {
@@ -139,7 +144,8 @@ func (a *App) myPhones() []myPhone {
 		seen[sc.id] = true
 		seenName[norm(sc.name)] = true
 	}
-	for _, d := range a.linkedDevices() {
+	linked := a.linkedDevices()
+	for _, d := range linked {
 		if d.IsSelf || d.isComputer() {
 			seen[d.DeviceID] = true
 			if d.DeviceName != "" {
@@ -149,7 +155,7 @@ func (a *App) myPhones() []myPhone {
 	}
 	var out []myPhone
 	add := func(id, name, idle string, paired bool) {
-		if seen[id] || (strings.HasPrefix(id, "ts:") && name != "" && seenName[norm(name)]) {
+		if seen[id] {
 			return
 		}
 		seen[id] = true
@@ -165,7 +171,7 @@ func (a *App) myPhones() []myPhone {
 		}
 		out = append(out, p)
 	}
-	for _, d := range a.linkedDevices() {
+	for _, d := range linked {
 		if !d.IsSelf && !d.isComputer() {
 			sub := tr("手机")
 			if ago := offlineAgoText(d.LastSeen); ago != "" {
@@ -174,32 +180,56 @@ func (a *App) myPhones() []myPhone {
 			add(d.DeviceID, firstNonEmpty(d.DeviceName, tr("手机")), sub, false)
 		}
 	}
-	if st := tailnet.Current(); len(st.Peers) > 0 {
-		for _, p := range st.Peers {
-			osLow := strings.ToLower(strings.TrimSpace(p.OS))
-			if osLow != "ios" && osLow != "ipados" && osLow != "android" && !isPhoneName(p.Name) {
-				continue
-			}
-			id := "ts:" + p.Name
-			if len(p.IPs) > 0 {
-				id = "ts:" + p.IPs[0]
-			}
-			sub := tr("离线") + " · Tailscale"
-			if p.Online {
-				sub = tr("在线") + " · Tailscale"
-			}
-			add(id, p.Name, sub, false)
-			if p.Online && len(out) > 0 && out[len(out)-1].id == id {
-				out[len(out)-1].on = true
-			}
-		}
-	}
 	if a.localHost != nil {
 		for _, p := range a.localHost.TrustedPeers() {
 			add(p.DeviceID, p.DeviceName, tr("已配对"), true)
 		}
 		for _, cl := range a.localHost.ActiveClients() {
 			add(cl.DeviceID, cl.DeviceName, "", false)
+		}
+	}
+	// Prefer an authenticated, named row over a duplicate network listing.
+	// A peer's self-reported tag never grants trust or selects a chat target.
+	if len(peers) > 0 {
+		known := make(map[string]bool, len(seen))
+		for id := range seen {
+			if id != "" {
+				known[tailnet.DeviceTag(id)] = true
+			}
+		}
+		byTag := map[string]int{}
+		for _, peer := range peers {
+			osLow := strings.ToLower(strings.TrimSpace(peer.OS))
+			if osLow != "ios" && osLow != "ipados" && osLow != "android" && !isPhoneName(peer.Name) {
+				continue
+			}
+			tag := tailnet.HostnameTag(peer.Name)
+			if known[tag] || (tag == "" && peer.NodeID == "" && seenName[norm(peer.Name)]) {
+				continue
+			}
+			ip := ""
+			if len(peer.IPs) > 0 {
+				ip = peer.IPs[0]
+			}
+			id := "ts:" + firstNonEmpty(peer.NodeID, ip, peer.Name)
+			if seen[id] {
+				continue
+			}
+			seen[id] = true
+			p := myPhone{id: id, name: firstNonEmpty(peer.Name, tr("未命名设备")), tailnetIP: ip, on: peer.Online, status: tr("离线") + " · Tailscale"}
+			if peer.Online {
+				p.status = tr("在线") + " · Tailscale"
+			}
+			if tag != "" {
+				if idx, ok := byTag[tag]; ok {
+					if p.on && !out[idx].on {
+						out[idx] = p
+					}
+					continue
+				}
+				byTag[tag] = len(out)
+			}
+			out = append(out, p)
 		}
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].on && !out[j].on })

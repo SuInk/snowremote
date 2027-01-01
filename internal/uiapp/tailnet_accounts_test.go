@@ -42,7 +42,7 @@ func TestDesktopTailnetAccount(t *testing.T) {
 	}
 	account(`{"id":"1","login":"ming@example.com","name":"小明"}`)
 	a.settings.TailnetOn, a.settings.TailnetLogin = true, "ming@example.com"
-	a.tn.status = tailnet.Status{State: tailnet.StateRunning, Peers: []tailnet.Peer{
+	a.tn.status = tailnet.Status{State: tailnet.StateRunning, Name: "snowremote-studio-a3f821", DNSName: "studio-2.example.ts.net", IPs: []string{"100.64.0.1"}, Peers: []tailnet.Peer{
 		{Name: "studio", IPs: []string{"100.64.0.2"}, Online: true, Path: "direct"},
 		{Name: "phone", IPs: []string{"100.64.0.3"}, Online: true, Path: "derp"}}}
 	a.page, a.prefsSub = navPreferences, "account"
@@ -86,7 +86,21 @@ func TestDesktopTailnetAccount(t *testing.T) {
 	see("小明", "2 台在线")
 	click("小明")
 	see("ming@example.com", "Tailscale 官方", "studio", "直连", "中继", "退出这个账号", "要换一个账号，先退出再登录。")
+	see("本机节点", "studio-2", "100.64.0.1", "在 Tailscale 管理后台用名称或 IP 查找本机。")
 	snap(t, tt, "desktop_tailnet_account.png")
+	for label, want := range map[string]string{"复制名称": "studio-2", "复制 IP": "100.64.0.1"} {
+		click(label)
+		if got := tt.Clipboard(); got != want {
+			t.Fatalf("%s copied %q, want %q", label, got, want)
+		}
+	}
+	a.settings.TailnetOn = false
+	tt.Frame()
+	if tt.HasText("本机节点") {
+		t.Fatal("showing a disabled node")
+	}
+	a.settings.TailnetOn = true
+	tt.Frame()
 	click("退出这个账号")
 	see("退出这个 Tailscale 账号？")
 	if len(did) > 0 {
@@ -146,5 +160,26 @@ func TestUpdateButton(t *testing.T) {
 		if tt.Frame(); clicks != i+1 {
 			t.Fatalf("%s: %d clicks", want, clicks)
 		}
+	}
+}
+
+func TestLocalNodeHeadscale(t *testing.T) {
+	defer english.Store(english.Swap(true))
+	st := tailnet.Status{State: tailnet.StateRunning, Name: tailnet.Hostname("a-long-device-name-for-the-office-laptop", "test-device"), IPs: []string{"100.64.0.2"}}
+	tt := ui.NewTesterWith(func(c *ui.Context) {
+		renderLocalNode(c, st, true)
+	}, 360, 250, ui.TesterOptions{})
+	tt.SetScale(2)
+	tt.Frame()
+	if !tt.HasText("Find this device by name or IP in the Headscale admin console.") {
+		t.Fatalf("unexpected note: %v", tt.Texts())
+	}
+	snap(t, tt, "desktop_tailnet_node_en.png")
+	if err := tt.Click("Copy Name"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if tt.Clipboard() != st.Name {
+		t.Fatalf("incomplete hostname: %q", tt.Clipboard())
 	}
 }
