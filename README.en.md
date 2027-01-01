@@ -45,6 +45,7 @@ When Claude Code or Codex pauses for approval, pick up the same session on your 
 | --- | --- |
 | A long-running task is still going after you step away | Open the same persistent SnowRemote terminal on your phone to check output, type commands, or reply by voice. Brief network drops keep the process alive. |
 | Only need your editor | Pick a single app window on supported hosts, or switch back to the full desktop—fitted cleanly to a portrait phone screen. |
+| Control a computer with a Mac trackpad | Scroll with two fingers or pinch to zoom the remote app using its keyboard shortcuts. Click the remote view to use macOS “Swipe between pages” for back and forward. In VNC/RDP, pinch to enlarge the view up to 2×, then slide two fingers to pan. |
 | Control Windows from Android | Slide two fingers to scroll even when zoomed in. Turn on the privacy screen from More and press `Ctrl+Shift+F11` on the PC to dismiss it. Choose Mic to share live audio with Windows apps using VB-CABLE. |
 | Just changed a web page and want to test on mobile | Forward your computer's local dev port to your phone and open it in the mobile browser. |
 | Working across two computers | Put two computers in split view, tap either side to type, and keep sessions alive when switching. |

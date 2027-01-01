@@ -27,6 +27,7 @@ import (
 // desktopStreamState lives on App.
 type desktopStreamState struct {
 	deskZoomState
+	dsPinch           pinchSteps
 	dsFocus           bool    // give the picture the keyboard on the next frame
 	dsButton          int     // the mouse button held over the picture, plus one; 0 when none
 	dsClicks          int     // the click count of that press
@@ -769,6 +770,45 @@ func (a *App) renderDesktopStream(c *ui.Context) {
 	})
 }
 
+// AppKit sends incremental scale factors. Accumulate in log space so
+// spreading and pinching by reciprocal factors produce equal step counts.
+type pinchSteps struct {
+	last      time.Time
+	remainder float64
+}
+
+func (p *pinchSteps) take(ev ui.InputEvent) int {
+	const step = 0.14 // about 15% per shortcut
+	if ev.Scale <= 0 || ev.Scale == 1 {
+		return 0
+	}
+	delta := math.Log(float64(ev.Scale))
+	if ev.Time.Sub(p.last) > 300*time.Millisecond || delta*p.remainder < 0 {
+		p.remainder = 0
+	}
+	p.last = ev.Time
+	p.remainder += delta
+	n := int(p.remainder / step)
+	p.remainder -= float64(n) * step
+	return min(4, max(-4, n)) // cap bursts from a single event
+}
+
+// macOS page swipes arrive as Back and Forward, separate from horizontal scrolling.
+func pageShortcut(key ui.Key, pc bool) protocol.InputEvent {
+	k, mod := "bracketleft", "cmd"
+	if pc {
+		k, mod = "left", "alt"
+	}
+	if key == ui.KeyForward {
+		if pc {
+			k = "right"
+		} else {
+			k = "bracketright"
+		}
+	}
+	return protocol.InputEvent{Kind: protocol.InputKeyShortcut, Key: k, Modifiers: []string{mod}}
+}
+
 // desktopStreamInput sends the picture's input to the window; it reports whether it took ev.
 // w×h is the picture's box, fw×fh the frame drawn in it (contained).
 func (a *App) desktopStreamInput(ev ui.InputEvent, winID uint32, w, h float32, fw, fh int) bool {
@@ -814,6 +854,19 @@ func (a *App) desktopStreamInput(ev ui.InputEvent, winID uint32, w, h float32, f
 		send(protocol.InputEvent{Kind: protocol.InputMouseUp, RX: rx, RY: ry, Button: a.dsButton - 1, ClickCount: a.dsClicks, Modifiers: a.remoteMods(ev.Mods)})
 		a.dsButton, a.dsClicks = 0, 0
 		return true
+	case ui.InputZoom:
+		if _, _, inside := mapContainedCoords(ev.X, ev.Y, w, h, fw, fh); !inside || a.dsButton != 0 {
+			return false
+		}
+		n := a.dsPinch.take(ev)
+		key := "equal"
+		if n < 0 {
+			key, n = "minus", -n
+		}
+		for range n {
+			send(protocol.InputEvent{Kind: protocol.InputKeyShortcut, Key: key, Modifiers: []string{"cmd"}})
+		}
+		return true
 	case ui.InputScroll:
 		rx, ry, inside := mapContainedCoords(ev.X, ev.Y, w, h, fw, fh)
 		if !inside {
@@ -823,6 +876,10 @@ func (a *App) desktopStreamInput(ev ui.InputEvent, winID uint32, w, h float32, f
 		send(protocol.InputEvent{Kind: protocol.InputMouseScroll, RX: rx, RY: ry, DeltaX: dx, DeltaY: dy, Modifiers: a.remoteMods(ev.Mods)})
 		return true
 	case ui.InputKeyDown:
+		if localOS == "darwin" && (ev.Key == ui.KeyBack || ev.Key == ui.KeyForward) {
+			send(pageShortcut(ev.Key, pcKeys(a.snapshot.Host.OS)))
+			return true
+		}
 		mods := a.remoteMods(ev.Mods)
 		if name, ok := specialKeyName(ev.Key); ok {
 			if a.dsKeysDown == nil {
@@ -888,6 +945,7 @@ func (a *App) releaseDesktopInput() {
 			_ = a.conn.SendInput(protocol.InputEvent{WindowID: id, Kind: protocol.InputKeyUp, Key: k})
 		}
 	}
+	a.dsPinch = pinchSteps{}
 	a.dsButton, a.dsClicks, a.dsKeysDown, a.dsCompose = 0, 0, nil, ""
 }
 
