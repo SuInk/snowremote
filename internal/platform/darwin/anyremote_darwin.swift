@@ -5507,3 +5507,22 @@ public func ar_phone_mic_close() {
     DefaultMicrophone.giveBack()
     phoneMic = nil
 }
+
+/// Shows or hides the standard red/yellow/green traffic-light buttons of an NSWindow.
+/// Used by windowed auto-hide top-bar mode so the buttons vanish with the bar and return on hover.
+@_cdecl("ar_set_window_buttons_hidden")
+public func ar_set_window_buttons_hidden(_ winPtr: UInt, _ hidden: Int32) {
+    guard winPtr != 0, let raw = UnsafeRawPointer(bitPattern: winPtr) else { return }
+    let win = Unmanaged<NSWindow>.fromOpaque(raw).takeUnretainedValue()
+    let hide = hidden != 0
+    let apply = {
+        win.standardWindowButton(.closeButton)?.isHidden = hide
+        win.standardWindowButton(.miniaturizeButton)?.isHidden = hide
+        win.standardWindowButton(.zoomButton)?.isHidden = hide
+    }
+    if Thread.isMainThread {
+        apply()
+    } else {
+        DispatchQueue.main.async(execute: apply)
+    }
+}

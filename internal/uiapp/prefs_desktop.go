@@ -161,7 +161,17 @@ func (a *App) renderGeneralPrefs(c *ui.Context) {
 	}
 	prefsRows(c, rows...)
 	a.renderPermsMissing(c)
+	prefsSection(c, tr("远程画面"), func() { prefsRows(c, a.autoHideStreamBarRow) })
 	prefsSection(c, tr("启动和语言"), func() { prefsRows(c, a.loginRow, a.stayRow, a.languageRow) })
+}
+
+func (a *App) autoHideStreamBarRow(c *ui.Context) {
+	macSettingRow(c, tr("窗口模式自动隐藏顶栏"), tr("远程画面铺满整个窗口，鼠标移到顶边时再浮出工具条。"), func() {
+		on := a.settings.AutoHideStreamBar
+		if macSwitch(c.Key("pref-autohide-bar"), &on).Label(tr("窗口模式自动隐藏顶栏")).Changed() {
+			a.setAutoHideStreamBar(on)
+		}
+	})
 }
 
 // renderConnectPrefs is 设备连接: what a device that connects may do, and which ones did.

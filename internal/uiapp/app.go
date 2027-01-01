@@ -907,6 +907,7 @@ func (a *App) refreshPermissionsUI() {
 		a.awaitingScreenGrant = false
 		a.errorBanner = ""
 		a.syncStreamCodec(a.conn)
+		a.syncDesktopDisplayFit(a.conn)
 		fps, maxW, qual, adaptive, _, _ := a.presetParams()
 		_ = a.conn.StartWindowStreamEx(a.activeWindow.WindowID, fps, a.effectiveStreamMaxW(maxW), qual, a.effectiveShowCursor(), adaptive)
 	}
@@ -1610,6 +1611,7 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 							a.unlockInProgress = false
 							if a.mode == modeWindowStream && a.activeWindow != nil && a.conn != nil {
 								a.syncStreamCodec(a.conn)
+								a.syncDesktopDisplayFit(a.conn)
 								fps, maxW, qual, adaptive, _, _ := a.presetParams()
 								_ = a.conn.StartWindowStreamEx(a.activeWindow.WindowID, fps, a.effectiveStreamMaxW(maxW), qual, a.effectiveShowCursor(), adaptive)
 							}
@@ -1951,6 +1953,7 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 					a.activeWindow = &resumedWin
 					a.vdec.Reset()
 					a.syncStreamCodec(cli)
+					a.syncDesktopDisplayFit(cli)
 					fps, maxW, qual, adaptive, _, _ := a.presetParams()
 					_ = cli.StartWindowStreamEx(resumedWin.WindowID, fps, a.effectiveStreamMaxW(maxW), qual, a.effectiveShowCursor(), adaptive)
 				}
@@ -2421,6 +2424,7 @@ func (a *App) openWindowStream(win protocol.WindowInfo) {
 	maxW = a.effectiveStreamMaxW(maxW)
 	a.vdec.Reset()
 	a.syncStreamCodec(a.conn)
+	a.syncDesktopDisplayFit(a.conn)
 	_ = a.conn.FocusWindow(win.WindowID)
 	_ = a.conn.StartWindowStreamEx(win.WindowID, fps, maxW, qual, a.effectiveShowCursor(), adaptive)
 	a.claimSound()
@@ -2432,7 +2436,9 @@ func (a *App) pushStreamSettings() {
 	}
 	fps, maxW, qual, adaptive, _, _ := a.presetParams()
 	maxW = a.effectiveStreamMaxW(maxW)
-	if _, codecChanged := a.syncStreamCodec(a.conn); codecChanged {
+	_, codecChanged := a.syncStreamCodec(a.conn)
+	fitRestart := a.syncDesktopDisplayFit(a.conn)
+	if codecChanged || fitRestart {
 		a.vdec.Reset()
 		_ = a.conn.StartWindowStreamEx(a.activeWindow.WindowID, fps, maxW, qual, a.effectiveShowCursor(), adaptive)
 		return

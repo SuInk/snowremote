@@ -442,6 +442,38 @@ func (a *App) InstallAppMenuBar() {
 					},
 				},
 				{Type: mygo.MenuItemSeparator},
+				{
+					Label: tr("屏幕：跟随被控"),
+					Click: func(_ *mygo.MenuItem, w *mygo.Window) {
+						a := a.shownIn(w)
+						a.runUI(func() { a.setDesktopFitMode(desktopFitRemote) })
+					},
+				},
+				{
+					Label: tr("屏幕：跟随本机"),
+					Click: func(_ *mygo.MenuItem, w *mygo.Window) {
+						a := a.shownIn(w)
+						a.runUI(func() { a.setDesktopFitMode(desktopFitLocal) })
+					},
+				},
+				{
+					Label: tr("屏幕：自定义分辨率…"),
+					Click: func(_ *mygo.MenuItem, w *mygo.Window) {
+						a := a.shownIn(w)
+						a.runUI(func() { a.openCustomResDialog() })
+					},
+				},
+				{Type: mygo.MenuItemSeparator},
+				{
+					Label: tr("切换窗口模式自动隐藏顶栏"),
+					Click: func(_ *mygo.MenuItem, w *mygo.Window) {
+						a := a.shownIn(w)
+						a.runUI(func() {
+							a.setAutoHideStreamBar(!a.settings.AutoHideStreamBar)
+						})
+					},
+				},
+				{Type: mygo.MenuItemSeparator},
 				{Role: mygo.RoleToggleFullScreen},
 			},
 		},

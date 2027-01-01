@@ -5,12 +5,14 @@ import (
 	"math"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	"anyremote/internal/clientconn"
 	"anyremote/internal/permissionflow"
 	"anyremote/internal/platform"
 	"anyremote/internal/protocol"
@@ -52,20 +54,263 @@ type desktopStreamState struct {
 	viewerFrameFitted bool      // viewer window has been sized to the live decoded frame's exact aspect ratio
 	stagePhysW        int       // current physical pixel width of the stream stage on the local monitor
 	stagePhysH        int       // current physical pixel height of the stream stage on the local monitor
+	stageLogicalW     int       // current logical point width of the stream stage
+	stageLogicalH     int       // current logical point height of the stream stage
 	sentPictureW      int       // picture width used for the last stream size request
+	lastFitW          int       // last display fit width sent to host (0 = remote native)
+	lastFitH          int       // last display fit height sent to host
 	stageResizeSeq    uint64    // debounce generation for window-resize stream resolution updates
 
-	// True fullscreen stream state (auto-hides top bar so remote screen fills 100% of display 1:1)
-	fsTest      bool    // simulates win.IsFullScreen() in headless UI tests
-	wasStreamFS bool    // previous frame's isStreamFullScreen() state
-	fsBarShown  bool    // whether the floating overlay bar is revealed at the top edge
-	fsPointerY  float32 // latest pointer Y in window/stage DIPs while streaming
-	fsFrameSeq  uint64  // incremented each fullscreen overlay frame
-	fsMenuSeq   uint64  // set to fsFrameSeq whenever a bar popover menu is open
+	// Custom resolution dialog state (屏幕 › 自定义分辨率…)
+	customResOpen    bool
+	customResW       string
+	customResH       string
+	customResErr     string
+	customResFocused bool
+
+	// Auto-hidden stream bar state (fullscreen, or windowed when AutoHideStreamBar is enabled)
+	fsTest             bool    // simulates win.IsFullScreen() in headless UI tests
+	wasStreamBarHidden bool    // previous frame's isStreamBarAutoHidden() state
+	winButtonsHidden   bool    // cached macOS traffic-light visibility state
+	fsBarShown         bool    // whether the overlay bar is revealed at the top edge
+	fsPointerY         float32 // latest pointer Y in window/stage DIPs while streaming
+	fsFrameSeq         uint64  // incremented each overlay frame
+	fsMenuSeq          uint64  // set to fsFrameSeq whenever a bar popover menu is open
+}
+
+func (a *App) setAutoHideStreamBar(on bool) {
+	if a.settings.AutoHideStreamBar == on {
+		return
+	}
+	a.settings.AutoHideStreamBar = on
+	a.saveSettings()
+	// Also sync any open beside viewer windows and snap their height to remove/add the 34pt bar.
+	for _, v := range openViewers() {
+		v.settings.AutoHideStreamBar = on
+		if v.streamBitmap != nil {
+			fw, fh := v.streamBitmap.Size()
+			v.fitViewerWindow(float64(fw), float64(fh), false)
+		}
+	}
+	if a.viewer && a.streamBitmap != nil {
+		fw, fh := a.streamBitmap.Size()
+		a.fitViewerWindow(float64(fw), float64(fh), false)
+	}
+}
+
+const (
+	desktopFitRemote = "remote"
+	desktopFitLocal  = "local"
+	desktopFitCustom = "custom"
+)
+
+// fitLocalScreenPoints converts a local stage's logical point size into a host virtual screen
+// resolution within [560..1920] while preserving the exact aspect ratio (e.g. 2560×1440 → 1920×1080).
+func fitLocalScreenPoints(w, h int) (int, int) {
+	if w <= 0 || h <= 0 {
+		return 0, 0
+	}
+	const maxSide = 1920.0
+	fw, fh := float64(w), float64(h)
+	if m := max(fw, fh); m > maxSide {
+		scale := maxSide / m
+		fw *= scale
+		fh *= scale
+	}
+	return platform.ExactScreenSize(int(math.Round(fw)), int(math.Round(fh)))
+}
+
+func (a *App) desktopFitMode() string {
+	switch a.settings.DesktopFitMode {
+	case desktopFitLocal, desktopFitCustom:
+		return a.settings.DesktopFitMode
+	default:
+		return desktopFitRemote
+	}
+}
+
+func (a *App) desktopCustomSize() (int, int) {
+	w, h := a.settings.DesktopCustomW, a.settings.DesktopCustomH
+	if w <= 0 || h <= 0 {
+		w, h = 1920, 1080
+	}
+	return platform.ExactScreenSize(w, h)
+}
+
+func (a *App) desiredDesktopFit() (int, int) {
+	switch a.desktopFitMode() {
+	case desktopFitLocal:
+		w, h := a.stageLogicalW, a.stageLogicalH
+		if (w < 320 || h < 200) && a.win != nil {
+			cw, ch := a.win.ContentSize()
+			if !a.viewer && a.sideShown() {
+				cw -= int(math.Round(float64(a.sideWidth(float32(cw)))))
+			}
+			if !a.isStreamBarAutoHidden() {
+				barH := 44
+				if a.viewer {
+					barH = ViewerBarHeight
+				}
+				ch -= barH
+			}
+			w, h = cw, ch
+		}
+		if w < 320 || h < 200 {
+			return 0, 0
+		}
+		return fitLocalScreenPoints(w, h)
+	case desktopFitCustom:
+		return a.desktopCustomSize()
+	default:
+		return 0, 0
+	}
+}
+
+// syncDesktopDisplayFit applies the active desktop screen mode (remote / local / custom) to cli.
+// It reports needsRestart when switching between native remote display (0) and virtual screen (>0),
+// because the host creates or tears down its virtual display on MsgStartWindowStream.
+func (a *App) syncDesktopDisplayFit(cli *clientconn.Client) (needsRestart bool) {
+	if cli == nil {
+		return false
+	}
+	w, h := 0, 0
+	if a.activeWindow != nil && protocol.IsDisplayStream(a.activeWindow.WindowID) {
+		w, h = a.desiredDesktopFit()
+	}
+	cli.SetDisplaySize(w, h)
+	wasZero := a.lastFitW == 0 || a.lastFitH == 0
+	nowZero := w == 0 || h == 0
+	needsRestart = wasZero != nowZero
+	a.lastFitW, a.lastFitH = w, h
+	return needsRestart
+}
+
+func (a *App) applyDesktopFit() {
+	mode := a.desktopFitMode()
+	a.settings.AutoFitRemoteWin = mode == desktopFitLocal
+	a.lastAutoFitW, a.lastAutoFitH = 0, 0
+	if a.conn == nil || a.activeWindow == nil {
+		return
+	}
+	if protocol.IsDisplayStream(a.activeWindow.WindowID) {
+		a.viewerFrameFitted = false
+		a.pushStreamSettings()
+		return
+	}
+	if mode == desktopFitCustom {
+		cw, ch := a.desktopCustomSize()
+		_ = a.conn.ResizeWindow(a.activeWindow.WindowID, float64(cw), float64(ch))
+	}
+}
+
+func (a *App) setDesktopFitMode(mode string) {
+	switch mode {
+	case desktopFitLocal, desktopFitCustom:
+	default:
+		mode = desktopFitRemote
+	}
+	a.settings.DesktopFitMode = mode
+	a.settings.AutoFitRemoteWin = mode == desktopFitLocal
+	a.saveSettings()
+	for _, v := range openViewers() {
+		v.settings.DesktopFitMode = mode
+		v.applyDesktopFit()
+	}
+	a.applyDesktopFit()
+}
+
+func (a *App) setDesktopCustomResolution(w, h int) {
+	cw, ch := platform.ExactScreenSize(w, h)
+	if cw <= 0 || ch <= 0 {
+		return
+	}
+	a.settings.DesktopCustomW = cw
+	a.settings.DesktopCustomH = ch
+	a.settings.DesktopFitMode = desktopFitCustom
+	a.settings.AutoFitRemoteWin = false
+	a.saveSettings()
+	for _, v := range openViewers() {
+		v.settings.DesktopCustomW = cw
+		v.settings.DesktopCustomH = ch
+		v.settings.DesktopFitMode = desktopFitCustom
+		v.applyDesktopFit()
+	}
+	a.applyDesktopFit()
+}
+
+func (a *App) openCustomResDialog() {
+	cw, ch := a.desktopCustomSize()
+	a.customResW = strconv.Itoa(cw)
+	a.customResH = strconv.Itoa(ch)
+	a.customResErr = ""
+	a.customResFocused = false
+	a.customResOpen = true
+}
+
+func (a *App) renderCustomResDialog(c *ui.Context) {
+	apply := func() {
+		w, errW := strconv.Atoi(strings.TrimSpace(a.customResW))
+		h, errH := strconv.Atoi(strings.TrimSpace(a.customResH))
+		if errW != nil || errH != nil || w < 560 || w > 1920 || h < 560 || h > 1920 {
+			a.customResErr = tr("请输入 560–1920 之间的逻辑分辨率。")
+			return
+		}
+		a.customResOpen = false
+		a.customResErr = ""
+		a.setDesktopCustomResolution(w, h)
+	}
+	macDialog(c, &a.customResOpen, tr("自定义分辨率"),
+		tr("设置远端虚拟屏或窗口的逻辑分辨率（560–1920，Retina 屏自动 2× 输出）。"), func() {
+			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+				wField := macField(c, ui.TextInput(c.Key("custom-res-w"), &a.customResW).
+					Label(tr("宽度")).Autocorrect(false)).Grow(1).Basis(0)
+				if !a.customResFocused {
+					wField.Focus().SetTextSelection(0, len(a.customResW))
+					a.customResFocused = true
+				}
+				ui.Text(c, "×").FontSize(14).TextColor(c.Theme().TextMuted)
+				hField := macField(c, ui.TextInput(c.Key("custom-res-h"), &a.customResH).
+					Label(tr("高度")).Autocorrect(false)).Grow(1).Basis(0)
+				if wField.Submitted() || hField.Submitted() {
+					apply()
+				}
+			})
+			if a.customResErr != "" {
+				ui.Text(c, a.customResErr).FontSize(12).TextColor(c.Theme().Danger)
+			}
+			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Spacer(c)
+				if macButton(c.Key("custom-res-cancel"), tr("取消"), false).Clicked() {
+					a.customResOpen = false
+				}
+				if macButton(c.Key("custom-res-apply"), tr("应用"), true).Clicked() {
+					apply()
+				}
+			})
+		})
+}
+
+func (a *App) syncWindowButtonsHidden() {
+	want := a.mode == modeWindowStream &&
+		!a.isStreamFullScreen() &&
+		a.settings.AutoHideStreamBar &&
+		!a.fsBarShown &&
+		a.streamBitmap != nil
+	if want == a.winButtonsHidden {
+		return
+	}
+	a.winButtonsHidden = want
+	if a.win != nil {
+		platform.SetWindowButtonsHidden(a.win.NativeHandle(), want)
+	}
 }
 
 func (a *App) isStreamFullScreen() bool {
 	return a.mode == modeWindowStream && (a.fsTest || a.win != nil && a.win.IsFullScreen())
+}
+
+func (a *App) isStreamBarAutoHidden() bool {
+	return a.mode == modeWindowStream && (a.isStreamFullScreen() || a.settings.AutoHideStreamBar)
 }
 
 func (a *App) toggleStreamFullScreen() {
@@ -76,15 +321,15 @@ func (a *App) toggleStreamFullScreen() {
 	a.fsTest = !a.fsTest
 }
 
-func (a *App) syncStreamFullScreenState() {
-	fs := a.isStreamFullScreen()
-	if fs && !a.wasStreamFS {
+func (a *App) syncStreamBarOverlayState() {
+	hidden := a.isStreamBarAutoHidden()
+	if hidden && !a.wasStreamBarHidden {
 		a.fsBarShown = false
 		a.fsPointerY = 9999
-	} else if !fs && a.wasStreamFS {
+	} else if !hidden && a.wasStreamBarHidden {
 		a.fsBarShown = false
 	}
-	a.wasStreamFS = fs
+	a.wasStreamBarHidden = hidden
 }
 
 // localDisplayScale returns the physical pixel backing scale (1.0 on 1x QHD monitors, 2.0 on Retina)
@@ -122,7 +367,7 @@ func (a *App) computeInitialStagePhysW(win protocol.WindowInfo) int {
 	}
 	a.stagePhysW = int(math.Round(float64(cw) * sc))
 	a.stagePhysH = 0
-	if a.isStreamFullScreen() && ch >= 200 {
+	if a.isStreamBarAutoHidden() && ch >= 200 {
 		a.stagePhysH = int(math.Round(float64(ch) * sc))
 	} else if ch >= ViewerBarHeight+200 {
 		a.stagePhysH = int(math.Round(float64(ch-ViewerBarHeight) * sc))
@@ -362,18 +607,20 @@ func (a *App) renderDesktopStreamBar(c *ui.Context, rightInset float32, floating
 	return bar
 }
 
-// renderFullScreenStreamOverlay reveals the floating stream toolbar when the pointer moves to the
-// top edge of the screen in fullscreen, without shrinking or shifting the 1:1 remote screen canvas.
-func (a *App) renderFullScreenStreamOverlay(c *ui.Context) {
+// renderStreamBarOverlay reveals the stream toolbar when the pointer moves to the top edge while
+// the fixed top bar is hidden, without shrinking or shifting the remote screen canvas.
+// On macOS native fullscreen, the OS slides down its own Menu Bar + traffic-light titlebar at the
+// top edge, so we skip our custom floating bar to avoid flashing or double bars.
+func (a *App) renderStreamBarOverlay(c *ui.Context, rightInset float32) {
 	if a.activeWindow == nil {
 		return
 	}
-	a.fsFrameSeq++
-	topOffset := float32(8)
-	if localOS == "darwin" {
-		// Leave room for macOS's auto-sliding system Menu Bar at the very top of native fullscreen.
-		topOffset = 30
+	fs := a.isStreamFullScreen()
+	if fs && localOS == "darwin" {
+		a.fsBarShown = false
+		return
 	}
+	a.fsFrameSeq++
 	if a.dsButton == 0 && a.fsPointerY >= 0 && a.fsPointerY <= 4 {
 		a.fsBarShown = true
 	}
@@ -385,16 +632,39 @@ func (a *App) renderFullScreenStreamOverlay(c *ui.Context) {
 	dark.Dark = true
 	dark.Text = ui.Hex("#f5f5f7")
 	dark.TextMuted = ui.RGBA(235, 235, 245, 0.62)
-	wrap := ui.Themed(c, &dark).Absolute().Top(topOffset).Left(12).Right(12)
+
+	var hideThreshold float32
 	hovered := false
-	wrap.Children(func() {
-		bar := a.renderDesktopStreamBar(c, 0, true)
-		hovered = bar.Hovered() || bar.FocusWithin()
-	})
+	if fs {
+		// Windows / Linux fullscreen: floating pill bar at the top edge.
+		const topOffset = float32(8)
+		wrap := ui.Themed(c, &dark).Absolute().Top(topOffset).Left(12).Right(12)
+		wrap.Children(func() {
+			bar := a.renderDesktopStreamBar(c, 0, true)
+			hovered = bar.Hovered() || bar.FocusWithin()
+		})
+		hideThreshold = topOffset + ViewerBarHeight + 20
+	} else {
+		// Windowed auto-hide mode: full-width overlay bar at Top(0) with DragWindow and traffic-light
+		// spacing preserved so the user can still drag the window or switch tabs cleanly.
+		barH := float32(44)
+		if a.viewer {
+			barH = ViewerBarHeight
+		}
+		wrap := ui.Themed(c, &dark).Absolute().Top(0).Left(0).Right(0).
+			Background(ui.RGBA(24, 24, 28, 0.94)).
+			Shadow(0, 4, 16, 0, ui.RGBA(0, 0, 0, 0.34))
+		wrap.Children(func() {
+			bar := a.renderDesktopStreamBar(c, rightInset, false)
+			hovered = bar.Hovered() || bar.FocusWithin()
+		})
+		hideThreshold = barH + 20
+	}
 	menuOpen := a.fsMenuSeq == a.fsFrameSeq
-	if a.fsBarShown && !menuOpen && !hovered && a.fsPointerY > topOffset+ViewerBarHeight+20 {
+	if a.fsBarShown && !menuOpen && !hovered && a.fsPointerY > hideThreshold {
 		a.fsBarShown = false
 	}
+	a.syncWindowButtonsHidden()
 }
 
 // frameRateText is the pictures shown a second. A still screen sends none, and the last count would
@@ -516,6 +786,50 @@ func (a *App) buildDesktopStreamMenu(c *ui.Context, m *ui.Menu, win protocol.Win
 			}
 		}
 	})
+	m.Submenu(tr("屏幕"), func(sub *ui.Menu) {
+		mode := a.desktopFitMode()
+		cw, ch := a.desktopCustomSize()
+		if sub.Item(tr("跟随被控")).Subtitle(tr("保持远端原始分辨率与窗口大小")).Radio(mode == desktopFitRemote).Chosen() {
+			a.setDesktopFitMode(desktopFitRemote)
+		}
+		if sub.Item(tr("跟随本机")).Subtitle(tr("自动匹配当前窗口或屏幕比例，消除黑边")).Radio(mode == desktopFitLocal).Chosen() {
+			a.setDesktopFitMode(desktopFitLocal)
+		}
+		if sub.Item(fmt.Sprintf(tr("自定义（%d×%d）"), cw, ch)).Subtitle(tr("按指定逻辑分辨率显示")).Radio(mode == desktopFitCustom).Chosen() {
+			a.setDesktopFitMode(desktopFitCustom)
+		}
+		sub.Separator()
+		type resPreset struct {
+			w, h int
+			note string
+		}
+		for _, p := range []resPreset{
+			{1920, 1080, "16:9"},
+			{1920, 1200, "16:10"},
+			{1680, 1050, "16:10"},
+			{1440, 900, "16:10"},
+			{1280, 800, "16:10"},
+			{1280, 720, "16:9"},
+		} {
+			cur := mode == desktopFitCustom && cw == p.w && ch == p.h
+			if sub.Item(fmt.Sprintf("%d × %d", p.w, p.h)).Subtitle(p.note).Radio(cur).Chosen() {
+				a.setDesktopCustomResolution(p.w, p.h)
+			}
+		}
+		if sub.Item(tr("自定义分辨率…")).Chosen() {
+			a.openCustomResDialog()
+		}
+		if a.viewer && a.win != nil && a.streamBitmap != nil {
+			sub.Separator()
+			if win.Bounds.Width > 0 && win.Bounds.Height > 0 && sub.Item(tr("本机窗口 1:1 原始大小")).Chosen() {
+				a.fitViewerWindow(win.Bounds.Width, win.Bounds.Height, true)
+			}
+			if sub.Item(tr("本机窗口贴合画面比例")).Chosen() {
+				fw, fh := a.streamBitmap.Size()
+				a.fitViewerWindow(float64(fw), float64(fh), false)
+			}
+		}
+	})
 	fsMenuLabel := tr("进入全屏")
 	if a.isStreamFullScreen() {
 		fsMenuLabel = tr("退出全屏")
@@ -523,16 +837,8 @@ func (a *App) buildDesktopStreamMenu(c *ui.Context, m *ui.Menu, win protocol.Win
 	if m.Item(fsMenuLabel).Chosen() {
 		a.toggleStreamFullScreen()
 	}
-	if a.viewer && a.win != nil && a.streamBitmap != nil {
-		m.Submenu(tr("画面大小"), func(sub *ui.Menu) {
-			if win.Bounds.Width > 0 && win.Bounds.Height > 0 && sub.Item(tr("1:1 原始大小（最清晰）")).Chosen() {
-				a.fitViewerWindow(win.Bounds.Width, win.Bounds.Height, true)
-			}
-			if sub.Item(tr("贴合画面比例（消除黑边）")).Chosen() {
-				fw, fh := a.streamBitmap.Size()
-				a.fitViewerWindow(float64(fw), float64(fh), false)
-			}
-		})
+	if m.Item(tr("窗口模式自动隐藏顶栏")).Checked(a.settings.AutoHideStreamBar).Chosen() {
+		a.setAutoHideStreamBar(!a.settings.AutoHideStreamBar)
 	}
 	if m.Item(tr("刷新画面")).Chosen() && a.conn != nil {
 		_ = a.conn.RequestKeyframe(win.WindowID)
@@ -646,6 +952,15 @@ func (a *App) renderDesktopStream(c *ui.Context) {
 		sc := a.localDisplayScale()
 		a.stagePhysW = int(math.Round(float64(b.W) * sc))
 		a.stagePhysH = int(math.Round(float64(b.H) * sc))
+		newLogW, newLogH := int(math.Round(float64(b.W))), int(math.Round(float64(b.H)))
+		fitChanged := false
+		if a.desktopFitMode() == desktopFitLocal && a.displayStream() {
+			wantW, wantH := fitLocalScreenPoints(newLogW, newLogH)
+			if dw, dh := wantW-a.lastFitW, wantH-a.lastFitH; dw >= 4 || dw <= -4 || dh >= 4 || dh <= -4 {
+				fitChanged = true
+			}
+		}
+		a.stageLogicalW, a.stageLogicalH = newLogW, newLogH
 		pw := a.stagePictureWidth()
 		threshold := 6
 		if a.displayStream() {
@@ -655,7 +970,7 @@ func (a *App) renderDesktopStream(c *ui.Context) {
 				native, snap = nativeFrameBox(a.stagePhysW, a.stagePhysH, fw, fh, sc)
 			}
 		}
-		if diff := pw - a.sentPictureW; (diff >= threshold || diff <= -threshold) && a.conn != nil {
+		if diff := pw - a.sentPictureW; (diff >= threshold || diff <= -threshold || fitChanged) && a.conn != nil {
 			a.sentPictureW = pw
 			a.stageResizeSeq++
 			seq := a.stageResizeSeq
@@ -693,7 +1008,7 @@ func (a *App) renderDesktopStream(c *ui.Context) {
 			ev.X, ev.Y = ev.X-box.X, ev.Y-box.Y
 			return a.desktopStreamInput(ev, win.WindowID, box.W, box.H, fw, fh)
 		})
-	} else if a.isStreamFullScreen() {
+	} else if a.isStreamBarAutoHidden() {
 		stage.HandleInput(func(ev ui.InputEvent) bool {
 			if ev.Kind == ui.InputPointerMove || ev.Kind == ui.InputPointerDown {
 				a.fsPointerY = ev.Y
