@@ -833,11 +833,12 @@ func (a *App) startEmbeddedHost() {
 		return
 	}
 	srv, err := host.NewServer(host.Config{
-		Port:       protocol.DefaultPort,
-		ConfigDir:  a.configDir, // the app's own identity: client and host are one device
-		ICEServers: protocol.DefaultSTUN(),
-		Advertise:  true,
-		AppVersion: shownVersion(),
+		OnInputBlocked: a.noteBlockedInput,
+		Port:           protocol.DefaultPort,
+		ConfigDir:      a.configDir, // the app's own identity: client and host are one device
+		ICEServers:     protocol.DefaultSTUN(),
+		Advertise:      true,
+		AppVersion:     shownVersion(),
 	})
 	if err != nil {
 		a.localHostErr = err.Error()

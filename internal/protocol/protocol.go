@@ -200,8 +200,8 @@ type HostInfo struct {
 	SystemStats bool `json:"system_stats,omitempty"`
 	// FrontWindow: a StateSnapshot comes whenever another window is in front (WindowInfo.Focused).
 	FrontWindow bool `json:"front_window,omitempty"`
-	// InputBlockedBy is the name of the window in front when the computer's system lets no mouse or
-	// keys through because of it: on Windows, one that runs as administrator. Only in a StateSnapshot.
+	// InputBlockedBy names a blocking foreground window or a recently targeted elevated window.
+	// "?" means Windows rejected input without a known window. Only in an authenticated snapshot.
 	InputBlockedBy string `json:"input_blocked_by,omitempty"`
 }
 

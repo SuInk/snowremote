@@ -151,3 +151,29 @@ func TestAdminOfferRDPUpgradeOnce(t *testing.T) {
 		}
 	}
 }
+
+func TestBlockedInputOffersLocalRepairAfterFirstRun(t *testing.T) {
+	f := &fakeAdmin{}
+	f.state.Store(int32(platform.AdminBroken))
+	f.install(t)
+	app, tt := adminApp(t)
+	app.settings.AdminAsked = true
+	for _, action := range []string{"稍后", "重新授权"} {
+		app.noteBlockedInput()
+		if !pump(t, tt, 3*time.Second, func() bool { return tt.HasText("Windows 阻止了远程操作") && tt.HasText("重新授权") }) {
+			t.Fatal("missing local repair prompt")
+		}
+		if f.calls.Load() != 0 {
+			t.Fatal("a reminder must not start elevation")
+		}
+		if err := tt.Click(action); err != nil {
+			t.Fatal(err)
+		}
+		if !pump(t, tt, 3*time.Second, func() bool { return !app.admin.busy && !app.admin.ask && !app.admin.reminder }) {
+			t.Fatal("dialog did not close")
+		}
+	}
+	if f.calls.Load() != 1 || app.admin.state != platform.AdminOn {
+		t.Fatal("local confirmation should repair once")
+	}
+}

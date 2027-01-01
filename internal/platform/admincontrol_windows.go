@@ -38,7 +38,7 @@ const (
 	adminLoginVersion = 2 // first registration explicitly authorizing console sign-in
 	adminExe          = "SnowRemoteAdmin.exe"
 	adminKey          = `SOFTWARE\SnowRemote\AdminControl` // a key for each user (SID) that turned it on
-	adminGone         = 10 * time.Minute                  // an app missing for as long was uninstalled
+	adminGone         = 10 * time.Minute                   // an app missing for as long was uninstalled
 )
 
 // RunHelper does what the app was started again to do, and quits, when its arguments ask for that.
@@ -115,6 +115,10 @@ func AdminControl() AdminState {
 	if proto != adminVersion {
 		return AdminUpdate
 	}
+	// A running service does not guarantee a usable helper in this session.
+	if !adminInput.up() {
+		return AdminBroken
+	}
 	return AdminOn
 }
 
@@ -155,6 +159,9 @@ func SetAdminControl(on bool) error {
 	if on { // the helper takes a moment
 		for end := time.Now().Add(8 * time.Second); time.Now().Before(end) && !adminInput.up(); {
 			time.Sleep(100 * time.Millisecond)
+		}
+		if !adminInput.up() {
+			return errors.New("Windows administrator helper did not respond")
 		}
 	}
 	return nil

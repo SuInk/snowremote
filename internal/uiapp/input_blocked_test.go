@@ -53,7 +53,7 @@ func TestInputBlockedNotice(t *testing.T) {
 	}
 	shows("an administrator's window", "白银之城", true)
 	if !slices.ContainsFunc(tt.Texts(), func(s string) bool {
-		return s == "最前面的「白银之城」有管理员权限，Windows 不让 SnowRemote 操作它。"
+		return s == "「白银之城」以管理员身份运行，Windows 可能会阻止远程操作。"
 	}) {
 		t.Errorf("it doesn't say which window: %v", tt.Texts())
 	}
@@ -65,6 +65,10 @@ func TestInputBlockedNotice(t *testing.T) {
 		t.Fatal(err)
 	}
 	shows("closed", "白银之城", false)
+	shows("unknown rejection", "?", true)
+	if !tt.HasText("Windows 未能执行这次操作，可能需要管理员权限。") {
+		t.Fatal("missing fallback")
+	}
 	shows("another one", "任务管理器", true)
 	shows("gone", "", false)
 	shows("the first again", "白银之城", true)

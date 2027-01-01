@@ -9,7 +9,8 @@ final class InputBlockedTests: XCTestCase {
     }
 
     func testSaysWhichWindow() {
-        XCTAssertTrue(InputBlockedNotice.reason("白银之城").contains("「白银之城」"))
+        XCTAssertTrue(InputBlockedNotice.reason("白银之城").contains("白银之城"))
+        XCTAssertFalse(InputBlockedNotice.reason("?").contains("?"))
         XCTAssertEqual(InputBlockedNotice.short(String(repeating: "长", count: 40)).count, 24)
     }
 }

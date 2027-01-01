@@ -1044,9 +1044,24 @@ func isExtendedVK(vk uint16) bool {
 	return false
 }
 
-func (input *adminLink) sendMouse(flags, data uint32) {
+// Keep the outcome local to this event. Always finish key/button releases, even
+// when an earlier part failed, and never retry a partially delivered sequence.
+type inputAttempt struct {
+	*adminLink
+	failed bool
+}
+
+func (input *inputAttempt) sendKeys(keys []winKey) {
+	if !input.adminLink.sendKeys(keys) {
+		input.failed = true
+	}
+}
+
+func (input *inputAttempt) sendMouse(flags, data uint32) {
 	in := mouseINPUT{Type: 0, Mi: mouseInput{Flags: flags, MouseData: data}}
-	input.playInput(unsafe.Pointer(&in), 1, unsafe.Sizeof(in))
+	if !input.playInput(unsafe.Pointer(&in), 1, unsafe.Sizeof(in)) {
+		input.failed = true
+	}
 }
 
 func mouseButtonFlags(b int, down bool) uint32 {
@@ -1068,7 +1083,7 @@ func mouseButtonFlags(b int, down bool) uint32 {
 	return 0x4
 }
 
-func (input *adminLink) withMods(mods []uint16, f func()) {
+func (input *inputAttempt) withMods(mods []uint16, f func()) {
 	var down, up []winKey
 	for _, m := range mods {
 		down = append(down, winKey{vk: m})
@@ -1090,11 +1105,11 @@ func (p *winProvider) InjectInput(ev protocol.InputEvent) error {
 	if session.attachment == winDisconnected {
 		return errSessionDisconnected
 	}
-	input := &adminInput
+	input := inputAttempt{adminLink: &adminInput}
 	secure := session.attachment == winConsoleLogin || secureShown()
 	var wx, wy, ww, wh int
 	if session.attachment == winConsoleLogin {
-		input = &loginInput
+		input.adminLink = &loginInput
 		d := session.login
 		wx, wy, ww, wh = d.x, d.y, d.w, d.h
 	} else {
@@ -1117,9 +1132,15 @@ func (p *winProvider) InjectInput(ev protocol.InputEvent) error {
 		if !input.loginOnly {
 			wakePointer()
 		}
-		input.setCursor(px, py)
+		if !input.setCursor(px, py) {
+			input.failed = true
+		}
 	}
 	mods := winModifierVKs(ev.Modifiers)
+	var blocked string
+	if !secure && checksInputTarget(ev.Kind) && !input.up() {
+		blocked = blockedTarget(ev, px, py)
+	}
 
 	switch ev.Kind {
 	case protocol.InputMouseMove, protocol.InputMouseDrag:
@@ -1160,7 +1181,7 @@ func (p *winProvider) InjectInput(ev protocol.InputEvent) error {
 		if !ok {
 			if rs := []rune(name); len(rs) == 1 && len(mods) == 0 {
 				input.typeText(name)
-				return nil
+				return p.inputResult(ev.Kind, &input, blocked)
 			}
 			return fmt.Errorf("不认识的按键 %q", name)
 		}
@@ -1194,11 +1215,11 @@ func (p *winProvider) InjectInput(ev protocol.InputEvent) error {
 	default:
 		return fmt.Errorf("不支持的输入类型 %q", ev.Kind)
 	}
-	return nil
+	return p.inputResult(ev.Kind, &input, blocked)
 }
 
 // typeText types any text as Unicode key events, whatever the keyboard layout; new lines are Enter.
-func (input *adminLink) typeText(text string) {
+func (input *inputAttempt) typeText(text string) {
 	var keys []winKey
 	for _, r := range strings.ReplaceAll(text, "\r\n", "\n") {
 		switch r {

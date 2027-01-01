@@ -2,9 +2,12 @@ package platform
 
 import (
 	"sync"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+
+	"anyremote/internal/protocol"
 )
 
 // Windows drops the mouse and keys an app sends, wherever they go, while the window in front runs with
@@ -15,19 +18,88 @@ const integrityHigh = 0x3000 // SECURITY_MANDATORY_HIGH_RID: as administrator
 
 // inputBlock is the window that was last seen to block the input.
 type inputBlock struct {
-	mu   sync.Mutex
-	hwnd uintptr
-	name string
+	mu     sync.Mutex
+	hwnd   uintptr
+	name   string
+	recent string
+	until  time.Time
 }
 
-// InputBlockedBy is the name of the window in front when it takes none of the input sent here, "" when
-// it does, or when the admin helper sends it (admincontrol_windows.go). A window keeps the name it was
-// first seen with: titles that count or tick aren't news.
+var pWindowFromPoint = user32.NewProc("WindowFromPoint")
+
+func windowAtPoint(x, y int) uintptr {
+	if unsafe.Sizeof(uintptr(0)) == 4 {
+		h, _, _ := pWindowFromPoint.Call(uintptr(x), uintptr(y))
+		return h
+	}
+	h, _, _ := pWindowFromPoint.Call(uintptr(uint64(uint32(x)) | uint64(uint32(y))<<32))
+	return h
+}
+
+func checksInputTarget(kind protocol.InputEventKind) bool {
+	switch kind {
+	case protocol.InputMouseDown, protocol.InputKeyDown, protocol.InputKeyShortcut, protocol.InputIMEText, protocol.InputMouseScroll:
+		return true
+	}
+	return false
+}
+
+// A background elevated window may never take focus. Check it before a
+// click, since even an accepted SendInput need not reach its destination.
+func blockedTarget(ev protocol.InputEvent, x, y int) string {
+	var target uintptr
+	if ev.WindowID != 0 && !protocol.IsDisplayStream(ev.WindowID) {
+		target = uintptr(ev.WindowID)
+	} else if ev.Kind == protocol.InputMouseDown || ev.Kind == protocol.InputMouseScroll {
+		target = windowAtPoint(x, y)
+	}
+	if name := blockingWindow(target); name != "" {
+		return name
+	}
+	fg, _, _ := pGetForegroundWindow.Call()
+	if fg != target {
+		return blockingWindow(fg)
+	}
+	return ""
+}
+
+// Hold a rejected click long enough to survive the next snapshot, even if
+// focus didn't change. Never overwrite its name with a failed button release.
+func (p *winProvider) inputResult(kind protocol.InputEventKind, input *inputAttempt, name string) error {
+	if input.loginOnly || kind == protocol.InputMouseMove || kind == protocol.InputMouseDrag {
+		return nil
+	}
+	b := &p.block
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if name == "" && input.failed {
+		name = "?"
+		if !checksInputTarget(kind) && b.recent != "" && time.Now().Before(b.until) {
+			name = b.recent
+		}
+	}
+	if name != "" {
+		b.recent, b.until = name, time.Now().Add(5*time.Second)
+		return ErrInputBlocked
+	}
+	if checksInputTarget(kind) {
+		b.recent = ""
+	}
+	return nil
+}
+
+// Prefer an actual rejected input over the foreground heuristic. A foreground
+// window keeps the name first seen so a changing title cannot spam clients.
 func (p *winProvider) InputBlockedBy() string {
 	fg, _, _ := pGetForegroundWindow.Call()
 	p.block.mu.Lock()
 	defer p.block.mu.Unlock()
-	if fg == 0 || adminInput.up() {
+	up := adminInput.up()
+	if p.block.recent != "" && time.Now().Before(p.block.until) && (!up || p.block.recent == "?") {
+		return p.block.recent
+	}
+	p.block.recent = ""
+	if fg == 0 || up {
 		p.block.hwnd = 0
 		return ""
 	}
@@ -35,6 +107,16 @@ func (p *winProvider) InputBlockedBy() string {
 		return p.block.name
 	}
 	p.block.hwnd, p.block.name = 0, ""
+	if name := blockingWindow(fg); name != "" {
+		p.block.hwnd, p.block.name = fg, name
+	}
+	return p.block.name
+}
+
+func blockingWindow(fg uintptr) string {
+	if fg == 0 {
+		return ""
+	}
 	var pid uint32
 	pGetWindowThreadProcessId.Call(fg, uintptr(unsafe.Pointer(&pid)))
 	if pid == 0 || pid == windows.GetCurrentProcessId() || !outranks(pid) {
@@ -47,7 +129,6 @@ func (p *winProvider) InputBlockedBy() string {
 	if name == "" {
 		name = "?"
 	}
-	p.block.hwnd, p.block.name = fg, name
 	return name
 }
 

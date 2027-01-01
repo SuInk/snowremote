@@ -45,19 +45,22 @@ const (
 )
 
 type Config struct {
-	ListenAddr string
-	Port       int
-	ConfigDir  string
-	FixedPIN   string
-	ICEServers []string
-	Advertise  bool
-	Platform   platform.Provider
-	AppVersion string // the program's own version, for the devices' numbers
+	ListenAddr     string
+	Port           int
+	ConfigDir      string
+	FixedPIN       string
+	ICEServers     []string
+	Advertise      bool
+	Platform       platform.Provider
+	OnInputBlocked func() // local reminder after an authenticated control attempt
+	AppVersion     string // the program's own version, for the devices' numbers
 }
 
 // Server runs the snowremoted host service (native semantic AI sessions + per-app GUI streaming + persistent PTY).
 type Server struct {
-	typing typing // the keys and text devices sent (typing.go)
+	blockedInput     chan struct{}
+	lastBlockedInput atomic.Int64
+	typing           typing // the keys and text devices sent (typing.go)
 
 	cfg     Config
 	auth    *auth.Store
@@ -482,6 +485,7 @@ func NewServer(cfg Config) (*Server, error) {
 
 	cat := catalog.NewRegistry()
 	s := &Server{
+		blockedInput: make(chan struct{}, 1),
 		approvalWait: protocol.PairingApprovalTimeout,
 		lanCheck:     onLAN,
 		tailnetOwner: tailnet.Owner,
@@ -1104,34 +1108,63 @@ func (s *Server) broadcastEnvelope(msgType protocol.MessageType, payload any) {
 	}
 }
 
+// Do not replay a rejected press or text. Wake the normal snapshot publisher
+// immediately and coalesce a held key, scroll, or batch of text.
+func (s *Server) applyInput(ev protocol.InputEvent) {
+	if !errors.Is(s.plat.InjectInput(ev), platform.ErrInputBlocked) {
+		return
+	}
+	now, last := time.Now().UnixMilli(), s.lastBlockedInput.Load()
+	if now >= last && now-last < 500 || !s.lastBlockedInput.CompareAndSwap(last, now) {
+		return
+	}
+	select {
+	case s.blockedInput <- struct{}{}:
+	default:
+	}
+}
+
 func (s *Server) watchLockStateLoop(ctx context.Context) {
 	lastLock, lastBlocked := s.plat.LockStatus(), s.inputBlockedBy()
 	tk := time.NewTicker(1200 * time.Millisecond)
 	defer tk.Stop()
+	var lastReminder time.Time
 	for {
+		attempt := false
 		select {
 		case <-ctx.Done():
 			return
+		case <-s.blockedInput:
+			attempt = true
 		case <-tk.C:
-			s.clientsMu.Lock()
-			hasAuthed := false
-			for c := range s.clients {
-				if c.authed {
-					hasAuthed = true
+		}
+		if !s.hasAuthedClient() {
+			continue
+		}
+		lock := s.plat.LockStatus()
+		curBlocked := s.inputBlockedBy()
+		// UAC can stop the picture and input altogether. Only remind on a
+		// secure desktop transition during a stream, never for an idle peer.
+		blocked := attempt && curBlocked != ""
+		if lock.Secure && lock.ScreenLocked && !lastLock.ScreenLocked && !lock.SessionDisconnected {
+			for _, c := range s.ActiveClients() {
+				if c.StreamingWindowID != 0 {
+					blocked = true
 					break
 				}
 			}
-			s.clientsMu.Unlock()
-			if !hasAuthed {
-				continue
+		}
+		remind := blocked && time.Since(lastReminder) >= 10*time.Minute
+		if remind {
+			lastReminder = time.Now()
+			if s.cfg.OnInputBlocked != nil {
+				s.cfg.OnInputBlocked()
 			}
-			lock := s.plat.LockStatus()
-			curBlocked := s.inputBlockedBy()
-			if lock.ScreenLocked != lastLock.ScreenLocked || lock.SessionDisconnected != lastLock.SessionDisconnected ||
-				lock.SessionGeneration != lastLock.SessionGeneration || curBlocked != lastBlocked {
-				lastLock, lastBlocked = lock, curBlocked
-				s.broadcastEnvelope(protocol.MsgStateSnapshot, s.Snapshot())
-			}
+		}
+		if remind || lock.ScreenLocked != lastLock.ScreenLocked || lock.SessionDisconnected != lastLock.SessionDisconnected ||
+			lock.SessionGeneration != lastLock.SessionGeneration || curBlocked != lastBlocked {
+			lastLock, lastBlocked = lock, curBlocked
+			s.broadcastEnvelope(protocol.MsgStateSnapshot, s.Snapshot())
 		}
 	}
 }
@@ -2783,7 +2816,7 @@ func (c *clientConn) injectInput(ev protocol.InputEvent) {
 		c.typeInput(ev)
 		return
 	}
-	_ = c.srv.plat.InjectInput(ev)
+	c.srv.applyInput(ev)
 	if ev.Kind == protocol.InputMouseUp && ev.Button == 0 && ev.WindowID != 0 {
 		go c.reportTextFocus(ev.WindowID, ev.RX, ev.RY)
 	}

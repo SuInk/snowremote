@@ -450,10 +450,15 @@ func (l *adminLink) playInput(p unsafe.Pointer, n int, size uintptr) bool {
 	return sent == uintptr(n)
 }
 
-func (l *adminLink) setCursor(x, y int) {
-	if _, _, there := l.do(adminCursor, adminInts(x, y)); !there && !l.loginOnly {
-		pSetCursorPos.Call(uintptr(x), uintptr(y))
+func (l *adminLink) setCursor(x, y int) bool {
+	if _, ok, there := l.do(adminCursor, adminInts(x, y)); there {
+		return ok
 	}
+	if l.loginOnly {
+		return false
+	}
+	moved, _, _ := pSetCursorPos.Call(uintptr(x), uintptr(y))
+	return moved != 0
 }
 
 // bringToFront restores a minimized window and gives it the foreground.

@@ -95,6 +95,7 @@ struct LockPage: View {
         let n = model.computerNames[id] ?? model.snapshot?.host.hostname ?? ""
         return n.isEmpty ? "电脑" : n
     }
+    private var windowsPrompt: Bool { model.snapshot?.host.os == "windows" && model.snapshot?.host.screenLocked == true }
     private var disconnected: Bool { model.snapshot?.host.sessionDisconnected == true }
     private var canUnlock: Bool { !disconnected && (model.unlockSettings.canUnlock || model.snapshot?.host.canUnlock == true) }
     private var typed: Bool { !model.unlockSettings.saved || changing || model.unlockStatus?.wrongPassword == true }
@@ -108,7 +109,7 @@ struct LockPage: View {
                 .frame(width: 60, height: 60)
                 .background(.white.opacity(0.14), in: Circle())
                 .overlay(Circle().strokeBorder(.white.opacity(0.22)))
-            Text(disconnected ? "Windows 会话已断开" : phase == .opened ? "\(name) 已解锁" : "\(name) 已锁屏")
+            Text(disconnected ? "Windows 会话已断开" : phase == .opened ? "\(name) 已解锁" : windowsPrompt ? say("Windows 锁屏或安全提示", "Windows lock or security prompt") : "\(name) 已锁屏")
                 .font(.title3.weight(.semibold)).lineLimit(1)
             // Opened: nothing left to press, and the lock stays where it is.
             VStack(spacing: 10) {
@@ -146,6 +147,9 @@ struct LockPage: View {
                 Text(failed).foregroundStyle(Color(red: 1, green: 0.5, blue: 0.47))
             } else if let help = model.snapshot?.host.desktopPermissionHelp {
                 Text(help)
+            } else if windowsPrompt && !canUnlock {
+                Text(say("请在被控电脑上处理系统提示或解锁，然后在 SnowRemote 设置中开启「控制管理员窗口和锁屏」。",
+                         "Unlock the PC or respond to the prompt locally, then enable “Control administrator windows and the lock screen” in SnowRemote settings."))
             } else if !canUnlock {
                 Text("在电脑上解锁后，才能看到和操作画面")
             } else if !typed {

@@ -936,12 +936,29 @@ func previewAction(c *ui.Context, key, sym string, ic *ui.SVG, label string, bus
 	return b
 }
 
+// Windows cannot distinguish a locked desktop from UAC without the local
+// helper. Never offer a Mac password field for either case.
+func (a *App) windowsLockHelp(c *ui.Context) bool {
+	h := a.snapshot.Host
+	if h.OS != "windows" || h.CanUnlock || !h.ScreenLocked || h.SessionDisconnected {
+		return false
+	}
+	ui.Column(c).Absolute().Left(0).Right(0).Top(0).Bottom(0).Padding(20).Center().Gap(10).Children(func() {
+		ui.Text(c, tr("Windows 正在显示锁屏或安全提示")).FontSize(16).Bold().TextColor(ui.RGB(255, 255, 255))
+		ui.Text(c, tr("请在被控电脑上处理系统提示或解锁，然后在 SnowRemote 设置中开启「控制管理员窗口和锁屏」。")).MaxWidth(440).FontSize(13).TextColor(ui.RGB(235, 235, 240))
+	})
+	return true
+}
+
 func (a *App) renderLockedPreviewOverlay(
 	c *ui.Context,
 	d sideDevice,
 	connected, connecting, opened bool,
 	openDesktopMode func(viewOnly bool),
 ) {
+	if connected && !opened && a.windowsLockHelp(c) {
+		return
+	}
 	hostID := d.pc.id
 	loginUser := a.peekUser[d.pc.ep]
 	if connected {
@@ -976,6 +993,9 @@ func (a *App) renderLockedPreviewOverlay(
 func (a *App) renderStreamLockedOverlay(c *ui.Context, opened bool) {
 	h := a.snapshot.Host
 	name := firstNonEmpty(h.Hostname, a.hostDisplayName())
+	if !opened && a.windowsLockHelp(c) {
+		return
+	}
 	a.renderMacLockOverlayBody(c, "ds-lock", false, name, h.HostID, h.LoginUser, false, opened, func(pwd string) {
 		if pwd != "" {
 			a.unlockPasswordDraft = pwd

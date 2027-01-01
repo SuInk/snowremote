@@ -15,6 +15,7 @@ class InputBlockedTest {
 
     @Test
     fun saysWhichWindow() {
+        assertTrue(!blockedReason("?").contains("?"))
         assertTrue(blockedReason("白银之城").contains("「白银之城」"))
         assertTrue(blockedReason("长".repeat(40)).contains("「" + "长".repeat(23) + "…」"))
     }
