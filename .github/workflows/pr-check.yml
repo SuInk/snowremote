@@ -1,0 +1,47 @@
+name: PR Check
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+permissions:
+  contents: read
+
+jobs:
+  body:
+    name: PR 正文
+    runs-on: ubuntu-latest
+    steps:
+      - name: 检查改动说明
+        shell: python
+        run: |
+          import json
+          import os
+          import re
+          from pathlib import Path
+
+          pr = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())["pull_request"]
+          if pr["title"].startswith("chore(release)"):
+              print("发版 PR，跳过正文检查。")
+              raise SystemExit(0)
+
+          body = re.sub(r"<!--.*?(?:-->|\Z)", "", pr["body"] or "", flags=re.S)
+          fence = None
+          for raw in body.splitlines():
+              line = raw.strip()
+              if fence:
+                  if line.startswith(fence) and not line.strip(fence[0]):
+                      fence = None
+                  continue
+              marker = re.match(r"`{3,}|~{3,}", line)
+              if marker:
+                  fence = marker.group()
+                  continue
+              if line.count("|") >= 2 or re.match(r"[-*+>|#]|\d+[.)](?:\s|$)", line):
+                  continue
+              if len(line) >= 20:
+                  print("已找到改动说明。")
+                  break
+          else:
+              print("::error::请在 PR 正文开头用至少 20 个字符的一行说明为什么改、改后有什么变化。标题、列表、引用、代码块、注释和表格不计入。")
+              raise SystemExit(1)
