@@ -144,7 +144,7 @@ func (a *App) phonesWithPeers(peers []tailnet.Peer) []myPhone {
 		seen[sc.id] = true
 		seenName[norm(sc.name)] = true
 	}
-	linked := a.linkedDevices()
+	linked := a.knownSidebarDevices()
 	for _, d := range linked {
 		if d.IsSelf || d.isComputer() {
 			seen[d.DeviceID] = true

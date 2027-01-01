@@ -2,6 +2,7 @@ package uiapp
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"anyremote/internal/auth"
 	"anyremote/internal/platform"
 	"anyremote/internal/protocol"
 	"anyremote/internal/sshconn"
@@ -52,7 +54,73 @@ func pcKey(sc sideComputer) string {
 	return "pc:" + sc.ep
 }
 
-// offlineSidebarComputers returns computers on the signed-in account that are not currently online.
+// knownSidebarDevices merges the directory with local evidence of computers.
+// An outgoing connection or advertised host capability outweighs a name guess.
+// This list is for display only and never grants access.
+func (a *App) knownSidebarDevices() []groupDevice {
+	hosts := a.authStore.PinnedHosts()
+	for _, d := range a.members {
+		if d.Host {
+			hosts[d.ID] = firstNonEmpty(d.Name, hosts[d.ID])
+		}
+	}
+	for _, h := range a.authStore.ListSavedUnlockHosts() {
+		hosts[h.HostID] = firstNonEmpty(hosts[h.HostID], h.Hostname)
+	}
+	for id := range a.settings.LastUsed {
+		hosts[id] = firstNonEmpty(hosts[id], a.heardNames[id])
+	}
+	for id := range a.settings.WakeTargets {
+		if a.canWake(id) {
+			hosts[id] = firstNonEmpty(hosts[id], a.heardNames[id])
+		}
+	}
+
+	// Older pairings have a display name but no platform. Prefer platform
+	// metadata from the directory whenever it is available.
+	var peers []auth.TrustedPeer
+	if a.localHost != nil {
+		peers = a.localHost.TrustedPeers()
+	} else {
+		peers = a.authStore.TrustedPeers()
+	}
+	devices := a.linkedDevices()
+	for i, d := range devices {
+		if _, confirmed := hosts[d.DeviceID]; confirmed {
+			devices[i].Host = true
+		}
+	}
+	for _, p := range peers {
+		if _, known := hosts[p.DeviceID]; known {
+			hosts[p.DeviceID] = firstNonEmpty(hosts[p.DeviceID], p.DeviceName)
+		} else if p.DeviceName != "" && !isPhoneName(p.DeviceName) {
+			hosts[p.DeviceID] = p.DeviceName
+		}
+	}
+
+	for i, d := range devices {
+		if name, ok := hosts[d.DeviceID]; ok {
+			devices[i].DeviceName = firstNonEmpty(d.DeviceName, name)
+			if d.LastSeen == 0 {
+				devices[i].LastSeen = a.settings.LastUsed[d.DeviceID]
+			}
+			delete(hosts, d.DeviceID)
+		}
+	}
+	delete(hosts, "")
+	delete(hosts, a.authStore.Identity().DeviceID)
+	if a.localHost != nil {
+		delete(hosts, a.localHost.HostID())
+	}
+	for _, id := range slices.Sorted(maps.Keys(hosts)) {
+		devices = append(devices, groupDevice{
+			DeviceID: id, DeviceName: hosts[id], LastSeen: a.settings.LastUsed[id], Host: true,
+		})
+	}
+	return devices
+}
+
+// offlineSidebarComputers excludes computers already shown online.
 func (a *App) offlineSidebarComputers(online []sideComputer) []groupDevice {
 	onlineIDs := make(map[string]bool, len(online))
 	onlineNames := make(map[string]bool, len(online))
@@ -66,7 +134,7 @@ func (a *App) offlineSidebarComputers(online []sideComputer) []groupDevice {
 		}
 	}
 	var out []groupDevice
-	for _, d := range a.linkedDevices() {
+	for _, d := range a.knownSidebarDevices() {
 		if d.IsSelf || !d.isComputer() {
 			continue
 		}
@@ -180,7 +248,7 @@ func (a *App) deviceStatus(c *ui.Context, d sideDevice) (string, ui.Color) {
 		}
 		return tr("离线"), t.TextMuted
 	case devSSH:
-		return "SSH · " + d.ssh.Addr, t.TextMuted
+		return serverKind(d.ssh) + " · " + d.ssh.Addr, t.TextMuted
 	}
 	return d.phone.status, d.phone.col(t)
 }
@@ -227,12 +295,9 @@ func (a *App) deviceRowMeta(c *ui.Context, d sideDevice) (string, ui.Color) {
 		}
 		return tr("在线 · ") + via, t.Success
 	case devOffline:
-		if ago := offlineAgoText(d.offline.LastSeen); ago != "" {
-			return fmt.Sprintf(tr("%s在线"), ago), t.TextMuted
-		}
-		return tr("离线"), t.TextMuted
+		return a.deviceStatus(c, d)
 	case devSSH:
-		return "SSH", t.TextMuted
+		return serverKind(d.ssh), t.TextMuted
 	}
 	return firstNonEmpty(d.phone.status, tr("手机")), d.phone.col(t)
 }
@@ -334,7 +399,7 @@ func (a *App) renderSidebarDevices(c *ui.Context) {
 				a.renderDeviceRow(c, sideDevice{key: "ssh:" + h.ID, kind: devSSH, name: h.DisplayLabel(), ssh: h}, 0)
 			}
 			if len(sec.rows)+len(hosts) == 0 && len(sections) == 1 {
-				ui.Text(c, tr("还没有其他电脑")).FontSize(12).TextColor(t.TextMuted).Padding(4, 8)
+				ui.Text(c, tr("其他电脑离线或尚未添加")).FontSize(12).TextColor(t.TextMuted).Padding(4, 8)
 			}
 		}
 		a.renderSidebarInProgress(c)

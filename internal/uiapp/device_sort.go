@@ -87,7 +87,10 @@ func (a *App) computerSections() []computerSection {
 			}
 			out = append(out, sec)
 		}
-		all = slices.DeleteFunc(all, func(d sideDevice) bool { return a.groupOf(orderID(d)) != "" })
+		// A stale group assignment must not hide a computer.
+		all = slices.DeleteFunc(all, func(d sideDevice) bool {
+			return slices.Contains(a.settings.ComputerGroups, a.groupOf(orderID(d)))
+		})
 	}
 	return append(out, computerSection{rows: all})
 }

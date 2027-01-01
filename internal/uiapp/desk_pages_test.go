@@ -347,3 +347,77 @@ func TestHiddenSidebarSwitchesFromTheName(t *testing.T) {
 		t.Errorf("设备互联 led to %q", a.deviceSel)
 	}
 }
+
+func TestSidebarPreviouslyConnectedComputer(t *testing.T) {
+	a := newTestApp(t)
+	a.simulateMobile = false
+	const id = "0123456789abcdef"
+	a.settings.GroupOf = map[string]string{id: "Old group"}
+	a.authStore.PinHostKey(id, "test-key")
+	if err := a.authStore.TrustApproved(id, "Studio", "test-key"); err != nil {
+		t.Fatal(err)
+	}
+	a.settings.LastUsed = map[string]int64{id: time.Now().Add(-2 * time.Hour).Unix()}
+	tt := ui.NewTester(a.renderSidebarDevices, 265, 600)
+	defer english.Store(english.Load())
+	for lang, status := range map[string]string{"zh": "离线 · 2 小时前", "en": "Offline · 2 hr ago"} {
+		setShownLanguage(lang)
+		tt.Frame()
+		tt.Frame()
+		if !tt.HasText("Studio") || !tt.HasText(status) {
+			t.Errorf("%s sidebar: %v", lang, tt.Texts())
+		}
+	}
+	a.settings.LastUsed = nil
+	setShownLanguage("zh")
+	tt.Frame()
+	if !tt.HasText("离线") {
+		t.Fatalf("without last seen: %v", tt.Texts())
+	}
+	a.members = []devicegroup.Device{{ID: id, Name: "Office", Platform: "mac"}}
+	if rows := a.computerSections()[0].rows; len(rows) != 1 || rows[0].name != "Office" || rows[0].kind != devOffline {
+		t.Fatalf("group rows: %+v", rows)
+	}
+	a.discovered = []discovery.DiscoveredHost{{Host: protocol.HostInfo{HostID: id, Hostname: "Office"}, Endpoint: "192.0.2.1:7890"}}
+	if rows := a.computerSections()[0].rows; len(rows) != 1 || rows[0].kind != devPC {
+		t.Fatalf("online rows: %+v", rows)
+	}
+}
+
+func TestSidebarAllKnownComputers(t *testing.T) {
+	a := newTestApp(t)
+	self := a.authStore.Identity().DeviceID
+	a.members = []devicegroup.Device{
+		{ID: self, Self: true, Host: true},
+		{ID: "group", Name: "Studio", Platform: "mac"},
+		{ID: "relay", Name: "Android Lab", Host: true},
+		{ID: "tablet", Name: "Study", Platform: "iPadOS"},
+	}
+	for id, name := range map[string]string{"paired": "Studio", "phone": "Test iPhone", "tablet": "Study"} {
+		if err := a.authStore.TrustApproved(id, name, "test-"+id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a.settings.LastUsed = map[string]int64{"history": 1, self: 1, "group": 1}
+	a.settings.WakeTargets = map[string][]protocol.WakeTarget{"sleeping": {{}}}
+	a.discovered = []discovery.DiscoveredHost{
+		{Host: protocol.HostInfo{HostID: "lan", Hostname: "Studio", HasGUI: true}, Endpoint: "192.0.2.1:7890"},
+		{Host: protocol.HostInfo{HostID: "server", Hostname: "Build"}, Source: "tailscale", Endpoint: "192.0.2.2:7890"},
+	}
+	want := map[string]deviceKind{
+		"lan": devPC, "server": devPC, "group": devOffline, "relay": devOffline,
+		"paired": devOffline, "history": devOffline, "sleeping": devOffline,
+	}
+	for _, section := range a.computerSections() {
+		for _, row := range section.rows {
+			id := orderID(row)
+			if kind, ok := want[id]; !ok || row.kind != kind {
+				t.Errorf("unexpected row %q, kind %v", id, row.kind)
+			}
+			delete(want, id)
+		}
+	}
+	if len(want) != 0 {
+		t.Errorf("missing computers: %v", want)
+	}
+}
