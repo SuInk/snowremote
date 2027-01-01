@@ -77,11 +77,11 @@ class UnlockModel(private val core: Core?, private val app: AppModel) {
 
     /// Sends the password; returns why not, or null.
     fun unlock(password: String, save: Boolean, auto: Boolean): String? {
-        val core = core ?: return "未连接"
+        val core = core ?: return say("未连接", "Not connected")
         try {
             core.unlock(password, save, auto)
         } catch (e: Exception) {
-            return e.message ?: "解锁失败"
+            return e.message ?: say("解锁失败", "Unlock failed")
         }
         load()
         return null
@@ -105,7 +105,7 @@ class UnlockModel(private val core: Core?, private val app: AppModel) {
             val s = list.firstOrNull { it.hostId == c.hostId }
             Entry(c.hostId, c.name, s != null, s?.auto ?: false)
         }.toMutableList()
-        for (s in list) if (out.none { it.hostId == s.hostId }) out.add(Entry(s.hostId, s.hostname.ifEmpty { "电脑" }, true, s.auto))
+        for (s in list) if (out.none { it.hostId == s.hostId }) out.add(Entry(s.hostId, s.hostname.ifEmpty { say("电脑", "Computer") }, true, s.auto))
         return out
     }
 

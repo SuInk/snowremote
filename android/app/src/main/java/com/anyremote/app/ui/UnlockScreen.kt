@@ -71,6 +71,27 @@ import com.anyremote.app.core.AppModel
 import com.anyremote.app.core.UnlockStatus
 import kotlinx.coroutines.delay
 
+/// Translates unlock status / error messages produced by mobilecore and the remote host.
+internal fun unlockSay(msg: String): String {
+    if (msg.contains("密码不正确") || msg.contains("密码错误")) {
+        return say("密码错误，请重试", "Incorrect password. Try again.")
+    }
+    if (msg.contains("仍处于锁屏状态") || msg == "未能解锁，请重试") {
+        return say("未能解锁，请重试", "Couldn't unlock. Try again.")
+    }
+    return when (msg) {
+        "正在唤醒屏幕并解锁电脑…" -> say("正在唤醒屏幕并解锁电脑…", "Waking and unlocking the computer…")
+        "正在核对电脑的登录密码…" -> say("正在核对电脑的登录密码…", "Verifying the computer's login password…")
+        "没有连接电脑", "未连接" -> say("没有连接电脑", "Not connected to a computer")
+        "请输入电脑的登录密码", "请输入登录密码" -> say("请输入电脑的登录密码", "Enter the computer's login password")
+        "远端 Mac 已点亮屏幕，但尚未开启「辅助功能」权限，无法自动输入锁屏密码" ->
+            say(msg, "The remote Mac woke up, but Accessibility access isn't enabled yet to enter the lock-screen password")
+        "请在远程画面中的 Windows 登录界面解锁" ->
+            say(msg, "Unlock directly on the Windows sign-in screen in the remote view")
+        else -> msg
+    }
+}
+
 /// Shown once at the root: the password sheet whenever it's asked for, and lets an opened lock go.
 @Composable
 fun UnlockHost(model: AppModel) {
@@ -92,7 +113,7 @@ fun UnlockHost(model: AppModel) {
 @Composable
 fun UnlockSheet(model: AppModel) {
     val u = model.unlock
-    val hostName = model.snapshot?.host?.hostname?.ifEmpty { null } ?: model.connection.host.hostname.ifEmpty { "电脑" }
+    val hostName = model.snapshot?.host?.hostname?.ifEmpty { null } ?: model.connection.host.hostname.ifEmpty { say("电脑", "Computer") }
     val user = u.settings.loginUser
     var password by remember { mutableStateOf("") }
     var save by remember { mutableStateOf(true) }
@@ -114,34 +135,37 @@ fun UnlockSheet(model: AppModel) {
 
     AlertDialog(
         onDismissRequest = { u.sheet = false },
-        title = { Text("解锁电脑") },
+        title = { Text(say("解锁电脑", "Unlock Computer")) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("$hostName 的登录密码", style = MaterialTheme.typography.labelLarge)
+                Text(say("$hostName 的登录密码", "Login password for $hostName"), style = MaterialTheme.typography.labelLarge)
                 OutlinedTextField(
-                    value = password, onValueChange = { password = it }, singleLine = true,
-                    label = { Text(if (user.isEmpty()) "登录密码" else "$user 的登录密码") },
+                    value = password, onValueChange = { password = it; if (it.isNotEmpty()) error = null }, singleLine = true,
+                    label = { Text(if (user.isEmpty()) say("登录密码", "Login password") else say("$user 的登录密码", "$user's login password")) },
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
                     keyboardActions = KeyboardActions(onDone = { submit() }),
                     modifier = Modifier.fillMaxWidth().lockShake(refused).focusRequester(focus),
                 )
-                val note = error ?: if (u.status?.wrongPassword == true) "保存的密码不对了（可能在电脑上改过密码），请重新输入。" else null
+                val note = error?.let(::unlockSay) ?: if (u.status?.wrongPassword == true) say(
+                    "保存的密码不对了（可能在电脑上改过密码），请重新输入。",
+                    "The saved password didn't work (it may have changed on the computer). Enter it again.",
+                ) else null
                 Text(
-                    note ?: "加密后只发给这台电脑",
+                    note ?: say("加密后只发给这台电脑", "Sent encrypted only to this computer"),
                     color = if (note != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.bodySmall,
                 )
-                SwitchRow("记住密码", save, true) { save = it }
-                SwitchRow("电脑锁屏时自动解锁", auto, save) { auto = it }
+                SwitchRow(say("记住密码", "Remember password"), save, true) { save = it }
+                SwitchRow(say("电脑锁屏时自动解锁", "Auto-unlock when locked"), auto, save) { auto = it }
                 Text(
-                    "密码加密存在电脑上，手机只留钥匙",
+                    say("密码加密存在电脑上，手机只留钥匙", "Encrypted on the computer; your phone only keeps the key"),
                     color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall,
                 )
             }
         },
-        confirmButton = { TextButton(onClick = { submit() }, enabled = password.isNotEmpty()) { Text("解锁") } },
-        dismissButton = { TextButton(onClick = { u.sheet = false }) { Text("取消") } },
+        confirmButton = { TextButton(onClick = { submit() }, enabled = password.isNotEmpty()) { Text(say("解锁", "Unlock")) } },
+        dismissButton = { TextButton(onClick = { u.sheet = false }) { Text(say("取消", "Cancel")) } },
     )
 }
 
@@ -153,7 +177,10 @@ private fun SwitchRow(label: String, on: Boolean, enabled: Boolean, set: (Boolea
     }
 }
 
-private const val sessionHelp = "请稍候，登录界面可用后会自动显示。若一直未显示，请用原账号登录本机或重连 RDP，在 Windows 端 SnowRemote「设置 › 通用」中开启或更新「控制管理员窗口和锁屏」。"
+private fun sessionHelp() = say(
+    "请稍候，登录界面可用后会自动显示。若一直未显示，请用原账号登录本机或重连 RDP，在 Windows 端 SnowRemote「设置 › 通用」中开启或更新「控制管理员窗口和锁屏」。",
+    "Please wait — the sign-in screen will appear automatically once available. If it doesn't appear, sign in locally with the same account or reconnect RDP, then enable or update “Control administrator windows and the lock screen” in SnowRemote Settings › General on Windows.",
+)
 
 /// The lock state where it matters: what's happening, and the way to unlock.
 @Composable
@@ -167,9 +194,9 @@ fun LockBanner(model: AppModel, modifier: Modifier = Modifier) {
             LockGlyph(phase, Modifier.size(24.dp))
             Spacer(Modifier.width(12.dp))
             Column {
-                Text(if (disconnected) "Windows 会话已断开" else phase.title, fontWeight = FontWeight.SemiBold)
+                Text(if (disconnected) say("Windows 会话已断开", "Windows session disconnected") else phase.title, fontWeight = FontWeight.SemiBold)
                 Text(
-                    if (phase == LockPhase.OPENED) "可以看到和操作窗口了" else detail(model, status), style = MaterialTheme.typography.bodyMedium,
+                    if (phase == LockPhase.OPENED) say("可以看到和操作窗口了", "You can now view and control windows") else detail(model, status), style = MaterialTheme.typography.bodyMedium,
                     color = if (phase == LockPhase.LOCKED && status?.phase == "failed") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
@@ -180,20 +207,20 @@ fun LockBanner(model: AppModel, modifier: Modifier = Modifier) {
                 Button(onClick = { u.unlockNow() }, enabled = phase == LockPhase.LOCKED, modifier = Modifier.weight(1f)) {
                     Icon(Icons.Outlined.LockOpen, null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text(if (u.settings.saved) "解锁" else "输入密码解锁")
+                    Text(if (u.settings.saved) say("解锁", "Unlock") else say("输入密码解锁", "Enter password to unlock"))
                 }
-                if (u.settings.saved) OutlinedButton(onClick = { u.sheet = true }) { Text("换个密码") }
+                if (u.settings.saved) OutlinedButton(onClick = { u.sheet = true }) { Text(say("换个密码", "Change password")) }
             }
         }
     }
 }
 
 private fun detail(model: AppModel, s: UnlockStatus?): String {
-    if (model.snapshot?.host?.sessionDisconnected == true) return sessionHelp
-    if (s != null && s.phase != "done" && s.message.isNotEmpty()) return s.message
+    if (model.snapshot?.host?.sessionDisconnected == true) return sessionHelp()
+    if (s != null && s.phase != "done" && s.message.isNotEmpty()) return unlockSay(s.message)
     val st = model.unlock.settings
-    if (st.saved) return if (st.auto) "已开启自动解锁，点「解锁」可以立即再试一次。" else "已保存这台电脑的密码，点「解锁」即可。"
-    return "解锁后才能看到和操作窗口。"
+    if (st.saved) return if (st.auto) say("已开启自动解锁，点「解锁」可以立即再试一次。", "Auto-unlock is enabled. Tap Unlock to try right away.") else say("已保存这台电脑的密码，点「解锁」即可。", "Password saved for this computer. Tap Unlock to continue.")
+    return say("解锁后才能看到和操作窗口。", "Unlock to view and control windows.")
 }
 
 /// The lock over a remote screen, laid out as the desktop app's and the iPhone's (LockPage): the lock,
@@ -206,7 +233,7 @@ fun LockPage(model: AppModel, asks: Boolean) {
     val host = model.snapshot?.host
     val phase = LockPhase.of(host, status)
     val opened = phase == LockPhase.OPENED
-    val name = host?.hostname?.ifEmpty { null } ?: model.connection.host.hostname.ifEmpty { "电脑" }
+    val name = host?.hostname?.ifEmpty { null } ?: model.connection.host.hostname.ifEmpty { say("电脑", "Computer") }
     val disconnected = host?.sessionDisconnected == true
     val canUnlock = !disconnected && (s.canUnlock || host?.canUnlock == true)
     var password by remember { mutableStateOf("") }
@@ -237,7 +264,7 @@ fun LockPage(model: AppModel, asks: Boolean) {
             contentAlignment = Alignment.Center,
             modifier = Modifier.size(60.dp).background(Color.White.copy(alpha = 0.14f), CircleShape).border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape),
         ) { LockGlyph(phase, Modifier.size(26.dp)) }
-        Text(if (disconnected) "Windows 会话已断开" else if (opened) "$name 已解锁" else if (host?.os == "windows") say("Windows 锁屏或安全提示", "Windows lock or security prompt") else "$name 已锁屏", color = Color.White, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        Text(if (disconnected) say("Windows 会话已断开", "Windows session disconnected") else if (opened) say("$name 已解锁", "$name is unlocked") else if (host?.os == "windows") say("Windows 锁屏或安全提示", "Windows lock or security prompt") else say("$name 已锁屏", "$name is locked"), color = Color.White, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, maxLines = 1)
         // Opened: nothing left to press, and the lock stays where it is.
         Column(
             horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -246,15 +273,15 @@ fun LockPage(model: AppModel, asks: Boolean) {
             val failed = (error ?: status?.takeIf { it.phase == "failed" }?.message)?.ifEmpty { null }
             Text(
                 when {
-                    disconnected -> sessionHelp
-                    phase == LockPhase.WORKING -> "正在解锁…"
-                    failed != null -> failed
+                    disconnected -> sessionHelp()
+                    phase == LockPhase.WORKING -> say("正在解锁…", "Unlocking…")
+                    failed != null -> unlockSay(failed)
                     !canUnlock && host?.os == "windows" -> say("请在被控电脑上处理系统提示或解锁，然后在 SnowRemote 设置中开启「控制管理员窗口和锁屏」。",
                         "Unlock the PC or respond to the prompt locally, then enable “Control administrator windows and the lock screen” in SnowRemote settings.")
-                    !canUnlock -> "在电脑上解锁后，才能看到和操作画面"
-                    !typed -> "已保存登录密码，点一下就能解锁"
-                    s.loginUser.isEmpty() -> "输入电脑的登录密码"
-                    else -> "输入账户 ${s.loginUser} 的登录密码"
+                    !canUnlock -> say("在电脑上解锁后，才能看到和操作画面", "Unlock directly on the computer to view and control the screen")
+                    !typed -> say("已保存登录密码，点一下就能解锁", "Saved login password · tap once to unlock")
+                    s.loginUser.isEmpty() -> say("输入电脑的登录密码", "Enter the computer's login password")
+                    else -> say("输入账户 ${s.loginUser} 的登录密码", "Enter login password for ${s.loginUser}")
                 },
                 color = if (failed != null && phase == LockPhase.LOCKED) Color(0xFFFF8078) else dim,
                 style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center,
@@ -262,8 +289,8 @@ fun LockPage(model: AppModel, asks: Boolean) {
             if (canUnlock) {
                 if (typed) {
                     OutlinedTextField(
-                        value = password, onValueChange = { password = it }, singleLine = true, shape = CircleShape,
-                        placeholder = { Text("输入密码…") },
+                        value = password, onValueChange = { password = it; if (it.isNotEmpty()) error = null }, singleLine = true, shape = CircleShape,
+                        placeholder = { Text(say("输入密码…", "Enter password…")) },
                         visualTransformation = if (shown) VisualTransformation.None else PasswordVisualTransformation(),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Go),
                         keyboardActions = KeyboardActions(onGo = { submit() }),
@@ -276,12 +303,12 @@ fun LockPage(model: AppModel, asks: Boolean) {
                         trailingIcon = {
                             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(end = 4.dp)) {
                                 if (password.isNotEmpty()) IconButton(onClick = { shown = !shown }) {
-                                    Icon(if (shown) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility, if (shown) "隐藏密码" else "显示密码", tint = dim)
+                                    Icon(if (shown) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility, if (shown) say("隐藏密码", "Hide password") else say("显示密码", "Show password"), tint = dim)
                                 }
                                 if (phase == LockPhase.WORKING) {
                                     Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp) }
                                 } else {
-                                    FilledIconButton(onClick = { submit() }, enabled = password.isNotEmpty()) { Icon(Icons.AutoMirrored.Filled.ArrowForward, "解锁") }
+                                    FilledIconButton(onClick = { submit() }, enabled = password.isNotEmpty()) { Icon(Icons.AutoMirrored.Filled.ArrowForward, say("解锁", "Unlock")) }
                                 }
                             }
                         },
@@ -291,7 +318,7 @@ fun LockPage(model: AppModel, asks: Boolean) {
                     Button(onClick = { u.unlockNow() }, enabled = phase == LockPhase.LOCKED, modifier = Modifier.fillMaxWidth().height(50.dp).lockShake(u.failures)) {
                         Icon(Icons.Outlined.LockOpen, null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("解锁并进入")
+                        Text(say("解锁并进入", "Unlock & Enter"))
                     }
                 }
                 val on = if (typed) keep else s.auto
@@ -301,11 +328,11 @@ fun LockPage(model: AppModel, asks: Boolean) {
                         modifier = Modifier.toggleable(on, role = Role.Checkbox) { if (typed) keep = it else u.setAuto(it) }.padding(end = 8.dp),
                     ) {
                         Checkbox(on, onCheckedChange = null, modifier = Modifier.padding(12.dp), colors = CheckboxDefaults.colors(uncheckedColor = dim))
-                        Text(if (typed) "记住，下次自动解锁" else "自动解锁", color = dim, style = MaterialTheme.typography.bodySmall)
+                        Text(if (typed) say("记住，下次自动解锁", "Remember & auto-unlock") else say("自动解锁", "Auto-unlock"), color = dim, style = MaterialTheme.typography.bodySmall)
                     }
                     // The saved one doesn't work: nothing to go back to.
                     if (s.saved && status?.wrongPassword != true) TextButton(onClick = { password = ""; error = null; changing = !typed }) {
-                        Text(if (typed) "取消" else "换个密码", color = dim, style = MaterialTheme.typography.bodySmall)
+                        Text(if (typed) say("取消", "Cancel") else say("换个密码", "Change password"), color = dim, style = MaterialTheme.typography.bodySmall)
                     }
                 }
             }
@@ -322,32 +349,32 @@ fun UnlockSettingsSection(model: AppModel) {
     var confirmForget by remember { mutableStateOf(false) }
     Column {
         Text(
-            "解锁 ${model.connection.host.hostname}", style = MaterialTheme.typography.labelLarge,
+            say("解锁 ${model.connection.host.hostname}", "Unlock ${model.connection.host.hostname}"), style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
         )
         if (s.saved) {
             ListItem(
                 leadingContent = { Icon(Icons.Outlined.LockOpen, null) },
-                headlineContent = { Text("锁屏时自动解锁") },
+                headlineContent = { Text(say("锁屏时自动解锁", "Auto-unlock when locked")) },
                 trailingContent = { Switch(checked = s.auto, onCheckedChange = { u.setAuto(it) }) },
             )
             ListItem(
-                leadingContent = { Icon(Icons.Outlined.Key, null) }, headlineContent = { Text("更换保存的密码") },
+                leadingContent = { Icon(Icons.Outlined.Key, null) }, headlineContent = { Text(say("更换保存的密码", "Change saved password")) },
                 modifier = Modifier.clickableRow { u.sheet = true },
             )
             ListItem(
                 leadingContent = { Icon(Icons.Outlined.Delete, null, tint = MaterialTheme.colorScheme.error) },
-                headlineContent = { Text("删除保存的密码", color = MaterialTheme.colorScheme.error) },
+                headlineContent = { Text(say("删除保存的密码", "Delete saved password"), color = MaterialTheme.colorScheme.error) },
                 modifier = Modifier.clickableRow { confirmForget = true },
             )
         } else {
             ListItem(
-                leadingContent = { Icon(Icons.Outlined.Key, null) }, headlineContent = { Text("保存登录密码，用来解锁") },
+                leadingContent = { Icon(Icons.Outlined.Key, null) }, headlineContent = { Text(say("保存登录密码，用来解锁", "Save login password for unlocking")) },
                 modifier = Modifier.clickableRow { u.sheet = true },
             )
         }
         Text(
-            "密码加密存在电脑上，手机只留钥匙",
+            say("密码加密存在电脑上，手机只留钥匙", "Encrypted on the computer; your phone only keeps the key"),
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
         )
@@ -355,11 +382,11 @@ fun UnlockSettingsSection(model: AppModel) {
     if (confirmForget) {
         AlertDialog(
             onDismissRequest = { confirmForget = false },
-            text = { Text("删除后不能自动解锁这台电脑了。") },
+            text = { Text(say("删除后不能自动解锁这台电脑了。", "This computer won't unlock automatically anymore.")) },
             confirmButton = {
-                TextButton(onClick = { confirmForget = false; u.forget() }) { Text("删除保存的密码", color = MaterialTheme.colorScheme.error) }
+                TextButton(onClick = { confirmForget = false; u.forget() }) { Text(say("删除保存的密码", "Delete saved password"), color = MaterialTheme.colorScheme.error) }
             },
-            dismissButton = { TextButton(onClick = { confirmForget = false }) { Text("取消") } },
+            dismissButton = { TextButton(onClick = { confirmForget = false }) { Text(say("取消", "Cancel")) } },
         )
     }
 }

@@ -23,6 +23,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.material.icons.outlined.DesktopWindows
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import com.anyremote.app.core.say
 import com.anyremote.app.ui.LockPage
 import com.anyremote.app.ui.LockMotion
 import android.Manifest
@@ -2168,7 +2169,7 @@ private fun ColumnScope.StreamPane(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier.fillMaxSize().background(Color(0xD90A0E18)).pointerInput(Unit) { detectTapGestures { } }, // not the picture's
             ) {
-                if (peer == null) LockPage(model, asks = !alongside) else Text("电脑已锁定，请切换到这台电脑解锁", color = Color.White)
+                if (peer == null) LockPage(model, asks = !alongside) else Text(say("电脑已锁定，请切换到这台电脑解锁", "Computer is locked — switch to it to unlock"), color = Color.White)
             }
         }
         // The waiting message covers the old picture and takes touches meant for it.

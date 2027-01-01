@@ -1,5 +1,31 @@
 import SwiftUI
 
+/// Translates unlock status / error messages produced by mobilecore and the remote host.
+func unlockSay(_ msg: String) -> String {
+    if msg.contains("密码不正确") || msg.contains("密码错误") {
+        return say("密码错误，请重试", "Incorrect password. Try again.")
+    }
+    if msg.contains("仍处于锁屏状态") || msg == "未能解锁，请重试" {
+        return say("未能解锁，请重试", "Couldn’t unlock. Try again.")
+    }
+    switch msg {
+    case "正在唤醒屏幕并解锁电脑…":
+        return say("正在唤醒屏幕并解锁电脑…", "Waking and unlocking the computer…")
+    case "正在核对电脑的登录密码…":
+        return say("正在核对电脑的登录密码…", "Verifying the computer’s login password…")
+    case "没有连接电脑", "未连接":
+        return say("没有连接电脑", "Not connected to a computer")
+    case "请输入电脑的登录密码", "请输入登录密码":
+        return say("请输入电脑的登录密码", "Enter the computer’s login password")
+    case "远端 Mac 已点亮屏幕，但尚未开启「辅助功能」权限，无法自动输入锁屏密码":
+        return say(msg, "The remote Mac woke up, but Accessibility access isn’t enabled yet to enter the lock-screen password")
+    case "请在远程画面中的 Windows 登录界面解锁":
+        return say(msg, "Unlock directly on the Windows sign-in screen in the remote view")
+    default:
+        return msg
+    }
+}
+
 /// Asks for the computer's login password to unlock its screen, and whether to keep it for next time.
 struct UnlockSheet: View {
     @EnvironmentObject private var model: AppModel
@@ -11,46 +37,48 @@ struct UnlockSheet: View {
     @FocusState private var focused: Bool
     @State private var refused = 0
 
-    private var hostName: String { model.snapshot?.host.hostname ?? "电脑" }
+    private var hostName: String { model.snapshot?.host.hostname ?? say("电脑", "Computer") }
     private var user: String { model.unlockSettings.loginUser.isEmpty ? model.snapshot?.host.loginUser ?? "" : model.unlockSettings.loginUser }
 
     var body: some View {
         NavigationStack {
             Form {
                 Section {
-                    SecureField(user.isEmpty ? "登录密码" : "\(user) 的登录密码", text: $password)
+                    SecureField(user.isEmpty ? say("登录密码", "Login password") : say("\(user) 的登录密码", "\(user)’s login password"), text: $password)
                         .textContentType(.password)
                         .focused($focused)
+                        .onChange(of: password) { _, v in if !v.isEmpty { error = nil } }
                         .onSubmit(submit)
                         .lockShake(refused)
                 } header: {
-                    Text("\(hostName) 的登录密码")
+                    Text(say("\(hostName) 的登录密码", "Login password for \(hostName)"))
                 } footer: {
                     if let error {
-                        Text(error).foregroundStyle(.red)
+                        Text(unlockSay(error)).foregroundStyle(.red)
                     } else if let s = model.unlockStatus, s.wrongPassword {
-                        Text("保存的密码不对了（可能在电脑上改过密码），请重新输入。").foregroundStyle(.red)
+                        Text(say("保存的密码不对了（可能在电脑上改过密码），请重新输入。",
+                                 "The saved password didn’t work (it may have changed on the computer). Enter it again.")).foregroundStyle(.red)
                     } else {
-                        Text("加密后只发给这台电脑")
+                        Text(say("加密后只发给这台电脑", "Sent encrypted only to this computer"))
                     }
                 }
 
                 Section {
-                    Toggle("记住密码", isOn: $save)
-                    Toggle("电脑锁屏时自动解锁", isOn: $auto)
+                    Toggle(say("记住密码", "Remember password"), isOn: $save)
+                    Toggle(say("电脑锁屏时自动解锁", "Auto-unlock when locked"), isOn: $auto)
                         .disabled(!save)
                 } footer: {
-                    Text("密码加密存在电脑上，手机只留钥匙")
+                    Text(say("密码加密存在电脑上，手机只留钥匙", "Encrypted on the computer; your phone only keeps the key"))
                 }
             }
-            .navigationTitle("解锁电脑")
+            .navigationTitle(say("解锁电脑", "Unlock Computer"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
+                    Button(say("取消", "Cancel")) { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("解锁", action: submit).disabled(password.isEmpty)
+                    Button(say("解锁", "Unlock"), action: submit).disabled(password.isEmpty)
                 }
             }
             .onAppear {
@@ -77,7 +105,10 @@ struct UnlockSheet: View {
 /// renderMacLockOverlayContent): the lock, the computer's name, and the password typed right here;
 /// one button when it is saved.
 struct LockPage: View {
-    static let sessionHelp = "请稍候，登录界面可用后会自动显示。若一直未显示，请用原账号登录本机或重连 RDP，在 Windows 端 SnowRemote「设置 › 通用」中开启或更新「控制管理员窗口和锁屏」。"
+    static var sessionHelp: String {
+        say("请稍候，登录界面可用后会自动显示。若一直未显示，请用原账号登录本机或重连 RDP，在 Windows 端 SnowRemote「设置 › 通用」中开启或更新「控制管理员窗口和锁屏」。",
+            "Please wait — the sign-in screen will appear automatically once available. If it doesn’t appear, sign in locally with the same account or reconnect RDP, then enable or update “Control administrator windows and the lock screen” in SnowRemote Settings › General on Windows.")
+    }
     @EnvironmentObject private var model: AppModel
     /// The pane being operated: its password box takes the keyboard at once.
     let asks: Bool
@@ -93,7 +124,7 @@ struct LockPage: View {
     private var name: String {
         let id = model.connection.host.hostID
         let n = model.computerNames[id] ?? model.snapshot?.host.hostname ?? ""
-        return n.isEmpty ? "电脑" : n
+        return n.isEmpty ? say("电脑", "Computer") : n
     }
     private var windowsPrompt: Bool { model.snapshot?.host.os == "windows" && model.snapshot?.host.screenLocked == true }
     private var disconnected: Bool { model.snapshot?.host.sessionDisconnected == true }
@@ -109,7 +140,7 @@ struct LockPage: View {
                 .frame(width: 60, height: 60)
                 .background(.white.opacity(0.14), in: Circle())
                 .overlay(Circle().strokeBorder(.white.opacity(0.22)))
-            Text(disconnected ? "Windows 会话已断开" : phase == .opened ? "\(name) 已解锁" : windowsPrompt ? say("Windows 锁屏或安全提示", "Windows lock or security prompt") : "\(name) 已锁屏")
+            Text(disconnected ? say("Windows 会话已断开", "Windows session disconnected") : phase == .opened ? say("\(name) 已解锁", "\(name) is unlocked") : windowsPrompt ? say("Windows 锁屏或安全提示", "Windows lock or security prompt") : say("\(name) 已锁屏", "\(name) is locked"))
                 .font(.title3.weight(.semibold)).lineLimit(1)
             // Opened: nothing left to press, and the lock stays where it is.
             VStack(spacing: 10) {
@@ -142,21 +173,21 @@ struct LockPage: View {
             if disconnected {
                 Text(Self.sessionHelp)
             } else if phase == .working {
-                Text("正在解锁…")
+                Text(say("正在解锁…", "Unlocking…"))
             } else if let failed, !failed.isEmpty {
-                Text(failed).foregroundStyle(Color(red: 1, green: 0.5, blue: 0.47))
+                Text(unlockSay(failed)).foregroundStyle(Color(red: 1, green: 0.5, blue: 0.47))
             } else if let help = model.snapshot?.host.desktopPermissionHelp {
                 Text(help)
             } else if windowsPrompt && !canUnlock {
                 Text(say("请在被控电脑上处理系统提示或解锁，然后在 SnowRemote 设置中开启「控制管理员窗口和锁屏」。",
                          "Unlock the PC or respond to the prompt locally, then enable “Control administrator windows and the lock screen” in SnowRemote settings."))
             } else if !canUnlock {
-                Text("在电脑上解锁后，才能看到和操作画面")
+                Text(say("在电脑上解锁后，才能看到和操作画面", "Unlock directly on the computer to view and control the screen"))
             } else if !typed {
-                Text("已保存登录密码，点一下就能解锁")
+                Text(say("已保存登录密码，点一下就能解锁", "Saved login password · tap once to unlock"))
             } else {
                 let user = model.unlockSettings.loginUser
-                Text(user.isEmpty ? "输入电脑的登录密码" : "输入账户 \(user) 的登录密码")
+                Text(user.isEmpty ? say("输入电脑的登录密码", "Enter the computer’s login password") : say("输入账户 \(user) 的登录密码", "Enter login password for \(user)"))
             }
         }
         .font(.subheadline)
@@ -178,14 +209,15 @@ struct LockPage: View {
             .autocorrectionDisabled()
             .submitLabel(.go)
             .focused($focused)
+            .onChange(of: password) { _, v in if !v.isEmpty { error = nil } }
             .onSubmit(submit)
-            .accessibilityLabel("登录密码")
+            .accessibilityLabel(say("登录密码", "Login password"))
             if !password.isEmpty {
                 Button { shown.toggle(); focused = true } label: {
                     Image(systemName: shown ? "eye.slash" : "eye").frame(width: 36, height: 44)
                 }
                 .foregroundStyle(.white.opacity(0.7))
-                .accessibilityLabel(shown ? "隐藏密码" : "显示密码")
+                .accessibilityLabel(shown ? say("隐藏密码", "Hide password") : say("显示密码", "Show password"))
             }
             Button(action: submit) {
                 Group {
@@ -201,7 +233,7 @@ struct LockPage: View {
                 .contentShape(Rectangle())
             }
             .disabled(password.isEmpty || phase != .locked)
-            .accessibilityLabel("解锁")
+            .accessibilityLabel(say("解锁", "Unlock"))
         }
         .buttonStyle(.bouncyIcon)
         .padding(.leading, 18)
@@ -212,11 +244,11 @@ struct LockPage: View {
         .lockShake(model.unlockFailures)
     }
 
-    private var prompt: Text { Text("输入密码…").foregroundStyle(.white.opacity(0.46)) }
+    private var prompt: Text { Text(say("输入密码…", "Enter password…")).foregroundStyle(.white.opacity(0.46)) }
 
     private func savedButton(_ phase: LockPhase) -> some View {
         Button { model.unlockNow() } label: {
-            Label("解锁并进入", systemImage: "lock.open.fill").fontWeight(.semibold)
+            Label(say("解锁并进入", "Unlock & Enter"), systemImage: "lock.open.fill").fontWeight(.semibold)
                 .frame(maxWidth: .infinity, minHeight: 50)
                 .background(Color.accentColor, in: Capsule())
                 .contentShape(Capsule())
@@ -233,12 +265,12 @@ struct LockPage: View {
             Button {
                 if typed { keep.toggle() } else { model.setAutoUnlock(!on) }
             } label: {
-                Label(typed ? "记住，下次自动解锁" : "自动解锁", systemImage: on ? "checkmark.square.fill" : "square")
+                Label(typed ? say("记住，下次自动解锁", "Remember & auto-unlock") : say("自动解锁", "Auto-unlock"), systemImage: on ? "checkmark.square.fill" : "square")
                     .frame(minHeight: 44).contentShape(Rectangle())
             }
             .accessibilityAddTraits(on ? .isSelected : [])
             if model.unlockSettings.saved {
-                Button(typed ? "取消" : "换个密码") {
+                Button(typed ? say("取消", "Cancel") : say("换个密码", "Change password")) {
                     password = ""
                     error = nil
                     changing = !typed
@@ -277,22 +309,24 @@ struct UnlockPasswordDetail: View {
         let cur = current
         List {
             Section {
-                LabeledContent("密码", value: cur.saved ? "已保存" : "未保存")
+                LabeledContent(say("密码", "Password"), value: cur.saved ? say("已保存", "Saved") : say("未保存", "Not saved"))
                 if connectedHere, model.unlockSettings.canUnlock {
-                    Button(cur.saved ? "修改密码" : "保存密码") { model.unlockSheet = true }
+                    Button(cur.saved ? say("修改密码", "Change Password") : say("保存密码", "Save Password")) { model.unlockSheet = true }
                 }
             } footer: {
                 if !connectedHere {
-                    Text("连上这台电脑后才能保存或修改密码：密码要交给电脑加密保管。")
+                    Text(say("连上这台电脑后才能保存或修改密码：密码要交给电脑加密保管。",
+                             "Connect to this computer to save or change its password: the computer keeps it encrypted."))
                 } else {
-                    Text("密码加密存在电脑上，手机只留钥匙")
+                    Text(say("密码加密存在电脑上，手机只留钥匙",
+                             "Encrypted on the computer; your phone only keeps the key"))
                 }
             }
             if cur.saved {
                 Section {
-                    Toggle("锁屏时自动解锁", isOn: $auto)
+                    Toggle(say("锁屏时自动解锁", "Auto-unlock when locked"), isOn: $auto)
                         .onChange(of: auto) { _, v in model.setAutoUnlock(v, for: cur.id) }
-                    Button("删除保存的密码", role: .destructive) { confirmForget = true }
+                    Button(say("删除保存的密码", "Delete Saved Password"), role: .destructive) { confirmForget = true }
                 }
             }
         }
@@ -300,14 +334,14 @@ struct UnlockPasswordDetail: View {
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { auto = cur.auto }
         .onChange(of: model.unlockRevision) { _, _ in auto = current.auto }
-        .alert("删除开机密码？", isPresented: $confirmForget) {
-            Button("取消", role: .cancel) {}
-            Button("删除", role: .destructive) {
+        .alert(say("删除开机密码？", "Delete Saved Password?"), isPresented: $confirmForget) {
+            Button(say("取消", "Cancel"), role: .cancel) {}
+            Button(say("删除", "Delete"), role: .destructive) {
                 model.forgetUnlock(for: cur.id)
                 dismiss()
             }
         } message: {
-            Text("以后不能自动解锁这台电脑。")
+            Text(say("以后不能自动解锁这台电脑。", "This computer won’t unlock automatically anymore."))
         }
     }
 }

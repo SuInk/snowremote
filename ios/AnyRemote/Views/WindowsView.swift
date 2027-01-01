@@ -943,13 +943,13 @@ struct WindowsLockBanner: View {
         HStack(spacing: 12) {
             LockGlyph(phase: phase)
             VStack(alignment: .leading, spacing: 2) {
-                Text(host.sessionDisconnected ? "Windows 会话已断开" : phase.title).font(.subheadline.weight(.semibold))
-                Text(phase == .opened ? "可以看到和操作窗口了" : detail).font(.footnote).foregroundStyle(.secondary)
+                Text(host.sessionDisconnected ? say("Windows 会话已断开", "Windows session disconnected") : phase.title).font(.subheadline.weight(.semibold))
+                Text(phase == .opened ? say("可以看到和操作窗口了", "You can now view and control windows") : detail).font(.footnote).foregroundStyle(.secondary)
             }
             Spacer()
             if host.canUnlock {
                 Button { if !HoldGate.justHeld { model.unlockNow() } } label: {
-                    Text("解锁").font(.subheadline.weight(.semibold))
+                    Text(say("解锁", "Unlock")).font(.subheadline.weight(.semibold))
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(.orange)
@@ -958,10 +958,10 @@ struct WindowsLockBanner: View {
                 // Holding it offers 换个密码, when one is saved; tapping always unlocks.
                 .holdMenu(enabled: model.unlockSettings.saved) {
                     Button { pick { model.unlockNow() } } label: {
-                        Label(model.unlockSettings.saved ? "解锁" : "输入密码解锁", systemImage: "lock.open")
+                        Label(model.unlockSettings.saved ? say("解锁", "Unlock") : say("输入密码解锁", "Enter password to unlock"), systemImage: "lock.open")
                     }
                     if model.unlockSettings.saved {
-                        Button { pick { model.unlockSheet = true } } label: { Label("换个密码", systemImage: "key") }
+                        Button { pick { model.unlockSheet = true } } label: { Label(say("换个密码", "Change password"), systemImage: "key") }
                     }
                 }
             }
@@ -975,8 +975,8 @@ struct WindowsLockBanner: View {
 
     private var detail: String {
         if host.sessionDisconnected { return LockPage.sessionHelp }
-        if let s = model.unlockStatus, s.phase != .done, !s.message.isEmpty { return s.message }
-        return model.unlockSettings.auto ? "已开启自动解锁" : "解锁后才能看到和操作窗口"
+        if let s = model.unlockStatus, s.phase != .done, !s.message.isEmpty { return unlockSay(s.message) }
+        return model.unlockSettings.auto ? say("已开启自动解锁", "Auto-unlock enabled") : say("解锁后才能看到和操作窗口", "Unlock to view and control windows")
     }
 }
 
