@@ -94,6 +94,25 @@ const (
 	ErrCodeHostDisconnected = protocol.ErrCodeHostDisconnected // the host ended it; wait for a tap
 )
 
+// Structured sub-codes for StateEvent.ErrorDetail.
+const (
+	ErrDetailApprovalRequired = protocol.DenyReasonApprovalRequired
+	ErrDetailApprovalTimeout  = protocol.DenyReasonTimeout
+	ErrDetailRejected         = protocol.DenyReasonRejected
+	ErrDetailCooldown         = protocol.DenyReasonCooldown
+	ErrDetailBusy             = protocol.DenyReasonBusy
+	ErrDetailVerifyFailed     = protocol.DenyReasonVerifyFailed
+	ErrDetailAppNotRunning    = clientconn.DialErrAppNotRunning
+	ErrDetailAppRestarting    = clientconn.DialErrAppRestarting
+	ErrDetailUnreachable      = clientconn.DialErrUnreachable
+)
+
+// UpdateTarget values for ErrCodeUpgradeRequired.
+const (
+	UpdateTargetHost   = "host"
+	UpdateTargetClient = "client"
+)
+
 // StateEvent is the connection's state.
 type StateEvent struct {
 	Phase        string            `json:"phase"`
@@ -101,6 +120,7 @@ type StateEvent struct {
 	Host         protocol.HostInfo `json:"host"`
 	P2P          bool              `json:"p2p"`
 	ErrorCode    string            `json:"error_code,omitempty"`
+	ErrorDetail  string            `json:"error_detail,omitempty"`
 	ErrorMessage string            `json:"error_message,omitempty"`
 	// UpdateTarget distinguishes an incompatible computer from an outdated controller.
 	UpdateTarget string `json:"update_target,omitempty"`
@@ -686,7 +706,7 @@ func (c *Core) dial(ctx context.Context, seq uint64, endpoint string, cands []st
 				}
 				s := StateEvent{Phase: PhaseFailed, Endpoint: endpoint, Host: c.host()}
 				if errors.Is(err, clientconn.ErrHostDisconnected) {
-					s.ErrorCode, s.ErrorMessage, s.UpdateTarget = classify(err)
+					s.ErrorCode, s.ErrorDetail, s.ErrorMessage, s.UpdateTarget = classify(err)
 				} else {
 					if err != nil {
 						log.Printf("[mobilecore] connection to %s lost: %v", endpoint, err) // no words for the user
@@ -710,7 +730,7 @@ func (c *Core) dial(ctx context.Context, seq uint64, endpoint string, cands []st
 	if err != nil {
 		log.Printf("[mobilecore] connect %s: %v", endpoint, err)
 		c.trail.Tried(endpoint, time.Since(began), err)
-		code, msg, updateTarget := classify(err)
+		code, detail, msg, updateTarget := classify(err)
 		// Another computer has this address now (or pretends to): the one picked may be at the others.
 		if rest := without(cands, endpoint); code == ErrCodeWrongHost && len(rest) > 0 {
 			c.race(ctx, seq, rest, expect, "", nil)
@@ -745,9 +765,9 @@ func (c *Core) dial(ctx context.Context, seq uint64, endpoint string, cands []st
 				c.dial(ctx, seq, refusedAt, nil, expect, "", nil)
 				return
 			}
-			endpoint, code, msg = refusedAt, ErrCodeDenied, "Tailscale 无法连通；局域网连接尚未获电脑授权"
+			endpoint, code, detail, msg = refusedAt, ErrCodeDenied, ErrDetailApprovalRequired, "Tailscale 无法连通；局域网连接尚未获电脑授权"
 		}
-		c.failConnection(seq, StateEvent{Phase: PhaseFailed, Endpoint: endpoint, Host: snap.Host, ErrorCode: code, ErrorMessage: msg, UpdateTarget: updateTarget})
+		c.failConnection(seq, StateEvent{Phase: PhaseFailed, Endpoint: endpoint, Host: snap.Host, ErrorCode: code, ErrorDetail: detail, ErrorMessage: msg, UpdateTarget: updateTarget})
 		return
 	}
 	log.Printf("[mobilecore] signed in to %s after %d ms", endpoint, time.Since(began).Milliseconds())
@@ -793,39 +813,55 @@ func (c *Core) dial(ctx context.Context, seq uint64, endpoint string, cands []st
 	}
 }
 
-// classify turns a failed dial into an error code and words for the user.
-func classify(err error) (code, message, updateTarget string) {
+// classify turns a failed dial into structured error codes and words for the user.
+func classify(err error) (code, detail, message, updateTarget string) {
 	var denied *clientconn.ErrPairingDenied
-	msg := err.Error()
+	var authErr *clientconn.ErrAuthFailed
 	switch {
 	case errors.Is(err, clientconn.ErrGroupSyncPending):
-		return ErrCodeNetwork, err.Error(), ""
+		return ErrCodeNetwork, "", err.Error(), ""
 	case errors.Is(err, clientconn.ErrHostDisconnected):
-		return ErrCodeHostDisconnected, clientconn.ErrHostDisconnected.Error(), ""
+		return ErrCodeHostDisconnected, "", clientconn.ErrHostDisconnected.Error(), ""
 	case errors.Is(err, clientconn.ErrSelfConnect):
-		return ErrCodeSelf, "无法连接并控制本机自身", ""
+		return ErrCodeSelf, "", "无法连接并控制本机自身", ""
 	case errors.Is(err, securechan.ErrLegacy):
-		return ErrCodeUpgradeRequired, "请在远端电脑上从官网下载并安装最新版 SnowRemote，再重新连接。", "host"
+		return ErrCodeUpgradeRequired, "", "请在远端电脑上从官网下载并安装最新版 SnowRemote，再重新连接。", UpdateTargetHost
 	case errors.Is(err, clientconn.ErrHandshakeSealed):
-		return ErrCodeDenied, "连接安全校验未通过，请检查电脑和手机上的 SnowRemote 是否已更新。", ""
+		return ErrCodeDenied, ErrDetailVerifyFailed, "连接安全校验未通过，请检查电脑和手机上的 SnowRemote 是否已更新。", ""
 	case errors.Is(err, securechan.ErrHostIDMismatch):
-		return ErrCodeWrongHost, "该地址响应的设备与目标电脑身份不符，已中止连接", ""
-	case errors.As(err, &denied) && (strings.Contains(denied.Reason, "SnowRemote 太旧") || strings.Contains(denied.Reason, "AnyRemote 太旧")):
-		if strings.Contains(denied.Reason, "电脑") {
-			return ErrCodeUpgradeRequired, denied.Reason, "host"
+		return ErrCodeWrongHost, "", "该地址响应的设备与目标电脑身份不符，已中止连接", ""
+	case errors.As(err, &denied):
+		switch denied.Code {
+		case protocol.DenyReasonHostUpgrade:
+			return ErrCodeUpgradeRequired, "", denied.Reason, UpdateTargetHost
+		case protocol.DenyReasonClientUpgrade:
+			return ErrCodeUpgradeRequired, "", denied.Reason, UpdateTargetClient
+		case protocol.DenyReasonVerifyFailed:
+			msg := denied.Reason
+			if msg == "" {
+				msg = "连接安全校验未通过，请检查电脑和手机上的 SnowRemote 是否已更新。"
+			}
+			return ErrCodeDenied, ErrDetailVerifyFailed, msg, ""
+		case protocol.DenyReasonApprovalRequired:
+			msg := denied.Reason
+			if msg == "" {
+				msg = "电脑未授权连接。请确认两端登录同一账号，或更新电脑端后在同一局域网内重新连接。"
+			}
+			return ErrCodeDenied, ErrDetailApprovalRequired, msg, ""
+		default:
+			return ErrCodeDenied, denied.Code, denied.Reason, ""
 		}
-		return ErrCodeUpgradeRequired, denied.Reason, "client"
-	case errors.As(err, &denied) && (strings.Contains(denied.Reason, "配对码") || strings.Contains(denied.Reason, "匹配码")):
-		return ErrCodeDenied, "电脑未授权连接。请确认两端登录同一账号，或更新电脑端后在同一局域网内重新连接。", ""
-	case errors.As(err, &denied) && denied.Reason != "":
-		return ErrCodeDenied, denied.Reason, ""
-	case errors.Is(err, clientconn.ErrPINRequired), strings.Contains(msg, "Tailscale"), strings.Contains(msg, "匹配码"), strings.Contains(msg, "配对码"), strings.Contains(msg, "同一账号"), strings.Contains(msg, "SnowRemote 账号"), strings.Contains(msg, "AnyRemote 账号"):
-		return ErrCodeNotOnAccount, "请登录同一账号，或在同一局域网内重新连接并在电脑上点「允许」。若没有弹窗，请更新电脑端。", ""
+	case errors.Is(err, clientconn.ErrPINRequired), errors.As(err, &authErr):
+		d := ErrDetailApprovalRequired
+		if authErr != nil && authErr.Code != "" {
+			d = authErr.Code
+		}
+		return ErrCodeNotOnAccount, d, "请登录同一账号，或在同一局域网内重新连接并在电脑上点「允许」。若没有弹窗，请更新电脑端。", ""
 	}
-	if plain := clientconn.DescribeDialError(err); plain != "" {
-		return ErrCodeNetwork, plain, ""
+	if dialKind := clientconn.ClassifyDialError(err); dialKind != "" {
+		return ErrCodeNetwork, dialKind, clientconn.DialErrorMessage(dialKind), ""
 	}
-	return ErrCodeNetwork, "无法连接电脑：" + msg, ""
+	return ErrCodeNetwork, "", "无法连接电脑：" + err.Error(), ""
 }
 
 // overlay: ep is reached through one of this app's own networks (Tailscale or WireGuard), where a

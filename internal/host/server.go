@@ -342,7 +342,7 @@ const approvalPingEvery = 250 * time.Millisecond
 // askPairing shows one request at a time and waits for the answer. alive reports whether the device is
 // still waiting; the question goes away when it isn't. If the same device cancels and immediately
 // reconnects before the old connection finishes closing, the stale prompt is dismissed and replaced.
-func (s *Server) askPairing(req PairingRequest, alive func() bool) (bool, string) {
+func (s *Server) askPairing(req PairingRequest, alive func() bool) (bool, string, string) {
 	var (
 		fn     PairingApprover
 		ctx    context.Context
@@ -355,7 +355,7 @@ func (s *Server) askPairing(req PairingRequest, alive func() bool) (bool, string
 		fn = s.approver
 		if fn == nil {
 			s.pairMu.Unlock()
-			return false, "这台电脑现在不能确认，请在电脑上打开 SnowRemote 并允许连接后重试"
+			return false, protocol.DenyReasonApprovalRequired, "这台电脑当前无法弹出授权确认，请在电脑上打开 SnowRemote 并允许连接后重试"
 		}
 		if s.pairAsking {
 			if req.DeviceID != "" && s.pairAskID == req.DeviceID && s.pairAskCancel != nil {
@@ -366,12 +366,12 @@ func (s *Server) askPairing(req PairingRequest, alive func() bool) (bool, string
 				select {
 				case <-donePrev:
 				case <-time.After(2 * time.Second):
-					return false, "电脑上正在确认另一台设备，请稍后再试"
+					return false, protocol.DenyReasonBusy, "电脑正在确认另一台设备的连接请求，请稍后再试"
 				}
 				continue
 			}
 			s.pairMu.Unlock()
-			return false, "电脑上正在确认另一台设备，请稍后再试"
+			return false, protocol.DenyReasonBusy, "电脑正在确认另一台设备的连接请求，请稍后再试"
 		}
 		ctx, cancel = context.WithTimeout(context.Background(), s.approvalWait)
 		done = make(chan struct{})
@@ -429,12 +429,12 @@ func (s *Server) askPairing(req PairingRequest, alive func() bool) (bool, string
 	close(done)
 	s.pairMu.Unlock()
 	if ok {
-		return true, ""
+		return true, "", ""
 	}
 	if timedOut {
-		return false, "电脑上没有人点允许，已超时"
+		return false, protocol.DenyReasonTimeout, "等待电脑端确认超时"
 	}
-	return false, "电脑上拒绝了这台设备"
+	return false, protocol.DenyReasonRejected, "电脑端拒绝了此设备的连接请求"
 }
 
 type savedWindowBounds struct {
@@ -1617,32 +1617,32 @@ func (c *clientConn) performHandshake() bool {
 		askable, askLater = c.srv.canAskPairing(hello.DeviceID, c.remoteAddr())
 	}
 	if askable && hello.CodeVersion != protocol.ApprovalCodeVersion {
-		c.sendSyncError(env.RequestID, protocol.ErrCodePairingDenied, "这台设备上的 SnowRemote 太旧，请先更新它，再重新连接")
+		c.sendSyncDenied(env.RequestID, protocol.DenyReasonClientUpgrade, "这台设备上的 SnowRemote 版本过旧，请先更新后再重新连接")
 		return false
 	}
 	if !trusted && !behind && !askable && !(pairing && c.srv.cfg.FixedPIN != "") {
 		if askLater {
-			c.sendSyncError(env.RequestID, protocol.ErrCodePairingDenied, "电脑上刚拒绝过连接请求，过半分钟再试")
+			c.sendSyncDenied(env.RequestID, protocol.DenyReasonCooldown, "电脑端刚拒绝过连接请求，请等待 30 秒后再试")
 			return false
 		}
 		// Old controllers request click-to-allow on a manual dial. They display a
 		// pairing denial verbatim, but replace auth_failed with sign-in advice.
 		if hello.AskApproval && !hello.Peek && (hello.Intent == "" || hello.Intent == protocol.ConnectManual) &&
 			c.srv.isAccountOnly() && !c.srv.canAsk() {
-			c.sendSyncError(env.RequestID, protocol.ErrCodePairingDenied, "这台设备上的 SnowRemote 太旧，请前往 https://snowremote.com/#download 安装最新版后重新连接。")
+			c.sendSyncDenied(env.RequestID, protocol.DenyReasonClientUpgrade, "这台设备上的 SnowRemote 版本过旧，请前往 https://snowremote.com/#download 安装最新版后重新连接。")
 			return false
 		}
 		if firstTime { // A Tailscale identity alone cannot authorize a new device.
 			log.Printf("[snowremoted] %s (%s) is on this computer's account but not allowed here yet", hello.DeviceName, who)
 			reason := "请登录同一账号，或在同一局域网内请求电脑允许连接"
 			if c.srv.canAsk() {
-				reason = "还没在那台电脑上点「允许」，请重新连接"
+				reason = "电脑端尚未允许本次连接，请重新连接"
 			}
-			c.sendSyncError(env.RequestID, protocol.ErrCodePairingDenied, reason)
+			c.sendSyncDenied(env.RequestID, protocol.DenyReasonApprovalRequired, reason)
 			return false
 		}
 		log.Printf("[snowremoted] refused %s from %s (%s): no matching approval or trusted network", hello.DeviceName, c.remoteAddr(), who)
-		c.sendSyncError(env.RequestID, "auth_failed", "请登录同一账号，或在同一局域网内请求电脑允许连接")
+		c.sendSyncErrorReason(env.RequestID, protocol.ErrCodeAuthFailed, protocol.DenyReasonApprovalRequired, "请登录同一账号，或在同一局域网内请求电脑允许连接")
 		return false
 	}
 	// A client further along tells us what we missed: sealed in its auth when it's let in anyway,
@@ -1714,31 +1714,31 @@ func (c *clientConn) performHandshake() bool {
 		}
 		// What it brought may take the client itself (or this computer) off the account.
 		if !c.srv.trustedNow(hello.DeviceID, hello.PublicKey) {
-			c.sendSyncError(authEnv.RequestID, "auth_failed", "这台设备已不在账号里")
+			c.sendSyncError(authEnv.RequestID, protocol.ErrCodeAuthFailed, "这台设备已不在账号里")
 			return false
 		}
 	}
 	if viaTailnet {
 		if err := c.srv.auth.TrustApproved(hello.DeviceID, hello.DeviceName, hello.PublicKey); err != nil {
-			c.sendSyncError(authEnv.RequestID, "auth_failed", err.Error())
+			c.sendSyncError(authEnv.RequestID, protocol.ErrCodeAuthFailed, err.Error())
 			return false
 		}
 		c.srv.noteTailnetPeer(hello.DeviceID, hello.PublicKey)
 	} else if approval {
 		code, err := sec.ApprovalCode(authMsg.CodeNonce, codeNonce)
 		if err != nil {
-			c.sendSyncError(authEnv.RequestID, "auth_failed", err.Error())
+			c.sendSyncError(authEnv.RequestID, protocol.ErrCodeAuthFailed, err.Error())
 			return false
 		}
 		codeEnv, _ := protocol.NewEnvelope(protocol.MsgHelloCode, authEnv.RequestID, protocol.HelloCode{Nonce: codeNonce})
 		if err := c.writeRawSync(websocket.TextMessage, mustJSON(codeEnv)); err != nil {
 			return false
 		}
-		ok, why := c.srv.askPairing(PairingRequest{DeviceID: hello.DeviceID, DeviceName: hello.DeviceName, Code: code, SameAccount: firstTime}, func() bool {
+		ok, denyReason, why := c.srv.askPairing(PairingRequest{DeviceID: hello.DeviceID, DeviceName: hello.DeviceName, Code: code, SameAccount: firstTime}, func() bool {
 			return c.ws.WriteControl(websocket.PingMessage, nil, time.Now().Add(time.Second)) == nil
 		})
 		if !ok {
-			c.sendSyncError(authEnv.RequestID, protocol.ErrCodePairingDenied, why)
+			c.sendSyncDenied(authEnv.RequestID, denyReason, why)
 			return false
 		}
 		if authMsg.ConfirmApproval {
@@ -1757,7 +1757,7 @@ func (c *clientConn) performHandshake() bool {
 			}
 		}
 		if err := c.srv.allowDevice(hello, groupMember); err != nil {
-			c.sendSyncError(authEnv.RequestID, "auth_failed", err.Error())
+			c.sendSyncError(authEnv.RequestID, protocol.ErrCodeAuthFailed, err.Error())
 			return false
 		}
 		if firstTime {
@@ -3057,8 +3057,17 @@ func (c *clientConn) sendError(reqID, code, msg string) {
 }
 
 func (c *clientConn) sendSyncError(reqID, code, msg string) {
+	c.sendSyncErrorReason(reqID, code, "", msg)
+}
+
+func (c *clientConn) sendSyncDenied(reqID, reason, msg string) {
+	c.sendSyncErrorReason(reqID, protocol.ErrCodePairingDenied, reason, msg)
+}
+
+func (c *clientConn) sendSyncErrorReason(reqID, code, reason, msg string) {
 	env, _ := protocol.NewEnvelope(protocol.MsgError, reqID, protocol.ErrorPayload{
 		Code:    code,
+		Reason:  reason,
 		Message: msg,
 	})
 	_ = c.writeRawSync(websocket.TextMessage, mustJSON(env))

@@ -206,9 +206,37 @@ type ConnectOptions struct {
 }
 
 // ErrPairingDenied means the person at the computer refused this device, or didn't answer in time.
-type ErrPairingDenied struct{ Reason string }
+type ErrPairingDenied struct {
+	Code   string
+	Reason string
+}
 
 func (e *ErrPairingDenied) Error() string { return e.Reason }
+
+// ErrAuthFailed means authentication or account authorization was rejected by the host.
+type ErrAuthFailed struct {
+	Code    string
+	Message string
+}
+
+func (e *ErrAuthFailed) Error() string { return e.Message }
+
+func errorFromPayload(e protocol.ErrorPayload) error {
+	switch e.Code {
+	case protocol.ErrCodeSelfConnect:
+		return ErrSelfConnect
+	case protocol.ErrCodeHostDisconnected:
+		return ErrHostDisconnected
+	case protocol.ErrCodeGroupSyncPending:
+		return ErrGroupSyncPending
+	case protocol.ErrCodePairingDenied:
+		return &ErrPairingDenied{Code: e.Reason, Reason: e.Message}
+	case protocol.ErrCodeAuthFailed:
+		return &ErrAuthFailed{Code: e.Reason, Message: e.Message}
+	default:
+		return errors.New(e.Message)
+	}
+}
 
 // ErrGroupSyncPending means the host has yet to restore its old approvals.
 var ErrGroupSyncPending = errors.New("电脑正在恢复设备授权，请稍后重试")
@@ -261,17 +289,14 @@ func readApprovalCode(sec *securechan.Channel, commit, own string) (string, erro
 	if env.Type == protocol.MsgError {
 		var e protocol.ErrorPayload
 		_ = json.Unmarshal(env.Payload, &e)
-		if e.Code == protocol.ErrCodePairingDenied {
-			return "", &ErrPairingDenied{Reason: e.Message}
-		}
-		return "", errors.New(e.Message)
+		return "", errorFromPayload(e)
 	}
 	var hc protocol.HelloCode
 	if env.Type != protocol.MsgHelloCode || json.Unmarshal(env.Payload, &hc) != nil {
 		return "", errors.New("unexpected approval code message")
 	}
 	if err := sec.CheckCodeCommit(commit, hc.Nonce); err != nil {
-		return "", &ErrPairingDenied{Reason: "连接安全校验未通过，请确认两端已更新到最新版本后重试"}
+		return "", &ErrPairingDenied{Code: protocol.DenyReasonVerifyFailed, Reason: "连接安全校验未通过，请确认两端已更新到最新版本后重试"}
 	}
 	return sec.ApprovalCode(own, hc.Nonce)
 }
@@ -384,22 +409,13 @@ func connect(opts ConnectOptions, tail []devicechain.Record, pre *Prepared) (*Cl
 		var epErr protocol.ErrorPayload
 		_ = json.Unmarshal(chalEnv.Payload, &epErr)
 		_ = ws.Close()
-		if epErr.Code == protocol.ErrCodeSelfConnect {
-			return nil, protocol.StateSnapshot{}, ErrSelfConnect
-		}
-		if epErr.Code == protocol.ErrCodeHostDisconnected {
-			return nil, protocol.StateSnapshot{}, ErrHostDisconnected
-		}
-		if epErr.Code == protocol.ErrCodeGroupSyncPending {
-			return nil, protocol.StateSnapshot{}, ErrGroupSyncPending
+		if epErr.Code == protocol.ErrCodeSelfConnect || epErr.Code == protocol.ErrCodeHostDisconnected || epErr.Code == protocol.ErrCodeGroupSyncPending {
+			return nil, protocol.StateSnapshot{}, errorFromPayload(epErr)
 		}
 		if refusedByAnother(opts.Context, wsURL, strings.TrimSpace(opts.ExpectedHostID)) {
 			return nil, protocol.StateSnapshot{}, securechan.ErrHostIDMismatch
 		}
-		if epErr.Code == protocol.ErrCodePairingDenied {
-			return nil, protocol.StateSnapshot{}, &ErrPairingDenied{Reason: epErr.Message}
-		}
-		return nil, protocol.StateSnapshot{}, fmt.Errorf("%s", epErr.Message)
+		return nil, protocol.StateSnapshot{}, errorFromPayload(epErr)
 	}
 	if chalEnv.Type != protocol.MsgHelloChallenge {
 		_ = ws.Close()
@@ -446,7 +462,7 @@ func connect(opts ConnectOptions, tail []devicechain.Record, pre *Prepared) (*Cl
 	if chal.Approval {
 		if chal.CodeCommit == "" {
 			_ = ws.Close()
-			return nil, protocol.StateSnapshot{Host: chal.Host}, &ErrPairingDenied{Reason: "那台电脑上的 SnowRemote 太旧，请先更新它，再重新连接"}
+			return nil, protocol.StateSnapshot{Host: chal.Host}, &ErrPairingDenied{Code: protocol.DenyReasonHostUpgrade, Reason: "远端电脑上的 SnowRemote 版本过旧，请先更新后再重新连接"}
 		}
 		if codeNonce, err = securechan.NewCodeNonce(); err != nil {
 			_ = ws.Close()
@@ -507,13 +523,10 @@ func connect(opts ConnectOptions, tail []devicechain.Record, pre *Prepared) (*Cl
 		var epErr protocol.ErrorPayload
 		_ = json.Unmarshal(ackEnv.Payload, &epErr)
 		_ = ws.Close()
-		if epErr.Code == protocol.ErrCodeHostDisconnected {
-			return nil, protocol.StateSnapshot{Host: chal.Host}, ErrHostDisconnected
+		if epErr.Code == protocol.ErrCodeHostDisconnected || epErr.Code == protocol.ErrCodePairingDenied || epErr.Code == protocol.ErrCodeAuthFailed {
+			return nil, protocol.StateSnapshot{Host: chal.Host}, errorFromPayload(epErr)
 		}
-		if epErr.Code == protocol.ErrCodePairingDenied {
-			return nil, protocol.StateSnapshot{Host: chal.Host}, &ErrPairingDenied{Reason: epErr.Message}
-		}
-		return nil, protocol.StateSnapshot{}, fmt.Errorf("%s", epErr.Message)
+		return nil, protocol.StateSnapshot{}, errorFromPayload(epErr)
 	}
 	if chal.Approval && ackEnv.Type == protocol.MsgApprovalGranted {
 		if opts.Context != nil && opts.Context.Err() != nil {
@@ -542,13 +555,10 @@ func connect(opts ConnectOptions, tail []devicechain.Record, pre *Prepared) (*Cl
 			var epErr protocol.ErrorPayload
 			_ = json.Unmarshal(ackEnv.Payload, &epErr)
 			_ = ws.Close()
-			if epErr.Code == protocol.ErrCodeHostDisconnected {
-				return nil, protocol.StateSnapshot{Host: chal.Host}, ErrHostDisconnected
+			if epErr.Code == protocol.ErrCodeHostDisconnected || epErr.Code == protocol.ErrCodePairingDenied || epErr.Code == protocol.ErrCodeAuthFailed {
+				return nil, protocol.StateSnapshot{Host: chal.Host}, errorFromPayload(epErr)
 			}
-			if epErr.Code == protocol.ErrCodePairingDenied {
-				return nil, protocol.StateSnapshot{Host: chal.Host}, &ErrPairingDenied{Reason: epErr.Message}
-			}
-			return nil, protocol.StateSnapshot{}, fmt.Errorf("%s", epErr.Message)
+			return nil, protocol.StateSnapshot{}, errorFromPayload(epErr)
 		}
 	}
 	if ackEnv.Type != protocol.MsgHelloAck {

@@ -1,4 +1,12 @@
 {
+  "这台电脑当前无法弹出授权确认，请在电脑上打开 SnowRemote 并允许连接后重试": "This computer cannot display an approval prompt right now. Open SnowRemote on the computer, allow connections, and try again.",
+  "电脑正在确认另一台设备的连接请求，请稍后再试": "The computer is currently confirming another device's request. Try again shortly.",
+  "等待电脑端确认超时": "Timed out waiting for approval on the computer",
+  "电脑端拒绝了此设备的连接请求": "The computer declined this connection request",
+  "这台设备上的 SnowRemote 版本过旧，请先更新后再重新连接": "SnowRemote on this device is outdated. Update it and reconnect.",
+  "远端电脑上的 SnowRemote 版本过旧，请先更新后再重新连接": "SnowRemote on the remote computer is outdated. Update it and reconnect.",
+  "电脑端刚拒绝过连接请求，请等待 30 秒后再试": "A connection request was recently declined on the computer. Wait 30 seconds and try again.",
+  "电脑端尚未允许本次连接，请重新连接": "The connection has not been approved on the computer yet. Reconnect to try again.",
   "账号未确认设备名称": "Device name not confirmed by the account",
   "账号未确认新名称。可重试或仅保存到本机。": "Name not confirmed. Retry or save locally.",
   "同步到账号": "Sync to account",

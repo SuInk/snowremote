@@ -24,9 +24,12 @@ class ConnectFailureTest {
     }
 
     @Test fun approvalAndVerificationNeverAskForAPairingCode() {
-        for ((message, signIn) in listOf("这台电脑现在不能确认，请改用配对码" to true, "请登录同一账号，或使用匹配码关联设备" to true,
-            "未能验证配对码，请核对后重试" to false, "连接安全校验未通过" to false, "电脑上没有人点允许，已超时" to false)) {
-            val f = ConnectFailure.of(ConnectionState(errorCode = "denied", errorMessage = message), true)
+        for ((detail, signIn) in listOf(
+            Mobilecore.ErrDetailApprovalRequired to true,
+            Mobilecore.ErrDetailVerifyFailed to false,
+            Mobilecore.ErrDetailApprovalTimeout to false,
+        )) {
+            val f = ConnectFailure.of(ConnectionState(errorCode = "denied", errorDetail = detail, errorMessage = "ignored arbitrary message"), true)
             assertEquals(ConnectFailure.Download.DESKTOP, f.download)
             assertEquals(signIn, f.offerSignIn)
             assertEquals(false, "匹配码" in f.reason || "配对码" in f.reason)
@@ -34,11 +37,17 @@ class ConnectFailureTest {
     }
 
     @Test fun noUpdateForNetworkIdentityOrExplicitRefusal() {
-        for (code in listOf("network", "wrong_host", "denied", "host_disconnected")) {
-            val f = ConnectFailure.of(ConnectionState(endpoint = "local-test-mac.local:24946", errorCode = code, errorMessage = "电脑上拒绝了这台设备"), true)
+        for ((code, detail) in listOf("network" to Mobilecore.ErrDetailUnreachable, "wrong_host" to "", "denied" to Mobilecore.ErrDetailRejected, "host_disconnected" to "")) {
+            val f = ConnectFailure.of(ConnectionState(endpoint = "local-test-mac.local:24946", errorCode = code, errorDetail = detail, errorMessage = "arbitrary failure message"), true)
             assertEquals(null, f.download)
             assertEquals(false, "匹配码" in f.tip)
         }
+    }
+
+    @Test fun appNotRunningUsesErrorDetailNotMessageKeywords() {
+        val reached = ConnectFailure.of(ConnectionState(endpoint = "192.168.1.20:7890", errorCode = "network", errorDetail = Mobilecore.ErrDetailAppNotRunning, errorMessage = "custom detail text"), signedOut = true)
+        val unreachable = ConnectFailure.of(ConnectionState(endpoint = "192.168.1.20:7890", errorCode = "network", errorDetail = Mobilecore.ErrDetailUnreachable, errorMessage = "custom detail text"), signedOut = true)
+        assertEquals(false, reached.reason == unreachable.reason)
     }
 
     @Test fun olderRepliesWithoutDeviceGroupStillDecode() {
@@ -69,9 +78,9 @@ class ConnectFailureTest {
     }
 
     @Test fun authFailuresAlwaysOfferPairingAndAccountActions() {
-        val notOnAcct = ConnectionState(phase = ConnectionState.PHASE_FAILED, errorCode = Mobilecore.ErrCodeNotOnAccount, errorMessage = "请登录同一账号，或使用匹配码关联设备")
+        val notOnAcct = ConnectionState(phase = ConnectionState.PHASE_FAILED, errorCode = Mobilecore.ErrCodeNotOnAccount, errorDetail = Mobilecore.ErrDetailApprovalRequired)
         assertEquals(true, ConnectFailure.of(notOnAcct, signedOut = false).offerSignIn)
-        val denied = ConnectionState(phase = ConnectionState.PHASE_FAILED, errorCode = Mobilecore.ErrCodeDenied, errorMessage = "电脑还没允许这部手机")
+        val denied = ConnectionState(phase = ConnectionState.PHASE_FAILED, errorCode = Mobilecore.ErrCodeDenied, errorDetail = Mobilecore.ErrDetailApprovalRequired)
         assertEquals(true, ConnectFailure.of(denied, signedOut = false).offerSignIn)
     }
 }

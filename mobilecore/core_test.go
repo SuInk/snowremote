@@ -57,16 +57,16 @@ func (r *recorder) last() StateEvent {
 func TestClassify(t *testing.T) {
 	cases := map[error]string{
 		securechan.ErrLegacy: ErrCodeUpgradeRequired,
-		&clientconn.ErrPairingDenied{Reason: "那台电脑上的 SnowRemote 太旧，请先更新它，再重新连接"}: ErrCodeUpgradeRequired,
-		clientconn.ErrSelfConnect:                 ErrCodeSelf,
-		clientconn.ErrHostDisconnected:            ErrCodeHostDisconnected,
-		clientconn.ErrPINRequired:                 ErrCodeNotOnAccount,
-		&clientconn.ErrPairingDenied{Reason: "x"}: ErrCodeDenied,
-		errors.New("这台电脑只让同一账号的设备连接"):             ErrCodeNotOnAccount,
-		errors.New("dial tcp: no route"):          ErrCodeNetwork,
+		&clientconn.ErrPairingDenied{Code: protocol.DenyReasonHostUpgrade, Reason: "远端电脑上的 SnowRemote 版本过旧，请先更新后再重新连接"}: ErrCodeUpgradeRequired,
+		clientconn.ErrSelfConnect:      ErrCodeSelf,
+		clientconn.ErrHostDisconnected: ErrCodeHostDisconnected,
+		clientconn.ErrPINRequired:      ErrCodeNotOnAccount,
+		&clientconn.ErrPairingDenied{Code: protocol.DenyReasonRejected, Reason: "x"}:                        ErrCodeDenied,
+		&clientconn.ErrAuthFailed{Code: protocol.DenyReasonApprovalRequired, Message: "请登录同一账号"}:            ErrCodeNotOnAccount,
+		errors.New("dial tcp: no route to host"):                                                            ErrCodeNetwork,
 	}
 	for err, want := range cases {
-		if code, msg, _ := classify(err); code != want || msg == "" {
+		if code, _, msg, _ := classify(err); code != want || msg == "" {
 			t.Errorf("classify(%v) = %q %q, want %q", err, code, msg, want)
 		}
 	}
@@ -74,23 +74,25 @@ func TestClassify(t *testing.T) {
 
 func TestConnectionUpdateTarget(t *testing.T) {
 	for _, tc := range []struct {
-		err          error
-		code, target string
+		err                  error
+		code, detail, target string
 	}{
-		{securechan.ErrLegacy, ErrCodeUpgradeRequired, "host"},
-		{&clientconn.ErrPairingDenied{Reason: "那台电脑上的 SnowRemote 太旧，请先更新它，再重新连接"}, ErrCodeUpgradeRequired, "host"},
-		{&clientconn.ErrPairingDenied{Reason: "这台设备上的 SnowRemote 太旧，请先更新它，再重新连接"}, ErrCodeUpgradeRequired, "client"},
-		{&clientconn.ErrPairingDenied{Reason: "AnyRemote 太旧，请先更新再连接。"}, ErrCodeUpgradeRequired, "client"},
-		{clientconn.ErrHandshakeSealed, ErrCodeDenied, ""},
-		{clientconn.ErrPINRequired, ErrCodeNotOnAccount, ""},
-		{&clientconn.ErrPairingDenied{Reason: "这台电脑现在不能确认，请改用配对码"}, ErrCodeDenied, ""},
-		{errors.New("请登录同一账号，或使用匹配码关联设备"), ErrCodeNotOnAccount, ""},
-		{securechan.ErrHostIDMismatch, ErrCodeWrongHost, ""},
-		{errors.New("i/o timeout"), ErrCodeNetwork, ""},
+		{securechan.ErrLegacy, ErrCodeUpgradeRequired, "", UpdateTargetHost},
+		{&clientconn.ErrPairingDenied{Code: protocol.DenyReasonHostUpgrade, Reason: "远端电脑上的 SnowRemote 版本过旧，请先更新后再重新连接"}, ErrCodeUpgradeRequired, "", UpdateTargetHost},
+		{&clientconn.ErrPairingDenied{Code: protocol.DenyReasonClientUpgrade, Reason: "这台设备上的 SnowRemote 版本过旧，请先更新后再重新连接"}, ErrCodeUpgradeRequired, "", UpdateTargetClient},
+		{clientconn.ErrHandshakeSealed, ErrCodeDenied, ErrDetailVerifyFailed, ""},
+		{&clientconn.ErrPairingDenied{Code: protocol.DenyReasonVerifyFailed}, ErrCodeDenied, ErrDetailVerifyFailed, ""},
+		{clientconn.ErrPINRequired, ErrCodeNotOnAccount, ErrDetailApprovalRequired, ""},
+		{&clientconn.ErrPairingDenied{Code: protocol.DenyReasonApprovalRequired}, ErrCodeDenied, ErrDetailApprovalRequired, ""},
+		{&clientconn.ErrPairingDenied{Code: protocol.DenyReasonTimeout, Reason: "等待电脑端确认超时"}, ErrCodeDenied, ErrDetailApprovalTimeout, ""},
+		{&clientconn.ErrAuthFailed{Code: protocol.DenyReasonApprovalRequired, Message: "请登录同一账号"}, ErrCodeNotOnAccount, ErrDetailApprovalRequired, ""},
+		{securechan.ErrHostIDMismatch, ErrCodeWrongHost, "", ""},
+		{errors.New("dial tcp: connection refused"), ErrCodeNetwork, ErrDetailAppNotRunning, ""},
+		{errors.New("i/o timeout"), ErrCodeNetwork, ErrDetailUnreachable, ""},
 	} {
-		code, msg, target := classify(tc.err)
-		if code != tc.code || target != tc.target || strings.Contains(msg, "配对码") || strings.Contains(msg, "匹配码") {
-			t.Errorf("%v: got %q %q %q, want %q %q", tc.err, code, msg, target, tc.code, tc.target)
+		code, detail, msg, target := classify(tc.err)
+		if code != tc.code || detail != tc.detail || target != tc.target || strings.Contains(msg, "配对码") || strings.Contains(msg, "匹配码") {
+			t.Errorf("%v: got %q %q %q %q, want %q %q %q", tc.err, code, detail, msg, target, tc.code, tc.detail, tc.target)
 		}
 	}
 }

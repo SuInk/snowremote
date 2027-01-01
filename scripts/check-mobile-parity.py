@@ -45,8 +45,8 @@ def main():
     missing = set()
     for name in ios:
         missing.update(EQUIVALENTS.get(name, {name}) - android)
-    events = set(re.findall(r"\bMobilecore((?:Event|ErrCode)\w+)", swift))
-    missing.update(events - set(re.findall(r"\bMobilecore\.((?:Event|ErrCode)\w+)", kotlin)))
+    events = set(re.findall(r"\bMobilecore((?:Event|ErrCode|ErrDetail)\w+)", swift))
+    missing.update(events - set(re.findall(r"\bMobilecore\.((?:Event|ErrCode|ErrDetail)\w+)", kotlin)))
     if not ios or not events:
         sys.exit("Cannot read iOS mobilecore usage")
     print(f"Checked {len(ios)} iOS mobilecore calls and {len(events)} events/error codes.")
