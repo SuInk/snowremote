@@ -350,7 +350,11 @@ func (c *Client) Messages(ctx context.Context, platform, version string, feature
 
 // SendFeedback submits user feedback. Works without authentication.
 func (c *Client) SendFeedback(ctx context.Context, f FeedbackView) error {
-	return c.call(ctx, http.MethodPost, "/v1/feedback", "", f, nil)
+	path := "/v1/feedback"
+	if len(f.Attachments) > 0 {
+		path += "/attachments"
+	}
+	return c.call(ctx, http.MethodPost, path, "", f, nil)
 }
 
 func (c *Client) CreateFromTicket(ctx context.Context, ticket string, proof DeviceProof) (SignInResult, error) {

@@ -50,18 +50,24 @@ type AnnouncementRun struct {
 	URL    string `json:"url,omitempty"`
 }
 
+type FeedbackFile struct {
+	Name string `json:"name"`
+	Data []byte `json:"data"`
+}
+
 type FeedbackView struct {
-	InboxToken string `json:"inbox_token,omitempty"`
-	ID         string `json:"id"`
-	AccountID  string `json:"account_id,omitempty"`
-	DeviceID   string `json:"device_id,omitempty"`
-	Platform   string `json:"platform,omitempty"`
-	Version    string `json:"version,omitempty"`
-	Category   string `json:"category"`
-	Message    string `json:"message"`
-	Contact    string `json:"contact,omitempty"`
-	IP         string `json:"ip,omitempty"`
-	CreatedAt  int64  `json:"created_at"`
+	Attachments []FeedbackFile `json:"attachments,omitempty"`
+	InboxToken  string         `json:"inbox_token,omitempty"`
+	ID          string         `json:"id"`
+	AccountID   string         `json:"account_id,omitempty"`
+	DeviceID    string         `json:"device_id,omitempty"`
+	Platform    string         `json:"platform,omitempty"`
+	Version     string         `json:"version,omitempty"`
+	Category    string         `json:"category"`
+	Message     string         `json:"message"`
+	Contact     string         `json:"contact,omitempty"`
+	IP          string         `json:"ip,omitempty"`
+	CreatedAt   int64          `json:"created_at"`
 }
 
 type activityReport struct {

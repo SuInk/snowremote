@@ -16,6 +16,8 @@ type feedbackState struct {
 	fbMessage  string
 	fbContact  string
 	fbBusy     bool
+	fbPicking  bool
+	fbFiles    []account.FeedbackFile
 	fbSent     bool
 	fbErr      string
 
@@ -60,6 +62,7 @@ func (a *App) renderFeedbackPrefs(c *ui.Context) {
 					Autocorrect(false).Capitalize(ui.CapitalizeNone).FontSize(13)).FillWidth()
 			})
 
+			a.renderFeedbackFiles(c)
 			a.renderFeedbackReport(c)
 
 			if a.fbErr != "" {
@@ -76,10 +79,10 @@ func (a *App) renderFeedbackPrefs(c *ui.Context) {
 				ui.Text(c, tr("会附带版本、平台和设备 ID（登录后还有账号 ID）")).
 					FontSize(12).TextColor(t.TextMuted).LineHeight(1.45).Grow(1).MinWidth(0)
 				btn := macButton(c.Key("fb-send"), tr("提交反馈"), true)
-				if a.fbBusy {
+				if a.fbBusy || a.fbPicking {
 					btn.Disabled(true)
 				}
-				if btn.Clicked() && !a.fbBusy {
+				if btn.Clicked() && !a.fbBusy && !a.fbPicking {
 					a.submitFeedback()
 				}
 			})
@@ -123,7 +126,7 @@ func (a *App) submitFeedback() {
 		acctID = a.acctStatus.AccountID
 	}
 
-	f := account.FeedbackView{InboxToken: token,
+	f := account.FeedbackView{InboxToken: token, Attachments: a.fbFiles,
 		AccountID: acctID,
 		DeviceID:  deviceID,
 		Platform:  accountPlatform(),
@@ -144,6 +147,7 @@ func (a *App) submitFeedback() {
 				return
 			}
 			a.fbSent = true
+			a.fbFiles = nil
 			a.fbMessage = ""
 			a.fbContact = ""
 			a.fbCategory = 0

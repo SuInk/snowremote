@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -102,7 +104,7 @@ func TestFeedbackLogChoice(t *testing.T) {
 	for _, label := range []string{"提交诊断日志", "Include diagnostic logs"} {
 		english.Store(label == "Include diagnostic logs")
 		tt.Frame()
-		if !tt.HasText(label) || !tt.HasText(tr("在 GitHub 提交公开 Issue")) || app.fbWithReport {
+		if !tt.HasText(label) || !tt.HasText(tr("添加图片或文件")) || !tt.HasText(tr(feedbackLimit)) || !tt.HasText(tr("在 GitHub 提交公开 Issue")) || app.fbWithReport {
 			t.Fatalf("missing or enabled %q: %v", label, tt.Texts())
 		}
 		app.fbWithReport = true
@@ -113,5 +115,67 @@ func TestFeedbackLogChoice(t *testing.T) {
 		app.prefsSub = ""
 		tt.Frame()
 		app.prefsSub = "feedback"
+	}
+}
+
+func TestFeedbackFiles(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "截图.png")
+	if err := os.WriteFile(path, []byte{0, 255}, 0600); err != nil {
+		t.Fatal(err)
+	}
+	files, problem := readFeedbackFiles(nil, []string{path})
+	if problem != "" || len(files) != 1 || files[0].Name != "截图.png" || string(files[0].Data) != "\x00\xff" {
+		t.Fatal(files, problem)
+	}
+	if _, problem = readFeedbackFiles(files, []string{dir}); problem != feedbackReadError {
+		t.Fatal(problem)
+	}
+	if _, problem = readFeedbackFiles(files, make([]string, 5)); problem != feedbackLimit {
+		t.Fatal(problem)
+	}
+	if err := os.Truncate(path, 10<<20); err != nil {
+		t.Fatal(err)
+	}
+	if _, problem = readFeedbackFiles(files, []string{path}); problem != feedbackLimit {
+		t.Fatal(problem)
+	}
+}
+
+func TestFeedbackAttachmentRetry(t *testing.T) {
+	app, err := New(Options{ConfigDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer app.cleanup()
+	app.page, app.prefsSub = navPreferences, "feedback"
+	app.fbMessage, app.fbContact = "test", "a@example.com"
+	app.fbFiles = []account.FeedbackFile{{Name: "first.txt", Data: []byte("remove")}, {Name: "second.png", Data: []byte{0, 255}}}
+	tt := ui.NewTesterWith(app.View, 650, 960, ui.TesterOptions{})
+	tt.Frame()
+	if err := tt.Click(tr("移除")); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if len(app.fbFiles) != 1 || app.fbFiles[0].Name != "second.png" {
+		t.Fatal("failed to remove first attachment")
+	}
+	_, app.settings.AccountService = feedbackService(t) // old service
+	app.submitFeedback()
+	if !pump(t, tt, 3*time.Second, func() bool { return !app.fbBusy }) || app.fbErr == "" || app.fbSent || len(app.fbFiles) != 1 {
+		t.Fatal("failed submission lost the file")
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var f account.FeedbackView
+		if r.Method != "POST" || r.URL.Path != "/v1/feedback/attachments" || json.NewDecoder(r.Body).Decode(&f) != nil || len(f.Attachments) != 1 || f.Attachments[0].Name != "second.png" || string(f.Attachments[0].Data) != "\x00\xff" {
+			t.Error("unexpected attachment request")
+		}
+		w.Write([]byte(`{"ok":true}`))
+	}))
+	defer srv.Close()
+	app.settings.AccountService = srv.URL
+	app.submitFeedback()
+	if !pump(t, tt, 3*time.Second, func() bool { return !app.fbBusy }) || !app.fbSent || len(app.fbFiles) != 0 {
+		t.Fatalf("retry: %s", app.fbErr)
 	}
 }
