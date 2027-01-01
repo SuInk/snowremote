@@ -168,7 +168,9 @@ func (a *App) renderMacDialogs(c *ui.Context) {
 	if a.tn.askOpen {
 		a.renderTailnetAsk(c)
 	}
-	if a.perms.helpOpen {
+	if a.perms.resetOpen {
+		a.renderPermissionReset(c)
+	} else if a.perms.helpOpen {
 		a.renderPermissionHelp(c)
 	}
 	if a.hostOffAsk {
