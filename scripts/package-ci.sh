@@ -68,6 +68,13 @@ case "$platform" in
     trap 'rm -f "$checkdir"/leaf[0-9]*; rmdir "$checkdir"' EXIT
     for arch in arm64 amd64; do
       app="dist/darwin-$arch/SnowRemote.app"
+      # Check the installed app identity independently of certificate rotation.
+      if [[ "${GITHUB_REF:-}" == refs/tags/v* ]]; then
+        codesign --verify -R='identifier "com.snowremote.app" and certificate leaf[subject.OU] = "JCFBC7Q2CF"' "$app" || {
+          echo "SnowRemote release bundle ID or Apple team changed. Check macOS permission continuity before releasing." >&2
+          exit 1
+        }
+      fi
       for file in "$app" "$app"/Contents/Resources/*.dylib; do
         verify_identity "$file"
       done

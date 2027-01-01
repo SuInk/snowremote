@@ -18,6 +18,8 @@ make check-all    # make check + 编译 iOS 模拟器版 & Android 调试版（�
 
 主分支只编译 macOS 客户端。推送与 `mygo.json` 版本匹配的 `v主版本.次版本.修订号` 标签时，独立的 macOS 任务使用 GitHub 环境 `macos-release`。该环境仅允许发布标签，保存加密凭据 `MACOS_CERT_P12_BASE64`、`MACOS_CERT_PASSWORD` 和变量 `MACOS_CERT_SHA256`（大写十六进制，无分隔符）。更换证书时同步更新这三项。凭据缺失、证书不匹配或签名校验失败会中止发布。
 
+macOS 版本标签打包时，脚本还会核对两个架构的应用标识和开发团队。更换同一团队的证书无需修改这项检查。如果要迁移团队或应用标识，请先验证旧版升级后的录屏与控制权限，并准备重新授权指引。
+
 在同一受限环境中配置 `APPLE_ID`、`APPLE_TEAM_ID` 和 `APPLE_APP_PASSWORD` 三项机密。发布任务将凭据写入临时钥匙串，任务结束时清理。更新 App 专用密码时，需同步更新本机钥匙串和环境机密。
 
 首次发布前，在本机运行以下命令，按提示输入开发者 Apple 账户、团队 ID 和 [App 专用密码](https://support.apple.com/zh-cn/102654)。凭据保存在钥匙串中，配置名称与 `mygo.json` 一致。

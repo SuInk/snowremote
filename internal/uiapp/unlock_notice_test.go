@@ -99,6 +99,19 @@ func TestUnlockLeavesDevicePageAlone(t *testing.T) {
 	}
 	saveSnap(t, tt, "unlock_1b_initial_locked.png")
 
+	if tt.HasText("下次锁屏时自动解锁") || tt.HasText("屏幕预览") {
+		t.Fatalf("locked preview exposed the form or cached screen: %v", tt.Texts())
+	}
+	for _, action := range []string{"解锁", "收起", "解锁"} {
+		if err := tt.Click(action); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
+		if tt.HasText("下次锁屏时自动解锁") != (action == "解锁") {
+			t.Fatalf("after %s: %v", action, tt.Texts())
+		}
+	}
+
 	// English locale parity check for the centered password capsule and borderless error copy.
 	func() {
 		setShownLanguage("en")

@@ -459,6 +459,9 @@ func (a *App) renderMacDeviceDetail(c *ui.Context) {
 		return
 	}
 	d := a.chosenDevice()
+	if a.unlockPreviewHost != "" && (a.unlockPreviewHost != d.key || !a.isDeviceLocked(d)) {
+		a.closePreviewUnlock()
+	}
 	if d.kind == devPC {
 		screen := a.previewOf(d.pc)
 		connected := a.sideConnected(d.pc) && a.conn != nil
@@ -707,6 +710,10 @@ func (a *App) renderDesktopPreviewStage(
 	openDesktopMode func(viewOnly bool),
 ) {
 	t := c.Theme()
+	if locked {
+		// A cached screen may predate the lock. Only the wallpaper is safe to show clearly.
+		screen = a.wallpaperOf(d.pc.id)
+	}
 	shadow := ui.RGBA(0, 0, 0, 0.12)
 	canvasBg := ui.Hex("#EEF0F5")
 	if t.Dark {
@@ -742,12 +749,18 @@ func (a *App) renderDesktopPreviewStage(
 		// Locked and unlocked share one layout: the picture, and the way in at the bottom. Unlocking only clears the picture.
 		opening := connected && !locked && a.lockOpening(c)
 		veilTo := float32(0)
-		if locked || opening {
+		showHelp := connected && a.snapshot.Host.OS == "windows" && !a.snapshot.Host.CanUnlock
+		expanded := locked && (showHelp || (a.unlockPreviewHost != "" && a.unlockPreviewHost == d.key))
+		if expanded || opening {
 			veilTo = 1
 		}
 		veil := stage.AnimateTo("lock-veil", veilTo, ui.Animation{Duration: lockFade, NonMotion: true})
 		if screen != nil {
-			img := ui.Image(c.Key("dev-preview-img"), screen).Fill().Fit(ui.Cover).Label(tr("屏幕预览"))
+			label := tr("屏幕预览")
+			if locked {
+				label = tr("桌面壁纸")
+			}
+			img := ui.Image(c.Key("dev-preview-img"), screen).Fill().Fit(ui.Cover).Label(label)
 			if veil > 0.01 {
 				img.Blur(14 * veil)
 			}
@@ -757,8 +770,19 @@ func (a *App) renderDesktopPreviewStage(
 		if veil > 0.01 {
 			lockVeil(c, veil)
 		}
-		if locked || opening {
+		if locked && !expanded {
+			a.renderLockedPreviewBar(c, d, connecting)
+			return
+		}
+		if expanded || opening {
 			a.renderLockedPreviewOverlay(c, d, connected, connecting, opening, openDesktopMode)
+			if expanded && a.unlockPreviewHost == d.key && !connecting && !a.unlockInProgress {
+				close := ui.ButtonBase(c.Key("collapse-unlock")).Absolute().Right(12).Top(12).ZIndex(2).Size(30, 30).Radius(15).Center().Background(ui.RGBA(0, 0, 0, 0.42)).Label(tr("收起"))
+				close.Children(func() { sf(c, "xmark", svgClose, 13).Color(ui.RGB(255, 255, 255)) })
+				if close.Clicked() {
+					a.closePreviewUnlock()
+				}
+			}
 			return
 		}
 
@@ -769,15 +793,7 @@ func (a *App) renderDesktopPreviewStage(
 		canvasHover := backdrop.Hovered()
 		backdrop.Children(func() {
 			if screen == nil {
-				ui.Column(c).Fill().Center().Gap(12).Children(func() {
-					tile := t.Text.Alpha(0.05)
-					if t.Dark {
-						tile = ui.RGBA(255, 255, 255, 0.06)
-					}
-					ui.Box(c).Size(64, 64).Radius(18).Center().Background(tile).Border(0.5, t.Text.Alpha(0.08)).Children(func() {
-						sf(c, "display", svgDisplay, 28).Color(t.Text.Alpha(0.32))
-					})
-				})
+				a.renderEmptyPreview(c, d.name, w, h, connected, connecting)
 			}
 
 			dim := float32(0)
@@ -785,7 +801,7 @@ func (a *App) renderDesktopPreviewStage(
 				dim = 0.08
 			}
 			dim = backdrop.AnimateTo("dim", dim, ui.Animation{Duration: 140 * time.Millisecond, NonMotion: true})
-			ui.Box(c).Fill().Background(ui.RGBA(0, 0, 0, dim))
+			ui.Box(c).Absolute().Left(0).Top(0).Size(w, h).Background(ui.RGBA(0, 0, 0, dim))
 
 			if screen != nil {
 				ui.Box(c).Absolute().Left(0).Right(0).Bottom(0).Height(88).
@@ -867,6 +883,48 @@ func (a *App) renderDesktopPreviewStage(
 	})
 }
 
+// Keep the placeholder out of the button's horizontal layout, just like the hover overlay.
+func (a *App) renderEmptyPreview(c *ui.Context, name string, w, h float32, connected, connecting bool) {
+	t := c.Theme()
+	top, bottom := ui.Hex("#D9EAF9"), ui.Hex("#EAE6FA")
+	if t.Dark {
+		top, bottom = ui.Hex("#243D56"), ui.Hex("#322C49")
+	}
+	hint := tr("连接后可查看桌面")
+	switch {
+	case connecting:
+		hint = tr("正在连接…")
+	case connected && a.permsNeeded():
+		// The permission card below includes the steps for this computer.
+		hint = ""
+	case connected:
+		hint = tr("正在等待桌面画面…")
+	}
+	ui.Box(c).Absolute().Left(0).Top(0).Size(w, h).Gradient(top, bottom, 180)
+	space := h
+	if connected && a.permsNeeded() {
+		space -= 200
+	} else if h < 250 {
+		space -= 74
+	}
+	if space < 70 {
+		return
+	}
+	ui.Column(c).Absolute().Left(0).Top(0).Size(w, space).Center().Gap(8).Padding(0, 18).Children(func() {
+		if space >= 148 {
+			ui.Box(c).Size(58, 58).Radius(17).Center().Background(ui.RGBA(255, 255, 255, 0.14)).Border(1, ui.RGBA(255, 255, 255, 0.22)).Children(func() {
+				sf(c, "display", svgDisplay, 27).Color(t.Text.Alpha(0.78))
+			})
+		}
+		if name != "" {
+			ui.Text(c, name).FontSize(17).FontWeight(600).SingleLine().MaxWidth(w - 36)
+		}
+		if hint != "" {
+			ui.Text(c, hint).FontSize(13).TextColor(t.Text.Alpha(0.76)).SingleLine().MaxWidth(w - 36)
+		}
+	})
+}
+
 // previewEnter is the crisp high-contrast white capsule button 进入桌面 at the picture's bottom right.
 func previewEnter(c *ui.Context, key, label string, live, busy, hot bool) ui.Element {
 	b := ui.ButtonBase(c.Key(key)).Height(previewActionH).Padding(0, 16, 0, 18).Radius(10).Gap(8).Shrink(0).
@@ -942,6 +1000,25 @@ func (a *App) windowsLockHelp(c *ui.Context) bool {
 		ui.Text(c, tr("请在被控电脑上处理系统提示或解锁，然后在 SnowRemote 设置中开启「控制管理员窗口和锁屏」。")).MaxWidth(440).FontSize(13).TextColor(ui.RGB(235, 235, 240))
 	})
 	return true
+}
+
+func (a *App) closePreviewUnlock() {
+	a.unlockPreviewHost = ""
+	a.unlockPasswordDraft = ""
+	a.unlockShowPwd = false
+}
+
+func (a *App) renderLockedPreviewBar(c *ui.Context, d sideDevice, connecting bool) {
+	ui.Box(c).Absolute().Left(0).Right(0).Bottom(0).Height(96).
+		Gradient(ui.RGBA(0, 0, 0, 0), ui.RGBA(0, 0, 0, 0.65), 180)
+	ui.Row(c).Absolute().Left(18).Right(14).Bottom(14).AlignItems(ui.Center).Gap(8).Children(func() {
+		white := ui.RGB(255, 255, 255)
+		lockGlyph(c, "preview-lock", 14, white, false, false)
+		ui.Textf(c, tr("%s 已锁屏"), d.name).FontSize(13).FontWeight(600).TextColor(white).SingleLine().Grow(1).MinWidth(0)
+		if previewEnter(c, "preview-unlock", tr("解锁"), false, connecting, false).Clicked() && !connecting {
+			a.unlockPreviewHost = d.key
+		}
+	})
 }
 
 func (a *App) renderLockedPreviewOverlay(

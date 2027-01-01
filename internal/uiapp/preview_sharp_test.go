@@ -100,3 +100,50 @@ func TestPreviewClickEntersDesktop(t *testing.T) {
 		}
 	}
 }
+
+func TestEmptyPreview(t *testing.T) {
+	app, err := New(Options{ConfigDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer app.cleanup()
+	defer english.Store(false)
+	for _, en := range []bool{false, true} {
+		english.Store(en)
+		const w, h = 1004, 628
+		connected, connecting := false, false
+		tt := ui.NewTesterWith(func(c *ui.Context) {
+			app.renderDesktopPreviewStage(c, sideDevice{name: "Studio"}, nil, w, h, connected, connecting, false, func(bool) {})
+		}, w, h, ui.TesterOptions{Dark: en})
+		tt.SetScale(2)
+		tt.Frame()
+		tt.Move(w/4, h/3)
+		tt.Frame()
+		tt.Advance(250 * time.Millisecond)
+		tt.Frame()
+		img := tt.Image()
+		x, y := img.Bounds().Dx()/4, img.Bounds().Dy()/3
+		if left, right := img.At(x, y), img.At(3*x, y); left != right {
+			t.Fatalf("uneven preview on hover: %v vs %v", left, right)
+		}
+		r, ok := tt.Find("Studio")
+		if !ok || r.X+r.W/2 < w/2-2 || r.X+r.W/2 > w/2+2 || !tt.HasText(tr("连接后可查看桌面")) {
+			t.Fatalf("placeholder %v: %v", r, tt.Texts())
+		}
+		if en {
+			saveSnap(t, tt, "empty_en.png")
+		} else {
+			saveSnap(t, tt, "empty_zh.png")
+		}
+		connecting = true
+		tt.Frame()
+		if tt.HasText(tr("连接后可查看桌面")) {
+			t.Fatal("still disconnected")
+		}
+		connected, connecting = true, false
+		tt.Frame()
+		if !tt.HasText(tr("正在等待桌面画面…")) {
+			t.Fatal(tt.Texts())
+		}
+	}
+}

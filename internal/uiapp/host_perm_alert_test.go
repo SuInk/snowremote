@@ -36,6 +36,31 @@ func TestHostPermAlert(t *testing.T) {
 		t.Fatalf("no alert: %v", tt.Texts())
 	}
 	saveSnap(t, tt, "perm_1_missing.png")
+	defer english.Store(false)
+	for _, en := range []bool{false, true} {
+		english.Store(en)
+		frame(false, false)
+		if err := tt.Click(tr("已开启但仍无效？")); err != nil {
+			t.Fatal(err)
+		}
+		frame(false, false)
+		if !tt.HasText(tr("检查这台 Mac 的权限")) || !tt.HasText(tr("打开系统设置")) || !tt.HasText(tr("重新启动 SnowRemote")) {
+			t.Fatalf("missing permission help: %v", tt.Texts())
+		}
+		if en {
+			saveSnap(t, tt, "perm_help_en.png")
+		} else {
+			saveSnap(t, tt, "perm_help_zh.png")
+		}
+		if err := tt.Click(tr("关闭")); err != nil {
+			t.Fatal(err)
+		}
+		frame(false, false)
+		if app.perms.helpOpen || !tt.HasText(tr("已开启但仍无效？")) {
+			t.Fatal("closing help should leave the alert in place")
+		}
+	}
+	english.Store(false)
 	app.page = navHostSharing
 	frame(false, false)
 	saveSnap(t, tt, "perm_2_share_page.png")

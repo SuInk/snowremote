@@ -11,14 +11,15 @@ import (
 	"sync"
 	"time"
 
-	"github.com/egoist/mygo"
 	"anyremote/internal/permissionflow"
+	"github.com/egoist/mygo"
 
 	"anyremote/internal/platform"
 )
 
 // permState tracks live OS permission status and active guide flows without blocking UI.
 type permState struct {
+	helpOpen    bool // UI thread only
 	mu          sync.Mutex
 	guidingScr  bool
 	guidingAcc  bool

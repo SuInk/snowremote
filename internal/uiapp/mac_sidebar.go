@@ -512,23 +512,22 @@ func (a *App) renderSidebarAllDevicesRow(c *ui.Context) {
 // localMacFootStatus returns a compact one-line summary and status dot for this computer in the sidebar footer.
 func (a *App) localMacFootStatus(c *ui.Context) (string, ui.Color) {
 	t := c.Theme()
-	prefix := thisComputerName() + " · "
 	switch {
 	case a.settings.HostOff:
-		return prefix + tr("未开启"), t.TextMuted
+		return tr("未开启"), t.TextMuted
 	case a.localHost == nil && a.localHostErr != "":
-		return prefix + tr("启动出错"), t.Danger
+		return tr("启动出错"), t.Danger
 	case a.localHost == nil:
-		return prefix + tr("启动中"), t.TextMuted
+		return tr("启动中"), t.TextMuted
 	case len(a.hostPermsMissing()) > 0:
-		return prefix + tr("需授权"), t.Warning
+		return tr("需授权"), t.Warning
 	case !a.tailnetSignedIn() && !a.signedIn() && !a.grouped():
-		return prefix + tr("仅局域网"), t.TextMuted
+		return tr("仅局域网"), t.TextMuted
 	}
 	if n := len(a.localHost.ActiveClients()); n > 0 {
-		return prefix + fmt.Sprintf(tr("%d 台已连"), n), t.Success
+		return fmt.Sprintf(tr("%d 台已连"), n), t.Success
 	}
-	return prefix + tr("可被连接"), t.Success
+	return tr("可被连接"), t.Success
 }
 
 // renderSidebarFoot merges the signed-in account and this Mac's sharing status at the bottom of the
