@@ -489,7 +489,7 @@ struct StreamView: View {
     /// The computer is locked: the lock goes over the picture, and stays while it starts again.
     private var lockCovers: Bool {
         guard model.connection.phase == .connected, let host = model.snapshot?.host else { return false }
-        return host.sessionDisconnected || host.canUnlock && (host.screenLocked || model.lockOpening)
+        return host.sessionDisconnected || (host.os == "windows" && host.screenLocked) || host.canUnlock && (host.screenLocked || model.lockOpening)
     }
 
     /// The window that keeps the computer from taking the mouse and keys.

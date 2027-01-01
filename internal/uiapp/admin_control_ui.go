@@ -27,13 +27,43 @@ const adminEvery = 3 * time.Second // how old what the row shows may be
 
 // adminUI is what the app knows of it, and what it is doing about it.
 type adminUI struct {
-	state   platform.AdminState
-	read    time.Time
-	reading bool
-	busy    bool // Windows asks, or the service is being put in place
-	turning bool // busy to turn it on
-	err     string
-	ask     bool // the question of the first time is open
+	state    platform.AdminState
+	read     time.Time
+	reading  bool
+	busy     bool // Windows asks, or the service is being put in place
+	turning  bool // busy to turn it on
+	err      string
+	reminder bool // an explicit control attempt needs help
+	ask      bool // the question of the first time is open
+}
+
+// A reminder never grants access or starts UAC. Leave the active window alone.
+// Clicking the Windows notification only opens the local confirmation dialog.
+func (a *App) noteBlockedInput() {
+	a.runUI(func() {
+		if a.admin.busy {
+			return
+		}
+		a.admin.reminder = true
+		a.readAdmin(nil)
+		if a.win == nil || a.win.IsFocused() {
+			return
+		}
+		n := mygo.NewNotification(mygo.NotificationOptions{
+			ID: "admin-input", Title: tr("Windows 阻止了远程操作"),
+			Body: tr("点击查看权限设置。请只为信任的设备开启管理员窗口控制。"),
+		})
+		n.OnClick(func() {
+			a.runUI(func() {
+				a.bringForward()
+				if !a.admin.busy {
+					a.admin.reminder = true
+					a.readAdmin(nil)
+				}
+			})
+		})
+		go func() { _ = n.Show() }()
+	})
 }
 
 // AskAdminControl asks whether to turn it on, once for each computer.
@@ -62,6 +92,12 @@ func (a *App) readAdmin(then func()) {
 			if then != nil {
 				then()
 			}
+			if a.admin.reminder {
+				a.admin.ask = st != platform.AdminUnsupported && !a.admin.busy
+				if !a.admin.ask {
+					a.admin.reminder = false
+				}
+			}
 		})
 	}()
 }
@@ -80,6 +116,7 @@ func (a *App) turnAdmin(on bool) {
 			if err != nil && !errors.Is(err, platform.ErrAdminDeclined) {
 				log.Printf("admin control: %v", err)
 				a.admin.err = err.Error()
+				a.pendingToast = tr("没有设置成功，再试一次。")
 			}
 		})
 	}()
@@ -130,6 +167,7 @@ func (a *App) adminRow(c *ui.Context) {
 // answerAdminAsk closes the question for good, however it was answered.
 func (a *App) answerAdminAsk() {
 	a.admin.ask = false
+	a.admin.reminder = false
 	if a.admin.state == platform.AdminUpdate && !a.settings.AdminRDPUpdateAsked {
 		a.settings.AdminRDPUpdateAsked = true
 		a.saveSettings()
@@ -150,9 +188,15 @@ func (a *App) renderAdminAsk(c *ui.Context) {
 	if a.admin.state == platform.AdminUpdate {
 		title, later, accept = tr("更新服务以便 RDP 断开后自动切回登录界面？"), tr("暂不更新"), tr("更新服务")
 	}
+	if a.admin.reminder {
+		title, later = tr("Windows 阻止了远程操作"), tr("稍后")
+		if a.admin.state == platform.AdminBroken || a.admin.state == platform.AdminOn {
+			accept = tr("重新授权")
+		}
+	}
 	macDialog(c, &open, title,
 		tr("连上的设备可以操作管理员程序、确认框和锁屏。RDP 断开后，还可以在本机登录界面输入密码。登录后，现场的人也能看到和操作桌面。"), func() {
-			ui.Text(c, tr("Windows 会问一次，点「是」。")).
+			ui.Text(c, tr("请只为信任的设备开启此权限，并在本机确认 Windows 授权。")).
 				FontSize(12.5).LineHeight(1.45).TextColor(c.Theme().TextMuted)
 			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 				ui.Spacer(c)

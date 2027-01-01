@@ -51,10 +51,12 @@ def manifest(repository, tag):
          "format": name.rsplit(".", 1)[1]}
         for system, arch, name in targets(version)
     ]
+    is_pre = "-" in tag
+    name = f"SnowRemote {tag} (Canary)" if "-canary." in tag else f"SnowRemote {tag}"
     release = {
-        "prerelease": False,
+        "prerelease": is_pre,
         "tag": tag,
-        "name": f"SnowRemote {tag} · 测试包",
+        "name": name,
         "date": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "url": f"{url}/tag/{tag}",
         "checksum_available": True,
@@ -66,5 +68,6 @@ def manifest(repository, tag):
 
 
 if __name__ == "__main__":
-    data = manifest(os.environ["GITHUB_REPOSITORY"], os.environ["GITHUB_REF_NAME"])
+    tag = os.environ.get("RELEASE_TAG") or os.environ["GITHUB_REF_NAME"]
+    data = manifest(os.environ["GITHUB_REPOSITORY"], tag)
     print(json.dumps(data, ensure_ascii=False, indent=2))

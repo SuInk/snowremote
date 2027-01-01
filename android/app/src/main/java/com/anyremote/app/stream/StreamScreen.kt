@@ -1987,7 +1987,7 @@ private fun ColumnScope.StreamPane(
 
     // Locked: the lock goes over the picture, which starts again once it is open.
     val host = (peer?.snapshot ?: model.snapshot)?.host
-    val lockShown = connected && host != null && (host.sessionDisconnected || host.canUnlock || videoSize == IntSize.Zero && jpeg == null) &&
+    val lockShown = connected && host != null && (host.sessionDisconnected || host.os == "windows" || host.canUnlock || videoSize == IntSize.Zero && jpeg == null) &&
         (host.screenLocked || (peer == null && model.unlock.opening))
 
     val upright = remember { booleanArrayOf(true) }
@@ -2156,9 +2156,9 @@ private fun ColumnScope.StreamPane(
         val gone = !lockShown && connected && target.windowId in goneWindows
         // Nothing done here reaches the computer. Closed, it is said again the next time.
         val blockedBy = host?.inputBlockedBy.orEmpty()
-        var blockedClosed by remember(blockedBy) { mutableStateOf(false) }
-        if (blockedBy.isNotEmpty() && !blockedClosed && !lockShown && !gone && busy == null && !alongside) {
-            InputBlockedNotice(blockedBy, Modifier.align(Alignment.BottomCenter)) { blockedClosed = true }
+        var blockedClosed by remember(host?.hostId, blockedBy) { mutableStateOf(false) }
+        if (blockedBy.isNotEmpty() && !blockedClosed && !lockShown && !gone && busy == null && (!alongside || peer != null)) {
+            InputBlockedNotice(blockedBy, Modifier.align(Alignment.BottomCenter).zIndex(1f)) { blockedClosed = true }
         }
         androidx.compose.animation.AnimatedVisibility(gone, enter = fadeIn(tween(LockMotion.FADE)), exit = fadeOut(tween(LockMotion.FADE))) {
             Column(

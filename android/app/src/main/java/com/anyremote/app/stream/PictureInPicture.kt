@@ -10,6 +10,7 @@ import android.util.Rational
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.LocalActivity
 import androidx.compose.runtime.Composable
+import com.anyremote.app.core.say
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -25,18 +26,31 @@ import kotlinx.coroutines.delay
 
 /// Leaving the app only starts PiP after an explicit opt-in.
 enum class PipMode(val id: String, val title: String, val detail: String) {
-    AUTOMATIC("automatic", "自动开启", "离开应用时自动进入画中画，需系统允许。"),
-    MANUAL("manual", "仅手动", "只在远程画面里点「画中画」时开启。"),
-    OFF("off", "关闭", "不显示画中画按钮，切到后台时暂停画面。");
+    AUTOMATIC("automatic", say("自动开启", "Automatic"), say("离开应用时自动进入画中画，需系统允许。", "Start automatically when leaving the app if allowed by Android.")),
+    MANUAL("manual", say("仅手动", "Manual only"), say("只在远程画面里点「画中画」时开启。", "Start only from the remote display.")),
+    OFF("off", say("关闭", "Off"), say("不显示画中画按钮，切到后台时暂停画面。", "Hide the button and pause the picture in the background."));
 
     companion object {
         const val KEY = "streamPipMode"
 
         fun of(raw: String?): PipMode = entries.firstOrNull { it.id == raw } ?: OFF
         fun read(prefs: SharedPreferences): PipMode = of(prefs.getString(KEY, null))
+        private const val PREVIOUS = "streamPipPrevious"
         fun save(prefs: SharedPreferences, mode: PipMode) {
-            prefs.edit().putString(KEY, mode.id).apply()
+            val edit = prefs.edit().putString(KEY, mode.id)
+            val old = read(prefs)
+            if (mode == AUTOMATIC && old != AUTOMATIC) edit.putString(PREVIOUS, old.id)
+            edit.apply()
         }
+
+        internal fun automaticMode(enabled: Boolean, previous: String?): PipMode = when {
+            enabled -> AUTOMATIC
+            of(previous) == MANUAL -> MANUAL
+            else -> OFF
+        }
+
+        fun setAutomatic(prefs: SharedPreferences, enabled: Boolean): PipMode =
+            automaticMode(enabled, prefs.getString(PREVIOUS, null)).also { save(prefs, it) }
     }
 }
 

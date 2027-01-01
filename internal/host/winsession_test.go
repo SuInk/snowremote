@@ -91,3 +91,77 @@ func TestWindowsSessionSnapshots(t *testing.T) {
 		}
 	}
 }
+
+type rejectingWindows struct {
+	fitProvider
+	blocked atomic.Bool
+	calls   atomic.Int32
+}
+
+func (p *rejectingWindows) InputBlockedBy() string {
+	if p.blocked.Load() {
+		return "Studio"
+	}
+	return ""
+}
+
+func (p *rejectingWindows) InjectInput(ev protocol.InputEvent) error {
+	p.calls.Add(1)
+	p.blocked.Store(true)
+	return platform.ErrInputBlocked
+}
+
+func TestWindowsInputReminders(t *testing.T) {
+	p := &rejectingWindows{}
+	var reminders atomic.Int32
+	srv, err := host.NewServer(host.Config{
+		ListenAddr: "127.0.0.1:0", ConfigDir: t.TempDir(), FixedPIN: "246810", Platform: p,
+		OnInputBlocked: func() { reminders.Add(1) },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := srv.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Shutdown()
+	store, err := auth.LoadOrCreateStore(t.TempDir(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var by atomic.Value
+	cli, _, err := clientconn.Connect(clientconn.ConnectOptions{
+		Endpoint: fmt.Sprintf("127.0.0.1:%d", srv.Port()), PIN: "246810", Store: store, ForceTCP: true,
+		Callbacks: clientconn.Callbacks{OnSnapshot: func(s protocol.StateSnapshot) { by.Store(s.Host.InputBlockedBy) }},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cli.Close()
+	wait := func(want string, n int32) {
+		t.Helper()
+		for end := time.Now().Add(4 * time.Second); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+			if by.Load() == want && p.calls.Load() == n && reminders.Load() == 1 {
+				return
+			}
+		}
+		t.Fatalf("blocked %v calls %d reminders %d", by.Load(), p.calls.Load(), reminders.Load())
+	}
+	if err := cli.SendInput(protocol.InputEvent{Kind: protocol.InputMouseDown, WindowID: 7}); err != nil {
+		t.Fatal(err)
+	}
+	wait("Studio", 1)
+	if srv.HostInfo().InputBlockedBy != "" {
+		t.Fatal("window leaked to discovery")
+	}
+	p.blocked.Store(false)
+	wait("", 1)
+	if err := cli.SendInput(protocol.InputEvent{Kind: protocol.InputIMEText, WindowID: 7, Text: "hello"}); err != nil {
+		t.Fatal(err)
+	}
+	wait("Studio", 2)
+	p.blocked.Store(false)
+	wait("", 2)
+}

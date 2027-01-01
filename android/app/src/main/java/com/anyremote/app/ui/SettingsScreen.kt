@@ -42,7 +42,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CenterAlignedTopAppBar
-import androidx.compose.material3.TopAppBar
+import androidx.compose.material.icons.outlined.PictureInPictureAlt
+import com.anyremote.app.core.say
+import androidx.compose.ui.unit.sp
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -50,7 +52,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
@@ -85,16 +86,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.anyremote.app.core.AppModel
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.TextButton
 
 /// 设置: the account, then what goes for this phone whatever computer it is on. What is a computer's own
 /// (how it shows, 画质, 声音…) is in its 编辑.
@@ -103,7 +97,9 @@ import androidx.compose.material3.TextButton
 fun SettingsScreen(model: AppModel) {
     var page by remember { mutableStateOf<String?>(null) }
     val devices = model.linkedDevices
-    val deviceCount = 1 + if (devices.isEmpty()) model.computers.first.size else devices.count { !it.isSelf }
+    val localId = model.deviceId
+    val deviceCount = 1 + (devices.filterNot { it.isSelf }.map { it.deviceId } + model.computers.first.map { it.id })
+        .distinct().count { it != localId }
     LaunchedEffect(model.account.signedIn) {
         if (!model.account.signedIn && page == "account") page = null
     }
@@ -119,35 +115,67 @@ fun SettingsScreen(model: AppModel) {
             model.openAccountPage = false
         }
     }
-    Scaffold(topBar = { TopAppBar(title = { Text("设置", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold) }) }) { inner ->
-        LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = inner.calculateTopPadding() + 8.dp, bottom = 24.dp)) {
+    val ctx = LocalContext.current
+    val prefs = remember(ctx) { ctx.getSharedPreferences("anyremote", Context.MODE_PRIVATE) }
+    val pipSupported = remember(ctx) { ctx.packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE) }
+    var pipMode by remember(page) { mutableStateOf(PipMode.read(prefs)) }
+    Scaffold(topBar = { PageHeader(say("设置", "Settings")) }) { inner ->
+        LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = inner.calculateTopPadding() + 12.dp, bottom = 12.dp)) {
             item {
                 Group("") {
                     val acct = model.account
                     AccountRow(
-                        { AccountAvatar(acct, 40.dp) },
-                        if (acct.signedIn) acct.profile.name.ifEmpty { "SnowRemote 账号" } else "登录 SnowRemote",
-                        if (acct.signedIn) accountSub(model) else "同一账号设备自动互信；跨网搭配内置 Tailscale",
+                        {
+                            if (acct.signedIn) AccountAvatar(acct, 40.dp)
+                            else Icon(Icons.Outlined.AccountCircle, null, Modifier.size(40.dp), tint = MaterialTheme.colorScheme.primary)
+                        },
+                        if (acct.signedIn) acct.profile.name.ifEmpty { say("SnowRemote 账号", "SnowRemote account") } else say("登录 SnowRemote", "Sign in to SnowRemote"),
+                        when {
+                            !acct.signedIn -> say("同一账号设备自动互信；跨网搭配内置 Tailscale", "Trust your devices automatically. Use Tailscale across networks.")
+                            acct.pending -> say("等待设备批准", "Waiting for device approval")
+                            else -> say("管理账号与设备", "Manage account and devices")
+                        },
                     ) { page = if (acct.signedIn) "account" else "signin" }
                     Divider(56.dp)
-                    IconRow(Icons.Outlined.Devices, "设备互联", value = if (deviceCount > 0) "$deviceCount" else "") { page = "devices" }
-                    Divider(56.dp)
-                    IconRow(Icons.Outlined.Tune, "画面与操作") { page = "display" }
-                    Divider(56.dp)
-                    IconRow(Icons.Outlined.Key, "凭证") { page = "keys" }
+                    IconRow(Icons.Outlined.Devices, say("设备互联", "My devices"), value = "$deviceCount") { page = "devices" }
+                }
+            }
+            item {
+                Group("") {
+                    IconRow(Icons.Outlined.Key, say("凭证", "Credentials")) { page = "keys" }
+                }
+            }
+            item {
+                val display = say("画面与操作", "Display and controls")
+                if (pipSupported) {
+                    Group("", bottom = 6.dp) {
+                        SwitchRow(say("后台画中画", "Picture in Picture"), null, pipMode == PipMode.AUTOMATIC, Icons.Outlined.PictureInPictureAlt) { enabled ->
+                            pipMode = PipMode.setAutomatic(prefs, enabled)
+                        }
+                    }
+                    Column(Modifier.padding(horizontal = 16.dp)) {
+                        Text(say("开启后，切换 App 时用小窗继续看电脑。关闭后暂停画面。此设置适用于所有电脑。",
+                            "Keep watching in a small window when you switch apps. Turn off to pause the picture. Applies to all computers."),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp, lineHeight = 18.sp)
+                        TextButton(onClick = { page = "display" }, contentPadding = PaddingValues(0.dp)) {
+                            Text(display, fontSize = 14.sp)
+                        }
+                    }
+                } else Group("") {
+                    IconRow(Icons.Outlined.Tune, display) { page = "display" }
                 }
             }
             item {
                 Group("") {
                     val count = model.announcements.unread
-                    IconRow(Icons.Outlined.Notifications, "消息中心", value = if (count > 0) "$count 条未读" else "") { page = "messages" }
+                    IconRow(Icons.Outlined.Notifications, say("消息中心", "Messages"), value = if (count > 0) "$count" else "") { page = "messages" }
                     Divider(56.dp)
-                    IconRow(Icons.Outlined.ChatBubbleOutline, "反馈") { page = "feedback" }
+                    IconRow(Icons.Outlined.ChatBubbleOutline, say("反馈", "Feedback")) { page = "feedback" }
                     Divider(56.dp)
                     IconRow(
                         Icons.Outlined.Info,
-                        "关于 SnowRemote",
-                        value = model.updater.available?.let { "有新版 v${it.version}" } ?: appVersion(),
+                        say("关于 SnowRemote", "About SnowRemote"),
+                        value = model.updater.available?.let { say("可更新至 v${it.version}", "Update to v${it.version}") } ?: appVersion(),
                     ) { page = "about" }
                 }
             }
@@ -274,7 +302,7 @@ private fun MyDevicesPage(model: AppModel, close: () -> Unit) {
         }
     }
 
-    SubPage("设备互联", close) {
+    SubPage(say("设备互联", "My devices"), close) {
         item {
             Group("") {
                 devices.forEachIndexed { idx, d ->
@@ -441,9 +469,9 @@ private fun DisplayPreferencesPage(close: () -> Unit) {
     var quality by remember { mutableStateOf(StreamQuality.of(prefs.getString(StreamQuality.KEY, null))) }
     var pinned by remember { mutableStateOf(prefs.getBoolean(NetworkStatus.PINNED, false)) }
 
-    SubPage("画面与操作", close) {
+    SubPage(say("画面与操作", "Display and controls"), close) {
         item {
-            Group("SnowRemote 远程画面") {
+            Group(say("SnowRemote 远程画面", "SnowRemote remote display")) {
                 PipMode.entries.forEachIndexed { i, m ->
                     if (i > 0) Divider()
                     Row(
@@ -469,10 +497,10 @@ private fun DisplayPreferencesPage(close: () -> Unit) {
                     }
                 }
             }
-            if (!pipSupported) Note("这台设备不支持画中画。")
+            if (!pipSupported) Note(say("这台设备不支持画中画。", "This device does not support Picture in Picture."))
         }
         item {
-            Group("默认画质") {
+            Group(say("默认画质", "Default quality")) {
                 StreamQuality.entries.forEachIndexed { i, q ->
                     if (i > 0) Divider()
                     Row(
@@ -496,11 +524,11 @@ private fun DisplayPreferencesPage(close: () -> Unit) {
                     }
                 }
             }
-            Note("单独设置过画质的电脑会沿用自己的设置。")
+            Note(say("单独设置过画质的电脑会沿用自己的设置。", "Individual computer settings override this default."))
         }
         item {
             Group("") {
-                SwitchRow("始终显示网络状态", "远程画面顶部常驻帧率与延迟胶囊", pinned, Icons.Outlined.Visibility) { on ->
+                SwitchRow(say("始终显示网络状态", "Always show network status"), say("远程画面顶部常驻帧率与延迟胶囊", "Show frame rate and latency above the remote display."), pinned, Icons.Outlined.Visibility) { on ->
                     pinned = on
                     prefs.edit().putBoolean(NetworkStatus.PINNED, on).apply()
                 }
@@ -519,7 +547,7 @@ internal fun SignInPage(model: AppModel, close: () -> Unit) {
 /// A full-screen page one level down in 设置, with 返回.
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun SubPage(title: String, onClose: () -> Unit, back: String = "返回", action: @Composable () -> Unit = {}, content: androidx.compose.foundation.lazy.LazyListScope.() -> Unit) {
+internal fun SubPage(title: String, onClose: () -> Unit, back: String = say("返回", "Back"), action: @Composable () -> Unit = {}, content: androidx.compose.foundation.lazy.LazyListScope.() -> Unit) {
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         PageStatusBar()
         BackHandler(onBack = onClose)
@@ -540,10 +568,10 @@ internal fun SubPage(title: String, onClose: () -> Unit, back: String = "返回"
 }
 
 @Composable
-internal fun Group(title: String, content: @Composable () -> Unit) {
-    Column(Modifier.padding(bottom = 20.dp)) {
+internal fun Group(title: String, bottom: Dp = 20.dp, content: @Composable () -> Unit) {
+    Column(Modifier.padding(bottom = bottom)) {
         if (title.isNotEmpty()) Text(title, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 16.dp, bottom = 6.dp))
-        Surface(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceContainer, contentColor = MaterialTheme.colorScheme.onSurface) {
+        Surface(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surfaceContainer, contentColor = MaterialTheme.colorScheme.onSurface) {
             Column { content() }
         }
     }

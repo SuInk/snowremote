@@ -10,7 +10,7 @@ struct InputBlockedNotice: View {
         HStack(alignment: .top, spacing: 10) {
             Image(systemName: "exclamationmark.shield.fill").foregroundStyle(.orange)
             VStack(alignment: .leading, spacing: 3) {
-                Text("鼠标键盘暂时没反应").font(.subheadline.weight(.semibold))
+                Text(say("鼠标键盘暂时没反应", "Remote input blocked")).font(.subheadline.weight(.semibold))
                 Text(Self.reason(window)).font(.footnote).foregroundStyle(Color.white.opacity(0.85))
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -19,7 +19,7 @@ struct InputBlockedNotice: View {
                     .contentShape(Rectangle())
             }
             .padding(.top, -6)
-            .accessibilityLabel("关闭提示")
+            .accessibilityLabel(say("关闭提示", "Dismiss"))
         }
         .foregroundStyle(Color.white)
         .padding(.leading, 14).padding(.trailing, 6).padding(.vertical, 12)
@@ -30,7 +30,11 @@ struct InputBlockedNotice: View {
     }
 
     static func reason(_ window: String) -> String {
-        "最前面的「\(short(window))」有管理员权限，Windows 不让 SnowRemote 操作它。请在那台电脑上打开 SnowRemote 设置里的「控制管理员窗口和锁屏」，或者把这个窗口最小化、关掉。"
+        let reason = window == "?"
+            ? say("Windows 未能执行这次操作，可能需要管理员权限。", "Windows could not deliver this input. Administrator access may be required. ")
+            : say("「\(short(window))」以管理员身份运行，Windows 可能会阻止远程操作。", "“\(short(window))” runs as administrator. Windows may block remote input. ")
+        return reason + say("请在被控电脑上打开 SnowRemote，按提示开启或重新授权「控制管理员窗口和锁屏」，然后重试。",
+                            "Open SnowRemote on the remote PC. Enable or reauthorize “Control administrator windows and the lock screen”, then try again.")
     }
 
     static func short(_ name: String) -> String {

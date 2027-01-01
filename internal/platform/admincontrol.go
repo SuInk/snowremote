@@ -16,3 +16,6 @@ const (
 
 // ErrAdminDeclined is Windows' own prompt answered with no.
 var ErrAdminDeclined = errors.New("declined")
+
+// ErrInputBlocked asks the host to refresh its authenticated snapshot. Do not replay the input.
+var ErrInputBlocked = errors.New("Windows blocked remote input")

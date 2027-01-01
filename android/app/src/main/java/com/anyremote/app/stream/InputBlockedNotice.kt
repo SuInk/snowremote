@@ -21,6 +21,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.anyremote.app.core.say
 
 /// Why nothing happens on the computer, and what to do about it: the window in front runs as
 /// administrator there, and Windows lets no mouse or keys through.
@@ -38,16 +39,19 @@ internal fun InputBlockedNotice(window: String, modifier: Modifier, onClose: () 
     ) {
         Icon(Icons.Filled.Warning, null, Modifier.size(20.dp), tint = Color(0xFFFFB340))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text("鼠标键盘暂时没反应", color = Color.White, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
+            Text(say("鼠标键盘暂时没反应", "Remote input blocked"), color = Color.White, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
             Text(blockedReason(window), color = Color.White.copy(alpha = 0.85f), style = MaterialTheme.typography.bodySmall)
         }
         IconButton(onClick = onClose, modifier = Modifier.size(32.dp)) {
-            Icon(Icons.Filled.Close, "关闭提示", Modifier.size(16.dp), tint = Color.White.copy(alpha = 0.8f))
+            Icon(Icons.Filled.Close, say("关闭提示", "Dismiss"), Modifier.size(16.dp), tint = Color.White.copy(alpha = 0.8f))
         }
     }
 }
 
 internal fun blockedReason(window: String): String {
     val name = if (window.length > 24) window.take(23) + "…" else window
-    return "最前面的「$name」有管理员权限，Windows 不让 SnowRemote 操作它。请在那台电脑上打开 SnowRemote 设置里的「控制管理员窗口和锁屏」，或者把这个窗口最小化、关掉。"
+    val reason = if (window == "?") say("Windows 未能执行这次操作，可能需要管理员权限。", "Windows could not deliver this input. Administrator access may be required. ")
+    else say("「$name」以管理员身份运行，Windows 可能会阻止远程操作。", "“$name” runs as administrator. Windows may block remote input. ")
+    return reason + say("请在被控电脑上打开 SnowRemote，按提示开启或重新授权「控制管理员窗口和锁屏」，然后重试。",
+        "Open SnowRemote on the remote PC. Enable or reauthorize “Control administrator windows and the lock screen”, then try again.")
 }

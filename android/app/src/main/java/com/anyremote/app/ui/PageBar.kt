@@ -51,8 +51,16 @@ import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TextField
-import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.TextAutoSize
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.unit.sp
+import com.anyremote.app.core.say
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -93,7 +101,6 @@ import com.anyremote.app.core.AppModel
 import com.anyremote.app.core.Computer
 import com.anyremote.app.core.ListSort
 import com.anyremote.app.core.lists
-import com.anyremote.app.core.say
 import com.anyremote.app.core.tools
 import kotlin.math.roundToInt
 
@@ -110,67 +117,80 @@ class PageBarState {
 @Composable
 fun rememberPageBar(): PageBarState = remember { PageBarState() }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun PageHeader(title: String, actions: @Composable RowScope.() -> Unit = {}) {
+    Row(
+        Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background).statusBarsPadding().heightIn(min = 58.dp).padding(horizontal = 16.dp)
+            .scrollable(rememberScrollableState { 0f }, Orientation.Vertical),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        BasicText(
+            title, modifier = Modifier.weight(1f).padding(end = 8.dp).semantics { heading() },
+            style = MaterialTheme.typography.headlineMedium.copy(color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold),
+            autoSize = TextAutoSize.StepBased(minFontSize = 18.sp, maxFontSize = 30.sp, stepSize = 1.sp),
+            maxLines = 1, overflow = TextOverflow.Ellipsis,
+        )
+        actions()
+    }
+}
+
 @Composable
 fun SearchTopBar(state: PageBarState, hint: String, onSelect: (() -> Unit)? = null) {
     BackHandler { state.endSearch() }
     val focus = remember { FocusRequester() }
     val keyboard = LocalFocusManager.current
+    val colors = MaterialTheme.colorScheme
     LaunchedEffect(Unit) { focus.requestFocus() }
-    TopAppBar(
-        title = {
-            TextField(
-                value = state.query, onValueChange = { state.query = it }, singleLine = true, shape = RoundedCornerShape(12.dp),
-                placeholder = { Text(hint, maxLines = 1) },
-                leadingIcon = { Icon(Icons.Outlined.Search, null) },
-                trailingIcon = { if (state.query.isNotEmpty()) IconButton(onClick = { state.query = "" }) { Icon(Icons.Outlined.Close, say("清除", "Clear")) } },
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { keyboard.clearFocus() }),
-                colors = TextFieldDefaults.colors(
-                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh, unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent,
-                ),
-                textStyle = MaterialTheme.typography.bodyLarge,
-                modifier = Modifier.fillMaxWidth().focusRequester(focus),
-            )
-        },
-        actions = {
-            if (onSelect != null) IconButton(onClick = onSelect) {
-                Icon(Icons.Filled.Checklist, say("选择搜索结果", "Select results"))
-            }
-            TextButton(onClick = { state.endSearch() }) { Text(say("取消", "Cancel")) }
-        },
-    )
+    Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background).statusBarsPadding().heightIn(min = 58.dp).padding(start = 16.dp, end = 4.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        BasicTextField(
+            value = state.query, onValueChange = { state.query = it }, singleLine = true,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(onSearch = { keyboard.clearFocus() }),
+            textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.onSurface),
+            cursorBrush = SolidColor(colors.primary),
+            modifier = Modifier.weight(1f).focusRequester(focus),
+            decorationBox = { field ->
+                Row(Modifier.fillMaxWidth().background(colors.surfaceContainerHighest, RoundedCornerShape(13.dp))
+                    .heightIn(min = 42.dp).padding(start = 10.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Outlined.Search, null, tint = colors.onSurfaceVariant)
+                    Spacer(Modifier.width(6.dp))
+                    Box(Modifier.weight(1f)) {
+                        if (state.query.isEmpty()) Text(hint, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        field()
+                    }
+                    if (state.query.isNotEmpty()) IconButton(onClick = { state.query = ""; focus.requestFocus() }, modifier = Modifier.size(42.dp)) {
+                        Icon(Icons.Outlined.Close, say("清除", "Clear"), Modifier.size(18.dp), tint = colors.onSurfaceVariant)
+                    }
+                }
+            },
+        )
+        if (onSelect != null) IconButton(onClick = onSelect) {
+            Icon(Icons.Filled.Checklist, say("选择搜索结果", "Select results"))
+        }
+        TextButton(onClick = { state.endSearch() }) { Text(say("取消", "Cancel"), fontSize = 16.sp) }
+    }
 }
 
-/// A tab's bar: its name large at the left, the icons grouped in a pill at the right (matching iOS).
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TabTopBar(title: String, state: PageBarState, hint: String, sorts: Boolean = true, actions: @Composable RowScope.() -> Unit) {
     if (state.searching) return SearchTopBar(state, hint)
-    TopAppBar(
-        // Pulled down by its title too, the page refreshes (PullToRefresh).
-        modifier = Modifier.scrollable(rememberScrollableState { 0f }, Orientation.Vertical),
-        title = { Text(title, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold) },
-        actions = {
-            if (state.sorting) {
-                BackHandler { state.sorting = false }
-                TextButton(onClick = { state.sorting = false }) { Text("完成", fontWeight = FontWeight.SemiBold) }
-                return@TopAppBar
+    PageHeader(title) {
+        if (state.sorting) {
+            BackHandler { state.sorting = false }
+            TextButton(onClick = { state.sorting = false }) { Text(say("完成", "Done"), fontWeight = FontWeight.SemiBold) }
+            return@PageHeader
+        }
+        Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            contentColor = MaterialTheme.colorScheme.onSurface, shadowElevation = 1.dp,
+            border = BorderStroke(.6.dp, MaterialTheme.colorScheme.outlineVariant)) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 4.dp)) {
+                IconButton(onClick = { state.searching = true }) { Icon(Icons.Outlined.Search, hint) }
+                if (sorts) IconButton(onClick = { state.sorting = true }) { Icon(Icons.Filled.Checklist, say("排序和管理", "Sort and manage")) }
+                actions()
             }
-            Surface(
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                modifier = Modifier.padding(end = 12.dp),
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 2.dp)) {
-                    IconButton(onClick = { state.searching = true }) { Icon(Icons.Outlined.Search, hint) }
-                    if (sorts) IconButton(onClick = { state.sorting = true }) { Icon(Icons.Filled.Checklist, "排序和管理") }
-                    actions()
-                }
-            }
-        },
-    )
+        }
+    }
 }
 
 /// The bar of a page opened over another for one computer (会话, 电脑文件, 端口转发): back, and whose it is.

@@ -1,5 +1,7 @@
 package com.anyremote.app.ui
 
+import com.anyremote.app.core.say
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -235,7 +237,7 @@ fun LockPage(model: AppModel, asks: Boolean) {
             contentAlignment = Alignment.Center,
             modifier = Modifier.size(60.dp).background(Color.White.copy(alpha = 0.14f), CircleShape).border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape),
         ) { LockGlyph(phase, Modifier.size(26.dp)) }
-        Text(if (disconnected) "Windows 会话已断开" else if (opened) "$name 已解锁" else "$name 已锁屏", color = Color.White, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        Text(if (disconnected) "Windows 会话已断开" else if (opened) "$name 已解锁" else if (host?.os == "windows") say("Windows 锁屏或安全提示", "Windows lock or security prompt") else "$name 已锁屏", color = Color.White, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, maxLines = 1)
         // Opened: nothing left to press, and the lock stays where it is.
         Column(
             horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -247,6 +249,8 @@ fun LockPage(model: AppModel, asks: Boolean) {
                     disconnected -> sessionHelp
                     phase == LockPhase.WORKING -> "正在解锁…"
                     failed != null -> failed
+                    !canUnlock && host?.os == "windows" -> say("请在被控电脑上处理系统提示或解锁，然后在 SnowRemote 设置中开启「控制管理员窗口和锁屏」。",
+                        "Unlock the PC or respond to the prompt locally, then enable “Control administrator windows and the lock screen” in SnowRemote settings.")
                     !canUnlock -> "在电脑上解锁后，才能看到和操作画面"
                     !typed -> "已保存登录密码，点一下就能解锁"
                     s.loginUser.isEmpty() -> "输入电脑的登录密码"
