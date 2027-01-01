@@ -27,9 +27,12 @@ import (
 
 const (
 	webNearbyPath         = "/v1/nearby"
-	webAnnounceInterval   = 30 * time.Second
+	webAnnounceInterval   = time.Minute // Server registrations expire after 90 seconds.
 	webAnnounceCheckEvery = 10 * time.Second
-	webPollInterval       = 8 * time.Second
+	lanProbeInterval      = 8 * time.Second
+	webFallbackDelay      = 3 * time.Second
+	webPollInterval       = time.Minute
+	webRefreshInterval    = 5 * time.Minute
 	directLANProbeTimeout = 1200 * time.Millisecond
 )
 
@@ -187,11 +190,12 @@ func StartWebAdvertiser(ctx context.Context, infoProvider func() protocol.HostIn
 	}
 
 	go func() {
-		var lastEps []string
-		var lastSent time.Time
+		var lastAttemptEps []string
+		var nextAttempt time.Time
+		var registered bool
 		var slotID string
 
-		syncOnce := func(force bool) {
+		syncOnce := func(now time.Time) {
 			info := infoProvider()
 			port := info.Port
 			if port <= 0 {
@@ -207,29 +211,33 @@ func StartWebAdvertiser(ctx context.Context, infoProvider func() protocol.HostIn
 			if len(eps) == 0 {
 				return
 			}
-			if !force && slices.Equal(eps, lastEps) && time.Since(lastSent) < webAnnounceInterval {
+			if now.Before(nextAttempt) && slices.Equal(eps, lastAttemptEps) {
 				return
 			}
+			lastAttemptEps = eps
 			if post(ctx, slotID, eps) == nil {
-				lastEps = eps
-				lastSent = time.Now()
+				registered = true
+				nextAttempt = now.Add(webAnnounceInterval)
+			} else {
+				// Retry once before a previously successful registration expires.
+				nextAttempt = now.Add(20 * time.Second)
 			}
 		}
 
-		syncOnce(true)
+		syncOnce(time.Now())
 		ticker := time.NewTicker(webAnnounceCheckEvery)
 		defer ticker.Stop()
 		for {
 			select {
 			case <-ctx.Done():
-				if slotID != "" && len(lastEps) > 0 {
+				if registered {
 					byeCtx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
 					_ = post(byeCtx, slotID, []string{})
 					cancel()
 				}
 				return
-			case <-ticker.C:
-				syncOnce(false)
+			case now := <-ticker.C:
+				syncOnce(now)
 			}
 		}
 	}()
@@ -344,62 +352,78 @@ func (s *Scanner) groupLANToProbe() ([]string, map[string]string) {
 	return eps, expect
 }
 
-func (s *Scanner) pollWebAndGroupLAN(ctx context.Context) {
-	service := NearbyService()
-	var webClient *http.Client
-	if service != "" {
-		webClient = newWebNearbyHTTPClient()
-	}
-	lanClient := newDirectLANProbeClient(false)
-
-	var lastWebEps []string
-	var lastWebFetch time.Time
-
-	probeAll := func(forceWeb bool) {
-		var merged []string
-		expect := map[string]string{}
-
-		gEps, gExpect := s.groupLANToProbe()
-		for _, ep := range gEps {
-			merged = append(merged, ep)
-			expect[ep] = gExpect[ep]
+// Loopback and our own broadcasts must not suppress discovery of other hosts.
+func (s *Scanner) hasLANPeer(now time.Time, local []string) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for _, sources := range s.bySource {
+		h, ok := sources["lan"]
+		if !ok || now.Sub(h.LastSeen) >= 15*time.Second {
+			continue
 		}
-
-		if webClient != nil {
-			if forceWeb || time.Since(lastWebFetch) >= webPollInterval {
-				if eps, err := fetchWebNearbyCandidates(ctx, webClient, service); err == nil {
-					lastWebEps = eps
-					lastWebFetch = time.Now()
-				}
-			}
-			for _, ep := range lastWebEps {
-				if !slices.Contains(merged, ep) {
-					merged = append(merged, ep)
-				}
-			}
-		}
-
-		if len(merged) > 0 {
-			s.probeCandidateBatch(ctx, lanClient, merged, expect)
+		host, _, err := net.SplitHostPort(h.Endpoint)
+		ip, errIP := netip.ParseAddr(host)
+		if err == nil && errIP == nil && !ip.IsLoopback() && !ip.IsUnspecified() && !slices.Contains(local, host) {
+			return true
 		}
 	}
+	return false
+}
 
-	probeAll(true)
-	// Second early poll catches a host that was opened at nearly the same moment.
-	early := time.NewTimer(3 * time.Second)
-	defer early.Stop()
-	ticker := time.NewTicker(webPollInterval)
-	defer ticker.Stop()
+// Let local discovery run first. Occasionally refresh even with a peer present:
+// other computers on the same LAN may not receive multicast.
+func (s *Scanner) pollNearby(ctx context.Context, client *http.Client, service string, updates chan<- []string) {
+	defer client.CloseIdleConnections()
+	refreshAfter := time.Now().Add(webRefreshInterval)
+	timer := time.NewTimer(webFallbackDelay)
+	defer timer.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-early.C:
-			probeAll(true)
+		case now := <-timer.C:
+			if now.Before(refreshAfter) && s.hasLANPeer(now, LocalIPv4Addresses()) {
+				timer.Reset(lanProbeInterval)
+				continue
+			}
+			refreshAfter = now.Add(webRefreshInterval)
+			if eps, err := fetchWebNearbyCandidates(ctx, client, service); err == nil {
+				select {
+				case updates <- eps:
+				case <-ctx.Done():
+					return
+				}
+			}
+			timer.Reset(webPollInterval)
+		}
+	}
+}
+
+func (s *Scanner) pollWebAndGroupLAN(ctx context.Context) {
+	updates := make(chan []string)
+	if service := NearbyService(); service != "" {
+		go s.pollNearby(ctx, newWebNearbyHTTPClient(), service, updates)
+	}
+	lanClient := newDirectLANProbeClient(false)
+	var lastWebEps []string
+	ticker := time.NewTicker(lanProbeInterval)
+	defer ticker.Stop()
+	for {
+		merged, expect := s.groupLANToProbe()
+		for _, ep := range lastWebEps {
+			if !slices.Contains(merged, ep) {
+				merged = append(merged, ep)
+			}
+		}
+		if len(merged) > 0 {
+			s.probeCandidateBatch(ctx, lanClient, merged, expect)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case lastWebEps = <-updates:
 		case <-s.groupKickChan():
-			probeAll(false)
 		case <-ticker.C:
-			probeAll(true)
 		}
 	}
 }
