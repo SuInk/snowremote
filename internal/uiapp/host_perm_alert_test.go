@@ -1,6 +1,7 @@
 package uiapp
 
 import (
+	"context"
 	"fmt"
 	"image/color"
 	"runtime"
@@ -46,9 +47,18 @@ func TestHostPermAlert(t *testing.T) {
 		if err := tt.Click(tr("已开启但仍无效？")); err != nil {
 			t.Fatal(err)
 		}
+		app.perms.signature = signatureStatus(0, nil)
 		frame(false, false)
-		if !tt.HasText(tr("检查这台 Mac 的权限")) || !tt.HasText(tr("打开系统设置")) || !tt.HasText(tr("重新启动 SnowRemote")) {
+		if tt.HasText(tr("在访达中显示当前应用")) {
+			t.Fatal("Finder button visible without a signature warning")
+		}
+		if !tt.HasText(tr("检查这台 Mac 的权限")) || !tt.HasText(tr("授权…")) || !tt.HasText(tr("重新启动 SnowRemote")) {
 			t.Fatalf("missing permission help: %v", tt.Texts())
+		}
+		app.perms.signature = signatureStatus(3, nil)
+		frame(false, false)
+		if !tt.HasText(signatureStatus(3, nil)) || !tt.HasText(tr("在访达中显示当前应用")) || !tt.HasText(tr("未检测到授权")) {
+			t.Fatalf("missing diagnostics: %v", tt.Texts())
 		}
 		if en {
 			saveSnap(t, tt, "perm_help_en.png")
@@ -57,6 +67,9 @@ func TestHostPermAlert(t *testing.T) {
 		}
 		for _, target := range []permissionflow.Permission{permissionflow.ScreenRecording, permissionflow.Accessibility} {
 			frame(target != permissionflow.ScreenRecording, target != permissionflow.Accessibility)
+			if !tt.HasText(tr("已授权")) || !tt.HasText(tr("授权…")) {
+				t.Fatalf("missing grant status or action: %v", tt.Texts())
+			}
 			if err := tt.Click(tr("重置授权…")); err != nil {
 				t.Fatal(err)
 			}
@@ -111,5 +124,55 @@ func TestPermissionResetArgs(t *testing.T) {
 	}
 	if args, err := permissionResetArgs(permissionflow.Camera); err == nil || args != nil {
 		t.Fatal("unexpected permission must not reset anything")
+	}
+}
+
+func TestPermissionHelpSingleGuide(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("macOS permissions")
+	}
+	for _, target := range []permissionflow.Permission{permissionflow.ScreenRecording, permissionflow.Accessibility} {
+		app := &App{}
+		var requests []permissionflow.Permission
+		tt := ui.NewTesterWith(func(c *ui.Context) {
+			app.permissionHelpRow(c, target, func(p permissionflow.Permission) {
+				requests = append(requests, p)
+			})
+		}, 400, 100, ui.TesterOptions{})
+		tt.Frame()
+		if err := tt.Click(tr("授权…")); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
+		if !slices.Equal(requests, []permissionflow.Permission{target}) || app.perms.resetOpen || app.perms.resetting {
+			t.Fatalf("expected only %s guide, got %v", target, requests)
+		}
+	}
+}
+
+func TestPermissionDiagnostics(t *testing.T) {
+	if got := signatureStatus(0, nil); got != "" {
+		t.Fatalf("successful signature check should be silent: %q", got)
+	}
+	for code, want := range map[int]string{
+		1: tr("签名校验失败"),
+		2: tr("无法验证签名"),
+		3: tr("签名有效，但与正式版身份不符"),
+	} {
+		if got := signatureStatus(code, nil); got != fmt.Sprintf("%s · codesign %d", want, code) {
+			t.Errorf("codesign %d: %s", code, got)
+		}
+	}
+	if got := commandStatus("tccutil", -1, context.DeadlineExceeded); got != "tccutil · "+tr("操作超时") {
+		t.Error(got)
+	}
+	if got := commandStatus("tccutil", 1, nil); got != "tccutil 1" {
+		t.Error(got)
+	}
+	if got := permissionStatusLabel(true, permissionflow.Denied, false); got != tr("应用和系统的检测结果不一致") {
+		t.Error(got)
+	}
+	if got := permissionStatusLabel(false, permissionflow.Unknown, true); got != tr("权限检测失败") {
+		t.Error(got)
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"runtime"
 	"strings"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"anyremote/internal/permissionflow"
@@ -106,36 +107,32 @@ func (a *App) onThisMacPrefs() bool {
 func (a *App) permissionHelpButton(c *ui.Context) {
 	if macButton(c.Key("perm-help"), tr("已开启但仍无效？"), false).Shrink(0).Clicked() {
 		a.perms.helpOpen = true
+		a.checkPermissionSignature()
 	}
 }
 
 // Opening help never resets TCC. Let the user inspect each missing permission separately.
 func (a *App) renderPermissionHelp(c *ui.Context) {
-	if len(a.hostPermsMissing()) == 0 {
+	if a.localHost == nil || a.simulateMobile {
 		a.perms.helpOpen = false
 		return
 	}
 	macDialog(c, &a.perms.helpOpen, tr("检查这台 Mac 的权限"),
-		tr("如果刚打开开关，请先重新启动 SnowRemote。重启会断开当前连接。"), func() {
-			ui.Text(c, tr("重启后仍无效？请确认授权的是当前运行的 SnowRemote。如果开关已打开，可单独重置对应权限，再按提示授权。")).FontSize(13).LineHeight(1.45)
-			row := func(title string, p permissionflow.Permission) {
-				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
-					ui.Text(c, title).FontSize(13).Grow(1).MinWidth(0)
-					if macButton(c.Key("inspect-"+title), tr("打开系统设置"), false).Shrink(0).Clicked() {
-						if err := permissionflow.OpenSettings(p); err != nil {
-							c.Toast(tr("请手动打开「系统设置 › 隐私与安全性」"))
-						}
+		tr("授权后请重启应用，重启会断开当前连接。"), func() {
+			if a.perms.signature != "" {
+				ui.Text(c, a.perms.signature).FontSize(12.5).TextColor(c.Theme().Warning)
+				if macButton(c.Key("perm-reveal"), tr("在访达中显示当前应用"), false).Clicked() {
+					if path := runningBundle(); path != "" {
+						mygo.Shell.ShowItemInFolder(path)
+					} else {
+						c.Toast(tr("找不到当前应用，请从「应用程序」打开 SnowRemote。"))
 					}
-					if macButton(c.Key("reset-"+string(p)), tr("重置授权…"), false).Shrink(0).Clicked() {
-						a.askPermissionReset(p)
-					}
-				})
+				}
 			}
-			if !a.permScreenOK {
-				row(screenRecordingTitle(), permissionflow.ScreenRecording)
-			}
-			if !a.permAccessOK {
-				row(accessibilityTitle(), permissionflow.Accessibility)
+			a.permissionHelpRow(c, permissionflow.ScreenRecording, a.triggerPermissionGuide)
+			a.permissionHelpRow(c, permissionflow.Accessibility, a.triggerPermissionGuide)
+			if a.perms.resetResult != "" {
+				ui.Text(c, a.perms.resetResult).FontSize(12)
 			}
 			ui.Row(c).FillWidth().Gap(8).Children(func() {
 				ui.Spacer(c)
@@ -177,4 +174,32 @@ func (a *App) renderPermissionReset(c *ui.Context) {
 				}
 			})
 		})
+}
+
+// Request the selected permission even if the combined guide is waiting for the other one.
+// Opening Settings alone does not put SnowRemote in Recently Requested on macOS 27.3.
+func (a *App) permissionHelpRow(c *ui.Context, p permissionflow.Permission, guide func(permissionflow.Permission)) {
+	ui.Row(c.Key("permission-" + string(p))).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+		ok, status, failed := a.permScreenOK, a.perms.screenStatus, a.perms.screenFailed
+		if p == permissionflow.Accessibility {
+			ok, status, failed = a.permAccessOK, a.perms.accessStatus, a.perms.accessFailed
+		}
+		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+			ui.Text(c, p.Title()).FontSize(13)
+			col := c.Theme().Warning
+			if ok && !failed && status != permissionflow.Denied {
+				col = c.Theme().Success
+			}
+			ui.Text(c, permissionStatusLabel(ok, status, failed)).FontSize(12).TextColor(col)
+		})
+		if ok {
+			return
+		}
+		if macButton(c.Key("guide-"+string(p)), tr("授权…"), true).Shrink(0).Clicked() {
+			guide(p)
+		}
+		if macButton(c.Key("reset-"+string(p)), tr("重置授权…"), false).Shrink(0).Clicked() {
+			a.askPermissionReset(p)
+		}
+	})
 }
