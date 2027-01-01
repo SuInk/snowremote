@@ -298,7 +298,7 @@ func (f *phoneFit) front(display, base, area fitRect) fitRect {
 	if v, _, _ := pIsIconic.Call(fg); fg != 0 && (desktopWindow(h) || v != 0) {
 		return display
 	}
-	if fg == 0 || shellWindow(h) || cloaked(h) || floating(h) {
+	if fg == 0 || shellWindow(h) || cloaked(h) || toolWindow(h) {
 		// The taskbar and what comes out of it leave the picture as it was, and so do small things
 		// that float over everything, like a meter of the network's speed.
 		if !windowsOn(display) {
@@ -482,9 +482,6 @@ func toolWindow(h windows.HWND) bool {
 	ex, _, _ := pGetWindowLongW.Call(uintptr(h), gwlExStyle)
 	return ex&(tool|clickThrough) != 0
 }
-
-// floating says whether a window is only something small over the others: a tool window without a name.
-func floating(h windows.HWND) bool { return toolWindow(h) && windowText(h) == "" }
 
 func classOf(h windows.HWND) string {
 	buf := make([]uint16, 128)

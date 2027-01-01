@@ -100,6 +100,30 @@ func TestFloatingThingIsNoApp(t *testing.T) {
 	}
 }
 
+// A desktop widget can have an accessible title and a resize border (#79).
+func TestPhoneFitLeavesTitledToolWindowAlone(t *testing.T) {
+	_, _ = NewProvider()
+	runtime.LockOSThread()
+	t.Cleanup(runtime.UnlockOSThread)
+	mons := rawMonitors()
+	if len(mons) == 0 {
+		t.Skip("no display here")
+	}
+	display := toFit(mons[0].rect)
+	const tool, popup, thickFrame = 0x80, 0x80000000, 0x40000
+	h := testWindow(t, "Desktop widget", tool, popup|thickFrame, fitRect{display.x + 20, display.y + 20, 300, 200})
+	before, _, ok := frameOf(h)
+	if !ok || windowText(h) == "" {
+		t.Fatal("expected a titled window with readable bounds")
+	}
+	f := &phoneFit{}
+	f.front(display, display, display)
+	pump(300 * time.Millisecond)
+	if after, _, ok := frameOf(h); !ok || after != before || f.moved[uintptr(h)] != nil {
+		t.Fatalf("tool window entered phone fit: before %v, after %v", before, after)
+	}
+}
+
 // A window counts as gone when it is closed or hidden, not when it is minimized.
 func TestWindowGone(t *testing.T) {
 	p, err := NewProvider()
