@@ -1478,7 +1478,7 @@ func (c *Core) startStream(windowID int64, fps, maxWidth, quality int, adaptive,
 		c.videoWin = nil
 	}
 	v := c.videoOf(uint32(windowID))
-	v.seq, v.wait = 0, true // the new stream starts with a keyframe
+	v.seq, v.wait, v.keyAsked = 0, true, time.Time{} // the new stream starts with a keyframe
 	codec := c.codec
 	c.videoMu.Unlock()
 	if cli := c.watchPictures(true); cli != nil {

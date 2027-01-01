@@ -242,6 +242,8 @@ type App struct {
 	streamPermBlocked bool
 	frameSlot         chan protocol.VideoFrame
 	videoQ            chan protocol.VideoFrame // HEVC/H.264 pictures: every one, in order
+	videoQMu          sync.Mutex
+	videoWaitKey      map[uint32]bool          // per-window: drop deltas and keep asking until a keyframe arrives
 	activeStreamCodec string                   // codec currently requested on conn ("hevc444", "hevc", "")
 	cantFullColor     bool                     // host or local hardware failed HEVC 4:4:4; fall back to 4:2:0
 	decodeMaxW        int                      // widest picture the decoder takes of the window now shown; 0: not found out
@@ -2024,9 +2026,15 @@ func isAnnexBKeyframe(codec uint8, data []byte) bool {
 }
 
 // queueVideo keeps every video picture in order; when a keyframe arrives it preempts stale queued
-// frames, and when the decoder falls behind it drops them all and asks for a keyframe.
+// frames, and when the decoder falls behind it drops them all and keeps asking for a keyframe.
 func (a *App) queueVideo(vf protocol.VideoFrame) {
-	if isAnnexBKeyframe(vf.Codec, vf.Data) {
+	isKey := isAnnexBKeyframe(vf.Codec, vf.Data)
+	a.videoQMu.Lock()
+	if a.videoWaitKey == nil {
+		a.videoWaitKey = make(map[uint32]bool)
+	}
+	if isKey {
+		delete(a.videoWaitKey, vf.WindowID)
 		for {
 			select {
 			case <-a.videoQ:
@@ -2035,9 +2043,21 @@ func (a *App) queueVideo(vf protocol.VideoFrame) {
 			}
 			break
 		}
+		select {
+		case a.videoQ <- vf:
+		default:
+		}
+		a.videoQMu.Unlock()
+		return
+	}
+	if a.videoWaitKey[vf.WindowID] {
+		a.videoQMu.Unlock()
+		a.askKeyframe(vf.WindowID)
+		return
 	}
 	select {
 	case a.videoQ <- vf:
+		a.videoQMu.Unlock()
 		return
 	default:
 	}
@@ -2049,7 +2069,23 @@ func (a *App) queueVideo(vf protocol.VideoFrame) {
 		}
 		break
 	}
+	a.videoWaitKey[vf.WindowID] = true
+	a.videoQMu.Unlock()
 	a.askKeyframe(vf.WindowID)
+}
+
+func (a *App) resetVideoQueue() {
+	a.videoQMu.Lock()
+	clear(a.videoWaitKey)
+	for {
+		select {
+		case <-a.videoQ:
+			continue
+		default:
+		}
+		break
+	}
+	a.videoQMu.Unlock()
 }
 
 func (a *App) askKeyframe(windowID uint32) {
@@ -2281,6 +2317,7 @@ func (a *App) openWindowStream(win protocol.WindowInfo) {
 	cp := win
 	a.activeWindow = &cp
 	a.streamBitmap = nil
+	a.resetVideoQueue()
 	a.streamPermBlocked = false
 	a.errorBanner = ""
 	a.lastAutoFitW, a.lastAutoFitH = 0, 0

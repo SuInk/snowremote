@@ -114,3 +114,30 @@ func TestGitHubAsksForTheAccount(t *testing.T) {
 		t.Fatalf("prompt = %q, want select_account", got)
 	}
 }
+
+func TestStartGoogleBounce(t *testing.T) {
+	f, closer, err := StartGoogleBounce("desk-client", "desk-secret", "snowremote://auth/google")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closer.Close()
+	u, err := url.Parse(f.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := u.Query()
+	hc := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	resp, err := hc.Get(q.Get("redirect_uri") + "?code=bounce-code&state=" + url.QueryEscape(q.Get("state")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusFound {
+		t.Fatalf("status = %d, want 302", resp.StatusCode)
+	}
+	loc := resp.Header.Get("Location")
+	code, err := f.CodeFromURL(loc)
+	if err != nil || code != "bounce-code" {
+		t.Fatalf("CodeFromURL(%q) = %q, %v", loc, code, err)
+	}
+}

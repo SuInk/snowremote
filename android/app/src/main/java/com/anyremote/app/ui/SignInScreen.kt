@@ -89,7 +89,7 @@ fun SignInScreen(model: AppModel, close: (() -> Unit)? = null, anyRemoteOnly: Bo
     val ways = buildList {
         val p = acct.providers ?: return@buildList
         if (p.gitHubOn) add(SignInWay("github", "GitHub", brand(R.drawable.brand_github, true)) { acct.signInWithGitHub(ctx) })
-        if (p.googleWebClientId != null) add(SignInWay("google", "Google", brand(R.drawable.brand_google, false)) { acct.signInWithGoogle(ctx) })
+        if (p.googleOn) add(SignInWay("google", "Google", brand(R.drawable.brand_google, false)) { acct.signInWithGoogle(ctx) })
         if (p.appleOn) add(SignInWay("apple", "Apple", brand(R.drawable.brand_apple, true, 24)) { acct.signInWithApple(ctx) })
         if (p.passkey) add(SignInWay("passkey", "Passkey", { Icon(Icons.Outlined.Key, null, tint = tint, modifier = Modifier.size(24.dp)) }) { acct.signInWithPasskey(ctx) })
     }

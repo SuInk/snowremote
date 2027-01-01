@@ -102,7 +102,7 @@ class MainActivity : ComponentActivity() {
                 }
                 "github" -> model.account.finishGitHub(link)
                 "apple" -> model.account.finishApple(link)
-                "discord", "vercel", "passkey" -> model.account.finishLink(provider, link)
+                "discord", "vercel", "passkey", "google" -> model.account.finishLink(provider, link)
             }
             setIntent(Intent(Intent.ACTION_MAIN))
             return

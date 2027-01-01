@@ -76,9 +76,13 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import kotlinx.coroutines.delay
+import com.anyremote.app.stream.NoExtractIme
+import com.anyremote.app.stream.PictureAndBar
+import com.anyremote.app.stream.SyncStreamOrientation
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -157,6 +161,9 @@ private fun DesktopContent(model: AppModel, s: DesktopSession) {
     val focus = remember { FocusRequester() }
     var box by remember { mutableStateOf(IntSize.Zero) }
     val display = rememberDisplay(s, prefs, box, typing || panel != null)
+    SyncStreamOrientation(display.orientationPref)
+    val isLandscape = LocalConfiguration.current.run { screenWidthDp > screenHeightDp }
+    val sideBar = isLandscape && s.phase == DesktopSession.Phase.CONNECTED && !typing && panel == null
     val frame = s.frame
     val dimensions = frame?.let { IntSize(it.width, it.height) } ?: IntSize.Zero
     val picture = PictureTransform.fit(box, dimensions)
@@ -242,7 +249,14 @@ private fun DesktopContent(model: AppModel, s: DesktopSession) {
     LaunchedEffect(typing) { if (typing) runCatching { focus.requestFocus() } }
 
     CompositionLocalProvider(LocalContentColor provides Color.White) {
-        Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding().navigationBarsPadding().imePadding()) {
+        Column(
+            Modifier
+                .fillMaxSize()
+                .background(Color.Black)
+                .then(if (sideBar) Modifier else Modifier.statusBarsPadding())
+                .navigationBarsPadding()
+                .imePadding(),
+        ) {
             if (s.phase != DesktopSession.Phase.CONNECTED) {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(end = 12.dp, top = 2.dp, bottom = 2.dp)) {
                     IconButton(onClick = { model.ssh.close() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") }
@@ -258,10 +272,10 @@ private fun DesktopContent(model: AppModel, s: DesktopSession) {
                 }
             }
 
+            PictureAndBar(side = sideBar, over = false, modifier = Modifier.weight(1f).fillMaxWidth(), picture = {
             Box(
                 Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
+                    .fillMaxSize()
                     .testTag("desktop")
                     .clipToBounds()
                     .onSizeChanged { box = it },
@@ -528,8 +542,8 @@ private fun DesktopContent(model: AppModel, s: DesktopSession) {
                     }
                 }
             }
-
-            if (s.phase == DesktopSession.Phase.CONNECTED) {
+            }) {
+            if (s.phase == DesktopSession.Phase.CONNECTED) Column {
                 fun sendKey(name: String, mods: List<String> = emptyList()) {
                     val m = if (command) StreamKey.held(mods) else mods
                     if (command) command = false
@@ -538,41 +552,43 @@ private fun DesktopContent(model: AppModel, s: DesktopSession) {
                 if (typing) {
                     // Direct typing matching iOS DesktopControls + DirectTyping: invisible 1dp field
                     // sending committed IME text, Backspace, Enter and spacebar-slide arrows straight to VNC/RDP.
-                    BasicTextField(
-                        value = field,
-                        onValueChange = { v ->
-                            val now = CaretPad.strip(v.text)
-                            val held = if (command && text.isEmpty()) StreamKey.typed(now) else null
-                            when {
-                                held != null -> {
-                                    sendKey(held.name, held.modifiers)
-                                    field = blank
+                    NoExtractIme {
+                        BasicTextField(
+                            value = field,
+                            onValueChange = { v ->
+                                val now = CaretPad.strip(v.text)
+                                val held = if (command && text.isEmpty()) StreamKey.typed(now) else null
+                                when {
+                                    held != null -> {
+                                        sendKey(held.name, held.modifiers)
+                                        field = blank
+                                    }
+                                    now.isNotEmpty() && v.composition != null -> field = v
+                                    now.isNotEmpty() -> {
+                                        val submit = now.endsWith("\n")
+                                        val body = now.trimEnd('\n')
+                                        if (body.isNotEmpty()) send("ime_text", txt = body)
+                                        if (submit) sendKey("enter")
+                                        field = blank
+                                    }
+                                    text.isNotEmpty() -> field = blank
+                                    else -> {
+                                        if (v.selection.collapsed) CaretPad.keys(field.text.length, field.selection.start, v.text.length, v.selection.start)
+                                            .forEach { sendKey(it) }
+                                        field = if (v.text.length != blank.text.length) blank else v
+                                    }
                                 }
-                                now.isNotEmpty() && v.composition != null -> field = v
-                                now.isNotEmpty() -> {
-                                    val submit = now.endsWith("\n")
-                                    val body = now.trimEnd('\n')
-                                    if (body.isNotEmpty()) send("ime_text", txt = body)
-                                    if (submit) sendKey("enter")
-                                    field = blank
-                                }
-                                text.isNotEmpty() -> field = blank
-                                else -> {
-                                    if (v.selection.collapsed) CaretPad.keys(field.text.length, field.selection.start, v.text.length, v.selection.start)
-                                        .forEach { sendKey(it) }
-                                    field = if (v.text.length != blank.text.length) blank else v
-                                }
-                            }
-                        },
-                        keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Send),
-                        keyboardActions = KeyboardActions(onSend = {
-                            if (text.isNotEmpty()) send("ime_text", txt = text)
-                            sendKey("enter")
-                            field = blank
-                        }),
-                        singleLine = true,
-                        modifier = Modifier.size(1.dp).alpha(0f).focusRequester(focus),
-                    )
+                            },
+                            keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Send),
+                            keyboardActions = KeyboardActions(onSend = {
+                                if (text.isNotEmpty()) send("ime_text", txt = text)
+                                sendKey("enter")
+                                field = blank
+                            }),
+                            singleLine = true,
+                            modifier = Modifier.size(1.dp).alpha(0f).focusRequester(focus),
+                        )
+                    }
                 }
 
                 // Expandable panel above the bottom bar (matching iOS DesktopControls / StreamToolbar).
@@ -681,6 +697,7 @@ private fun DesktopContent(model: AppModel, s: DesktopSession) {
                     },
                     ready = frame != null, scale = transform.scale, fill = fill, display = display,
                     zoom = { transform = PictureTransform(it) },
+                    vertical = sideBar,
                     mouseIcon = controlMode.icon,
                     mouseTitle = controlMode.title,
                     back = { model.ssh.close() }, interact = { attempt.cancelAutoUnlock() },
@@ -736,6 +753,7 @@ private fun DesktopContent(model: AppModel, s: DesktopSession) {
                         }
                     }
                 }
+            }
             }
         }
     }

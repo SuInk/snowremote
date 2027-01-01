@@ -86,10 +86,39 @@ final class AppLinkInbox: ObservableObject {
     @Published var chatHost: String?
 }
 
-// MARK: - Quick actions
+// MARK: - Orientation & Quick actions
+
+enum SystemOrientation {
+    /// nil: follow system auto-rotate; true: force landscape; false: force portrait.
+    static var locked: Bool?
+
+    static var mask: UIInterfaceOrientationMask {
+        switch locked {
+        case true: return .landscape
+        case false: return .portrait
+        case nil: return UIDevice.current.userInterfaceIdiom == .pad ? .all : .allButUpsideDown
+        }
+    }
+
+    @MainActor
+    static func apply(_ landscape: Bool?) {
+        locked = landscape
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        guard let scene = scenes.first(where: { $0.activationState == .foregroundActive }) ?? scenes.first else { return }
+        for w in scene.windows {
+            w.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
+        }
+        if #available(iOS 16.0, *), let landscape {
+            scene.requestGeometryUpdate(.iOS(interfaceOrientations: landscape ? .landscape : .portrait)) { _ in }
+        }
+    }
+}
 
 /// Catches home-screen quick actions, both when they launch the app and when it's running.
 final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
+    func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
+        SystemOrientation.mask
+    }
     func application(_ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         UNUserNotificationCenter.current().delegate = self
         return true

@@ -28,9 +28,15 @@ import com.anyremote.app.ui.LockMotion
 import android.Manifest
 import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.content.SharedPreferences
+import android.content.pm.ActivityInfo
 import android.graphics.Bitmap
+import android.view.inputmethod.EditorInfo
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.platform.InterceptPlatformTextInput
+import androidx.compose.ui.platform.PlatformTextInputMethodRequest
 import com.anyremote.app.core.say
 import android.os.Build
 import android.os.SystemClock
@@ -233,8 +239,13 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
     var mode by remember(target.windowId) {
         mutableStateOf(if (isDesktop) PortraitMode.desktop(own.mode) else PortraitMode.of(own.windowMode ?: prefs.getString("portraitMode", null), PortraitMode.REFLOW))
     }
-    // 显示方向: the picture turned a quarter, to hold the phone sideways with its rotation locked.
-    var turned by remember(target.windowId) { mutableStateOf(own.turned == true) }
+    // 显示方向: switches the system window orientation directly (falling back to in-pane quarter
+    // turn only inside Android multi-window where requestedOrientation is ignored).
+    var orientationPref by remember(target.windowId) { mutableStateOf(own.turned) }
+    SyncStreamOrientation(orientationPref)
+    val isLandscape = LocalConfiguration.current.run { screenWidthDp > screenHeightDp }
+    val landscapeSelected = orientationPref ?: isLandscape
+    val turned = orientationPref == true && !isLandscape && context.findActivity()?.isInMultiWindowMode == true
     // 隐私屏保: the computer's own screens go black while this phone watches its whole desktop.
     var privacy by remember(hostId, hostInfo.os, model.privacyFailures) {
         mutableStateOf(hostInfo.os.isNotBlank() && hostInfo.os != "windows" && (own.privacy ?: prefs.getBoolean("desktopPrivacy", true)))
@@ -252,6 +263,7 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
     val cursor = remember(target.windowId) { mutableStateOf(Offset(0.5f, 0.5f)) }
     // 快捷键, open above the bottom row.
     var barHeight by remember { mutableIntStateOf(0) }
+    var barWidth by remember { mutableIntStateOf(0) }
     var switching by remember { mutableStateOf(false) }
     var split by remember(target.windowId) { mutableStateOf<StreamTarget?>(null) }
     var splitActive by remember(target.windowId) { mutableStateOf(false) }
@@ -402,9 +414,9 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
         val p = model.prefsOf(hostId)
         model.setPrefs(hostId, if (isDesktop) p.copy(mode = m.name) else p.copy(windowMode = m.name))
     }
-    fun turn() {
-        turned = !turned
-        model.setPrefs(hostId, model.prefsOf(hostId).copy(turned = turned))
+    fun setLandscape(want: Boolean) {
+        orientationPref = want
+        model.setPrefs(hostId, model.prefsOf(hostId).copy(turned = want))
     }
     fun pick(r: ScreenRoom) {
         room = r
@@ -548,14 +560,17 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
         else -> "返回"
     }
 
+    val sideBar = isLandscape && !small && split == null && !typing && !skydive && voice.isIdle && over != Over.CUSTOMIZE
+
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         Column(Modifier.fillMaxSize()) {
             model.snapshot?.host?.takeIf { !small && permissionsMissing(it) }?.let {
                 com.anyremote.app.ui.PermissionBanner(it, Modifier.statusBarsPadding().padding(start = 12.dp, end = 12.dp, top = 8.dp), compact = true)
             }
-            // The bar stays under the picture (except in PiP/small mode) so top and bottom keep breathing room.
-            PictureAndBar(over = small, Modifier.weight(1f).fillMaxWidth(), picture = {
-            Column(Modifier.fillMaxSize().then(if (small) Modifier else Modifier.statusBarsPadding())) {
+            // In portrait the bar sits under the picture; in landscape it moves to a narrow rail on the
+            // trailing short edge so the remote screen keeps 100% of vertical height.
+            PictureAndBar(side = sideBar, over = small, Modifier.weight(1f).fillMaxWidth(), picture = {
+            Column(Modifier.fillMaxSize().then(if (small || sideBar) Modifier else Modifier.statusBarsPadding())) {
                 StreamPane(
                     model, target, alongside = false, mode = mode, turned = turned, room = room, size = size, fill = false, quality = quality, privacy = privacy, typing = typing,
                     active = split != null && !splitActive,
@@ -608,7 +623,41 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
 
             }) {
             // Keys, typing, and leaving.
-            if (!small) Column(Modifier.fillMaxWidth().onSizeChanged { barHeight = it.height }.background(Color(0xFF111113)).pointerInput(Unit) {}.navigationBarsPadding().imePadding()) {
+            if (!small && sideBar) {
+                LiveMicControls(model, askMic, !otherActive && voice.isIdle) { askMic = false }
+                CompositionLocalProvider(LocalRowHeld provides ::customize, LocalBarTurned provides false) {
+                    BoxWithConstraints(
+                        Modifier
+                            .fillMaxHeight()
+                            .onSizeChanged { barWidth = it.width }
+                            .background(Color(0xFF111113))
+                            .pointerInput(Unit) {}
+                            .navigationBarsPadding()
+                            .padding(horizontal = 4.dp, vertical = 6.dp),
+                    ) {
+                        val count = 2 + shownItems.size
+                        val fits = ROW_HEIGHT * count <= maxHeight
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = if (fits) Arrangement.SpaceBetween else Arrangement.Top,
+                            modifier = Modifier.fillMaxHeight(),
+                        ) {
+                            RowButton(48.dp, Icons.AutoMirrored.Filled.ArrowBack, backName, label = "返回") { model.streaming = null }
+                            RowButton(48.dp, Icons.Outlined.GridView, "更多", on = over == Over.MORE) { toggle(Over.MORE) }
+                            if (fits) {
+                                shownItems.forEach { key2(it) { button(it, 48.dp) } }
+                            } else {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()),
+                                ) {
+                                    shownItems.forEach { key2(it) { button(it, 48.dp) } }
+                                }
+                            }
+                        }
+                    }
+                }
+            } else if (!small) Column(Modifier.fillMaxWidth().onSizeChanged { barHeight = it.height }.background(Color(0xFF111113)).pointerInput(Unit) {}.navigationBarsPadding().imePadding()) {
                 LiveMicControls(model, askMic, !otherActive && voice.isIdle) { askMic = false }
                 if (skydive) {
                     SkydiveBar(model, { askMic = true }) { skydive = false }
@@ -630,53 +679,55 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                     // box or Send buttons. Letters and committed IME words go straight to the
                     // computer; Backspace, Enter, arrows and spacebar-slide cursor moves follow.
                     LaunchedEffect(Unit) { focus.requestFocus() }
-                    BasicTextField(
-                        value = field,
-                        onValueChange = { v ->
-                            val now = CaretPad.strip(v.text)
-                            val held = if (input.command && text.isEmpty()) StreamKey.typed(now) else null
-                            when {
-                                // With ⌘ held a letter is a shortcut key, even if IME started composing.
-                                held != null -> {
-                                    input.key(held.name, held.modifiers)
-                                    field = blank
+                    NoExtractIme {
+                        BasicTextField(
+                            value = field,
+                            onValueChange = { v ->
+                                val now = CaretPad.strip(v.text)
+                                val held = if (input.command && text.isEmpty()) StreamKey.typed(now) else null
+                                when {
+                                    // With ⌘ held a letter is a shortcut key, even if IME started composing.
+                                    held != null -> {
+                                        input.key(held.name, held.modifiers)
+                                        field = blank
+                                    }
+                                    // Keep IME pre-edit composition locally until the word is committed.
+                                    now.isNotEmpty() && v.composition != null -> {
+                                        field = v
+                                    }
+                                    // Committed text: send immediately to the remote computer and stay empty.
+                                    now.isNotEmpty() -> {
+                                        val submit = now.endsWith("\n")
+                                        val body = now.trimEnd('\n')
+                                        if (body.isNotEmpty()) input.type(body, submit = submit)
+                                        else if (submit) input.key("enter", emptyList())
+                                        field = blank
+                                    }
+                                    text.isNotEmpty() -> field = blank // composition cleared / deleted
+                                    else -> {
+                                        if (v.selection.collapsed) CaretPad.keys(field.text.length, field.selection.start, v.text.length, v.selection.start)
+                                            .forEach { input.key(it, emptyList()) }
+                                        field = if (v.text.length != blank.text.length) blank else v
+                                    }
                                 }
-                                // Keep IME pre-edit composition locally until the word is committed.
-                                now.isNotEmpty() && v.composition != null -> {
-                                    field = v
-                                }
-                                // Committed text: send immediately to the remote computer and stay empty.
-                                now.isNotEmpty() -> {
-                                    val submit = now.endsWith("\n")
-                                    val body = now.trimEnd('\n')
-                                    if (body.isNotEmpty()) input.type(body, submit = submit)
-                                    else if (submit) input.key("enter", emptyList())
-                                    field = blank
-                                }
-                                text.isNotEmpty() -> field = blank // composition cleared / deleted
-                                else -> {
-                                    if (v.selection.collapsed) CaretPad.keys(field.text.length, field.selection.start, v.text.length, v.selection.start)
-                                        .forEach { input.key(it, emptyList()) }
-                                    field = if (v.text.length != blank.text.length) blank else v
-                                }
-                            }
-                        },
-                        keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Send),
-                        keyboardActions = KeyboardActions(onSend = {
-                            if (text.isNotEmpty()) input.type(text, submit = true) else input.key("enter", emptyList())
-                            field = blank
-                        }),
-                        singleLine = true,
-                        modifier = Modifier
-                            .size(1.dp)
-                            .alpha(0f)
-                            .focusRequester(focus)
-                            .onPreviewKeyEvent { e ->
-                                val arrow = if (text.isEmpty()) arrowName(e.key) else null
-                                if (arrow != null && e.type == KeyEventType.KeyDown) input.key(arrow, emptyList())
-                                arrow != null
                             },
-                    )
+                            keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Send),
+                            keyboardActions = KeyboardActions(onSend = {
+                                if (text.isNotEmpty()) input.type(text, submit = true) else input.key("enter", emptyList())
+                                field = blank
+                            }),
+                            singleLine = true,
+                            modifier = Modifier
+                                .size(1.dp)
+                                .alpha(0f)
+                                .focusRequester(focus)
+                                .onPreviewKeyEvent { e ->
+                                    val arrow = if (text.isEmpty()) arrowName(e.key) else null
+                                    if (arrow != null && e.type == KeyEventType.KeyDown) input.key(arrow, emptyList())
+                                    arrow != null
+                                },
+                        )
+                    }
                 }
                 // The row while typing, unless 快捷键 have a button of their own: the keys, and 收起.
                 val keysOnly = typing && over == null && StreamBarItem.KEYS in bar.hidden
@@ -727,12 +778,21 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
             }
         }
         val above = with(LocalDensity.current) { barHeight.toDp() } + 8.dp
+        val beside = with(LocalDensity.current) { barWidth.toDp() } + 8.dp
         // On its side the phone has little height: what doesn't fit is scrolled to.
-        val panelMax = (LocalConfiguration.current.screenHeightDp.dp - above - 40.dp).coerceAtLeast(160.dp)
-        val overPanel = Modifier.align(Alignment.BottomCenter).padding(bottom = above).then(
-            // Read with the phone held sideways: as wide as the picture is tall, as tall as the phone is wide.
-            if (barTurned) Modifier.quarterTurned(minOf(panelMax, 520.dp)) else Modifier.widthIn(max = 560.dp),
-        )
+        val panelMax = if (sideBar) {
+            (LocalConfiguration.current.screenHeightDp.dp - 20.dp).coerceAtLeast(160.dp)
+        } else {
+            (LocalConfiguration.current.screenHeightDp.dp - above - 40.dp).coerceAtLeast(160.dp)
+        }
+        val overPanel = if (sideBar) {
+            Modifier.align(Alignment.CenterEnd).padding(end = beside, top = 10.dp, bottom = 10.dp).widthIn(max = 440.dp)
+        } else {
+            Modifier.align(Alignment.BottomCenter).padding(bottom = above).then(
+                // Read with the phone held sideways: as wide as the picture is tall, as tall as the phone is wide.
+                if (barTurned) Modifier.quarterTurned(minOf(panelMax, 520.dp)) else Modifier.widthIn(max = 560.dp),
+            )
+        }
         val quiet = voice.isIdle && !skydive
         val close = { over = null }
         // Keys, clicks and how the picture shows stay open: one is tried after another.
@@ -779,7 +839,7 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                 if (resizable && mode == PortraitMode.REFLOW) {
                     SettingRow("大小") { Segments(ScreenRoom.entries, room, { it.title }) { pick(it) } }
                 }
-                SettingRow("方向") { Segments(listOf(false, true), turned, { if (it) "横" else "竖" }) { if (it != turned) turn() } }
+                SettingRow("方向") { Segments(listOf(false, true), landscapeSelected, { if (it) "横" else "竖" }) { if (it != landscapeSelected) setLandscape(it) } }
                 SettingRow("画质") { Segments(StreamQuality.entries, quality, { it.title }) { pick(it) } }
                 if (pip != null) {
                     SettingRow("画中画") {
@@ -1059,19 +1119,74 @@ internal fun Modifier.tapped(name: String, on: Boolean, onHeld: (() -> Unit)? = 
 /// What is open above the row under a remote screen.
 private enum class Over { MORE, CUSTOMIZE, APPS, DISPLAY, MOUSE, KEYS, QUALITY, SIZE, SPLIT }
 
-/// A remote picture and the bar at the bottom: under it, or over its end, so that the picture stays as
-/// large when the bar comes and goes.
+internal tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
+
+/// Switches the system Activity orientation when the user explicitly selects 竖 or 横,
+/// and restores normal sensor behavior when leaving the remote screen.
 @Composable
-private fun PictureAndBar(over: Boolean, modifier: Modifier, picture: @Composable () -> Unit, bar: @Composable () -> Unit) {
+internal fun SyncStreamOrientation(landscape: Boolean?) {
+    val activity = LocalContext.current.findActivity() ?: return
+    DisposableEffect(activity) {
+        onDispose { activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
+    }
+    LaunchedEffect(activity, landscape) {
+        activity.requestedOrientation = when (landscape) {
+            true -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            false -> ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT
+            null -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        }
+    }
+}
+
+/// Prevents Android landscape soft keyboards from opening a fullscreen opaque extract text box over the remote screen.
+@OptIn(ExperimentalComposeUiApi::class)
+@Composable
+internal fun NoExtractIme(content: @Composable () -> Unit) {
+    InterceptPlatformTextInput(
+        interceptor = { request, nextHandler ->
+            val wrapped = PlatformTextInputMethodRequest { outAttrs ->
+                val ic = request.createInputConnection(outAttrs)
+                outAttrs.imeOptions = outAttrs.imeOptions or
+                    EditorInfo.IME_FLAG_NO_EXTRACT_UI or
+                    EditorInfo.IME_FLAG_NO_FULLSCREEN
+                ic
+            }
+            nextHandler.startInputMethod(wrapped)
+        },
+        content = content,
+    )
+}
+
+/// A remote picture and its toolbar: at the bottom in portrait, or on the trailing short edge in
+/// landscape, keeping the picture's Compose slot mounted across layout changes.
+@Composable
+internal fun PictureAndBar(side: Boolean = false, over: Boolean, modifier: Modifier, picture: @Composable () -> Unit, bar: @Composable () -> Unit) {
     Layout(contents = listOf(picture, bar), modifier = modifier) { (pictures, bars), room ->
-        val b = bars.map { it.measure(room.copy(minHeight = 0)) }
-        val taken = if (over) 0 else b.sumOf { it.height }
-        val h = (room.maxHeight - taken).coerceAtLeast(0)
-        val p = pictures.map { it.measure(room.copy(minHeight = h, maxHeight = h)) }
-        layout(room.maxWidth, room.maxHeight) {
-            p.forEach { it.place(0, 0) }
-            var y = room.maxHeight - b.sumOf { it.height }
-            b.forEach { it.place(0, y); y += it.height }
+        if (side) {
+            val b = bars.map { it.measure(room.copy(minWidth = 0)) }
+            val bw = b.sumOf { it.width }
+            val taken = if (over) 0 else bw
+            val w = (room.maxWidth - taken).coerceAtLeast(0)
+            val p = pictures.map { it.measure(room.copy(minWidth = w, maxWidth = w)) }
+            layout(room.maxWidth, room.maxHeight) {
+                p.forEach { it.place(0, 0) }
+                var x = room.maxWidth - bw
+                b.forEach { it.place(x, 0); x += it.width }
+            }
+        } else {
+            val b = bars.map { it.measure(room.copy(minHeight = 0)) }
+            val taken = if (over) 0 else b.sumOf { it.height }
+            val h = (room.maxHeight - taken).coerceAtLeast(0)
+            val p = pictures.map { it.measure(room.copy(minHeight = h, maxHeight = h)) }
+            layout(room.maxWidth, room.maxHeight) {
+                p.forEach { it.place(0, 0) }
+                var y = room.maxHeight - b.sumOf { it.height }
+                b.forEach { it.place(0, y); y += it.height }
+            }
         }
     }
 }

@@ -4,10 +4,70 @@ import (
 	"context"
 	"fmt"
 	"html"
+	"io"
 	"net"
 	"net/http"
+	"net/url"
+	"sync"
 	"time"
 )
+
+type bounceCloser struct {
+	once sync.Once
+	fn   func()
+}
+
+func (b *bounceCloser) Close() error {
+	b.once.Do(b.fn)
+	return nil
+}
+
+// StartGoogleBounce opens a temporary local loopback listener that redirects Google's OAuth
+// callback onto appRedirect (e.g. "snowremote://auth/google?code=…&state=…"), allowing mobile
+// browsers / Custom Tabs to finish Google sign-in without Google Play Services.
+func StartGoogleBounce(clientID, secret, appRedirect string) (*Flow, io.Closer, error) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return nil, nil, err
+	}
+	f := BeginGoogle(clientID, secret, fmt.Sprintf("http://127.0.0.1:%d/", ln.Addr().(*net.TCPAddr).Port))
+	var srv *http.Server
+	var timer *time.Timer
+	closer := &bounceCloser{fn: func() {
+		if timer != nil {
+			timer.Stop()
+		}
+		if srv != nil {
+			_ = srv.Close()
+		}
+		_ = ln.Close()
+	}}
+	srv = &http.Server{ReadHeaderTimeout: 10 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		if r.URL.Path != "/" || (q.Get("code") == "" && q.Get("error") == "") {
+			http.NotFound(w, r)
+			return
+		}
+		out := url.Values{}
+		for _, k := range []string{"code", "state", "error", "error_description"} {
+			if v := q.Get(k); v != "" {
+				out.Set(k, v)
+			}
+		}
+		target := appRedirect
+		if enc := out.Encode(); enc != "" {
+			target += "?" + enc
+		}
+		http.Redirect(w, r, target, http.StatusFound)
+		go func() {
+			time.Sleep(500 * time.Millisecond)
+			_ = closer.Close()
+		}()
+	})}
+	timer = time.AfterFunc(10*time.Minute, func() { _ = closer.Close() })
+	go func() { _ = srv.Serve(ln) }()
+	return f, closer, nil
+}
 
 // GoogleLoopback signs in to Google on a computer: it listens on a loopback address, has open show
 // Google's page in the browser, and waits for the answer, which the browser brings back to that

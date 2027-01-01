@@ -3,6 +3,7 @@ package mobilecore
 import (
 	"context"
 	"errors"
+	"io"
 	"sync"
 	"time"
 
@@ -28,14 +29,15 @@ import (
 // cancels an unfinished sign-in. oauth.ErrCanceled needs no alert.
 
 type oauthPending struct {
-	mu      sync.Mutex
-	github  *oauth.Flow
-	discord *oauth.Flow
-	code    *oauth.Flow // X, Vercel or a passkey
-	google  *oauth.Flow
-	nonce   oauth.Nonce // Android's Google sign-in
-	apple   *oauth.Flow // Apple's web page (Android)
-	appleN  oauth.Nonce // the iPhone's system sheet
+	mu          sync.Mutex
+	github      *oauth.Flow
+	discord     *oauth.Flow
+	code        *oauth.Flow // X, Vercel or a passkey
+	google      *oauth.Flow
+	googleClose io.Closer   // Android browser fallback loopback server
+	nonce       oauth.Nonce // Android's Google sign-in
+	apple       *oauth.Flow // Apple's web page (Android)
+	appleN      oauth.Nonce // the iPhone's system sheet
 }
 
 var errNoProvider = errors.New("账号服务当前未启用该登录方式")
@@ -223,18 +225,53 @@ func (c *Core) AccountGoogleBegin(serviceURL string) (string, error) {
 	redirect := oauth.GoogleIOSRedirect(p.GoogleClients.IOSClientID)
 	f := oauth.BeginGoogle(p.GoogleClients.IOSClientID, "", redirect)
 	c.oauth.mu.Lock()
+	old := c.oauth.googleClose
+	c.oauth.googleClose = nil
 	c.oauth.google = f
 	c.oauth.mu.Unlock()
+	if old != nil {
+		_ = old.Close()
+	}
 	scheme := redirect[:len(redirect)-len(":/oauth2redirect")]
 	return marshal(GoogleStart{URL: f.URL, CallbackScheme: scheme})
 }
 
-// AccountGoogleFinish signs in with the URL Google's page ended on (AccountGoogleBegin).
+// AccountGoogleWebBegin starts a browser-based Google sign-in via a local loopback bounce onto
+// snowremote://auth/google, used on Android when Google Play Services Credential Manager fails.
+func (c *Core) AccountGoogleWebBegin(serviceURL string) (string, error) {
+	p, err := accountsession.Providers(serviceURL)
+	if err != nil {
+		return "", err
+	}
+	if !p.Google || p.GoogleClients == nil || p.GoogleClients.DesktopClientID == "" {
+		return "", errNoProvider
+	}
+	f, closer, err := oauth.StartGoogleBounce(p.GoogleClients.DesktopClientID, p.GoogleClients.DesktopClientSecret, "snowremote://auth/google")
+	if err != nil {
+		return "", err
+	}
+	c.oauth.mu.Lock()
+	old := c.oauth.googleClose
+	c.oauth.google = f
+	c.oauth.googleClose = closer
+	c.oauth.mu.Unlock()
+	if old != nil {
+		_ = old.Close()
+	}
+	return f.URL, nil
+}
+
+// AccountGoogleFinish signs in with the URL Google's page ended on (AccountGoogleBegin or AccountGoogleWebBegin).
 func (c *Core) AccountGoogleFinish(serviceURL, callbackURL string) (string, error) {
 	c.oauth.mu.Lock()
 	f := c.oauth.google
+	old := c.oauth.googleClose
 	c.oauth.google = nil
+	c.oauth.googleClose = nil
 	c.oauth.mu.Unlock()
+	if old != nil {
+		_ = old.Close()
+	}
 	if f == nil {
 		return "", oauth.ErrMismatch
 	}
@@ -299,8 +336,13 @@ func (c *Core) AccountGitHubLink(callbackURL string) (string, error) {
 func (c *Core) AccountGoogleLinkFinish(callbackURL string) (string, error) {
 	c.oauth.mu.Lock()
 	f := c.oauth.google
+	old := c.oauth.googleClose
 	c.oauth.google = nil
+	c.oauth.googleClose = nil
 	c.oauth.mu.Unlock()
+	if old != nil {
+		_ = old.Close()
+	}
 	if f == nil {
 		return "", oauth.ErrMismatch
 	}
@@ -343,7 +385,12 @@ func (c *Core) AccountUnlink(id string) (string, error) {
 // AccountOAuthCancel forgets a GitHub, Discord or Google sign-in that was given up on.
 func (c *Core) AccountOAuthCancel() {
 	c.oauth.mu.Lock()
+	old := c.oauth.googleClose
+	c.oauth.googleClose = nil
 	c.oauth.github, c.oauth.discord, c.oauth.code, c.oauth.google, c.oauth.nonce = nil, nil, nil, nil, oauth.Nonce{}
 	c.oauth.apple, c.oauth.appleN = nil, oauth.Nonce{}
 	c.oauth.mu.Unlock()
+	if old != nil {
+		_ = old.Close()
+	}
 }
