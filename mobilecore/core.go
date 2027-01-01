@@ -1047,11 +1047,14 @@ func (c *Core) unlockResult(r protocol.UnlockHostResult) {
 	ev := UnlockEvent{Phase: "done", Automatic: automatic, Message: r.Message}
 	if !r.Success {
 		ev.Phase = "failed"
-		if strings.Contains(r.Message, "密码不正确") {
+		if strings.Contains(r.Message, "密码不正确") || strings.Contains(r.Message, "密码错误") {
+			ev.Message = "密码错误，请重试"
 			ev.WrongPassword = true
 			if h := c.host(); h.HostID != "" {
 				_ = c.store.SetAutoUnlock(h.HostID, false) // don't keep sending a wrong password
 			}
+		} else if strings.Contains(r.Message, "仍处于锁屏状态") {
+			ev.Message = "未能解锁，请重试"
 		}
 	}
 	c.emit(EventUnlock, ev)

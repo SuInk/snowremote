@@ -1643,5 +1643,7 @@
   "同一账号设备自动互信；跨网搭配内置 Tailscale。": "Your devices trust each other automatically. Use Tailscale to connect across networks.",
   "移除后该设备会退出账号。SnowRemote 账号用于设备自动互信；跨网连接请搭配内置 Tailscale。": "Removing this device signs it out. Devices on your account trust each other automatically. Use Tailscale to connect across networks.",
   "解除互联": "Unlink devices",
-  "或者登录 SnowRemote 同步设备": "Or sign in to SnowRemote to sync your devices"
+  "或者登录 SnowRemote 同步设备": "Or sign in to SnowRemote to sync your devices",
+  "密码错误，请重试": "Incorrect password. Try again.",
+  "未能解锁，请重试": "Couldn't unlock. Try again."
 }

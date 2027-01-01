@@ -1236,6 +1236,10 @@ func (a *App) renderMacLockOverlayContent(
 						in.Password()
 					}
 					in.AutoFocus()
+					if in.Changed() && a.unlockBannerIsErr {
+						a.unlockBannerIsErr = false
+						a.unlockBannerMsg = ""
+					}
 					if in.Submitted() && hasText && !busy {
 						submitted = true
 					}
@@ -1356,12 +1360,9 @@ func (a *App) renderMacLockOverlayContent(
 	})
 }
 
-// renderUnlockErrPill says on the lock overlay why the last unlock failed.
+// renderUnlockErrPill renders a clean borderless subtitle message on unlock failure (matching macOS / iOS lock screens).
 func (a *App) renderUnlockErrPill(c *ui.Context) {
-	ui.Row(c).Padding(3, 10).Radius(999).Background(ui.RGBA(255, 69, 58, 0.22)).
-		Border(0.5, ui.RGBA(255, 105, 97, 0.42)).Children(func() {
-		ui.Text(c, a.unlockBannerMsg).FontSize(11.5).FontWeight(500).TextColor(ui.Hex("#FF9F96")).SingleLine()
-	})
+	ui.Text(c, a.unlockBannerMsg).FontSize(12).FontWeight(500).TextColor(ui.Hex("#FF8A80")).SingleLine()
 }
 
 // renderUnlockSetupSheet lets the user pre-save or update the remote Mac's login password from

@@ -87,6 +87,23 @@ func (a *App) maybeAutoUnlockRemoteHost(host protocol.HostInfo) {
 	}
 }
 
+func isWrongUnlockPassword(msg string) bool {
+	return strings.Contains(msg, "密码不正确") || strings.Contains(msg, "密码错误")
+}
+
+func normalizeUnlockFailureMsg(msg string) string {
+	if isWrongUnlockPassword(msg) {
+		return tr("密码错误，请重试")
+	}
+	if strings.Contains(msg, "仍处于锁屏状态") {
+		return tr("未能解锁，请重试")
+	}
+	if msg == "" {
+		return tr("密码错误，请重试")
+	}
+	return msg
+}
+
 func (a *App) handleUnlockResult(res protocol.UnlockHostResult) {
 	a.unlockInProgress = false
 	was := a.snapshot.Host
@@ -95,9 +112,10 @@ func (a *App) handleUnlockResult(res protocol.UnlockHostResult) {
 	if !res.Success {
 		a.unlockFailedThisLock = true
 		a.unlockBannerIsErr = true
-		a.unlockBannerMsg = res.Message
+		a.unlockBannerMsg = normalizeUnlockFailureMsg(res.Message)
+		a.unlockPasswordDraft = ""
 		a.unlockErrAt = time.Now()
-		if strings.Contains(res.Message, "密码不正确") && a.snapshot.Host.HostID != "" {
+		if isWrongUnlockPassword(res.Message) && a.snapshot.Host.HostID != "" {
 			_ = a.authStore.SetAutoUnlock(a.snapshot.Host.HostID, false)
 			a.unlockEditorOpen = true
 		}

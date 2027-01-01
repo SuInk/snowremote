@@ -2689,13 +2689,13 @@ public func ar_unlock_screen(_ cPassword: UnsafePointer<CChar>?, _ verifyOnly: I
     }
     let password = String(cString: cPassword)
     if password.isEmpty {
-        setLastError("Mac 登录密码不能为空")
+        setLastError("请输入登录密码")
         return -1
     }
 
     let check = verifyLocalAccountPassword(password)
     if check == .invalid {
-        setLastError("Mac 登录密码不正确，请核对当前账户（\(NSUserName())）密码后重试")
+        setLastError("密码错误，请重试")
         return -2
     }
 
@@ -2785,7 +2785,7 @@ public func ar_unlock_screen(_ cPassword: UnsafePointer<CChar>?, _ verifyOnly: I
         }
     }
 
-    setLastError("已点亮屏幕并输入密码，但 Mac 仍处于锁屏状态，请确认密码或系统首屏状态")
+    setLastError(check == .valid ? "未能解锁，请重试" : "密码错误，请重试")
     return -5
 }
 
