@@ -13,6 +13,7 @@ import (
 
 	"anyremote/internal/auth"
 	"anyremote/internal/clientconn"
+	"anyremote/internal/discovery"
 
 	"github.com/egoist/mygo/ui"
 
@@ -35,7 +36,7 @@ const (
 const remotePeekInterval = 45 * time.Second
 
 type remotePreview struct {
-	host              string
+	host, loginUser   string
 	started, lockedAt time.Time
 }
 
@@ -46,7 +47,6 @@ type thumbState struct {
 	peekAt       time.Time
 	peekWidth    int // pixels asked for at peekAt
 	remotePeekAt map[string]remotePreview
-	peekUser     map[string]string
 	peekAspect   map[string]float32 // the main screen's width over height, by endpoint
 	thumbs       map[uint32]*ui.Bitmap
 	thumbAt      time.Time       // when the last batch was asked for
@@ -123,6 +123,24 @@ func (a *App) screenPeekFor(key string) *ui.Bitmap {
 	return bmp
 }
 
+// Drop the old route before it can reappear after a network switch or offline period.
+func (a *App) setDiscovered(list []discovery.DiscoveredHost) {
+	if len(a.remotePeekAt) != 0 {
+		current := make(map[string]string)
+		for _, d := range bestRoutes(list) {
+			if d.Host.HasGUI {
+				current[d.Endpoint] = d.Host.HostID
+			}
+		}
+		for _, old := range bestRoutes(a.discovered) {
+			if id, ok := current[old.Endpoint]; !ok || id != old.Host.HostID {
+				delete(a.remotePeekAt, old.Endpoint)
+			}
+		}
+	}
+	a.discovered = list
+}
+
 // A live session supersedes pending and cached previews on every route to this host.
 func (a *App) forgetLockPreview(pc sideComputer) {
 	for ep, preview := range a.remotePeekAt {
@@ -133,13 +151,15 @@ func (a *App) forgetLockPreview(pc sideComputer) {
 }
 
 // Ignore delayed results after a newer request or a live connection.
-func (a *App) updatePreviewLock(key string, preview remotePreview, locked bool) bool {
+func (a *App) updatePreviewLock(key string, preview remotePreview, locked bool, user string) bool {
 	if a.remotePeekAt[key] != preview {
 		return false
 	}
 	preview.lockedAt = time.Time{}
+	preview.loginUser = ""
 	if locked {
 		preview.lockedAt = time.Now()
+		preview.loginUser = user
 	}
 	a.remotePeekAt[key] = preview
 	return true
@@ -203,7 +223,7 @@ func (a *App) maybeRemotePeek(pc sideComputer, width int) {
 		})
 		if err != nil {
 			a.runUI(func() {
-				a.updatePreviewLock(key, preview, false)
+				a.updatePreviewLock(key, preview, false, "")
 			})
 			return
 		}
@@ -217,20 +237,14 @@ func (a *App) maybeRemotePeek(pc sideComputer, width int) {
 		}
 		user := snap.Host.LoginUser
 		a.runUI(func() {
-			if a.sideConnected(pc) || !a.updatePreviewLock(key, preview, locked) {
+			if a.sideConnected(pc) || !a.updatePreviewLock(key, preview, locked, user) {
 				return
-			}
-			if a.peekUser == nil {
-				a.peekUser = map[string]string{}
 			}
 			if aspect > 0 {
 				if a.peekAspect == nil {
 					a.peekAspect = map[string]float32{}
 				}
 				a.peekAspect[key] = aspect
-			}
-			if user != "" {
-				a.peekUser[key] = user
 			}
 		})
 		var ids []uint32

@@ -698,7 +698,7 @@ func (a *App) AttachWindow(win *mygo.Window) {
 		syncDiscovered := func() {
 			list := a.scanner.List()
 			a.runUI(func() {
-				a.discovered = list
+				a.setDiscovered(list)
 			})
 		}
 		for {

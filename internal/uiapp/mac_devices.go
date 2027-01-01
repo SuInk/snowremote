@@ -1110,7 +1110,7 @@ func (a *App) renderLockedPreviewOverlay(
 		return
 	}
 	hostID := d.pc.id
-	loginUser := a.peekUser[d.pc.ep]
+	loginUser := a.remotePeekAt[d.pc.ep].loginUser
 	if connected {
 		hostID = firstNonEmpty(a.snapshot.Host.HostID, hostID)
 		loginUser = firstNonEmpty(a.snapshot.Host.LoginUser, loginUser)
