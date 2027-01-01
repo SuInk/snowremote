@@ -211,6 +211,16 @@ final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
     }
     var rectForTesting: CGRect { shownRect() }
 
+    func setDesktopZoom(_ scale: CGFloat) {
+        endGlide()
+        loose = false
+        keyboardAnchor = nil
+        zoom = heldZoom(scale)
+        offset = .zero
+        needsInitialOffset = false
+        layoutImage()
+    }
+
     private func resetView() {
         zoom = 1
         offset = .zero

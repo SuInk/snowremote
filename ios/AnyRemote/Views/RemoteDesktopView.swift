@@ -81,8 +81,18 @@ final class RemoteDesktopSession: ObservableObject, TypingTarget {
     @Published var command = false
     var commandChanges: Published<Bool>.Publisher { $command }
     @Published var pointer = false
-    @Published var turned = false
-    @Published var viewport: CGSize = .zero
+    @Published var turned = false { didSet { scheduleDisplay() } }
+    @Published var mode: PortraitMode { didSet { scheduleDisplay() } }
+    @Published var room: ScreenRoom { didSet { scheduleDisplay() } }
+    @Published var size: ScreenSize { didSet { scheduleDisplay() } }
+    @Published var displayStatus = ""
+    private var shape = DesktopShape()
+    private var displayTask: Task<Void, Never>?
+    private var displayKey: String { "desktopDisplay.\(host.id)." }
+    var setZoom: ((CGFloat) -> Void)?
+    @Published var viewport: CGSize = .zero {
+        didSet { if shape.take(viewport) { scheduleDisplay() } }
+    }
     private(set) var cursor = CGPoint(x: 0.5, y: 0.5)
     private var wheel = ScrollRest()
     let host: SSHHost
@@ -96,6 +106,52 @@ final class RemoteDesktopSession: ObservableObject, TypingTarget {
     init(host: SSHHost, core: MobilecoreCore?) {
         self.host = host
         self.core = core
+        let key = "desktopDisplay.\(host.id)."
+        let prefs = UserDefaults.standard
+        mode = PortraitMode(rawValue: prefs.string(forKey: key + "mode") ?? "") ?? .fitWidth
+        room = ScreenRoom(rawValue: prefs.string(forKey: key + "room") ?? "") ?? .large
+        let parts = (prefs.string(forKey: key + "size") ?? "").split(separator: "x").map(String.init)
+        size = (parts.count == 2 ? ScreenSize(parts[0], parts[1]) : nil) ?? .standard
+        turned = prefs.bool(forKey: key + "turned")
+    }
+
+    var requestedSize: (Int, Int) {
+        var area = shape.size
+        if area == .zero {
+            area = UIScreen.main.bounds.size
+            area.height = max(1, area.height - 100)
+        }
+        if StreamSession.turns(turned, in: area) { area = CGSize(width: area.height, height: area.width) }
+        let target: (Int, Int)
+        switch mode {
+        case .fitWidth: return (0, 0)
+        case .reflow: target = room.screen(for: area, scale: UIScreen.main.scale)
+        case .custom: target = (size.width, size.height)
+        }
+        return (host.kind == "rdp" ? target.0 & ~3 : target.0, target.1)
+    }
+
+    func scheduleDisplay() {
+        let prefs = UserDefaults.standard
+        prefs.set(mode.rawValue, forKey: displayKey + "mode")
+        prefs.set(room.rawValue, forKey: displayKey + "room")
+        prefs.set(size.saved, forKey: displayKey + "size")
+        prefs.set(turned, forKey: displayKey + "turned")
+        displayTask?.cancel()
+        guard let core, phase == .connected, sessionId != 0, shape.size != .zero else { return }
+        let (w, h) = requestedSize
+        let id = sessionId
+        displayStatus = "pending"
+        displayTask = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(350)) } catch { return }
+            let result = await withCheckedContinuation { continuation in
+                DispatchQueue.global(qos: .userInitiated).async {
+                    continuation.resume(returning: core.resizeDesktop(id, w: w, h: h))
+                }
+            }
+            guard !Task.isCancelled, let self, self.sessionId == id, self.phase == .connected else { return }
+            self.displayStatus = result
+        }
     }
 
     func connect(password: String = "", remember: Bool = false) {
@@ -103,6 +159,7 @@ final class RemoteDesktopSession: ObservableObject, TypingTarget {
             phase = .failed(message: "核心未启动")
             return
         }
+        displayTask?.cancel()
         attempt += 1
         let n = attempt
         phase = .connecting
@@ -116,11 +173,12 @@ final class RemoteDesktopSession: ObservableObject, TypingTarget {
         wheel = ScrollRest()
         let sink = DesktopSinkBox(session: self, attempt: n)
         let id = host.id
+        let (width, height) = requestedSize
         let passwordKey = host.desktopPasswordKey
         desktopQueue.async { [weak self] in
             let credential = password.isEmpty ? Keychain.get(passwordKey) ?? "" : password
             // An empty password still lets the core use credentials remembered by older builds.
-            let json = core.openDesktop(id, password: credential, remember: false, sink: sink)
+            let json = core.openDesktopSized(id, password: credential, remember: false, sink: sink, width: width, height: height)
             let r = (try? JSONDecoder().decode(DesktopResult.self, from: Data(json.utf8))) ?? DesktopResult(code: "error", message: "连接失败")
             DispatchQueue.main.async {
                 guard let self, n == self.attempt, self.phase == .connecting else { return }
@@ -134,6 +192,7 @@ final class RemoteDesktopSession: ObservableObject, TypingTarget {
                     }
                     self.sessionId = r.sessionId
                     self.phase = .connected
+                    self.scheduleDisplay()
                 } else if r.code == "need-password" || r.code == "auth" {
                     self.phase = .needPassword(error: r.code == "auth" ? r.message : nil)
                 } else {
@@ -198,6 +257,7 @@ final class RemoteDesktopSession: ObservableObject, TypingTarget {
     }
 
     func close() {
+        displayTask?.cancel()
         attempt += 1
         let core = self.core
         desktopQueue.async { core?.closeDesktop() }
@@ -222,6 +282,7 @@ private struct DesktopSurface: UIViewRepresentable {
     func makeUIView(context: Context) -> RemoteScreenUIView {
         let v = RemoteScreenUIView()
         let s = session
+        s.setZoom = { [weak v] in v?.setDesktopZoom($0) }
         v.panZoomedDesktop = true
         v.mode = .custom // fit the server's fixed-size desktop without requesting a resize
         v.accessibilityLabel = "远程桌面"

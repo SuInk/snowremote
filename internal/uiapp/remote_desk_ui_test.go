@@ -162,7 +162,7 @@ func TestServerDialogKinds(t *testing.T) {
 
 func TestDesktopZoomPanAndHitTest(t *testing.T) {
 	a := &App{}
-	d := &remoteDesk{zoomed: true, input: make(chan deskAction, 8)}
+	d := &remoteDesk{zoom: 2, input: make(chan deskAction, 8)}
 	input := func(ev ui.InputEvent) { a.deskInput(d, ev, 800, 400, 400, 200) }
 	input(ui.InputEvent{Kind: ui.InputScroll, DX: 900, DY: -900})
 	if d.panX != -400 || d.panY != 200 || len(d.input) != 0 {
@@ -180,7 +180,22 @@ func TestDesktopZoomPanAndHitTest(t *testing.T) {
 		t.Fatal("shift wheel did not pan horizontally")
 	}
 	d.endInput()
-	if d.zoomed || d.panX != 0 || d.panY != 0 {
+	if d.zoom > 1 || d.panX != 0 || d.panY != 0 {
 		t.Fatal("retained zoom on close")
+	}
+}
+
+func TestRemoteDeskToolbarAndZoom(t *testing.T) {
+	if len(deskTools(nil)) != 2 || len(deskTools([]string{})) != 0 {
+		t.Fatal("default and empty must differ")
+	}
+	tools := deskTools([]string{"password", "bad", "password", "keys"})
+	if len(tools) != 2 || tools[0] != "password" || tools[1] != "keys" {
+		t.Fatal(tools)
+	}
+	d := remoteDesk{zoom: 1.5, panX: 800, panY: -800}
+	rect := d.picture(800, 400, 400, 200)
+	if rect.W != 1200 || rect.H != 600 || d.panX != 200 || d.panY != -100 {
+		t.Fatal(rect)
 	}
 }

@@ -39,6 +39,15 @@ const deskInterval = 66 * time.Millisecond
 // returns JSON {ok, code, message, width, height}: code "need-password", "auth" or "error", like
 // OpenSSH's.
 func (c *Core) OpenDesktop(id, password string, remember bool, sink DesktopSink) string {
+	return c.OpenDesktopSized(id, password, remember, sink, 0, 0)
+}
+
+// OpenDesktopSized supplies an initial RDP resolution, including for servers
+// without a display-control channel. VNC always starts at the server's size.
+func (c *Core) OpenDesktopSized(id, password string, remember bool, sink DesktopSink, width, height int) string {
+	if !validDesktopSize(width, height) {
+		width, height = 1280, 800
+	}
 	type result struct {
 		OK          bool   `json:"ok"`
 		Code        string `json:"code,omitempty"`
@@ -68,7 +77,7 @@ func (c *Core) OpenDesktop(id, password string, remember bool, sink DesktopSink)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	s, err := remotedesk.Dial(ctx, h, password, remotedesk.Options{Width: 1280, Height: 800, Name: c.deviceName})
+	s, err := remotedesk.Dial(ctx, h, password, remotedesk.Options{Width: width, Height: height, Name: c.deviceName})
 	if err != nil {
 		who := h.Label()
 		switch {
@@ -99,6 +108,8 @@ func (c *Core) OpenDesktop(id, password string, remember bool, sink DesktopSink)
 		return res(result{Code: "error", Message: "已取消"})
 	}
 	c.desk, c.deskAddr = s, h.HostPort()
+	c.deskDisplay = &desktopDisplay{vnc: h.Proto() == "vnc"}
+	c.deskDisplay.originalW, c.deskDisplay.originalH = s.Size()
 	// Only Android still offers password entry after login.
 	if runtime.GOOS == "android" {
 		c.deskPassword = password
@@ -170,11 +181,15 @@ func (c *Core) DesktopInput(eventJSON string) {
 // CloseDesktop closes the open remote desktop, if any.
 func (c *Core) CloseDesktop() {
 	c.deskMu.Lock()
-	s := c.desk
+	s, display := c.desk, c.deskDisplay
+	c.deskDisplay = nil
 	c.desk, c.deskAddr, c.deskPassword = nil, "", ""
 	c.deskGen++
 	c.deskMu.Unlock()
 	if s != nil {
+		if display != nil && display.vnc {
+			display.restore(s)
+		}
 		_ = s.Close()
 	}
 }

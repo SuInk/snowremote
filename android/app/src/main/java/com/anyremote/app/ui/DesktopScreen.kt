@@ -40,12 +40,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.outlined.AdsClick
 import androidx.compose.material.icons.outlined.Key
-import androidx.compose.material.icons.outlined.Keyboard
-import androidx.compose.material.icons.outlined.KeyboardHide
 import androidx.compose.material.icons.outlined.LockOpen
-import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -77,7 +73,6 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
@@ -134,7 +129,8 @@ private fun DesktopContent(model: AppModel, s: DesktopSession) {
     var showUnlockPrompt by remember(s) { mutableStateOf(false) }
     var keyMenu by remember { mutableStateOf(false) }
     var passwordNotice by remember { mutableStateOf<String?>(null) }
-    var typing by remember { mutableStateOf(false) }
+    var typing by remember(attempt) { mutableStateOf(false) }
+    var bar by remember { mutableStateOf(DeskTool.layout(prefs.getString(DeskTool.KEY, "").orEmpty())) }
     var panel by remember { mutableStateOf<DesktopPanel?>(null) }
     var command by remember { mutableStateOf(false) }
     var lastCursor by remember(s) { mutableStateOf<Offset?>(null) }
@@ -143,10 +139,18 @@ private fun DesktopContent(model: AppModel, s: DesktopSession) {
     val text = remember(field.text) { CaretPad.strip(field.text) }
     val focus = remember { FocusRequester() }
     var box by remember { mutableStateOf(IntSize.Zero) }
+    val display = rememberDisplay(s, prefs, box, typing || panel != null)
     val frame = s.frame
     val dimensions = frame?.let { IntSize(it.width, it.height) } ?: IntSize.Zero
     val picture = PictureTransform.fit(box, dimensions)
     var transform by remember(s, dimensions) { mutableStateOf(PictureTransform()) }
+    val fill = PictureTransform.fillScale(box, picture)
+    // Only the phone view changes on fixed-size VNC servers. Keep manual pinch
+    // and zoom until the next mode change, rotation or new framebuffer.
+    LaunchedEffect(display.mode, display.fallback, dimensions, box.width) {
+        if (display.fallback) transform = PictureTransform(fill)
+        else if (display.status != "pending") transform = PictureTransform()
+    }
     // Opening the keyboard or a toolbar changes the available height, not the remote frame.
     LaunchedEffect(box, dimensions) {
         transform = transform.change(box, picture, Offset.Zero, Offset.Zero, 1f)
@@ -508,64 +512,69 @@ private fun DesktopContent(model: AppModel, s: DesktopSession) {
                     null -> Unit
                 }
 
-                // Bottom control bar matching iOS DesktopControls & Android StreamScreen.
-                Row(
-                    horizontalArrangement = Arrangement.SpaceEvenly,
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth().background(Color(0xFF141416)).padding(horizontal = 8.dp, vertical = 6.dp),
-                ) {
-                    DeskBarItem(Icons.AutoMirrored.Filled.ArrowBack, "返回", false) { model.ssh.close() }
-                    DeskBarItem(Icons.Outlined.AdsClick, "鼠标", panel == DesktopPanel.MOUSE) {
-                        attempt.cancelAutoUnlock()
-                        panel = if (panel == DesktopPanel.MOUSE) null else DesktopPanel.MOUSE
-                    }
-                    DeskBarItem(Icons.Outlined.Tune, "快捷键", panel == DesktopPanel.KEYS || command) {
-                        attempt.cancelAutoUnlock()
-                        panel = if (panel == DesktopPanel.KEYS) null else DesktopPanel.KEYS
-                    }
-                    if (frame != null) {
-                        Box {
-                            DeskBarItem(Icons.Outlined.Key, say("密码", "Password"), keyMenu || s.sendingPassword) {
-                                attempt.cancelAutoUnlock()
-                                if (!s.sendingPassword && !dragging) {
-                                    if (s.hasPassword) keyMenu = true else manualUnlock = true
+                DesktopToolbar(
+                    layout = bar, save = {
+                        bar = it
+                        prefs.edit().putString(DeskTool.KEY, it.saved).apply()
+                    },
+                    typing = typing, active = when {
+                        keyMenu || s.sendingPassword -> DeskTool.PASSWORD
+                        panel == DesktopPanel.MOUSE -> DeskTool.MOUSE
+                        panel == DesktopPanel.KEYS || command -> DeskTool.KEYS
+                        else -> null
+                    },
+                    ready = frame != null, scale = transform.scale, fill = fill, display = display,
+                    zoom = { transform = PictureTransform(it) },
+                    back = { model.ssh.close() }, interact = { attempt.cancelAutoUnlock() },
+                    perform = { tool ->
+                        when (tool) {
+                            DeskTool.MOUSE -> panel = if (panel == DesktopPanel.MOUSE) null else DesktopPanel.MOUSE
+                            DeskTool.KEYS -> panel = if (panel == DesktopPanel.KEYS) null else DesktopPanel.KEYS
+                            DeskTool.KEYBOARD -> typing = !typing
+                            DeskTool.ENTER -> sendKey("enter")
+                            DeskTool.RIGHT, DeskTool.DOUBLE -> {
+                                val button = if (tool == DeskTool.RIGHT) 1 else 0
+                                repeat(if (button == 0) 2 else 1) {
+                                    send("mouse_down", lastCursor, button)
+                                    send("mouse_up", lastCursor, button)
                                 }
                             }
-                            DropdownMenu(expanded = keyMenu, onDismissRequest = { keyMenu = false }) {
-                                DropdownMenuItem(
-                                    text = { Text(say("填入密码并回车", "Send password and Enter")) },
-                                    leadingIcon = { Icon(Icons.Outlined.Key, null) },
-                                    onClick = { keyMenu = false; fillPassword(true) },
-                                )
-                                DropdownMenuItem(
-                                    text = { Text(say("仅填入密码", "Send password only")) },
-                                    leadingIcon = { Icon(Icons.Outlined.Key, null) },
-                                    onClick = { keyMenu = false; fillPassword(false) },
-                                )
-                                DropdownMenuItem(
-                                    text = { Text(say("手动输入锁屏密码", "Enter lock screen password")) },
-                                    leadingIcon = { Icon(Icons.Outlined.LockOpen, null) },
-                                    onClick = { keyMenu = false; manualUnlock = true },
-                                )
-                                if (h.kind == "vnc") {
-                                    HorizontalDivider()
-                                    DropdownMenuItem(
-                                        text = { Text(say("连接时自动解锁", "Auto-unlock on connect")) },
-                                        leadingIcon = { Icon(Icons.Outlined.LockOpen, null) },
-                                        trailingIcon = { if (autoUnlock) Icon(Icons.Filled.Check, null, tint = MaterialTheme.colorScheme.primary) },
-                                        onClick = {
-                                            keyMenu = false
-                                            autoUnlock = !autoUnlock
-                                            prefs.edit().putBoolean(autoUnlockKey, autoUnlock).apply()
-                                        },
-                                    )
-                                }
+                            DeskTool.PASSWORD -> if (frame != null && !s.sendingPassword && !dragging) {
+                                if (s.hasPassword) keyMenu = true else manualUnlock = true
                             }
+                            DeskTool.SCREEN -> Unit
                         }
-                    }
-                    DeskBarItem(if (typing) Icons.Outlined.KeyboardHide else Icons.Outlined.Keyboard, if (typing) "收起" else "键盘", typing) {
-                        attempt.cancelAutoUnlock()
-                        typing = !typing
+                    },
+                ) {
+                    DropdownMenu(expanded = keyMenu, onDismissRequest = { keyMenu = false }) {
+                        DropdownMenuItem(
+                            text = { Text(say("填入密码并回车", "Send password and Enter")) },
+                            leadingIcon = { Icon(Icons.Outlined.Key, null) },
+                            onClick = { keyMenu = false; fillPassword(true) },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(say("仅填入密码", "Send password only")) },
+                            leadingIcon = { Icon(Icons.Outlined.Key, null) },
+                            onClick = { keyMenu = false; fillPassword(false) },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(say("手动输入锁屏密码", "Enter lock screen password")) },
+                            leadingIcon = { Icon(Icons.Outlined.LockOpen, null) },
+                            onClick = { keyMenu = false; manualUnlock = true },
+                        )
+                        if (h.kind == "vnc") {
+                            HorizontalDivider()
+                            DropdownMenuItem(
+                                text = { Text(say("连接时自动解锁", "Auto-unlock on connect")) },
+                                leadingIcon = { Icon(Icons.Outlined.LockOpen, null) },
+                                trailingIcon = { if (autoUnlock) Icon(Icons.Filled.Check, null, tint = MaterialTheme.colorScheme.primary) },
+                                onClick = {
+                                    keyMenu = false
+                                    autoUnlock = !autoUnlock
+                                    prefs.edit().putBoolean(autoUnlockKey, autoUnlock).apply()
+                                },
+                            )
+                        }
                     }
                 }
             }
@@ -632,23 +641,6 @@ private fun DesktopContent(model: AppModel, s: DesktopSession) {
             },
             dismissButton = { TextButton(onClick = { model.ssh.close() }) { Text("取消") } },
         )
-    }
-}
-
-@Composable
-private fun DeskBarItem(icon: ImageVector, label: String, on: Boolean, onClick: () -> Unit) {
-    val bg = if (on) MaterialTheme.colorScheme.primary.copy(alpha = 0.22f) else Color.Transparent
-    val fg = if (on) MaterialTheme.colorScheme.primary else Color.White
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier
-            .background(bg, RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 6.dp),
-    ) {
-        Icon(icon, label, tint = fg, modifier = Modifier.size(20.dp))
-        Spacer(Modifier.height(2.dp))
-        Text(label, color = fg, style = MaterialTheme.typography.labelSmall, maxLines = 1)
     }
 }
 
