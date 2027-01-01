@@ -323,6 +323,12 @@ type SpaceIndexer interface {
 	SwitchSpaceTo(index int) error
 }
 
+// SpaceNamer is an optional SpaceSwitcher extension returning a short human-readable note for each
+// virtual desktop (e.g. frontmost apps on macOS, or user-configured desktop names on Windows/Linux).
+type SpaceNamer interface {
+	SpaceNames() []string
+}
+
 // InstalledApp is an app that can be opened, running or not.
 type InstalledApp struct {
 	BundleID string `json:"bundle_id"`

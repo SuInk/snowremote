@@ -758,17 +758,31 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                         ) {
                             for (i in 1..host.spaceCount) {
                                 val active = i == host.currentSpace
+                                val note = host.spaceNames.getOrNull(i - 1).orEmpty()
                                 Surface(
                                     onClick = { if (!active) model.switchSpaceTo(i.toLong()) },
-                                    shape = RoundedCornerShape(50),
+                                    shape = RoundedCornerShape(10.dp),
                                     color = if (active) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.12f),
                                 ) {
-                                    Text(
-                                        "桌面 $i",
-                                        color = if (active) MaterialTheme.colorScheme.onPrimary else Color.White.copy(alpha = 0.88f),
-                                        style = MaterialTheme.typography.labelLarge,
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                                    )
+                                    Column(
+                                        modifier = Modifier.widthIn(max = 136.dp).padding(horizontal = 12.dp, vertical = if (note.isEmpty()) 8.dp else 6.dp),
+                                    ) {
+                                        Text(
+                                            "桌面 $i",
+                                            color = if (active) MaterialTheme.colorScheme.onPrimary else Color.White.copy(alpha = 0.92f),
+                                            style = MaterialTheme.typography.labelLarge,
+                                            maxLines = 1,
+                                        )
+                                        if (note.isNotEmpty()) {
+                                            Text(
+                                                note,
+                                                color = if (active) MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.6f),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }

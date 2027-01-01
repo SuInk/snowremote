@@ -83,6 +83,25 @@ func (p *linuxProvider) CurrentSpace() int {
 	return 1
 }
 
+func (p *linuxProvider) SpaceNames() []string {
+	if p.wl != nil {
+		return nil
+	}
+	x, err := p.session()
+	if err != nil {
+		return nil
+	}
+	reply := x.prop(x.root, "_NET_DESKTOP_NAMES")
+	if reply == nil || len(reply.Value) == 0 {
+		return nil
+	}
+	raw := strings.TrimRight(string(reply.Value), "\x00")
+	if raw == "" {
+		return nil
+	}
+	return strings.Split(raw, "\x00")
+}
+
 func (p *linuxProvider) SwitchSpaceTo(index int) error {
 	if p.wl != nil {
 		return errors.New("Wayland 模式暂不支持切换桌面")

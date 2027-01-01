@@ -54,6 +54,7 @@ struct HostInfo: Codable, Equatable {
     var spaces = false
     var spaceCount = 0
     var currentSpace = 0
+    var spaceNames: [String] = []
     var canStepSpace: Bool { spaces && spaceCount > 1 }
     var appList = false
     /// It tells when another window is in front.
@@ -73,7 +74,7 @@ struct HostInfo: Codable, Equatable {
         case power, wake
         case wakeReady = "wake_ready", windowVoice = "window_voice"
         case microphone, skydive, spaces, appList = "app_list", frontWindow = "front_window"
-        case spaceCount = "space_count", currentSpace = "current_space"
+        case spaceCount = "space_count", currentSpace = "current_space", spaceNames = "space_names"
         case inputBlockedBy = "input_blocked_by"
     }
 
@@ -94,6 +95,7 @@ struct HostInfo: Codable, Equatable {
         skydive = try c.decodeIfPresent(Bool.self, forKey: .skydive) ?? false
         spaceCount = try c.decodeIfPresent(Int.self, forKey: .spaceCount) ?? 0
         currentSpace = try c.decodeIfPresent(Int.self, forKey: .currentSpace) ?? 0
+        spaceNames = try c.decodeIfPresent([String].self, forKey: .spaceNames) ?? []
         spaces = try c.decodeIfPresent(Bool.self, forKey: .spaces) ?? false
         frontWindow = try c.decodeIfPresent(Bool.self, forKey: .frontWindow) ?? false
         appList = try c.decodeIfPresent(Bool.self, forKey: .appList) ?? false

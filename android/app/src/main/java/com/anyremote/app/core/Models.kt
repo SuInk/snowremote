@@ -36,6 +36,7 @@ data class HostInfo(
     val spaces: Boolean = false,
     @SerialName("space_count") val spaceCount: Int = 0,
     @SerialName("current_space") val currentSpace: Int = 0,
+    @SerialName("space_names") val spaceNames: List<String> = emptyList(),
     @SerialName("app_list") val appList: Boolean = false,
     /// It tells when another window is in front.
     @SerialName("front_window") val frontWindow: Boolean = false,
