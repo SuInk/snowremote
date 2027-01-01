@@ -20,9 +20,8 @@ When Claude Code or Codex pauses for approval, pick up the same session on your 
 </div>
 
 <p align="center">
-  <img src="https://snowremote.com/img/phone-desktop.webp" width="30%" alt="A remote desktop fitted to a phone screen" />
-  <img src="https://snowremote.com/img/phone-switcher.webp?v=2" width="30%" alt="Switching between remote windows and apps" />
-  <img src="https://snowremote.com/img/phone-terminal.webp" width="30%" alt="A Claude Code terminal session on a phone" />
+  <a href="./docs/assets/mac-devices.en.webp"><img src="./docs/assets/mac-devices.en.webp" width="76%" alt="Desktop client showing a Mac Studio screen preview, system stats and running terminals" /></a>
+  <a href="./docs/assets/phone-terminal.en.webp"><img src="./docs/assets/phone-terminal.en.webp" width="22%" alt="Reviewing Claude Code test results and dictating a reply on a phone" /></a>
 </p>
 
 > [!IMPORTANT]

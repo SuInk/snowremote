@@ -21,9 +21,8 @@ Claude Code や Codex が承認待ちで止まったときも、スマホから�
 </div>
 
 <p align="center">
-  <img src="https://snowremote.com/img/phone-desktop.webp" width="30%" alt="スマホ縦画面にフィットしたリモートデスクトップ" />
-  <img src="https://snowremote.com/img/phone-switcher.webp?v=2" width="30%" alt="PC のウィンドウやアプリを切り替え" />
-  <img src="https://snowremote.com/img/phone-terminal.webp" width="30%" alt="スマホで Claude Code ターミナルを続行" />
+  <a href="./docs/assets/mac-devices.en.webp"><img src="./docs/assets/mac-devices.en.webp" width="76%" alt="Mac Studio の画面プレビュー、システム状態、実行中のターミナルを表示するデスクトップ版" /></a>
+  <a href="./docs/assets/phone-terminal.en.webp"><img src="./docs/assets/phone-terminal.en.webp" width="22%" alt="スマホで Claude Code のテスト結果を確認して音声で返信" /></a>
 </p>
 
 > [!IMPORTANT]

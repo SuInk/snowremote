@@ -21,9 +21,8 @@ SnowRemote 是一款跨平台遠端桌面與終端工具。只看單一應用視
 </div>
 
 <p align="center">
-  <img src="https://snowremote.com/img/phone-desktop.webp" width="30%" alt="在手機上操作適配直向螢幕的電腦桌面" />
-  <img src="https://snowremote.com/img/phone-switcher.webp?v=2" width="30%" alt="切換電腦上的視窗與應用" />
-  <img src="https://snowremote.com/img/phone-terminal.webp" width="30%" alt="在手機上繼續使用 Claude Code 終端" />
+  <a href="./docs/assets/mac-devices.webp"><img src="./docs/assets/mac-devices.webp" width="76%" alt="桌面端連線 Mac Studio，查看螢幕預覽、系統狀態與執行中的終端" /></a>
+  <a href="./docs/assets/phone-terminal.webp"><img src="./docs/assets/phone-terminal.webp" width="22%" alt="在手機上查看 Claude Code 的測試結果並用語音回覆" /></a>
 </p>
 
 > [!IMPORTANT]
