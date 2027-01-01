@@ -48,7 +48,7 @@ def download_table(url, tag, ver, is_canary):
         f"| Android | [APK]({dl}/snowremote-android-debug-{ver}.apk) |",
         f"| iPhone / iPad | [TestFlight](https://snowremote.com/download/ios) · [IPA]({dl}/snowremote-ios-arm64-{ver}.ipa) |",
         "",
-        f"自动下载可读取附件 [`latest.json`]({dl}/latest.json)，手动校验可使用 [`SHA256SUMS`]({dl}/SHA256SUMS)。",
+        f"下载地址和各安装包的 SHA-256 校验值见 [`latest.json`]({dl}/latest.json)。",
     ])
 
 

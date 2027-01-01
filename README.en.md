@@ -65,18 +65,18 @@ Install SnowRemote on both the **host computer** and your **phone / controller c
 | **iPhone / iPad** | [**TestFlight**](https://snowremote.com/download/ios) · [Sideload `.ipa`](https://snowremote.com/download/ios-ipa) | iOS / iPadOS 18.0+; see sideload notes below |
 
 > [!TIP]
-> All past releases, portable archives, and `SHA256SUMS` checksums are available on [GitHub Releases](https://github.com/SuInk/snowremote/releases/latest).
+> Find the SHA-256 checksum for each installer in [`latest.json`](https://github.com/SuInk/snowremote/releases/latest/download/latest.json).
 
 ### Platform Notes
 
 - **macOS (host setup)**: After dragging to `Applications`, enable **Screen Recording** and **Accessibility** in *System Settings › Privacy & Security* so the Mac can stream its screen and accept remote input.
   - One-line CLI install to `/Applications`:
     ```sh
-    curl -fsSL https://github.com/SuInk/snowremote/releases/latest/download/install.sh | sh
+    curl -fsSL https://dl.snowremote.com/anyremote/latest/install.sh | sh
     ```
 - **Windows**: Run `setup.exe` (allow firewall access on first launch), or install silently from PowerShell:
   ```powershell
-  irm https://github.com/SuInk/snowremote/releases/latest/download/install.ps1 | iex
+  irm https://dl.snowremote.com/anyremote/latest/install.ps1 | iex
   ```
 - **Linux Desktop**:
   ```sh
@@ -87,7 +87,7 @@ Install SnowRemote on both the **host computer** and your **phone / controller c
   sudo dnf install ./snowremote-*.x86_64.rpm     # ARM64: ./snowremote-*.aarch64.rpm
 
   # Or rootless install to ~/.local/snowremote.app
-  curl -fsSL https://github.com/SuInk/snowremote/releases/latest/download/install.sh | sh
+  curl -fsSL https://dl.snowremote.com/anyremote/latest/install.sh | sh
   ```
   Linux supports **X11 (Xorg)**. On Wayland, start the host inside the logged-in session. Sway needs `grim` and `wtype`. GNOME and KDE Plasma use the desktop portal. KDE can share two displays as one desktop. Allow remote interaction and clipboard access when prompted. See [Wayland requirements and test coverage](docs/wayland.md#english).
 - **iPhone / iPad (`.ipa` sideload)**: Download the [`.ipa`](https://snowremote.com/download/ios-ipa) and install with [AltStore](https://altstore.io/), [SideStore](https://sidestore.io/), or [Sideloadly](https://sideloadly.io/) using a free Apple ID; or plug your iPhone into a Mac with Xcode and run `make install-iphone` from the repo root.

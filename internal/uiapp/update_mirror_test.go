@@ -2,6 +2,7 @@ package uiapp
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -17,7 +18,10 @@ func TestReleaseSource(t *testing.T) {
 	}
 	name := "update-" + runtime.GOOS + "-" + runtime.GOARCH + ".json"
 	mux := http.NewServeMux()
-	mux.HandleFunc("/latest/download/"+name, func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, "stable") })
+	const descriptor = `{"version":"1.0.5","url":"https://example.org/archive","size":20,"signature":"example"}`
+	mux.HandleFunc("/latest/download/latest.json", func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprintf(w, `{"schema":1,"releases":[{"tag":"v1.0.5","prerelease":false,"updates":{"%s-%s":%s}}]}`, runtime.GOOS, runtime.GOARCH, descriptor)
+	})
 	srv := httptest.NewServer(mux)
 	defer srv.Close()
 	src.release = srv.URL + "/"
@@ -33,11 +37,11 @@ func TestReleaseSource(t *testing.T) {
 			t.Fatalf("got %q, %v, want %q", b, err, want)
 		}
 	}
-	check(false, "stable")
-	check(true, "stable")
+	check(false, descriptor)
+	check(true, descriptor)
 	mux.HandleFunc("/download/canary/"+name, func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, "canary") })
 	check(true, "canary")
-	check(false, "stable")
+	check(false, descriptor)
 }
 
 // A body that stops sending is given up rather than waited on forever.
@@ -67,5 +71,18 @@ func TestReleaseSourceStall(t *testing.T) {
 	}
 	if d := time.Since(start); d > 5*time.Second {
 		t.Fatalf("gave up after %v", d)
+	}
+}
+
+func TestDesktopManifestRejectsInvalidFeed(t *testing.T) {
+	for _, bad := range []string{
+		`{}`, `{"schema":1,"releases":[{"tag":"v1.0.4","prerelease":false}]}`,
+		`{"schema":1,"releases":[{"tag":"v1","prerelease":true,"updates":{"linux-amd64":{"version":"1","url":"x","signature":"s","size":1}}}]}`,
+		`{"schema":1,"releases":[{"tag":"v2","prerelease":false,"updates":{"linux-amd64":{"version":"1","url":"x","signature":"s","size":1}}}]}`,
+		`{"schema":1,"releases":[{"tag":"v1","prerelease":false,"updates":{"linux-amd64":{"version":"1","url":"x","size":1}}}]}`,
+	} {
+		if _, err := desktopManifest([]byte(bad), "linux-amd64"); err == nil {
+			t.Errorf("accepted %s", bad)
+		}
 	}
 }

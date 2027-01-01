@@ -41,17 +41,21 @@ class SyncTest(unittest.TestCase):
 
     def test_import(self):
         sync.prepare(self.root, self.release, self.pub)
-        manifest = json.loads((self.root / "latest.json").read_text())["releases"][0]
+        manifest = json.loads((self.root / "stable" / "latest.json").read_text())["releases"][0]
         self.assertFalse(manifest["prerelease"])
         self.assertEqual(len(manifest["packages"]), 11)
         for rule in manifest["packages"]:
             self.assertEqual(rule["sha256"], sync.digest(self.root / rule["asset"]))
-        for line in (self.root / "SHA256SUMS").read_text().splitlines():
-            h, name = line.split("  ")
-            self.assertEqual(sync.digest(self.root / name), h)
-            if name.startswith(("install.", "update-")):
-                self.assertIn(sync.DEST, (self.root / name).read_text())
-                self.assertNotIn(sync.SOURCE, (self.root / name).read_text())
+        self.assertEqual(len(manifest["assets"]), 10)
+        self.assertEqual({p.name for p in (self.root / "stable").iterdir()},
+                         {n for _, _, n in sync.packages("1.2.3")} | {"latest.json"})
+        for asset in manifest["assets"]:
+            self.assertEqual(asset["sha256"], sync.digest(self.root / "stable" / asset["name"]))
+        self.assertEqual(len(manifest["updates"]), 6)
+        for platform, item in manifest["updates"].items():
+            name = f"snowremote-1.2.3-{platform}.tar.gz"
+            self.assertEqual(item["url"], f"https://github.com/SuInk/snowremote/releases/download/desktop-updates/{name}")
+            self.assertEqual(item["sha256"], sync.digest(self.root / "updates" / name))
 
     def test_tampered_archive_even_with_new_checksums(self):
         (self.root / "snowremote-1.2.3-linux-amd64.tar.gz").write_bytes(b"x" * len("linux-amd64"))

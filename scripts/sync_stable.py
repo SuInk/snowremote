@@ -14,6 +14,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 SOURCE = "SuInk/anyremote-releases"
 DEST = "SuInk/snowremote"
+UPDATE_TAG = "desktop-updates"
 ROOT = Path(__file__).resolve().parents[1]
 PLATFORMS = ("darwin", "windows", "linux")
 ARCHES = ("amd64", "arm64")
@@ -79,40 +80,50 @@ def prepare(directory, release, key):
         raise ValueError("Unexpected upstream latest.json")
     base = f"https://github.com/{DEST}/releases"
     download = f"{base}/download/{tag}"
+    stable = directory / "stable"
+    updates = directory / "updates"
+    stable.mkdir()
+    updates.mkdir()
+    descriptors = {}
+
+    def stage_archive(descriptor, asset):
+        if not re.fullmatch(r"[a-zA-Z0-9_.-]+", asset) or asset not in files:
+            raise ValueError(f"Invalid archive name: {asset}")
+        path = directory / asset
+        if descriptor["size"] != path.stat().st_size:
+            raise ValueError(f"Wrong size for {asset}")
+        key.verify(base64.b64decode(descriptor["signature"], validate=True), bytes.fromhex(files[asset]))
+        descriptor["url"] = f"{base}/download/{UPDATE_TAG}/{asset}"
+        descriptor["sha256"] = files[asset]
+        if not (updates / asset).exists():
+            os.link(path, updates / asset)
+
     for system in PLATFORMS:
         for arch in ARCHES:
             name = f"update-{system}-{arch}.json"
             path = directory / name
             m = json.loads(path.read_text())
             archive = f"snowremote-{v}-{system}-{arch}.tar.gz"
-            if m["version"] != v or m["size"] != (directory / archive).stat().st_size:
-                raise ValueError(f"Wrong version or size in {name}")
-            key.verify(base64.b64decode(m["signature"], validate=True), bytes.fromhex(files[archive]))
-            m["url"] = f"{download}/{archive}"
-            # Previous archives may predate this repository. Keep deltas shipped here.
+            if m["version"] != v:
+                raise ValueError(f"Wrong version in {name}")
+            stage_archive(m, archive)
             m.pop("previous", None)
             for delta in m.get("deltas") or []:
-                asset = delta["url"].rsplit("/", 1)[-1]
-                if asset not in files or delta["size"] != (directory / asset).stat().st_size:
-                    raise ValueError(f"Missing or mismatched delta in {name}")
-                key.verify(base64.b64decode(delta["signature"], validate=True), bytes.fromhex(files[asset]))
-                delta["url"] = f"{download}/{asset}"
-            path.write_text(json.dumps(m, ensure_ascii=False, indent=2) + "\n")
-            files[name] = digest(path)
-    for name in ("install.sh", "install.ps1"):
-        path = directory / name
-        path.write_bytes(path.read_bytes().replace(SOURCE.encode(), DEST.encode()))
-        files[name] = digest(path)
-    sums.write_text("".join(f"{h}  {n}\n" for n, h in sorted(files.items())))
-    assets = [{"name": n, "url": f"{download}/{n}", "size": (directory / n).stat().st_size}
-              for n in sorted([*files, sums.name])]
+                stage_archive(delta, delta["url"].rsplit("/", 1)[-1])
+            descriptors[f"{system}-{arch}"] = m
+
+    assets = []
+    for n in sorted({n for _, _, n in packages(v)}):
+        os.link(directory / n, stable / n)
+        assets.append({"name": n, "url": f"{download}/{n}", "size": (stable / n).stat().st_size,
+                       "sha256": files[n]})
     rules = [{"os": system, "arch": arch, "asset": n, "format": n.rsplit(".", 1)[1],
               "sha256": files[n]} for system, arch, n in packages(v)]
     item = dict(tag=tag, name=f"SnowRemote {tag}", date=release["published_at"],
                 notes=release["body"] or "", prerelease=False, url=f"{base}/tag/{tag}",
                 checksum_available=True, checksum_url=f"{download}/latest.json",
-                assets=assets, packages=rules)
-    (directory / "latest.json").write_text(json.dumps(
+                assets=assets, packages=rules, updates=descriptors)
+    (stable / "latest.json").write_text(json.dumps(
         {"schema": 1, "releases": [item]}, ensure_ascii=False, indent=2) + "\n")
 
 
@@ -124,7 +135,44 @@ def latest(repo):
     return json.loads(gh("api", f"repos/{repo}/releases/latest"))
 
 
+def publish_updates(directory):
+    """One non-latest release holds immutable, versioned updater payloads."""
+    args = ["--repo", DEST]
+    endpoint = f"repos/{DEST}/releases/tags/{UPDATE_TAG}"
+    try:
+        release = json.loads(gh("api", endpoint))
+    except subprocess.CalledProcessError as exc:
+        if '"Not Found"' not in exc.output:
+            raise
+        gh("release", "create", UPDATE_TAG, *args, "--prerelease", "--latest=false",
+           "--title", "SnowRemote 自动更新资源 / Desktop updates",
+           "--notes", "仅供客户端自动更新。请从 [正式版 / Latest](https://github.com/SuInk/snowremote/releases/latest) 下载安装包。")
+        release = json.loads(gh("api", endpoint))
+    if not release["prerelease"] or release["draft"]:
+        raise ValueError("Expected an update-only prerelease")
+
+    def missing():
+        url = f"repos/{DEST}/releases/{release['id']}/assets?per_page=100"
+        pages = json.loads(gh("api", "--paginate", "--slurp", url))
+        uploaded = {a["name"]: a["digest"] for page in pages for a in page}
+        paths = []
+        for p in directory.iterdir():
+            if p.name not in uploaded:
+                paths.append(str(p))
+            elif uploaded[p.name] != "sha256:" + digest(p):
+                raise ValueError(f"Conflicting signed payload: {p.name}")
+        return paths
+
+    paths = missing()
+    if paths:
+        gh("release", "upload", UPDATE_TAG, *args, *paths)
+        if missing():
+            raise ValueError("Incomplete desktop update upload")
+
+
 def publish(directory, release):
+    publish_updates(directory / "updates")
+    directory = directory / "stable"
     tag = release["tag_name"]
     # A sync tag records the main branch at publication, not a rebuild of the binaries.
     target = subprocess.check_output(["git", "rev-list", "-1", "--first-parent",
