@@ -56,6 +56,31 @@ final class JoystickTests: XCTestCase {
         try await render(view, size: CGSize(width: 852, height: 393), name: "NativeMore")
     }
 
+    @MainActor func testLandscapeWorkspaceRespectsSafeArea() async throws {
+        let size = CGSize(width: 852, height: 393)
+        for side in [true, false] {
+            let picture = UIView()
+            let toolbar = UIView()
+            let content = StreamWorkspace(allowSidebar: side) {
+                TestSurface(view: picture)
+            } controls: {
+                TestSurface(view: toolbar).frame(height: side ? nil : streamRowHeight)
+            }
+            .environment(\.verticalSizeClass, .compact)
+            .safeAreaInset(edge: .leading, spacing: 0) { Color.black.frame(width: 59) }
+            .safeAreaInset(edge: .trailing, spacing: 0) { Color.black.frame(width: 44) }
+            .safeAreaInset(edge: .bottom, spacing: 0) { Color.black.frame(height: 21) }
+            .frame(width: size.width, height: size.height)
+            try await render(content, size: size, name: side ? "SafeSidebar" : "SafeBottomBar")
+            let width = size.width - 59 - 44
+            let height = size.height - 21
+            XCTAssertEqual(picture.bounds.width, width - (side ? streamRowHeight + 12 : 0), accuracy: 1)
+            XCTAssertEqual(picture.bounds.height, height - (side ? 0 : streamRowHeight), accuracy: 1)
+            XCTAssertEqual(toolbar.bounds.width, side ? streamRowHeight + 12 : width, accuracy: 1)
+            XCTAssertEqual(toolbar.bounds.height, side ? height : streamRowHeight, accuracy: 1)
+        }
+    }
+
     @MainActor func testToolbarUsesShortEdgeWhenRotated() async throws {
         for side in [true, false] {
             let size = side ? CGSize(width: 750, height: 360) : CGSize(width: 390, height: 740)

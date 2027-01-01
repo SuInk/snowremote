@@ -83,6 +83,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.waterfall
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -577,13 +582,11 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
 
     val sideBar = isLandscape && !small && split == null && !typing && !skydive && voice.isIdle && over != Over.CUSTOMIZE
 
-    Box(Modifier.fillMaxSize().background(Color.Black)) {
+    Box(Modifier.fillMaxSize().background(Color.Black).landscapeSafeArea(isLandscape && !small)) {
         Column(Modifier.fillMaxSize()) {
             model.snapshot?.host?.takeIf { !small && permissionsMissing(it) }?.let {
                 com.anyremote.app.ui.PermissionBanner(it, Modifier.statusBarsPadding().padding(start = 12.dp, end = 12.dp, top = 8.dp), compact = true)
             }
-            // In portrait the bar sits under the picture; in landscape it moves to a narrow rail on the
-            // trailing short edge so the remote screen keeps 100% of vertical height.
             PictureAndBar(side = sideBar, over = small, Modifier.weight(1f).fillMaxWidth(), picture = {
             Column(Modifier.fillMaxSize().then(if (small || sideBar) Modifier else Modifier.statusBarsPadding())) {
                 StreamPane(
@@ -1189,6 +1192,12 @@ internal fun NoExtractIme(content: @Composable () -> Unit) {
         content = content,
     )
 }
+
+// Inset the picture, controls and panels together. The typing bar handles the IME separately.
+@Composable
+internal fun Modifier.landscapeSafeArea(enabled: Boolean): Modifier =
+    if (enabled) windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout).union(WindowInsets.waterfall))
+    else this
 
 /// A remote picture and its toolbar: at the bottom in portrait, or on the trailing short edge in
 /// landscape, keeping the picture's Compose slot mounted across layout changes.

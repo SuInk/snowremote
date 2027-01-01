@@ -82,6 +82,7 @@ import androidx.compose.ui.platform.testTag
 import kotlinx.coroutines.delay
 import com.anyremote.app.stream.NoExtractIme
 import com.anyremote.app.stream.PictureAndBar
+import com.anyremote.app.stream.landscapeSafeArea
 import com.anyremote.app.stream.SyncStreamOrientation
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
@@ -253,7 +254,8 @@ private fun DesktopContent(model: AppModel, s: DesktopSession) {
             Modifier
                 .fillMaxSize()
                 .background(Color.Black)
-                .then(if (sideBar) Modifier else Modifier.statusBarsPadding())
+                .landscapeSafeArea(isLandscape)
+                .then(if (isLandscape) Modifier else Modifier.statusBarsPadding())
                 .navigationBarsPadding()
                 .imePadding(),
         ) {
