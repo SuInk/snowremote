@@ -608,18 +608,11 @@ const (
 	previewMinH = 244 // what the lock overlay needs above the button docked at the bottom
 )
 
-// A locked preview shows only the wallpaper, which may be wider than the
-// display. Use its shape for both the preview and the adjacent drawer.
+// The frame follows the remote display across lock and unlock. Before display
+// metadata arrives, use the wallpaper rather than a pre-lock desktop still.
 func (a *App) homePreviewAspect(d sideDevice, connected bool, screen *ui.Bitmap) float32 {
 	if a.isDeviceLocked(d) {
-		if wall := a.wallpaperOf(d.pc.id); wall != nil {
-			w, h := wall.Size()
-			if w > 0 && h > 0 {
-				// Keep space for the unlock controls on unusually shaped images.
-				return min(2.4, max(1.25, float32(w)/float32(h)))
-			}
-		}
-		screen = nil // don't size a locked preview from a cached desktop
+		screen = a.wallpaperOf(d.pc.id)
 	}
 	return a.remoteScreenAspect(d.pc.ep, connected, screen)
 }
@@ -629,12 +622,12 @@ func (a *App) remoteScreenAspect(ep string, connected bool, screen *ui.Bitmap) f
 	if connected {
 		if disp, ok := a.chosenDisplay(); ok && disp.Bounds.Width > 0 && disp.Bounds.Height > 0 {
 			r := float32(disp.Bounds.Width / disp.Bounds.Height)
-			if r >= 1.25 && r <= 2.4 {
+			if r >= 0.25 && r <= 5 {
 				return r
 			}
 		}
 	}
-	if r := a.peekAspect[ep]; r >= 1.25 && r <= 2.4 {
+	if r := a.peekAspect[ep]; r >= 0.25 && r <= 5 {
 		return r
 	}
 	if screen != nil {
@@ -711,7 +704,12 @@ func (a *App) renderMacComputerDashboard(c *ui.Context, d sideDevice, screen *ui
 	openSubpage := func(pg navPage) { a.openDevicePage(d, pg) }
 	openDesktopMode := func(viewOnly bool) { a.enterDeviceDesktop(d, viewOnly) }
 
-	f := a.homeFrameOf(c, a.homePreviewAspect(d, connected, screen), a.showsStats(d))
+	aspect := a.homePreviewAspect(d, connected, screen)
+	f := a.homeFrameOf(c, aspect, a.showsStats(d))
+	// Only the expanded unlock form needs the minimum height on wide displays.
+	if locked && a.unlockPreviewHost != d.key && !(connected && a.snapshot.Host.OS == "windows" && !a.snapshot.Host.CanUnlock) {
+		f.picH = f.picW / aspect
+	}
 	a.renderHome(c, d, f, func() {
 		if a.failedMsg != "" && !connected && !connecting {
 			ui.Row(c).FillWidth().Padding(9, 14).Gap(8).Radius(10).AlignItems(ui.Center).Background(t.Danger.Alpha(0.10)).Children(func() {
@@ -800,7 +798,7 @@ func (a *App) renderDesktopPreviewStage(
 		canvasBg = ui.Hex("#171920")
 	}
 
-	stage := ui.Box(c.Key("dev-preview-stage")).Size(w, h).Radius(homePicRadius).Clip().Background(canvasBg).
+	stage := ui.Box(c.Key("dev-preview-stage")).Size(w, h).Shrink(0).Radius(homePicRadius).Clip().Background(canvasBg).
 		Border(0.5, t.Text.Alpha(0.16)).Shadow(0, 6, 24, 0, shadow)
 	stage.Transition(deskFlight(d.pc.id))
 	a.noteHomeStill(d.pc.id, screen, stage.Bounds())

@@ -39,6 +39,11 @@ type homeFrame struct {
 	room       float32 // the page's height, inside its margins
 }
 
+// Keep the preview height in sync with the second tab row in renderComputerBar.
+func homeTabsBelow(mainW, sideW float32) bool {
+	return mainW-homePad-homeGap-sideW-sideMargin < 580
+}
+
 // homeFrameOf fits a screen of that shape beside the collapsible right side drawer.
 func (a *App) homeFrameOf(c *ui.Context, aspect float32, below bool) homeFrame {
 	_, winH := c.Size()
@@ -55,6 +60,9 @@ func (a *App) homeFrameOf(c *ui.Context, aspect float32, below bool) homeFrame {
 			f.chatW = min(max(w, homeChatMin), widest)
 		}
 		left = wide - f.chatW - homeGap
+		if a.mainWidth(c) >= barTabsMinW && homeTabsBelow(a.mainWidth(c), f.chatW) {
+			f.room = max(260, f.room-42)
+		}
 	}
 	f.picW, f.picH = left, left/aspect
 	most := f.room
