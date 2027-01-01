@@ -30,6 +30,7 @@ python3 scripts/verify-ios-ipa.py "$out/snowremote.ipa" sideload "$version" "$bu
 ```
 
 - 用 Transporter 上传两份已验证的 `-appstore.ipa`。也可用 Xcode 保留两个独立 xcarchive，再分别上传。脚本的本地导出不会提交审核。
+- 测试说明面向现有用户。用一两句自然、简短的话介绍可感知的变化和建议体验的操作。省去内部术语、工单、构建流水、审核安排和宣传口号。不同语言分别撰写。
 - 处理完成后核对版本、构建号、测试说明、加密合规和目标组。把两个 build 分别加入对应外测组，在同一轮提交 Beta App Review。若一条已在审，保留现有审核并记录待办。若 Apple 直接允许测试，记录实际状态。参考 [Apple 外部测试指南](https://developer.apple.com/help/app-store-connect/test-a-beta-version/invite-external-testers/)。
 - 分开记录上传成功、处理完成、已提交、审核中、可外测。仅在公开邀请链接可安装对应版本后更新外测提示。外测授权不包含提交 App Store 正式上架。
 

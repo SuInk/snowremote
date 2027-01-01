@@ -14,7 +14,7 @@
 ## 发布
 
 - 全平台发布先读[发版指南](./docs/releasing.md)。默认以上一正式版末位加一，例如 1.0.4 → 1.0.5。普通开发无需改版本或打标签。
-- 先启动 iOS 双版本构建。对 TestFlight 最新已开放外测的版本递增 build，再对新版本分配新 build。同一提交、同一应用、两个独立归档。两份都上传并在同一轮提交外测审核，分别记录结果。
+- 先启动 iOS 双版本构建。对 TestFlight 最新已开放外测的版本递增 build，再对新版本分配新 build。同一提交、同一应用、两个独立归档。两份都上传并在同一轮提交外测审核，分别记录结果。测试说明写给现有用户，简短自然，突出实际体验变化。
 - macOS、Windows、Linux、Android 和新版本侧载 IPA 并行准备，校验齐全后一起发布，无需等待 Apple 审核。核对签名源、公开镜像、官网、更新清单和实际下载。
 - [打包工作流](./.github/workflows/package.yml) 在 main 生成 Canary，Beta 和 RC 标签按工作流核对版本。正式签名包通过[同步工作流](./.github/workflows/sync-stable.yml)导入。
 - 改动测试包名称、架构或格式时，同步检查 [打包脚本](./scripts/package-ci.sh)、[发布清单](./scripts/release-manifest.py) 和[构建指南](./docs/build.md)。运行 `python3 scripts/test_release_manifest.py` 检查平台映射、下载地址与校验逻辑。
