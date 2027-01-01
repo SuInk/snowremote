@@ -130,3 +130,36 @@ func TestPinnedHostAccountNameFallback(t *testing.T) {
 		t.Fatalf("unexpected display names: %v", pins)
 	}
 }
+
+func TestAuthenticatedHostName(t *testing.T) {
+	dir := t.TempDir()
+	load := func() *Store {
+		t.Helper()
+		s, err := LoadOrCreateStore(dir, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	s := load()
+	s.PinHostKey("studio", "key1")
+	s.PinAuthenticatedHost("studio", "key1", "Studio")
+	s.PinAuthenticatedHost("studio", "other-key", "Other")
+	s.PinAuthenticatedHost("studio", "key1", "")
+	s = load()
+	if got := s.PinnedHosts()["studio"]; got != "Studio" {
+		t.Fatalf("restored name %q", got)
+	}
+	s.PinAuthenticatedHost("studio", "key1", "New Studio")
+	if got := load().PinnedHosts()["studio"]; got != "New Studio" {
+		t.Fatalf("renamed host %q", got)
+	}
+	if err := s.ForgetHost("studio"); err != nil {
+		t.Fatal(err)
+	}
+	s = load()
+	s.PinHostKey("studio", "key1")
+	if got := s.PinnedHosts()["studio"]; got != "" {
+		t.Fatal("forgotten name returned")
+	}
+}

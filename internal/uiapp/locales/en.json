@@ -25,6 +25,7 @@
   "将断开连接，永久删除本机的配对、解锁凭据、MCP 授权、会话记录和未发送消息。在线电脑可能再次被发现。": "Disconnect and permanently delete local pairing, unlock credentials, MCP access, history and unsent messages. Online computers may be discovered again.",
   "该设备会退出账号，影响其他电脑的访问。": "This signs the device out of the account and affects access from other computers.",
   "该设备也会从设备组移除，其他成员将失去组内访问权限。": "This also removes the device from the group. Other members will lose group access.",
+  "名称未验证": "Unverified name",
   "未验证名称：%s": "Unverified name: %s",
   "已发现": "Detected",
   "上次连接 %s": "Last connected %s",

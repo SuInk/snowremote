@@ -564,7 +564,7 @@ func connect(opts ConnectOptions, tail []devicechain.Record, pre *Prepared) (*Cl
 		_ = ws.Close()
 		return nil, protocol.StateSnapshot{}, securechan.ErrHostIDMismatch
 	}
-	opts.Store.PinHostKey(sec.PeerID, sec.PeerKey)
+	opts.Store.PinAuthenticatedHost(sec.PeerID, sec.PeerKey, ack.Snapshot.Host.Hostname)
 	opts.Store.PinPQ(sec.PeerID)
 
 	ws.SetPongHandler(func(string) error {
