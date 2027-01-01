@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import call, patch
 import zipfile
 from pathlib import Path
 
@@ -14,6 +15,34 @@ from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 import sync_stable as sync
+
+
+class CanaryCleanupTest(unittest.TestCase):
+    @patch.object(sync, "gh")
+    def test_only_superseded_canary_prereleases(self, gh):
+        tags = ["v1.0.2-canary.14", "v1.0.5-canary.8", "v1.0.10-canary.1",
+                "v1.0.5-beta.1", "v1.0.5-rc.1", "desktop-updates", "v1.0.5",
+                "v1.0.5-canary.2-extra", "v1.0.5-canary.3"]
+        gh.return_value = json.dumps([{"tagName": tag, "isPrerelease": tag != tags[-1]}
+                                      for tag in tags])
+        sync.prune_canaries("v1.0.5")
+        self.assertIn("--exclude-drafts", gh.call_args_list[0].args)
+        self.assertEqual(gh.call_args_list[1:], [
+            call("release", "delete", tag, "--repo", sync.DEST, "--cleanup-tag", "--yes")
+            for tag in tags[:2]
+        ])
+
+    @patch.object(sync, "prune_canaries")
+    @patch.object(sync, "latest")
+    def test_retry_only_on_current_published_sync(self, latest, prune):
+        latest.return_value = {"tag_name": "v1.0.5", "assets": [
+            {"name": name} for name in sync.expected_assets("1.0.5")]}
+        with patch("sys.argv", ["sync_stable.py"]):
+            sync.main()
+        prune.assert_not_called()
+        with patch("sys.argv", ["sync_stable.py", "--publish"]):
+            sync.main()
+        prune.assert_called_once_with("v1.0.5")
 
 
 class ReleaseNotesTest(unittest.TestCase):
