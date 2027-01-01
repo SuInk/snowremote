@@ -430,6 +430,27 @@ struct JoystickOverlay: View {
     let onKeyDown: (String, _ isRepeat: Bool) -> Void
     let onKeyUp: (String) -> Void
 
+    init(
+        turned: Bool, aspect: CGFloat, cursor: @escaping () -> CGPoint,
+        onCursorMove: @escaping (CGPoint, Bool) -> Void,
+        onLeftClick: @escaping () -> Void, onRightClick: @escaping () -> Void,
+        onDragBegin: @escaping (CGPoint) -> Void, onDragEnd: @escaping (CGPoint) -> Void,
+        onScroll: @escaping (Double) -> Void,
+        onKeyDown: @escaping (String, Bool) -> Void, onKeyUp: @escaping (String) -> Void
+    ) {
+        self.turned = turned
+        self.aspect = aspect
+        self.cursor = cursor
+        self.onCursorMove = onCursorMove
+        self.onLeftClick = onLeftClick
+        self.onRightClick = onRightClick
+        self.onDragBegin = onDragBegin
+        self.onDragEnd = onDragEnd
+        self.onScroll = onScroll
+        self.onKeyDown = onKeyDown
+        self.onKeyUp = onKeyUp
+    }
+
     private var action: JoystickAction { JoystickAction(rawValue: actionRaw) ?? .dual }
     private var leftKeysMode: LeftStickKeys { LeftStickKeys(rawValue: leftKeysRaw) ?? .wasd }
     private var speed: JoystickSpeed { JoystickSpeed(rawValue: speedRaw) ?? .normal }
