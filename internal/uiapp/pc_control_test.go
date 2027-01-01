@@ -13,7 +13,9 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"anyremote/internal/clientconn"
 	"anyremote/internal/host"
+	"anyremote/internal/protocol"
 )
 
 // A Windows keyboard on a Mac: Ctrl+C is ⌘C there. Between two PCs, or two Macs, keys go as they are,
@@ -183,10 +185,20 @@ func TestDesktopShowsPendingApproval(t *testing.T) {
 	}
 }
 
-func TestLegacyHostDoesNotSuggestCodes(t *testing.T) {
-	for _, message := range []string{"请登录同一账号，或使用匹配码关联设备", "请改用配对码", "Use a pairing code"} {
-		if got := approvalFailure(errors.New(message)); got != approvalGuidance {
-			t.Errorf("unexpected guidance %q", got)
+func TestApprovalFailureUsesStructuredCodes(t *testing.T) {
+	for _, err := range []error{
+		clientconn.ErrPINRequired,
+		&clientconn.ErrAuthFailed{Code: protocol.DenyReasonApprovalRequired, Message: "ignored"},
+		&clientconn.ErrPairingDenied{Code: protocol.DenyReasonApprovalRequired},
+	} {
+		if got := approvalFailure(err); got != approvalGuidance {
+			t.Errorf("approvalFailure(%T) = %q, want %q", err, got, approvalGuidance)
 		}
+	}
+	if got := approvalFailure(&clientconn.ErrPairingDenied{Code: protocol.DenyReasonVerifyFailed}); !strings.Contains(got, "校验") {
+		t.Errorf("verify_failed = %q", got)
+	}
+	if got := approvalFailure(errors.New("plain unrelated network error")); got != "" {
+		t.Errorf("unrelated error matched approvalFailure: %q", got)
 	}
 }

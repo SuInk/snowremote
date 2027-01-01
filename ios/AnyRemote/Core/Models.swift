@@ -404,6 +404,7 @@ struct ConnectionState: Codable, Equatable {
     var host: HostInfo = HostInfo()
     var p2p: Bool = false
     var errorCode: String = ""
+    var errorDetail: String = ""
     var errorMessage: String = ""
     var updateTarget: String = ""
     /// While connected: back from the background, and the computer hasn't answered yet.
@@ -425,7 +426,7 @@ struct ConnectionState: Codable, Equatable {
 
     enum CodingKeys: String, CodingKey {
         case phase, endpoint, host, p2p, checking, note
-        case errorCode = "error_code", errorMessage = "error_message", approvalCode = "approval_code"
+        case errorCode = "error_code", errorDetail = "error_detail", errorMessage = "error_message", approvalCode = "approval_code"
         case updateTarget = "update_target"
         case route, tailnetPath = "tailnet_path", tailnetAddr = "tailnet_addr"
         case tailnetEndpoint = "tailnet_endpoint"
@@ -440,6 +441,7 @@ struct ConnectionState: Codable, Equatable {
         host = try c.decodeIfPresent(HostInfo.self, forKey: .host) ?? HostInfo()
         p2p = try c.decodeIfPresent(Bool.self, forKey: .p2p) ?? false
         errorCode = try c.decodeIfPresent(String.self, forKey: .errorCode) ?? ""
+        errorDetail = try c.decodeIfPresent(String.self, forKey: .errorDetail) ?? ""
         errorMessage = try c.decodeIfPresent(String.self, forKey: .errorMessage) ?? ""
         updateTarget = try c.decodeIfPresent(String.self, forKey: .updateTarget) ?? ""
         checking = try c.decodeIfPresent(Bool.self, forKey: .checking) ?? false
@@ -1056,8 +1058,7 @@ struct ConnectFailure: Identifiable, Equatable {
         let missingPrompt = say("若电脑没有弹出确认窗口，请先解锁电脑，检查是否允许局域网连接，并将电脑端更新到最新版。", "If no prompt appears, unlock the computer, check that local requests are allowed and update SnowRemote on the computer.")
         switch s.errorCode {
         case MobilecoreErrCodeUpgradeRequired:
-            // Older cores only sent the message.
-            if s.updateTarget == "host" || (s.updateTarget.isEmpty && s.errorMessage.contains("电脑")) {
+            if s.updateTarget != "client" {
                 label = say("请更新电脑端", "Update desktop app")
                 reason = say("请在这台电脑上安装最新版 SnowRemote，然后重新连接。", "Install the latest SnowRemote on this computer, then reconnect.")
                 tip = say("在电脑上访问 snowremote.com 下载，无需删除已保存的设备。", "Visit snowremote.com on the computer. You can keep your saved devices.")
@@ -1095,39 +1096,36 @@ struct ConnectFailure: Identifiable, Equatable {
             offerTailscale = false
             offerFeedback = true
         case MobilecoreErrCodeDenied:
-            let message = s.errorMessage
-            if message.contains("校验") || message.contains("未能验证配对码") {
+            switch s.errorDetail {
+            case MobilecoreErrDetailVerifyFailed:
                 label = say("连接校验失败", "Verification failed")
                 reason = say("无法验证本次连接，已停止连接。", "The connection could not be verified and was stopped.")
                 tip = say("请确认电脑和本机上的 SnowRemote 都已更新，再重新连接。", "Check that SnowRemote is up to date on both devices, then reconnect.")
                 offerDesktopUpdate = true
                 offerSignIn = false
-            } else if ["被允许", "不能确认", "还没在", "还没允许", "尚未获", "匹配码", "配对码", "同一账号"].contains(where: message.contains) {
+            case MobilecoreErrDetailApprovalRequired:
                 label = say("需要授权", "Approval required")
                 reason = approval
                 tip = missingPrompt
                 offerDesktopUpdate = true
                 offerSignIn = true
-            } else if message.contains("没有人点允许") {
+            case MobilecoreErrDetailApprovalTimeout:
                 label = say("授权超时", "Approval timed out")
                 reason = say("电脑未在规定时间内确认连接。请重新连接并在电脑上点「允许」。", "No one approved the request in time. Reconnect and click Allow on the computer.")
                 tip = missingPrompt
                 offerDesktopUpdate = true
                 offerSignIn = false
-            } else {
+            default:
                 label = say("连接失败", "Connection failed")
-                reason = message
-                let noCooldown = message.contains("太旧") || message.contains("版本")
-                tip = noCooldown ? "" : say("登录同一账号后可直接连接；若使用局域网弹窗确认，请等待 30 秒后点「重新连接」。", "Sign in to the same account to connect directly, or wait 30 seconds before trying again.")
-                offerSignIn = !noCooldown
+                reason = s.errorMessage
+                tip = say("登录同一账号后可直接连接；若使用局域网弹窗确认，请等待 30 秒后点「重新连接」。", "Sign in to the same account to connect directly, or wait 30 seconds before trying again.")
+                offerSignIn = true
             }
             answered = true
             offerTailscale = false
         default:
-            var t = s.errorMessage
-            for p in ["连不上：", "连接失败："] where t.hasPrefix(p) { t.removeFirst(p.count) }
             let self_ = s.errorCode == MobilecoreErrCodeSelf
-            let reachedHost = t.contains("没在运行") || t.contains("未运行")
+            let reachedHost = s.errorDetail == MobilecoreErrDetailAppNotRunning
             offerTailscale = !self_ && !onTailscale
             offerSignIn = !self_ && signedOut
             if s.errorCode == MobilecoreErrCodeNetwork, s.endpoint.isEmpty {
@@ -1145,8 +1143,7 @@ struct ConnectFailure: Identifiable, Equatable {
                 tip = say("请检查电脑是否在线、SnowRemote 是否正在运行，以及两端网络是否互通。", "Check that the computer is online, SnowRemote is running and both devices can reach each other.")
             } else {
                 label = say("连接失败", "Connection failed")
-                // The core says why in Chinese.
-                reason = say(t, self_ ? "Cannot connect to this device itself." : "Could not reach the computer.")
+                reason = say(s.errorMessage, self_ ? "Cannot connect to this device itself." : "Could not reach the computer.")
                 tip = self_ ? "" : say("请确认电脑已开机并运行 SnowRemote；跨网请开启内置 Tailscale 或处于同一网络。", "Check that the computer is on and running SnowRemote. Across networks, enable built-in Tailscale or join the same network.")
             }
             answered = false

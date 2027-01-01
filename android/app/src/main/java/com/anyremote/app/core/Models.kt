@@ -147,6 +147,7 @@ data class ConnectionState(
     val host: HostInfo = HostInfo(),
     val p2p: Boolean = false,
     @SerialName("error_code") val errorCode: String = "",
+    @SerialName("error_detail") val errorDetail: String = "",
     @SerialName("error_message") val errorMessage: String = "",
     @SerialName("update_target") val updateTarget: String = "",
     /// While connected: back from the background, and the computer hasn't answered yet.
@@ -426,33 +427,29 @@ data class ConnectFailure(
             missingPrompt(), offerSignIn = true, answered = true, download = Download.DESKTOP,
         )
 
-        private fun denied(message: String): ConnectFailure = when {
-            "校验" in message || "未能验证配对码" in message -> ConnectFailure(
+        private fun denied(detail: String, message: String): ConnectFailure = when (detail) {
+            Mobilecore.ErrDetailVerifyFailed -> ConnectFailure(
                 say("连接校验失败", "Verification failed"),
                 say("无法验证本次连接，已停止连接。", "The connection could not be verified and was stopped."),
                 say("请确认电脑和本机上的 SnowRemote 都已更新，再重新连接。", "Check that SnowRemote is up to date on both devices, then reconnect."),
                 answered = true, download = Download.DESKTOP,
             )
-            listOf("被允许", "不能确认", "还没在", "还没允许", "尚未获", "匹配码", "配对码", "同一账号").any { it in message } -> approvalRequired()
-            "没有人点允许" in message -> ConnectFailure(
+            Mobilecore.ErrDetailApprovalRequired -> approvalRequired()
+            Mobilecore.ErrDetailApprovalTimeout -> ConnectFailure(
                 say("授权超时", "Approval timed out"),
                 say("电脑未在规定时间内确认连接。请重新连接并在电脑上点「允许」。", "No one approved the request in time. Reconnect and click Allow on the computer."),
                 missingPrompt(), answered = true, download = Download.DESKTOP,
             )
-            else -> {
-                val noCooldown = "太旧" in message || "版本" in message
-                ConnectFailure(
-                    say("连接失败", "Connection failed"), message,
-                    if (noCooldown) "" else say("登录同一账号后可直接连接；若使用局域网弹窗确认，请等待 30 秒后点「重新连接」。", "Sign in to the same account to connect directly, or wait 30 seconds before trying again."),
-                    offerSignIn = !noCooldown, answered = true,
-                )
-            }
+            else -> ConnectFailure(
+                say("连接失败", "Connection failed"), message,
+                say("登录同一账号后可直接连接；若使用局域网弹窗确认，请等待 30 秒后点「重新连接」。", "Sign in to the same account to connect directly, or wait 30 seconds before trying again."),
+                offerSignIn = true, answered = true,
+            )
         }
 
-        fun of(s: ConnectionState, signedOut: Boolean, onTailscale: Boolean = false): ConnectFailure = when (s.errorCode) { // the core says why in Chinese
+        fun of(s: ConnectionState, signedOut: Boolean, onTailscale: Boolean = false): ConnectFailure = when (s.errorCode) {
             Mobilecore.ErrCodeUpgradeRequired -> {
-                // Older cores only sent the message.
-                if (s.updateTarget == "host" || (s.updateTarget.isEmpty() && "电脑" in s.errorMessage)) {
+                if (s.updateTarget != "client") {
                     ConnectFailure(
                         say("请更新电脑端", "Update desktop app"),
                         say("请在这台电脑上安装最新版 SnowRemote，然后重新连接。", "Install the latest SnowRemote on this computer, then reconnect."),
@@ -477,11 +474,10 @@ data class ConnectFailure(
                 say("若该电脑近期重装过系统或客户端，请将其移除后重新添加。", "If SnowRemote was reinstalled on that computer, remove it here and add it again."),
                 offerFeedback = true,
             )
-            Mobilecore.ErrCodeDenied -> denied(s.errorMessage)
-            Mobilecore.ErrCodeSelf -> ConnectFailure(say("连接失败", "Connection failed"), say(s.errorMessage.removePrefix("连不上：").removePrefix("连接失败："), "Cannot connect to this device itself."), "")
+            Mobilecore.ErrCodeDenied -> denied(s.errorDetail, s.errorMessage)
+            Mobilecore.ErrCodeSelf -> ConnectFailure(say("连接失败", "Connection failed"), say(s.errorMessage, "Cannot connect to this device itself."), "")
             else -> {
-                val t = s.errorMessage.removePrefix("连不上：").removePrefix("连接失败：")
-                val reachedHost = "没在运行" in t || "未运行" in t
+                val reachedHost = s.errorDetail == Mobilecore.ErrDetailAppNotRunning
                 if (s.errorCode == Mobilecore.ErrCodeNetwork && s.endpoint.isEmpty()) {
                     ConnectFailure(
                         say("未找到可用地址", "No reachable address"),
@@ -506,7 +502,7 @@ data class ConnectFailure(
                     )
                 } else {
                     ConnectFailure(
-                        say("连接失败", "Connection failed"), say(t, "Could not reach the computer."),
+                        say("连接失败", "Connection failed"), say(s.errorMessage, "Could not reach the computer."),
                         say("请确认电脑已开机并运行 SnowRemote；跨网请开启内置 Tailscale 或处于同一网络。", "Check that the computer is on and running SnowRemote. Across networks, enable built-in Tailscale or join the same network."),
                         offerSignIn = signedOut,
                         offerTailscale = !onTailscale,

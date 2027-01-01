@@ -31,11 +31,12 @@ func TestLegacyUpdatePrompt(t *testing.T) {
 		return err
 	}
 	var denied *clientconn.ErrPairingDenied
-	if err := dial(true, false); !errors.As(err, &denied) || !strings.Contains(denied.Reason, "太旧") || !strings.Contains(denied.Reason, "snowremote.com") || strings.Contains(denied.Reason, "TestFlight") || strings.Contains(denied.Reason, "AnyRemote") {
-		t.Fatalf("missing upgrade message: %v", err)
+	if err := dial(true, false); !errors.As(err, &denied) || denied.Code != protocol.DenyReasonClientUpgrade || !strings.Contains(denied.Reason, "snowremote.com") || strings.Contains(denied.Reason, "TestFlight") || strings.Contains(denied.Reason, "AnyRemote") {
+		t.Fatalf("missing upgrade message: %+v (%v)", denied, err)
 	}
 	for _, tc := range []struct{ ask, peek bool }{{false, false}, {true, true}} {
-		if err := dial(tc.ask, tc.peek); err == nil || !strings.Contains(err.Error(), "同一账号") || strings.Contains(err.Error(), "TestFlight") {
+		var authErr *clientconn.ErrAuthFailed
+		if err := dial(tc.ask, tc.peek); !errors.As(err, &authErr) || authErr.Code != protocol.DenyReasonApprovalRequired || strings.Contains(err.Error(), "TestFlight") {
 			t.Fatalf("unexpected response to %+v: %v", tc, err)
 		}
 	}

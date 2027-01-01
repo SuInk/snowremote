@@ -10,6 +10,7 @@ import (
 
 	"anyremote/internal/clientconn"
 	"anyremote/internal/host"
+	"anyremote/internal/protocol"
 )
 
 // MARK: - A device on the local network asks to connect
@@ -121,20 +122,32 @@ func (a *App) renderAskingSheet(c *ui.Context) {
 
 const approvalGuidance = "请登录同一账号，或在同一局域网内请求电脑允许连接"
 
-// Older hosts returned instructions for manual pairing as plain text or a denial.
+// approvalFailure maps typed authentication and pairing denial errors to localized UI text.
 func approvalFailure(err error) string {
 	if errors.Is(err, clientconn.ErrHandshakeSealed) {
 		return tr("连接安全校验未通过，请确认两端已更新到最新版本后重试")
 	}
-	msg := err.Error()
-	lower := strings.ToLower(msg)
-	if errors.Is(err, clientconn.ErrPINRequired) || msg == approvalGuidance ||
-		strings.Contains(msg, "匹配码") || strings.Contains(msg, "配对码") ||
-		strings.Contains(lower, "matching code") || strings.Contains(lower, "pairing code") {
+	if errors.Is(err, clientconn.ErrPINRequired) {
 		return tr(approvalGuidance)
+	}
+	var authErr *clientconn.ErrAuthFailed
+	if errors.As(err, &authErr) {
+		if authErr.Code == protocol.DenyReasonApprovalRequired || authErr.Message == "" {
+			return tr(approvalGuidance)
+		}
+		return tr(authErr.Message)
 	}
 	var denied *clientconn.ErrPairingDenied
 	if errors.As(err, &denied) {
+		switch denied.Code {
+		case protocol.DenyReasonVerifyFailed:
+			return tr("连接安全校验未通过，请确认两端已更新到最新版本后重试")
+		case protocol.DenyReasonApprovalRequired:
+			if denied.Reason != "" {
+				return tr(denied.Reason)
+			}
+			return tr(approvalGuidance)
+		}
 		if denied.Reason == "" {
 			return tr(approvalGuidance)
 		}

@@ -35,33 +35,46 @@ final class ComputerMenuTests: XCTestCase {
     }
 
     func testApprovalAndVerificationOfferDesktopHelpWithoutAskingForAPairingCode() {
-        for (code, message, signIn) in [
-            ("not_on_account", "请登录同一账号，或使用匹配码关联设备", true),
-            ("denied", "这台电脑现在不能确认，请改用配对码", true),
-            ("denied", "未能验证配对码，请核对后重试", false),
-            ("denied", "连接安全校验未通过", false),
-            ("denied", "电脑上没有人点允许，已超时", false)
+        for (code, detail, signIn) in [
+            ("not_on_account", "approval_required", true),
+            ("denied", "approval_required", true),
+            ("denied", "verify_failed", false),
+            ("denied", "approval_timeout", false)
         ] {
             var state = ConnectionState()
             state.errorCode = code
-            state.errorMessage = message
+            state.errorDetail = detail
+            state.errorMessage = "ignored arbitrary message"
             let f = ConnectFailure(state, signedOut: true)
-            XCTAssertTrue(f.answered && f.offerDesktopUpdate, message)
-            XCTAssertEqual(f.offerSignIn, signIn, message)
+            XCTAssertTrue(f.answered && f.offerDesktopUpdate, detail)
+            XCTAssertEqual(f.offerSignIn, signIn, detail)
             XCTAssertFalse(f.reason.contains("配对码") || f.reason.contains("匹配码"))
         }
     }
 
     func testUnrelatedFailuresDoNotRecommendAnUpdateOrPairingCode() {
-        for code in ["network", "wrong_host", "denied", "host_disconnected"] {
+        for (code, detail) in [("network", "host_unreachable"), ("wrong_host", ""), ("denied", "rejected"), ("host_disconnected", "")] {
             var state = ConnectionState()
             state.endpoint = "local-test-mac.local:24946"
             state.errorCode = code
-            state.errorMessage = code == "denied" ? "电脑上拒绝了这台设备" : "电脑没有回应"
+            state.errorDetail = detail
+            state.errorMessage = "arbitrary failure message"
             let f = ConnectFailure(state, signedOut: true)
             XCTAssertFalse(f.offerDesktopUpdate)
             XCTAssertFalse(f.tip.contains("匹配码") || f.tip.contains("pair it with a code"))
         }
+    }
+
+    func testAppNotRunningUsesErrorDetailNotMessageKeywords() {
+        var state = ConnectionState()
+        state.endpoint = "192.168.1.20:7890"
+        state.errorCode = "network"
+        state.errorDetail = "app_not_running"
+        state.errorMessage = "custom detail text"
+        let reached = ConnectFailure(state, signedOut: true)
+        state.errorDetail = "host_unreachable"
+        let unreachable = ConnectFailure(state, signedOut: true)
+        XCTAssertNotEqual(reached.reason, unreachable.reason)
     }
 
     func testOptionalAccountDoesNotDuplicateOrReplacePairedDevices() throws {

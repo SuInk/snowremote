@@ -410,6 +410,21 @@ const ErrCodeGroupSyncPending = "group_sync_pending"
 // answer in time).
 const ErrCodePairingDenied = "pairing_denied"
 
+// ErrCodeAuthFailed is the error a computer answers when authentication or account authorization fails.
+const ErrCodeAuthFailed = "auth_failed"
+
+// Structured Reason values carried in ErrorPayload.Reason for ErrCodePairingDenied and ErrCodeAuthFailed.
+const (
+	DenyReasonApprovalRequired = "approval_required"
+	DenyReasonTimeout          = "approval_timeout"
+	DenyReasonRejected         = "rejected"
+	DenyReasonCooldown         = "cooldown"
+	DenyReasonBusy             = "busy"
+	DenyReasonVerifyFailed     = "verify_failed"
+	DenyReasonClientUpgrade    = "client_upgrade_required"
+	DenyReasonHostUpgrade      = "host_upgrade_required"
+)
+
 // All application messages, including HelloRequest, travel inside mutual TLS.
 type HelloAuth struct {
 	// CodeNonce is the device's part of the approval code, when the challenge had Approval.
@@ -529,6 +544,7 @@ const ErrCodeHostDisconnected = "host_disconnected"
 
 type ErrorPayload struct {
 	Code    string `json:"code"`
+	Reason  string `json:"reason,omitempty"`
 	Message string `json:"message"`
 }
 
