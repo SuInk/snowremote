@@ -153,7 +153,7 @@ func (a *App) renderMacThisMacPrefs(c *ui.Context) {
 		}
 		prefsSection(c, tr("语言"), func() { prefsRows(c, a.languageRow) })
 		prefsSection(c, tr("更新"), func() { prefsRows(c, append([]func(*ui.Context){a.versionRow}, a.updateRows()...)...) })
-		prefsSection(c, tr("隐私政策"), func() { prefsRows(c, a.activityRow, a.privacyPolicyRow) })
+		prefsSection(c, tr("隐私政策"), func() { prefsRows(c, a.privacyPolicyRow) })
 	case "host":
 		if isDesktopOS() && !a.simulateMobile {
 			rows := []func(*ui.Context){a.awakeRow}

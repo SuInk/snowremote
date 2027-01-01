@@ -665,11 +665,9 @@ func (a *App) AttachWindow(win *mygo.Window) {
 		a.stayInMenuBar(win)
 		a.runUI(a.syncTray) // there before the window can be closed
 		a.watchAnnouncements()
-		a.reportActivity()
 		win.OnFocus(func() {
 			a.runUI(func() {
 				a.loginItem = nil
-				a.reportActivity()
 			})
 		})
 	}

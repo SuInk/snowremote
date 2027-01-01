@@ -5,8 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
-	"os"
-	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
@@ -39,9 +37,8 @@ const (
 )
 
 type accountState struct {
-	activityOff bool
-	acct        *accountsession.Session
-	acctVault   sessionVault
+	acct      *accountsession.Session
+	acctVault sessionVault
 
 	acctUserDraft     string
 	acctPassDraft     string
@@ -89,7 +86,6 @@ func accountPlatform() string {
 
 // setupAccount makes the sign-in and takes back the one kept from the last launch.
 func (a *App) setupAccount() {
-	a.loadActivityPreference()
 	a.acctVault = newSessionVault(a.configDir)
 	a.acct = &accountsession.Session{
 		Store:      a.authStore,
@@ -150,39 +146,6 @@ func (a *App) relayAccessToken(ctx context.Context) (string, error) {
 }
 
 func (a *App) signedIn() bool { return a.acct != nil && a.acct.SignedIn() }
-
-var activityAutoReport = true
-
-// Viewer windows save their own copies of ui_settings.json. Keep the
-// opt-out separate so a stale viewer cannot turn reporting back on.
-func (a *App) activityPreferencePath() string {
-	return filepath.Join(dirOrDefault(a.configDir), "activity.off")
-}
-
-func (a *App) loadActivityPreference() {
-	_, err := os.Stat(a.activityPreferencePath())
-	a.activityOff = !os.IsNotExist(err)
-}
-
-func (a *App) setActivityEnabled(on bool) {
-	path := a.activityPreferencePath()
-	if on {
-		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-			a.errorBanner = tr("无法保存统计设置")
-			return
-		}
-	} else if err := os.WriteFile(path, nil, 0600); err != nil {
-		a.errorBanner = tr("无法保存统计设置")
-	}
-	a.activityOff = !on
-	a.reportActivity()
-}
-
-func (a *App) reportActivity() {
-	if activityAutoReport && !a.viewer && !a.simulateMobile && !a.activityOff && a.win != nil {
-		account.ReportActivity(a.authStore.Dir(), a.accountService(), accountPlatform(), shownVersion(), a.signedIn())
-	}
-}
 
 func (a *App) accountActive() bool {
 	return a.signedIn() && a.acctStatus.DeviceStatus == account.StatusActive
@@ -253,7 +216,6 @@ func (a *App) submitAccount(register bool) {
 
 // afterSignIn takes a sign-in that went through, however it was made.
 func (a *App) afterSignIn(st accountsession.Status) {
-	a.reportActivity()
 	a.cancelOAuth()
 	if st.Provider != "" {
 		a.settings.LastSignInWay = st.Provider

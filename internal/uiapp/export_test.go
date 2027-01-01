@@ -6,5 +6,4 @@ func (a *App) ConnectTo(endpoint string) { a.connectToEndpoint(endpoint) }
 
 func init() {
 	tailnetAutoStart = false
-	activityAutoReport = false
 }

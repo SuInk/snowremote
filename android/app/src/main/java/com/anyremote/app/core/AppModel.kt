@@ -143,15 +143,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     val announcements = AnnouncementsModel(prefs, viewModelScope)
     /// 应用内自动检查更新与 APK 下载安装 (AppUpdater.kt).
     val updater = AppUpdater(app, viewModelScope)
-    var anonymousActivity by mutableStateOf(prefs.getBoolean("anonymousActivity", true))
-        private set
     private val activityVersion by lazy { app.packageManager.getPackageInfo(app.packageName, 0).versionName.orEmpty() }
-
-    fun changeAnonymousActivity(enabled: Boolean) {
-        anonymousActivity = enabled
-        prefs.edit().putBoolean("anonymousActivity", enabled).apply()
-        reportActivity()
-    }
 
     private var messageJob: Job? = null
     val messageIdentity: String get() = if (account.signedIn) "user." + (account.sessionAccountId ?: account.status?.accountId.orEmpty()) else "guest"
@@ -169,10 +161,6 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             }
         }
         announcements.refresh(messageIdentity, activityVersion, features)
-    }
-
-    private fun reportActivity() {
-        if (active && anonymousActivity) core?.reportActivity(ACCOUNT_SERVICE, activityVersion)
     }
 
     private var pendingEndpoints = ""
@@ -228,9 +216,6 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         tailnet = TailnetModel(core, prefs, viewModelScope)
         wireguard = WireGuardModel(core, prefs, File(app.filesDir, "wireguard.conf"), viewModelScope)
         account = AccountModel(core, prefs, viewModelScope)
-        viewModelScope.launch {
-            snapshotFlow { account.signedIn }.collect { if (it) reportActivity() }
-        }
         group = DeviceGroup(core)
         viewModelScope.launch { snapshotFlow { messageIdentity }.drop(1).collect { if (active) refreshMessages() } }
         ssh = SshModel(core, viewModelScope)
@@ -281,7 +266,6 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 delay(120_000)
             }
         }
-        reportActivity()
         startDiscovery()
         when (connection.phase) {
             ConnectionState.PHASE_CONNECTED -> {
