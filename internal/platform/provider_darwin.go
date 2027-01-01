@@ -28,7 +28,8 @@ import (
 var swiftBridgeSource []byte
 
 type darwinProvider struct {
-	lib uintptr
+	captures capturePool
+	lib      uintptr
 
 	checkPermissions    func() int32
 	requestPermissions  func()
@@ -792,6 +793,10 @@ func (c *darwinStreamCtrl) Update(opts StreamOptions) {
 }
 
 func (p *darwinProvider) StartWindowStream(ctx context.Context, opts StreamOptions, onFrame func(CapturedFrame)) (StreamController, error) {
+	return p.captures.join(ctx, opts, onFrame, p.startNativeCapture)
+}
+
+func (p *darwinProvider) startNativeCapture(ctx context.Context, opts StreamOptions, onFrame func(CapturedFrame)) (nativeCapture, error) {
 	fps := opts.MaxFPS
 	if fps <= 0 {
 		fps = 60
