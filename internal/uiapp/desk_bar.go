@@ -263,8 +263,7 @@ func (a *App) renderComputerBar(c *ui.Context, d sideDevice, rightInset float32)
 		if sideW := a.homeSideWidth(c, d); sideW > 0 {
 			connected := d.kind == devPC && a.conn != nil && a.sideConnected(d.pc)
 			mainW := a.mainWidth(c)
-			leftW := mainW - homePad - homeGap - sideW - sideMargin
-			below := tabs != nil && leftW < 580
+			below := tabs != nil && homeTabsBelow(mainW, sideW)
 			bar := ui.Column(c.Key("page-bar")).FillWidth().Shrink(0).DragWindow()
 			bar.Children(func() {
 				ui.Row(c).FillWidth().Height(pageBarH).Padding(0, 4, 0, homePad).Gap(12).AlignItems(ui.Center).Children(func() {

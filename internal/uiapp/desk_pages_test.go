@@ -15,6 +15,7 @@ import (
 
 	"anyremote/internal/discovery"
 	"anyremote/internal/protocol"
+	"anyremote/internal/terminalmcp"
 )
 
 // deskWithAway is the desktop app with one computer in the group, away, that was connected to before.
@@ -23,7 +24,7 @@ func deskWithAway(t *testing.T, dark bool) (*App, *ui.Tester) {
 	a := newTestApp(t)
 	a.simulateMobile = false
 	self := a.authStore.Identity().DeviceID
-	a.members = []devicegroup.Device{{ID: self, Name: "This Mac", Platform: "mac", Self: true}, {ID: "imac", Name: "客厅 iMac", Platform: "mac"}}
+	a.members = []devicegroup.Device{{ID: self, Name: "This Mac", Platform: "mac", Self: true}, {ID: "imac", Name: "客厅 iMac", Platform: "mac", Host: true}}
 	a.records = newRecordStore(a.configDir)
 	pic := newFakeComputer(color.RGBA{120, 90, 60, 255}).frame
 	a.writeRecord("imac", recScreen, savedScreen{time.Now().Add(-2 * time.Hour), pic})
@@ -111,7 +112,7 @@ func TestAwayComputerPages(t *testing.T) {
 // 全部设备: search in place, and the order chosen from 排序.
 func TestAllDevicesSearchAndSort(t *testing.T) {
 	a, tt := deskWithAway(t, true)
-	a.members = append(a.members, devicegroup.Device{ID: "air", Name: "Air", Platform: "mac"})
+	a.members = append(a.members, devicegroup.Device{ID: "air", Name: "Air", Platform: "mac", Host: true})
 	a.settings.LastUsed = map[string]int64{"imac": 20, "air": 10}
 	a.deviceSel = "all"
 	ids := func() (out []string) {
@@ -293,6 +294,58 @@ func TestWokenComputerOpensWhatWasAsked(t *testing.T) {
 	}
 }
 
+func TestSidebarDeleteComputer(t *testing.T) {
+	a, tt := deskWithAway(t, true)
+	a.members = nil
+	a.authStore.PinHostKey("imac", "test-key")
+	if err := a.authStore.TrustApproved("imac", "客厅 iMac", "test-key"); err != nil {
+		t.Fatal(err)
+	}
+	a.authStore.PinHostKey("other", "other-key")
+	a.settings.LastUsed = map[string]int64{"imac": 1, "other": 2}
+	a.settings.WakeTargets = map[string][]protocol.WakeTarget{"imac": {{}}}
+	access := terminalmcp.Access{Enabled: true, Devices: []string{"imac", "other"}}
+	if err := terminalmcp.SaveAccess(a.configDir, access); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	for _, action := range []string{"取消", "移除"} {
+		if err := tt.RightClick("客厅 iMac"); err != nil {
+			t.Fatal(err)
+		}
+		if err := tt.ChooseMenuItem("移除设备…"); err != nil {
+			t.Fatal(err)
+		}
+		if !pump(t, tt, time.Second, func() bool { return tt.HasText("移除“客厅 iMac”？") }) {
+			t.Fatal(tt.Texts())
+		}
+		tt.Advance(400 * time.Millisecond)
+		tt.Frame()
+		if !a.hasRecords("imac") || len(a.authStore.PinnedHosts()) != 2 {
+			t.Fatal("deleted before confirmation")
+		}
+		if err := tt.Click(action); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
+		tt.Advance(400 * time.Millisecond)
+		tt.Frame()
+	}
+	if rows := a.offlineSidebarComputers(nil); len(rows) != 1 || rows[0].DeviceID != "other" || a.hasRecords("imac") || a.canWake("imac") || a.settings.LastUsed["imac"] != 0 {
+		t.Fatalf("after deletion: %+v", rows)
+	}
+	got, err := terminalmcp.LoadAccess(a.configDir)
+	if err != nil || !got.Enabled || !slices.Equal(got.Devices, []string{"other"}) {
+		t.Fatal(got, err)
+	}
+	if r, ok := a.removalOf(sideDevice{kind: devPC, pc: sideComputer{id: "other"}}); !ok || r.hostID != "other" {
+		t.Fatal("online computer cannot be deleted")
+	}
+	if _, ok := a.removalOf(sideDevice{kind: devPC, pc: sideComputer{id: a.authStore.Identity().DeviceID}}); ok {
+		t.Fatal("self deletion")
+	}
+}
+
 // 清除记录 asks first, and takes only that computer's.
 func TestClearRecordsFromMenu(t *testing.T) {
 	a, tt := deskWithAway(t, true)
@@ -393,7 +446,7 @@ func TestSidebarAllKnownComputers(t *testing.T) {
 		{ID: "relay", Name: "Android Lab", Host: true},
 		{ID: "tablet", Name: "Study", Platform: "iPadOS"},
 	}
-	for id, name := range map[string]string{"paired": "Studio", "phone": "Test iPhone", "tablet": "Study"} {
+	for id, name := range map[string]string{"paired": "Studio", "emulator": "sdk_gphone64_arm64", "phone": "Test iPhone", "tablet": "Study"} {
 		if err := a.authStore.TrustApproved(id, name, "test-"+id); err != nil {
 			t.Fatal(err)
 		}
@@ -405,12 +458,15 @@ func TestSidebarAllKnownComputers(t *testing.T) {
 		{Host: protocol.HostInfo{HostID: "server", Hostname: "Build"}, Source: "tailscale", Endpoint: "192.0.2.2:7890"},
 	}
 	want := map[string]deviceKind{
-		"lan": devPC, "server": devPC, "group": devOffline, "relay": devOffline,
-		"paired": devOffline, "history": devOffline, "sleeping": devOffline,
+		"lan": devPC, "server": devPC, "relay": devOffline,
+		"sleeping": devOffline,
 	}
 	for _, section := range a.computerSections() {
 		for _, row := range section.rows {
 			id := orderID(row)
+			if id == "sleeping" && row.name != tr("未命名设备") {
+				t.Errorf("unnamed offline host: %q", row.name)
+			}
 			if kind, ok := want[id]; !ok || row.kind != kind {
 				t.Errorf("unexpected row %q, kind %v", id, row.kind)
 			}

@@ -117,7 +117,7 @@ func TestMCPSameName(t *testing.T) {
 		tt.Frame()
 	}
 	click("MCP")
-	if !pump(t, tt, 3*time.Second, func() bool { return tt.HasText("Studio · Office") && tt.HasText("Studio · Home") }) || !tt.HasText(first) || !tt.HasText(second) || !tt.HasText("macOS · 局域网 · 192.0.2.11") || !tt.HasText("未发现 · 上次连接 2026-01-02 13:42") {
+	if !pump(t, tt, 3*time.Second, func() bool { return tt.HasText("Studio · Office") && tt.HasText("Studio · Home") }) || tt.HasText(first) || tt.HasText(second) || !tt.HasText("在线") || !tt.HasText("离线") {
 		t.Fatal(tt.Texts())
 	}
 	click("Studio · Office")
@@ -129,7 +129,48 @@ func TestMCPSameName(t *testing.T) {
 	defer english.Store(english.Load())
 	setShownLanguage("en")
 	tt.Frame()
-	if !tt.HasText("Not detected · Last connected 2026-01-02 13:42") || !tt.HasText("Access log") || !tt.HasText("MCP · Send input") || !tt.HasText("Succeeded") {
+	if !tt.HasText("Offline") || !tt.HasText("Online") || !tt.HasText("Access log") || !tt.HasText("MCP · Send input") || !tt.HasText("Succeeded") {
 		t.Fatal(tt.Texts())
 	}
+}
+
+func TestMCPDeviceInventory(t *testing.T) {
+	t.Setenv("CODEX_HOME", t.TempDir())
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	a, tt := adminApp(t)
+	const first, second, third = "0123456789abcdef", "abcdef0123456789", "123456789abcdef0"
+	a.authStore.PinHostKey(first, "test-first")
+	a.authStore.PinHostKey(second, "test-second")
+	for _, id := range []string{first, third, a.authStore.Identity().DeviceID} {
+		a.discovered = append(a.discovered, discovery.DiscoveredHost{Host: protocol.HostInfo{HostID: id, Hostname: "Studio", OS: "linux"}, Endpoint: "192.0.2.11:7890", Source: "lan", LastSeen: time.Now().Add(time.Hour)})
+	}
+	devices, _ := a.mcpChoices(terminalmcp.Access{Devices: []string{first, third}})
+	if len(devices) != 2 || devices[0].id != first || !devices[0].checked || !strings.Contains(devices[0].tooltip, first) || !strings.Contains(devices[0].tooltip, "未验证名称：Studio") ||
+		devices[1].id != second || devices[1].checked || devices[0].name == devices[1].name {
+		t.Fatalf("choices: %+v", devices)
+	}
+	tt.SetSize(430, 950)
+	a.OpenPreferences()
+	if !pump(t, tt, 3*time.Second, func() bool { return tt.HasText("MCP") }) {
+		t.Fatal(tt.Texts())
+	}
+	if err := tt.Click("MCP"); err != nil {
+		t.Fatal(err)
+	}
+	if !pump(t, tt, 3*time.Second, func() bool { return tt.HasText("未命名设备 (1)") && tt.HasText("未命名设备 (2)") }) {
+		t.Fatal(tt.Texts())
+	}
+	for _, id := range []string{first, second, third} {
+		if strings.Contains(strings.Join(tt.Texts(), " "), id) {
+			t.Fatal("unexpected ID in device list")
+		}
+	}
+	snap(t, tt, "mcp-inventory.png")
+	defer english.Store(english.Load())
+	setShownLanguage("en")
+	tt.Frame()
+	if !tt.HasText("Unnamed device (1)") || !tt.HasText("Unnamed device (2)") {
+		t.Fatal(tt.Texts())
+	}
+	snap(t, tt, "mcp-inventory-en.png")
 }

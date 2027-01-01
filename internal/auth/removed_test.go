@@ -79,3 +79,54 @@ func TestHostKeys(t *testing.T) {
 		t.Fatal("the account's key doesn't count")
 	}
 }
+
+func TestForgetHost(t *testing.T) {
+	dir := t.TempDir()
+	s, err := LoadOrCreateStore(dir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.PinHostKey("studio", "key1")
+	s.PinHostKey("other", "key2")
+	if err := s.SaveUnlockCredential("studio", "Studio", "example-only", false); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ForgetHost("studio"); err != nil {
+		t.Fatal(err)
+	}
+	s, err = LoadOrCreateStore(dir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := s.KnownHostKey("studio"); ok || len(s.ListSavedUnlockHosts()) != 0 {
+		t.Fatal("forgotten data returned")
+	}
+	if key, ok := s.KnownHostKey("other"); !ok || key != "key2" {
+		t.Fatal("other pin lost")
+	}
+}
+
+func TestPinnedHostAccountNameFallback(t *testing.T) {
+	dir := t.TempDir()
+	s, err := LoadOrCreateStore(dir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.PinHostKey("studio", "key1")
+	s.PinHostKey("other", "key2")
+	s.access = &accountAccess{AccountID: "example", Devices: map[string]accountDevice{
+		"studio":   {Key: "key1", Name: "Studio"},
+		"other":    {Key: "mismatch", Name: "Wrong"},
+		"unpaired": {Key: "key3", Name: "Third"},
+	}}
+	s.keepsAccess = true
+	s.saveAccessLocked()
+	uiStore, err := LoadOrCreateStore(dir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pins := uiStore.PinnedHosts()
+	if len(pins) != 2 || pins["studio"] != "Studio" || pins["other"] != "" || uiStore.access != nil {
+		t.Fatalf("unexpected display names: %v", pins)
+	}
+}

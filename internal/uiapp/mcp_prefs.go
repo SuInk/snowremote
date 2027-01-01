@@ -4,10 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"net/netip"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -59,65 +57,54 @@ func (a *App) saveMCPAccess(next terminalmcp.Access) {
 }
 
 type mcpChoice struct {
-	id, name, detail, hint string
-	checked                bool
-}
-
-func (a *App) mcpDeviceHint(id string, d sideComputer, system string) string {
-	var parts []string
-	if d.id == "" {
-		parts = append(parts, tr("未发现"))
-	} else {
-		if system != "" {
-			parts = append(parts, system)
-		}
-		parts = append(parts, firstNonEmpty(d.via, tr("已发现")))
-		// Only display literal addresses, never raw relay URLs or credentials.
-		if addr, err := netip.ParseAddrPort(d.ep); err == nil {
-			parts = append(parts, addr.Addr().String())
-		}
-	}
-	if last := a.settings.LastUsed[id]; last > 0 {
-		parts = append(parts, fmt.Sprintf(tr("上次连接 %s"), time.Unix(last, 0).Format("2006-01-02 15:04")))
-	}
-	return strings.Join(parts, " · ")
+	id, name, detail, tooltip string
+	checked                   bool
 }
 
 func (a *App) mcpChoices(access terminalmcp.Access) (devices, servers []mcpChoice) {
+	// Discovery can describe a host, but cannot make it eligible for MCP.
 	pinned := a.authStore.PinnedHosts()
-	counts := map[string]int{}
-	for id, name := range pinned {
-		pinned[id] = firstNonEmpty(name, tr("电脑"))
-		counts[pinned[id]]++
-	}
-	seen := map[string]sideComputer{}
+	online := map[string]sideComputer{}
 	for _, d := range a.sidebarComputers() {
-		seen[d.id] = d
-	}
-	systems := map[string]string{}
-	labels := map[string]string{"darwin": "macOS", "linux": "Linux", "windows": "Windows"}
-	for _, d := range a.discovered {
-		systems[d.Host.HostID] = labels[d.Host.OS]
-	}
-	if a.conn != nil {
-		systems[a.snapshot.Host.HostID] = labels[a.snapshot.Host.OS]
+		online[d.id] = d
 	}
 	for id, name := range pinned {
-		item := mcpChoice{id: id, name: name, detail: id, checked: slices.Contains(access.Devices, id)}
-		if counts[name] > 1 {
-			item.hint = a.mcpDeviceHint(id, seen[id], systems[id])
-			if group := a.groupOf(id); group != "" {
-				item.name += " · " + group
+		d, found := online[id]
+		status := tr("离线")
+		if found {
+			status = tr("在线")
+		}
+		tip := tr("设备 ID") + " " + id
+		if name == "" {
+			name = tr("未命名设备")
+			if reported := firstNonEmpty(d.name, a.heardNames[id]); reported != "" && reported != id {
+				tip += "\n" + fmt.Sprintf(tr("未验证名称：%s"), reported)
 			}
 		}
-		devices = append(devices, item)
+		if group := a.groupOf(id); group != "" {
+			name += " · " + group
+		}
+		devices = append(devices, mcpChoice{id: id, name: name, detail: status, tooltip: tip, checked: slices.Contains(access.Devices, id)})
 	}
 	slices.SortFunc(devices, func(x, y mcpChoice) int {
-		if pinned[x.id] != pinned[y.id] {
-			return strings.Compare(pinned[x.id], pinned[y.id])
+		if x.name != y.name {
+			return strings.Compare(x.name, y.name)
 		}
 		return strings.Compare(x.id, y.id)
 	})
+	// Keep identical names distinguishable without showing a raw ID.
+	for i := 0; i < len(devices); {
+		j := i + 1
+		for j < len(devices) && devices[j].name == devices[i].name {
+			j++
+		}
+		if j-i > 1 {
+			for k := i; k < j; k++ {
+				devices[k].name += fmt.Sprintf(" (%d)", k-i+1)
+			}
+		}
+		i = j
+	}
 	for _, h := range a.sshHosts() {
 		if h.Proto() == sshconn.KindSSH {
 			servers = append(servers, mcpChoice{id: h.ID, name: h.DisplayLabel(), detail: h.Target(), checked: access.SSH[h.ID] == h.Target()})
@@ -212,14 +199,13 @@ func (a *App) mcpChoiceGroup(c *ui.Context, title, empty string, choices []mcpCh
 					if ssh {
 						key = "mcp-ssh-"
 					}
-					ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
-						if ui.Checkbox(c.Key(key+item.id), &checked, item.name).Changed() {
-							a.setMCPChoice(item, ssh, checked)
-						}
-						if item.hint != "" {
-							ui.Text(c, item.hint).FontSize(12).TextColor(c.Theme().TextMuted)
-						}
-					})
+					box := ui.Checkbox(c.Key(key+item.id), &checked, item.name).Grow(1).MinWidth(0)
+					if !ssh {
+						box.Tooltip(item.tooltip)
+					}
+					if box.Changed() {
+						a.setMCPChoice(item, ssh, checked)
+					}
 					ui.Text(c, item.detail).FontSize(12).TextColor(c.Theme().TextMuted).SingleLine().TruncateMiddle().MinWidth(0)
 				})
 			}
@@ -287,7 +273,7 @@ func (p *mcpPreferences) renderLog(c *ui.Context, dir string, devices, servers [
 			}
 			names := map[string]string{}
 			for _, d := range devices {
-				names[terminalmcp.TargetTag("host:"+d.id)] = d.name + " · " + d.id
+				names[terminalmcp.TargetTag("host:"+d.id)] = d.name
 			}
 			for _, h := range servers {
 				names[terminalmcp.TargetTag("ssh:"+h.id)] = "SSH · " + h.name
