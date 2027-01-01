@@ -23,58 +23,41 @@ func macAccent(t *ui.Theme) ui.Color {
 // macBlue fills the one button to press; white text on it reads in both themes.
 var macBlue = ui.Hex("#0A6FE0")
 
-// macButton is a push button: primary uses the system accent blue; secondary uses a crisp bordered
-// macOS control surface so every button reads clearly on both white cards and tinted banners.
+// macButton is a push button: the primary one is blue, the others a soft gray fill. Both deepen under
+// the pointer and give a little as they are pressed.
 func macButton(c *ui.Context, label string, primary bool) ui.Element {
 	t := c.Theme()
-	b := ui.ButtonBase(c).Height(28).Padding(0, 12).Radius(7).Center().Shrink(0).Label(label).FocusRing(false)
-	fg, bg, border := t.Text.Alpha(0.90), macButtonFill(t, b.Hovered()), macButtonEdge(t)
+	b := ui.ButtonBase(c).Height(28).Padding(0, 14).Radius(8).Center().Shrink(0).Label(label).FocusRing(false)
+	fg, bg, weight := t.Text, macButtonFill(t, b.Hovered()), 400
 	if primary {
-		fg = ui.RGB(255, 255, 255)
-		bg = macAccent(t)
-		border = ui.Transparent
+		fg, bg, weight = ui.RGB(255, 255, 255), macBlue, 500
 		if b.Hovered() {
-			if t.Dark {
-				bg = ui.RGB(28, 145, 255)
-			} else {
-				bg = ui.RGB(0, 108, 235)
-			}
+			bg = ui.Hex("#0862C7")
 		}
 	}
 	b.Background(b.AnimateColor("bg", bg, ui.Animation{Duration: 120 * time.Millisecond}))
-	if border != ui.Transparent {
-		b.Border(0.5, border)
-	}
 	pose := ui.Pose{}
 	if b.Pressed() {
 		pose.Scale = 0.96
 	}
 	b.AnimatePose(pose, ui.Snappy)
 	b.Children(func() {
-		ui.Text(c, label).FontSize(12.5).FontWeight(500).TextColor(fg).SingleLine()
+		ui.Text(c, label).FontSize(13).FontWeight(weight).TextColor(fg).SingleLine()
 	})
 	return b
 }
 
-// macButtonFill is the surface of a secondary button or drop-down on a card.
+// macButtonFill is the gray of a button or a drop-down on a card.
 func macButtonFill(t *ui.Theme, hovered bool) ui.Color {
 	switch {
 	case t.Dark && hovered:
-		return ui.RGBA(255, 255, 255, 0.16)
+		return ui.RGBA(255, 255, 255, 0.18)
 	case t.Dark:
-		return ui.RGBA(255, 255, 255, 0.10)
+		return ui.RGBA(255, 255, 255, 0.12)
 	case hovered:
-		return ui.RGBA(0, 0, 0, 0.08)
+		return ui.RGBA(0, 0, 0, 0.10)
 	}
-	return ui.RGBA(0, 0, 0, 0.035)
-}
-
-// macButtonEdge is the crisp hairline border of a secondary button.
-func macButtonEdge(t *ui.Theme) ui.Color {
-	if t.Dark {
-		return ui.RGBA(255, 255, 255, 0.15)
-	}
-	return ui.RGBA(0, 0, 0, 0.14)
+	return ui.RGBA(0, 0, 0, 0.06)
 }
 
 // macHairline is the border of grouped boxes and bezels.
