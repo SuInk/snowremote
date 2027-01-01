@@ -31,7 +31,7 @@ enum PortraitMode: String, CaseIterable, Identifiable {
     func scale(w: CGFloat, h: CGFloat, in space: CGSize, pad: Bool = onPad) -> CGFloat {
         let fit = min(space.width / w, space.height / h)
         switch self {
-        case .fitWidth: return pad ? fit : space.width / w // as wide as the screen; on an iPad, all of it
+        case .fitWidth: return (pad || space.width > space.height) ? fit : space.width / w
         default: return fit
         }
     }

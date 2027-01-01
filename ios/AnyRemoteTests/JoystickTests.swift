@@ -1,8 +1,111 @@
 import XCTest
+import SwiftUI
 @testable import AnyRemote
 
 /// The same cases as the Android app's JoystickTest.kt.
 final class JoystickTests: XCTestCase {
+    @MainActor func testDualStickPreferencesAreIndependent() {
+        let suite = "JoystickTests.\(UUID().uuidString)"
+        let d = UserDefaults(suiteName: suite)!
+        defer { d.removePersistentDomain(forName: suite) }
+        let left = DualStickSlot(left: true, landscape: true, store: d)
+        let right = DualStickSlot(left: false, landscape: true, store: d)
+        left.x = 0.55
+        left.size = 0.8
+        right.size = 1.2
+        XCTAssertEqual(DualStickSlot(left: true, landscape: true, store: d).x, 0.55)
+        XCTAssertEqual(DualStickSlot(left: true, landscape: false, store: d).x, 0.32)
+        left.reset()
+        XCTAssertEqual(left.x, 0.32)
+        XCTAssertEqual(left.size, 1)
+        XCTAssertEqual(right.size, 1.2)
+        XCTAssertEqual(right.x, 0.68)
+    }
+
+    @MainActor func testDualStickFitsEachHalf() {
+        let widget = CGSize(width: 144, height: 184)
+        for area in [CGSize(width: 160, height: 500), CGSize(width: 340, height: 150)] {
+            let scale = DualStickSlot.scale(1.2, in: area, widget: widget)
+            XCTAssertLessThanOrEqual(widget.width * scale, area.width)
+            XCTAssertLessThanOrEqual(widget.height * scale, area.height)
+        }
+    }
+
+    @MainActor func testNativeLandscapeMorePanel() async throws {
+        // Desktop streams carry the display flag in the high bit.
+        let display = try JSONDecoder().decode(DisplayInfo.self, from: Data(#"{"display_id":2147483649}"#.utf8))
+        let model = AppModel()
+        let session = StreamSession(target: .desktop(display), model: model)
+        XCTAssertTrue(session.target.isDesktop)
+        let view = StreamWorkspace {
+            Color.indigo
+        } controls: {
+            StreamControls(session: session, active: session, voice: VoiceInput(), voiceCardOpen: .constant(false),
+                           mic: LiveMicrophone(), askMic: .constant(false), skydive: .constant(false),
+                           typing: .constant(false), typingBump: .constant(0), panel: .constant(nil), status: "",
+                           appLink: RemoteAppLink(hostID: "test", hostName: "Test", appID: "demo", appName: "Demo"),
+                           homeScreenHelp: .constant(false), over: .more, below: nil, otherHost: nil,
+                           openComputer: { _ in }, floating: false, onSplit: { _ in },
+                           back: { BarIcon(symbol: "chevron.left") })
+        }
+        .environmentObject(model)
+        .environment(\.verticalSizeClass, .compact)
+        .environment(\.colorScheme, .dark)
+        .frame(width: 852, height: 393)
+        .background(Color.black)
+        try await render(view, size: CGSize(width: 852, height: 393), name: "NativeMore")
+    }
+
+    @MainActor func testToolbarUsesShortEdgeWhenRotated() async throws {
+        for side in [true, false] {
+            let size = side ? CGSize(width: 750, height: 360) : CGSize(width: 390, height: 740)
+            let session = RemoteDesktopSession(host: SSHHost(), core: nil)
+            let surface = UIView()
+            surface.backgroundColor = .systemIndigo
+            let content = StreamWorkspace {
+                TestSurface(view: surface)
+                    .overlay {
+                        JoystickOverlay(turned: false, aspect: 1, cursor: { .zero }, onCursorMove: { _, _ in },
+                            onLeftClick: {}, onRightClick: {}, onDragBegin: { _ in }, onDragEnd: { _ in },
+                            onScroll: { _ in }, onKeyDown: { _, _ in }, onKeyUp: { _ in })
+                    }
+            } controls: {
+                DesktopControls(session: session, typing: .constant(false), back: {})
+            }
+            .environment(\.verticalSizeClass, side ? .compact : .regular)
+            .environment(\.horizontalSizeClass, .compact)
+            .environment(\.colorScheme, .dark)
+            .frame(width: size.width, height: size.height)
+            .background(Color.black)
+            try await render(content, size: size, name: side ? "Landscape" : "Portrait")
+            XCTAssertEqual(surface.bounds.width, size.width - (side ? streamRowHeight + 12 : 0), accuracy: 1)
+            XCTAssertEqual(surface.bounds.height, size.height - (side ? 0 : streamRowHeight + 12), accuracy: 1)
+        }
+    }
+
+    @MainActor private func render<V: View>(_ content: V, size: CGSize, name: String) async throws {
+        let host = UIHostingController(rootView: content)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = UIViewController()
+        window.isHidden = false
+        defer { window.isHidden = true }
+        window.rootViewController?.addChild(host)
+        host.safeAreaRegions = []
+        host.view.frame = CGRect(origin: .zero, size: size)
+        window.rootViewController?.view.addSubview(host.view)
+        host.didMove(toParent: window.rootViewController)
+        host.view.layoutIfNeeded()
+        await Task.yield()
+        let image = UIGraphicsImageRenderer(size: size).image { _ in
+            host.view.drawHierarchy(in: host.view.bounds, afterScreenUpdates: true)
+        }
+        let attachment = XCTAttachment(image: image)
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
     func testControlModeMigratesLegacyPointerPreference() {
         let suite = "JoystickTests.\(UUID().uuidString)"
         let d = UserDefaults(suiteName: suite)!
@@ -23,6 +126,22 @@ final class JoystickTests: XCTestCase {
         XCTAssertEqual(ControlMode.loadRemoteDesktop(from: d), .touch)
         ControlMode.joystick.saveRemoteDesktop(to: d)
         XCTAssertEqual(ControlMode.loadRemoteDesktop(from: d), .joystick)
+    }
+
+    @MainActor func testTwoFingerScrollAtCursorInEveryJoystickLayout() {
+        let view = RemoteScreenUIView(frame: CGRect(x: 0, y: 0, width: 400, height: 800))
+        let cursor = CGPoint(x: 0.6, y: 0.4)
+        view.cursor = cursor
+        view.layoutIfNeeded()
+        for action in JoystickAction.allCases {
+            view.pointer = action.usesTrackpadScreen
+            for zoom: CGFloat in [1, 2] {
+                view.zoomForTesting(zoom)
+                view.fingersDown(CGPoint(x: 100, y: 400), CGPoint(x: 200, y: 400))
+                view.fingersMoved(CGPoint(x: 100, y: 380), CGPoint(x: 200, y: 380))
+                XCTAssertEqual(view.twoScroll, cursor, action.rawValue)
+            }
+        }
     }
 
     func testDualAndSingleStickLayoutCapabilities() {
@@ -142,4 +261,11 @@ final class JoystickTests: XCTestCase {
         XCTAssertEqual(bottomRight.x, 320)
         XCTAssertEqual(bottomRight.y, 605)
     }
+}
+
+
+private struct TestSurface: UIViewRepresentable {
+    let view: UIView
+    func makeUIView(context: Context) -> UIView { view }
+    func updateUIView(_ uiView: UIView, context: Context) {}
 }

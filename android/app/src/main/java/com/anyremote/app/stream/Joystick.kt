@@ -82,6 +82,9 @@ enum class ControlMode(val id: String) {
     TOUCH("touch"),
     JOYSTICK("joystick");
 
+    // Even direct-tap stick layouts scroll at the visible cursor.
+    val scrollsAtCursor: Boolean get() = this == MOUSE || this == JOYSTICK
+
     val title: String
         get() = when (this) {
             MOUSE -> say("鼠标", "Mouse")

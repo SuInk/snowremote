@@ -22,6 +22,44 @@ final class ScreenDragTests: XCTestCase {
         XCTAssertFalse(view.pansBothAxes)
     }
 
+    @MainActor func testZoomedTrackpadScrollsAtCursorUntilPinch() {
+        let v = RemoteScreenUIView(frame: CGRect(x: 0, y: 0, width: 400, height: 800))
+        v.pointer = true
+        v.cursor = CGPoint(x: 0.6, y: 0.4)
+        v.layoutIfNeeded()
+        v.zoomForTesting(2)
+        v.fingersDown(CGPoint(x: 100, y: 400), CGPoint(x: 200, y: 400))
+        v.fingersMoved(CGPoint(x: 100, y: 380), CGPoint(x: 200, y: 380))
+        XCTAssertEqual(v.twoScroll, v.cursor)
+        v.fingersMoved(CGPoint(x: 60, y: 380), CGPoint(x: 240, y: 380))
+        XCTAssertEqual(v.two.kind, .pinch)
+        XCTAssertNil(v.twoScroll)
+    }
+
+    @MainActor func testWideWindowScrollsVerticallyAndPansSideways() {
+        let v = RemoteScreenUIView(frame: CGRect(x: 0, y: 0, width: 400, height: 800))
+        v.mode = .reflow
+        v.singleWindow = true
+        v.layoutIfNeeded()
+        v.show(picture(920, 1058))
+        XCTAssertGreaterThan(v.rectForTesting.width, v.bounds.width)
+        let a = CGPoint(x: 100, y: 400), b = CGPoint(x: 200, y: 400)
+        let anchor = v.windowPoint(CGPoint(x: 150, y: 400))
+        XCTAssertNotNil(anchor)
+        for dy: CGFloat in [-20, 20] {
+            v.fingersDown(a, b)
+            v.fingersMoved(CGPoint(x: 102, y: 400 + dy), CGPoint(x: 202, y: 400 + dy))
+            XCTAssertEqual(v.twoScroll, anchor)
+        }
+        v.fingersDown(a, b)
+        v.fingersMoved(CGPoint(x: 80, y: 400), CGPoint(x: 180, y: 400))
+        XCTAssertNil(v.twoScroll)
+        v.zoomForTesting(1.5)
+        v.fingersDown(a, b)
+        v.fingersMoved(CGPoint(x: 100, y: 380), CGPoint(x: 200, y: 380))
+        XCTAssertNil(v.twoScroll)
+    }
+
     func testZoomedInSidewaysMovesThePicture() {
         XCTAssertEqual(ScreenDrag.decide(along: 12, across: 0, wide: true, zoomed: true), .movePicture)
         XCTAssertEqual(ScreenDrag.decide(along: -12, across: 5, wide: true, zoomed: true), .movePicture)
@@ -205,11 +243,6 @@ final class TailscaleAddressTests: XCTestCase {
     }
 
     @MainActor func testAScreenThatChangesShapeStartsFromTheWhole() {
-        func picture(_ w: Int, _ h: Int) -> Picture {
-            let c = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
-                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
-            return Picture(c.makeImage()!)
-        }
         let v = RemoteScreenUIView(frame: CGRect(x: 0, y: 0, width: 402, height: 709))
         v.mode = .reflow
         var shown: CGFloat = 0
@@ -233,4 +266,10 @@ final class TailscaleAddressTests: XCTestCase {
         XCTAssertEqual(WideFill.height(width: 820, screen: CGSize(width: 390, height: 780)), 1200, accuracy: 0.1)
         XCTAssertEqual(WideFill.height(width: 820, screen: CGSize(width: 768, height: 960)), 1025, accuracy: 0.1) // a tablet: all of it
     }
+}
+
+private func picture(_ w: Int, _ h: Int) -> Picture {
+    let c = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    return Picture(c.makeImage()!)
 }

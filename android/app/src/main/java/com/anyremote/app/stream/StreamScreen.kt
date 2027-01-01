@@ -2090,7 +2090,7 @@ private fun ColumnScope.StreamPane(
         controlMode == ControlMode.MOUSE ||
             (controlMode == ControlMode.JOYSTICK && joystickAction.usesTrackpadScreen)
         )
-    val showCursor = cursor != null && (controlMode == ControlMode.MOUSE || controlMode == ControlMode.JOYSTICK)
+    val showCursor = cursor != null && controlMode.scrollsAtCursor
     // How far a finger held down may stray before that is a drag: a hand isn't quite still.
     val dragSlop = with(density) { 12.dp.toPx() }
     // Like the iPhone's: a tap clicks; a long press right-clicks or, moved, drags (selects text, moves
@@ -2106,7 +2106,7 @@ private fun ColumnScope.StreamPane(
         offset = next.offset
     }
 
-    val touchGestures = Modifier.pointerInput(target.windowId, input, pointerOn) {
+    val touchGestures = Modifier.pointerInput(target.windowId, input, pointerOn, showCursor) {
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false)
             if (down.isConsumed) return@awaitEachGesture // a control over the picture
@@ -2165,8 +2165,16 @@ private fun ColumnScope.StreamPane(
                     two.feed(pressed)
                     val pan = two.pan
                     if (two.kind != was) {
-                        val fits = base.width * scale <= boxSize.width + 1 && base.height * scale <= boxSize.height + 1
-                        scrollAt = if (two.kind == TwoFingers.Kind.SCROLL && fits) relative(two.middle) else null
+                        val scroll = two.scrolls(
+                            wide = base.width * scale > boxSize.width + 1,
+                            tall = base.height * scale > boxSize.height + 1,
+                            pointer = showCursor,
+                        )
+                        scrollAt = when {
+                            !scroll -> null
+                            showCursor -> cursor?.value
+                            else -> relative(two.middle)
+                        }
                     }
                     val at = scrollAt
                     if (at != null) {
@@ -2227,7 +2235,7 @@ private fun ColumnScope.StreamPane(
     }
     // 鼠标, worked like a trackpad (the iPhone's too): one finger moves the cursor, a tap clicks at
     // it, a two-finger tap right-clicks, a long press right-clicks or, moved, drags from the cursor;
-    // two fingers scroll at the cursor or move the magnified picture, as on iOS.
+    // two fingers scroll at the cursor at any zoom, as on iOS.
     val pointerGestures = Modifier.pointerInput(target.windowId, input, pointerOn) {
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false)
@@ -2279,7 +2287,7 @@ private fun ColumnScope.StreamPane(
                     val touches = fingers?.takeIf { it.holds(pressed) } ?: TwoTouches(pressed, density.density).also { fingers = it }
                     touches.feed(pressed)
                     val pan = touches.pan
-                    if (touches.kind == TwoFingers.Kind.SCROLL && scale <= 1.01f) {
+                    if (touches.scrolls(pointer = true)) {
                         // Two fingers scroll where the cursor is, as on a trackpad.
                         val d = touches.along(pan) * pointsPerPixel()
                         cursor?.value?.let { input.scroll(it, d.x, d.y) }
@@ -2663,6 +2671,8 @@ internal class TwoTouches(pressed: List<PointerInputChange>, private val density
     /// Between the two, where they came down.
     val middle = (pressed[0].position + pressed[1].position) / 2f
     val kind get() = rule.kind
+    fun scrolls(wide: Boolean = false, tall: Boolean = false, pointer: Boolean = false) =
+        rule.scrolls(wide, tall, pointer)
     var focus = middle
         private set
     var pan = Offset.Zero

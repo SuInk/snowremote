@@ -7,7 +7,7 @@ import UIKit
 ///   tap — click (quick repeats double- and triple-click); long press, or a tap with two fingers —
 ///   right click; long press then move — drag (select text, move things); one finger — scroll the
 ///   window, or sideways, when the picture is wider than the screen, move across it (ScreenDrag);
-///   pinch — zoom; two fingers — move around a picture larger than the screen, else scroll.
+///   pinch — zoom; two fingers — pan where the picture overflows, otherwise scroll.
 final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
     var mode: PortraitMode = .fitWidth { didSet { if mode != oldValue { resetView() } } }
     /// 显示方向: turned a quarter clockwise, while the space for it is upright.
@@ -760,7 +760,7 @@ final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
     /// What the two fingers now down do, and where they came down.
     private(set) var two = TwoFingers()
     private var twoFrom: (middle: CGPoint, apart: CGFloat)?
-    private var twoScroll: CGPoint? // the point of the window they scroll at
+    private(set) var twoScroll: CGPoint? // the point of the window they scroll at
 
     private static func measure(_ a: CGPoint, _ b: CGPoint) -> (middle: CGPoint, apart: CGFloat) {
         (CGPoint(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2), hypot(a.x - b.x, a.y - b.y))
@@ -779,11 +779,16 @@ final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
         guard two.kind != was else { return }
         twoScroll = nil
         guard two.kind == .move else { return }
-        // Nothing of the picture is off the screen (or they are a trackpad's): they scroll.
+        // All joystick layouts show a cursor, even when one finger taps directly.
+        if let cursor {
+            twoScroll = cursor
+            return
+        }
+        // A wide browser window can pan sideways but still needs vertical page scrolling.
         let r = shownRect()
-        if pointer {
-            if zoom <= 1.01 { twoScroll = cursor }
-        } else if r.width <= bounds.width + 1, r.height <= bounds.height + 1 {
+        let canPanX = two.sideways && r.width > bounds.width + 1
+        let canPanY = two.upDown && r.height > bounds.height + 1
+        if !canPanX && !canPanY {
             twoScroll = windowPoint(from.middle)
         }
     }
