@@ -15,6 +15,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 SOURCE = "SuInk/anyremote-releases"
 DEST = "SuInk/snowremote"
+STABLE_TAG = r"v(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2}"
 UPDATE_TAG = "desktop-updates"
 ROOT = Path(__file__).resolve().parents[1]
 PLATFORMS = ("darwin", "windows", "linux")
@@ -22,7 +23,7 @@ ARCHES = ("amd64", "arm64")
 
 
 def version(tag):
-    if not re.fullmatch(r"v(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2}", tag):
+    if not re.fullmatch(STABLE_TAG, tag):
         raise ValueError(f"Expected a stable version, got {tag!r}")
     return tuple(map(int, tag[1:].split(".")))
 
@@ -185,6 +186,20 @@ def gh(*args):
 
 def latest(repo):
     return json.loads(gh("api", f"repos/{repo}/releases/latest"))
+
+
+def prune_canaries(stable_tag):
+    stable = version(stable_tag)
+    releases = json.loads(gh("release", "list", "--repo", DEST, "--limit", "1000",
+                             "--exclude-drafts", "--json", "tagName,isPrerelease"))
+    for release in releases:
+        tag = release["tagName"]
+        match = re.fullmatch(rf"({STABLE_TAG})-canary\.(?:0|[1-9][0-9]*)", tag)
+        if not release["isPrerelease"] or not match:
+            continue
+        if version(match[1]) <= stable:
+            print(f"Removing {tag} superseded by {stable_tag}")
+            gh("release", "delete", tag, "--repo", DEST, "--cleanup-tag", "--yes")
 
 
 def publish_updates(directory):
@@ -364,6 +379,8 @@ def main():
     dest = latest(DEST)
     if not args.verify and not args.assets and not needs_sync(tag, dest):
         print("Already current")
+        if args.publish and tag == dest["tag_name"]:
+            prune_canaries(tag)
         return
     with tempfile.TemporaryDirectory() as tmp:
         directory = Path(tmp)
@@ -377,6 +394,8 @@ def main():
         print(f"Verified {tag} for {DEST}")
         if args.publish:
             publish(directory, release)
+            if latest(DEST)["tag_name"] == tag:
+                prune_canaries(tag)
 
 
 if __name__ == "__main__":
