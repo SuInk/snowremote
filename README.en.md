@@ -26,7 +26,7 @@ When Claude Code or Codex pauses for approval, pick up the same session on your 
 </p>
 
 > [!IMPORTANT]
-> **Upgrading from AnyRemote?** Keep your existing app data and install directly over the old version—do not sign out, uninstall, or clear config first. Existing device trust and settings migrate automatically.
+> **Upgrading from AnyRemote?** Keep your existing app data and install directly over the old version—do not sign out, uninstall, or clear config first. Existing device trust and settings migrate automatically; **once the upgrade is complete and verified, remember to uninstall the old AnyRemote app**.
 
 ## Connect in Three Minutes
 
