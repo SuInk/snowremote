@@ -181,83 +181,91 @@ func (a *App) adminConsoleURL() string {
 	return strings.TrimRight(a.accountService(), "/") + p
 }
 
-// renderAccountsPrefs is 账号, as on the phones: whether this computer can be reached from outside, the
-// Tailscale account, and the AnyRemote one, which nobody needs beside it.
+// renderAccountsPrefs is 设备互联, matching mobile's calm hierarchy: SnowRemote & Tailscale accounts
+// grouped in one card at the top, followed by linked devices, other networks, and local permissions.
 func (a *App) renderAccountsPrefs(c *ui.Context) {
 	t := c.Theme()
-	if !a.settings.HostOff {
-		on := a.tailnetSignedIn() || (a.group != nil && a.group.State().Connected && a.grouped())
-		groupedCard(c, func() {
+	a.freshenAccount()
+	a.followTailnetLogin(c, a.tn.status)
+	tx, tailnetOK := a.tailnetAccount()
+
+	var accountRows []func(*ui.Context)
+	accountRows = append(accountRows, func(c *ui.Context) {
+		if !a.signedIn() {
 			ui.Row(c).FillWidth().MinHeight(56).Padding(10, 16).Gap(12).AlignItems(ui.Center).Children(func() {
-				title, sub, col := tr("在外面还连不上这台电脑"), tr("请检查两端的 Tailscale 连接"), t.TextMuted
-				sym, ic := "wifi", svgNetwork
-				if on {
-					title, sub, col = tr("在外面也能连上这台电脑"), tr("请在手机上选择这台电脑"), t.Success
-					sym, ic = "checkmark", svgCheck
-					if n := len(onlinePeers(a.tn.status)); n > 0 {
-						sub = fmt.Sprintf(tr("%d 台设备在线"), n)
-					}
-				}
-				ui.Box(c).Size(32, 32).Radius(16).Shrink(0).Center().Background(col.Alpha(0.18)).Children(func() {
-					sf(c, sym, ic, 14).Color(col)
+				ui.Box(c).Size(32, 32).Radius(16).Shrink(0).Center().Background(t.Text.Alpha(0.08)).Children(func() {
+					sf(c, "person.crop.circle", svgUser, 17).Color(t.Text.Alpha(0.72))
 				})
 				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-					ui.Text(c, title).FontSize(13.5).FontWeight(600)
-					ui.Text(c, sub).FontSize(11.5).TextColor(t.TextMuted)
+					ui.Text(c, tr("登录 SnowRemote")).FontSize(13).FontWeight(600).SingleLine()
+					ui.Text(c, tr("同一账号设备自动互信；跨网搭配内置 Tailscale")).FontSize(11.5).TextColor(t.TextMuted)
 				})
+				if macButton(c.Key("tailnet-anyremote"), tr("登录…"), true).Clicked() {
+					a.openSignIn()
+				}
+			})
+			return
+		}
+		name := firstNonEmpty(a.accountName(), a.settings.AccountUser, tr("SnowRemote 账号"))
+		b := ui.ButtonBase(c.Key("prefs-anyremote")).FillWidth().MinHeight(52).Padding(8, 16).Gap(12).
+			AlignItems(ui.Center).Label(name).FocusRing(false)
+		if b.Hovered() {
+			b.Background(t.Text.Alpha(0.04))
+		}
+		b.Children(func() {
+			a.accountAvatar(c, 32)
+			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+				ui.Text(c, name).FontSize(13).FontWeight(500).SingleLine()
+				ui.Text(c, a.accountWays()).FontSize(11.5).TextColor(t.TextMuted).SingleLine()
+			})
+			sf(c, "chevron.right", svgChevronRight, 11).Color(t.TextMuted)
+		})
+		if b.Clicked() {
+			a.openAccountPage()
+		}
+	})
+	switch {
+	case tailnetOK:
+		accountRows = append(accountRows, func(c *ui.Context) { a.tailnetAccountRow(c, tx) })
+	case a.tn.adding:
+		accountRows = append(accountRows, func(c *ui.Context) {
+			sub := firstNonEmpty(a.tailnetTrouble(), tr("请在浏览器里完成登录…"))
+			macSettingRow(c, tr("正在登录"), sub, func() {
+				if macButton(c.Key("tailnet-add-cancel"), tr("取消"), false).Clicked() {
+					a.changeTailnet("cancel", "")
+				}
 			})
 		})
-	}
-	a.freshenAccount()
-	prefsSection(c, tr("SnowRemote 账号"), func() {
-		ui.Column(c).FillWidth().Gap(6).Children(func() {
-			groupedCard(c, func() {
-				if !a.signedIn() {
-					ui.Row(c).FillWidth().MinHeight(56).Padding(10, 16).Gap(12).AlignItems(ui.Center).Children(func() {
-						ui.Box(c).Size(32, 32).Radius(16).Shrink(0).Center().Background(t.Text.Alpha(0.08)).Children(func() {
-							sf(c, "person.crop.circle", svgUser, 17).Color(t.Text.Alpha(0.72))
-						})
-						ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-							ui.Text(c, tr("登录 SnowRemote")).FontSize(13).FontWeight(600).SingleLine()
-							ui.Text(c, tr("同一账号设备自动互信；跨网搭配内置 Tailscale")).FontSize(11.5).TextColor(t.TextMuted)
-						})
-						if macButton(c.Key("tailnet-anyremote"), tr("登录…"), true).Clicked() {
-							a.openSignIn()
-						}
-					})
-					return
-				}
-				name := firstNonEmpty(a.accountName(), a.settings.AccountUser, tr("SnowRemote 账号"))
-				b := ui.ButtonBase(c.Key("prefs-anyremote")).FillWidth().MinHeight(52).Padding(8, 16).Gap(12).
-					AlignItems(ui.Center).Label(name).FocusRing(false)
-				if b.Hovered() {
-					b.Background(t.Text.Alpha(0.04))
-				}
-				b.Children(func() {
-					a.accountAvatar(c, 32)
-					ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-						ui.Text(c, name).FontSize(13).FontWeight(500).SingleLine()
-						ui.Text(c, a.accountWays()).FontSize(11.5).TextColor(t.TextMuted).SingleLine()
-					})
-					sf(c, "chevron.right", svgChevronRight, 11).Color(t.TextMuted)
+	default:
+		accountRows = append(accountRows, func(c *ui.Context) {
+			ui.Row(c).FillWidth().MinHeight(56).Padding(10, 16).Gap(12).AlignItems(ui.Center).Children(func() {
+				ui.Box(c).Size(32, 32).Radius(16).Shrink(0).Center().Background(t.Text.Alpha(0.08)).Children(func() {
+					sf(c, "globe", svgNetwork, 16).Color(t.Text.Alpha(0.72))
 				})
-				if b.Clicked() {
-					a.openAccountPage()
+				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+					ui.Text(c, tr("登录 Tailscale")).FontSize(13).FontWeight(600).SingleLine()
+					ui.Text(c, tr("应用内置节点，无需安装 Tailscale 客户端")).FontSize(11.5).TextColor(t.TextMuted)
+				})
+				if macButton(c.Key("tailnet-add"), tr("登录…"), a.signedIn()).Clicked() {
+					a.changeTailnet("add", "")
 				}
 			})
-			if a.signedIn() {
-				ui.Text(c, tr("SnowRemote 账号用于设备自动互信；跨网连接请搭配内置 Tailscale。")).FontSize(12).TextColor(t.TextMuted).Padding(0, 2)
+		}, func(c *ui.Context) {
+			if prefsLinkRow(c, "tailnet-own", tr("用自建服务器"), tr("自己用 Headscale 搭的")) {
+				a.prefsSub = "tailnet-add"
 			}
 		})
-	})
-	a.renderTailnetSummary(c)
+	}
 	if u := a.adminConsoleURL(); u != "" {
-		prefsRows(c, func(c *ui.Context) {
+		accountRows = append(accountRows, func(c *ui.Context) {
 			if prefsLinkRow(c, "prefs-admin", tr("管理后台"), tr("在浏览器里打开")) {
 				c.OpenURL(u)
 			}
 		})
 	}
+	prefsSection(c, tr("账号"), func() {
+		prefsRows(c, accountRows...)
+	})
 	if a.group != nil {
 		a.renderDeviceGroup(c)
 	}
