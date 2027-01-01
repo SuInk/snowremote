@@ -29,16 +29,8 @@ var (
 )
 
 const (
-	fitEvery = 200 * time.Millisecond
-	// The windows stay as they are this long after the phone's stream ended, for it may be back at
-	// once; longer when it only went to its background.
-	fitStay     = 5 * time.Second
-	fitStayAway = 60 * time.Second
-	// A turned display stays longer, as turning takes a while and blanks it; but goes back as soon
-	// as someone there uses the mouse or the keyboard.
-	turnStay     = time.Minute
-	turnStayAway = 5 * time.Minute
-	stayCheck    = 500 * time.Millisecond
+	fitEvery  = 200 * time.Millisecond
+	stayCheck = 500 * time.Millisecond
 	// A window that keeps making itself large is let be after so many tries.
 	fitTries = 5
 )
@@ -65,15 +57,15 @@ type fitWindow struct {
 }
 
 type phoneFit struct {
-	mu      sync.Mutex
-	owner   *winStreamCtrl // the stream that shows it
-	display uint32
-	width   int
-	height  int
-	last    time.Time
-	moved   map[uintptr]*fitWindow
-	goHome  *time.Timer
-	stay    time.Duration
+	mu           sync.Mutex
+	owner        *winStreamCtrl // the stream that shows it
+	display      uint32
+	width        int
+	height       int
+	last         time.Time
+	moved        map[uintptr]*fitWindow
+	goHome       *time.Timer
+	restoreOnEnd bool
 
 	turned *turnedScreen // the display that is shown whole
 	vdd    *vddScreen    // optional MttVDD virtual display used instead of turning the physical screen
@@ -92,7 +84,7 @@ func (f *phoneFit) begin(owner *winStreamCtrl, display uint32, width, height int
 		f.goHome.Stop()
 		f.goHome = nil
 	}
-	f.owner, f.display, f.width, f.height, f.stay = owner, display, width, height, fitStay
+	f.owner, f.display, f.width, f.height, f.restoreOnEnd = owner, display, width, height, false
 	pw, ph := FitScreenSize(width, height, exact)
 	if !f.useVDD(pw, ph) {
 		f.turn(min(pw, ph))
@@ -100,8 +92,8 @@ func (f *phoneFit) begin(owner *winStreamCtrl, display uint32, width, height int
 	f.step(true)
 }
 
-// end is the stream's end: the windows go back a little later, unless another begins.
-func (f *phoneFit) end(owner *winStreamCtrl) {
+// Wait for a reconnect only when the stream ended unexpectedly or is restarting.
+func (f *phoneFit) end(owner *winStreamCtrl, explicit bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.owner != owner {
@@ -109,11 +101,11 @@ func (f *phoneFit) end(owner *winStreamCtrl) {
 	}
 	f.owner = nil
 	fitShown.Store(nil)
-	if f.stay == 0 {
+	if explicit || f.restoreOnEnd {
 		f.putBack()
 		return
 	}
-	f.wait(f.stay)
+	f.wait()
 }
 
 // asIs is the start of a stream that shows a display as it is: one still turned for a phone goes back.
@@ -126,7 +118,7 @@ func (f *phoneFit) asIs() {
 	if f.owner == nil {
 		f.putBack()
 	} else {
-		f.stay = 0 // once that phone's stream ends, which may be a moment from now
+		f.restoreOnEnd = true // once that phone's stream ends, which may be a moment from now
 	}
 }
 
@@ -136,24 +128,9 @@ func (f *phoneFit) holds() bool {
 	return f.turned != nil || f.vdd != nil
 }
 
-func (f *phoneFit) wait(d time.Duration) {
-	if f.goHome != nil {
-		f.goHome.Stop()
-	}
-	if f.turned == nil {
-		f.goHome = time.AfterFunc(d, func() {
-			f.mu.Lock()
-			defer f.mu.Unlock()
-			if f.owner == nil {
-				f.putBack()
-			}
-		})
-		return
-	}
-	until, used := time.Now().Add(max(d, turnStay)), uint32(0)
-	if d >= fitStayAway {
-		until = time.Now().Add(turnStayAway)
-	}
+func (f *phoneFit) wait() {
+	// Take the baseline now so input before the first tick is not lost.
+	until, used := time.Now().Add(displayReconnectGrace), lastInput()
 	var again *time.Timer
 	again = time.AfterFunc(stayCheck, func() {
 		f.mu.Lock()
@@ -161,11 +138,7 @@ func (f *phoneFit) wait(d time.Duration) {
 		if f.owner != nil || f.goHome != again {
 			return
 		}
-		at := lastInput()
-		if used == 0 {
-			used = at // the phone's own last touch
-		}
-		if at != used || time.Now().After(until) {
+		if lastInput() != used || time.Now().After(until) {
 			f.putBack()
 			return
 		}
@@ -265,16 +238,6 @@ func (f *phoneFit) remember(h uintptr) *fitWindow {
 	}
 	f.moved[h] = w
 	return w
-}
-
-// away keeps the windows for longer: the phone only went to its background.
-func (f *phoneFit) away() {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.stay = fitStayAway
-	if f.owner == nil && f.goHome != nil && (len(f.moved) > 0 || f.turned != nil || f.vdd != nil) {
-		f.wait(fitStayAway)
-	}
 }
 
 // settle puts everything back now: the app ends.
@@ -556,9 +519,6 @@ func monitorIndex(id uint32, n int) int {
 	}
 	return 0
 }
-
-// PhoneScreenAway keeps the windows in the phone's part a while longer once its stream ends.
-func (p *winProvider) PhoneScreenAway() { winFit.away() }
 
 // SettleDisplays puts the windows moved for a phone back. Mains call it last.
 func SettleDisplays() { winFit.settle() }

@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/jezek/xgb"
+	"github.com/jezek/xgb/screensaver"
 	"github.com/jezek/xgb/shm"
 	"github.com/jezek/xgb/xfixes"
 	"github.com/jezek/xgb/xproto"
@@ -252,6 +253,7 @@ type x11Session struct {
 	lay    pixelLayout
 
 	hasShm, hasXTest, hasXFixes, hasRandR bool
+	hasScreenSaver                        bool
 	xwayland                              bool
 
 	atomMu sync.Mutex
@@ -324,6 +326,7 @@ func openX11(display string) (*x11Session, error) {
 			s.hasXFixes = true
 		}
 	}
+	s.hasScreenSaver = screensaver.Init(c) == nil
 	s.initRandR()
 	s.keymapDirty.Store(true)
 	go s.drainEvents()

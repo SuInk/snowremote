@@ -710,7 +710,7 @@ final class WindowStreamSession: NSObject, SCStreamOutput, SCStreamDelegate, @un
         update(maxFPS: f, maxWidth: w, quality: q, showCursor: c)
     }
 
-    func stop() {
+    func stop(restoreNow: Bool = false) {
         lock.lock()
         if stopped {
             lock.unlock()
@@ -722,7 +722,7 @@ final class WindowStreamSession: NSObject, SCStreamOutput, SCStreamDelegate, @un
         let phone = captureDisplay != nil
         lock.unlock()
         s?.stopCapture(completionHandler: nil)
-        if phone { PhoneScreen.shared.release() }
+        if phone { PhoneScreen.shared.release(restoreNow: restoreNow) }
         encodeQueue.async { [encoder] in encoder.invalidate() }
     }
 
@@ -1284,8 +1284,8 @@ private var nextSessionHandle: UInt64 = 1
 ///
 /// It goes away by itself with this process (WindowServer removes a process's virtual screens, and
 /// the mirroring is set up for this app only), so neither a crash nor a quit leaves the Mac's
-/// screens changed. After its stream it stays for half an hour, so that coming back finds everything
-/// in place, unless somebody uses the Mac itself, which gets its own screen back (watchIdle).
+/// screens changed. Explicit stops restore immediately. A lost stream gets up to ten seconds
+/// to reconnect, unless somebody uses the Mac itself (watchIdle).
 ///
 /// It has the phone's shape whatever app is in front. A window that won't go that narrow hangs over
 /// its right side, and scrolling sideways slides it (slide).
@@ -1401,20 +1401,20 @@ final class PhoneScreen: @unchecked Sendable {
         return true
     }
 
-    /// One stream is done with the screen: once none uses it, it stays for a while.
-    func release() {
+    /// Only the last viewer can release the shared display.
+    func release(restoreNow: Bool = false) {
         lock.lock()
         users = max(0, users - 1)
         let gen = generation
         let idle = users == 0
         lock.unlock()
-        if idle { watchIdle(gen, since: ProcessInfo.processInfo.systemUptime) }
+        if idle { watchIdle(gen, since: ProcessInfo.processInfo.systemUptime, restoreNow: restoreNow) }
     }
 
     /// Looks, while no stream uses the screen, whether it is time to let it go (phoneScreenGoes).
     /// Uptime, which stands still while the Mac sleeps, rather than the time of day.
-    private func watchIdle(_ gen: Int, since: Double) {
-        queue.asyncAfter(deadline: .now() + 0.5) { [self] in
+    private func watchIdle(_ gen: Int, since: Double, restoreNow: Bool, retry: Bool = false) {
+        queue.asyncAfter(deadline: .now() + (restoreNow && !retry ? 0 : 0.5)) { [self] in
             lock.lock()
             defer { lock.unlock() }
             guard users == 0, generation == gen, display != nil else { return }
@@ -1423,10 +1423,10 @@ final class PhoneScreen: @unchecked Sendable {
             sessionsLock.unlock()
             let now = ProcessInfo.processInfo.systemUptime
             let asleep = CGDisplayIsAsleep(CGMainDisplayID()) != 0
-            if phoneScreenGoes(idle: now - since, usedAgo: LocalUse.secondsAgo(), window: window, asleep: asleep) {
+            if phoneScreenGoes(idle: now - since, usedAgo: LocalUse.secondsAgo(), window: window, asleep: asleep, restoreNow: restoreNow) {
                 teardownLocked()
             } else {
-                watchIdle(gen, since: since)
+                watchIdle(gen, since: since, restoreNow: restoreNow, retry: true)
             }
         }
     }
@@ -2149,11 +2149,11 @@ func phoneSlidX(_ frame: CGRect, by dx: CGFloat, on screen: CGRect) -> CGFloat {
 
 /// Whether a phone's screen no stream has used for idle seconds goes now. usedAgo: how long ago
 /// somebody used the Mac itself; window: a single window is being watched, which wants the Mac's own
-/// screen. A few seconds it stays in any case: a reconnect or a new setting starts the stream again.
+/// screen. Allow a brief reconnect or a settings change unless the user explicitly stopped.
 /// Never while the display is asleep, when macOS puts off such changes: once it is woken.
-func phoneScreenGoes(idle: Double, usedAgo: Double, window: Bool, asleep: Bool) -> Bool {
-    guard idle >= 5, !asleep else { return false }
-    return window || idle >= 30 * 60 || usedAgo < idle - 1 // the second: the last of the phone's own input
+func phoneScreenGoes(idle: Double, usedAgo: Double, window: Bool, asleep: Bool, restoreNow: Bool) -> Bool {
+    guard !asleep else { return false }
+    return restoreNow || idle >= 10 || (window && idle >= 5) || usedAgo < idle
 }
 
 /// When somebody last used this Mac's own mouse or keyboard.
@@ -2171,7 +2171,8 @@ enum LocalUse {
     /// Infinity when the last input was another device's.
     static func secondsAgo() -> Double {
         guard let any = CGEventType(rawValue: ~0) else { return .infinity } // kCGAnyInputEventType
-        let ago = CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: any)
+        // HID state can report uptime even while the user is typing on this Mac.
+        let ago = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: any)
         lock.lock()
         defer { lock.unlock() }
         return ProcessInfo.processInfo.systemUptime - ago > injectedAt + 1 ? ago : .infinity
@@ -3802,10 +3803,19 @@ public func ar_stream_fit(_ handle: UInt64, _ w: Int32, _ h: Int32) -> Int32 {
 
 @_cdecl("ar_stream_stop")
 public func ar_stream_stop(_ handle: UInt64) {
+    stopCapture(handle, restoreNow: false)
+}
+
+@_cdecl("ar_stream_stop_now")
+public func ar_stream_stop_now(_ handle: UInt64) {
+    stopCapture(handle, restoreNow: true)
+}
+
+private func stopCapture(_ handle: UInt64, restoreNow: Bool) {
     sessionsLock.lock()
     let sess = sessions.removeValue(forKey: handle)
     sessionsLock.unlock()
-    sess?.stop()
+    sess?.stop(restoreNow: restoreNow)
 }
 
 @_cdecl("ar_stream_poll_frame")

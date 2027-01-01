@@ -46,3 +46,25 @@ Modeline "600x1296_60.00"   64.50  600 640 704 808  1296 1299 1309 1342 -hsync +
 		t.Fatalf("unexpected modeline tokens: %v", got)
 	}
 }
+
+func TestX11RestoreOwnership(t *testing.T) {
+	// Never run xrandr on the test machine.
+	t.Setenv("PATH", t.TempDir())
+	p := &linuxProvider{}
+	old, next := &x11StreamCtrl{}, &x11StreamCtrl{}
+	x := &x11Session{}
+	p.fit.owner, p.fit.output = old, "Fake-1"
+	p.endDisplayFit(old, x, false)
+	if p.fit.pending == nil || p.fit.output == "" {
+		t.Fatal("lost the fitted mode before reconnect")
+	}
+	p.beginDisplayFit(next, StreamOptions{FitWidth: 393, FitHeight: 852})
+	p.endDisplayFit(old, x, true)
+	if p.fit.owner != next || p.fit.pending != nil || p.fit.output == "" {
+		t.Fatal("previous stream affected the new viewer")
+	}
+	p.endDisplayFit(next, x, true)
+	if p.fit.pending != nil || p.fit.output != "" || p.fit.owner != nil {
+		t.Fatal("explicit stop did not clear the fitted display")
+	}
+}

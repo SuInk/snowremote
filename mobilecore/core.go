@@ -446,7 +446,7 @@ func (c *Core) Disconnect() {
 		cancel()
 	}
 	if cli != nil {
-		_ = cli.Close()
+		cli.Disconnect()
 	}
 	c.setState(StateEvent{Phase: PhaseIdle})
 }
@@ -1480,8 +1480,7 @@ func (c *Core) StopStream() {
 	}
 }
 
-// StopStreamAway stops the picture as the app goes to the background: the computer keeps its
-// phone-shaped screen a while longer, for coming back to.
+// StopStreamAway stops the picture in the background. Older hosts may keep the display longer.
 func (c *Core) StopStreamAway() {
 	if cli := c.watchPictures(false); cli != nil {
 		_ = cli.StopStreamsAway()

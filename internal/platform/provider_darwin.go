@@ -59,6 +59,7 @@ type darwinProvider struct {
 	streamStart         func(windowID uint32, maxFPS, maxWidth, quality, showCursor int32) uint64
 	streamUpdate        func(handle uint64, maxFPS, maxWidth, quality, showCursor int32)
 	streamStop          func(handle uint64)
+	streamStopNow       func(handle uint64)
 	streamPollFrame     func(handle uint64, afterSeq uint64, outSeq *uint64, outW *uint32, outH *uint32, outTs *uint64, outLen *int32) uintptr
 	streamSetBoost      func(handle uint64, on int32)
 	phoneScreenHz       func(hz int32)
@@ -141,6 +142,9 @@ func NewProvider() (Provider, error) {
 	purego.RegisterLibFunc(&p.streamSetBoost, cachedLib, "ar_stream_set_boost")
 	purego.RegisterLibFunc(&p.phoneScreenHz, cachedLib, "ar_phone_screen_hz")
 	purego.RegisterLibFunc(&p.streamStop, cachedLib, "ar_stream_stop")
+	if _, err := purego.Dlsym(cachedLib, "ar_stream_stop_now"); err == nil {
+		purego.RegisterLibFunc(&p.streamStopNow, cachedLib, "ar_stream_stop_now")
+	}
 	purego.RegisterLibFunc(&p.streamPollFrame, cachedLib, "ar_stream_poll_frame")
 	purego.RegisterLibFunc(&p.streamStart2, cachedLib, "ar_stream_start2")
 	purego.RegisterLibFunc(&p.streamStart3, cachedLib, "ar_stream_start3")
@@ -696,11 +700,15 @@ type darwinStreamCtrl struct {
 
 func (c *darwinStreamCtrl) CaptureDone() <-chan struct{} { return c.done }
 
-func (c *darwinStreamCtrl) stop() {
+func (c *darwinStreamCtrl) stop(ctx context.Context) {
 	c.fitMu.Lock()
 	defer c.fitMu.Unlock()
+	stop := c.prov.streamStop
+	if c.phone && context.Cause(ctx) == ErrViewerStopped && c.prov.streamStopNow != nil {
+		stop = c.prov.streamStopNow
+	}
 	c.phone = false // ignore any late reshape of this screen
-	c.prov.streamStop(c.handle)
+	stop(c.handle)
 	close(c.done)
 }
 
@@ -851,7 +859,7 @@ func (p *darwinProvider) StartWindowStream(ctx context.Context, opts StreamOptio
 		prov: p, handle: handle, fps: liveFPS, phone: phone, done: make(chan struct{}),
 	}
 	go func() {
-		defer ctrl.stop()
+		defer ctrl.stop(ctx)
 		var lastSeq uint64
 		// Poll at 4ms (~250Hz) so new 60fps SCStream frames are picked up within ~2ms of arrival!
 		ticker := time.NewTicker(4 * time.Millisecond)

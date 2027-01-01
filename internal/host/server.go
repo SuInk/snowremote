@@ -1371,10 +1371,11 @@ type clientConn struct {
 	closed      chan struct{}
 	closeOne    sync.Once
 
-	resizeMu     sync.Mutex // held while a window is sized for the device, or given its size back
-	streamOpMu   sync.Mutex // the device's stream requests waiting their turn (queueStreamOp)
-	streamOps    []streamOp
-	streamOpBusy bool
+	resizeMu       sync.Mutex // held while a window is sized for the device, or given its size back
+	streamOpMu     sync.Mutex // the device's stream requests waiting their turn (queueStreamOp)
+	streamOps      []streamOp
+	streamOpBusy   bool
+	restoreOnClose atomic.Bool // a stop can be queued when the viewer closes its socket
 
 	// Priority async writer: ctrlOut (JSON/PTY) always preempts frameOut (1-slot overwrite video)
 	ctrlOut       chan []byte
@@ -2102,6 +2103,7 @@ func (c *clientConn) dispatch(env protocol.Envelope) {
 		if json.Unmarshal(env.Payload, &req) != nil {
 			return
 		}
+		c.restoreOnClose.Store(false)
 		c.queueStreamOp(streamOp{starts: true, replaces: !req.Add, run: func() { c.startStream(req, env.RequestID) }})
 
 	case protocol.MsgUpdateWindowStream:
@@ -2116,12 +2118,12 @@ func (c *clientConn) dispatch(env protocol.Envelope) {
 		_ = json.Unmarshal(env.Payload, &req)
 		if req.WindowID != 0 {
 			// One pane of a split screen closed.
-			c.queueStreamOp(streamOp{run: func() { c.stopWindowStream(req.WindowID) }})
+			c.queueStreamOp(streamOp{run: func() { c.stopWindowStream(req.WindowID, platform.ErrViewerStopped) }})
 		} else {
-			if a, ok := c.srv.plat.(platform.PhoneScreenAwayer); ok && req.Away {
-				go a.PhoneScreenAway() // it may wait for a screen being made
-			}
-			c.queueStreamOp(streamOp{replaces: true, run: c.stopStream})
+			// Leaving the desktop (including backgrounding the app) releases it.
+			// Only an interrupted connection or internal capture restart needs a grace period.
+			c.restoreOnClose.Store(true)
+			c.queueStreamOp(streamOp{replaces: true, run: func() { c.stopStream(platform.ErrViewerStopped) }})
 			c.restoring(0, func() { c.srv.restoreWindowsOwnedBy(c) })
 		}
 
@@ -2434,9 +2436,9 @@ func (c *clientConn) updateStream(req protocol.StartWindowStreamRequest) {
 
 func (c *clientConn) startStream(req protocol.StartWindowStreamRequest, reqID string) {
 	if req.Add {
-		c.stopWindowStream(req.WindowID) // the same window again: start it afresh
+		c.stopWindowStream(req.WindowID, nil) // the same window again: start it afresh
 	} else {
-		c.stopStream()
+		c.stopStream(nil)
 	}
 
 	if c.isClosed() {
@@ -2466,7 +2468,7 @@ func (c *clientConn) startStream(req protocol.StartWindowStreamRequest, reqID st
 		c.srv.setPrivacy(c, req.Privacy, req.InteractivePrivacy)
 	}
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancelCause(context.Background())
 	ws := &winStream{winID: req.WindowID, cancel: cancel}
 	ws.showCursor.Store(req.ShowCursor)
 	c.streamMu.Lock()
@@ -2551,7 +2553,7 @@ func (c *clientConn) startStream(req protocol.StartWindowStreamRequest, reqID st
 		if ch, ok := c.srv.plat.(platform.WindowChecker); ok && !protocol.IsDisplayStream(req.WindowID) && ch.WindowGone(req.WindowID) {
 			c.tellGone(ctx, req.WindowID, true) // closed before it was picked
 		}
-		cancel()
+		cancel(nil)
 		c.streamMu.Lock()
 		if c.streams[req.WindowID] == ws {
 			delete(c.streams, req.WindowID)
@@ -2937,9 +2939,17 @@ func (c *clientConn) watchAppPopupsAndClipboard(ctx context.Context, targetWinID
 	}
 }
 
-func (c *clientConn) stopStream() {
+func (c *clientConn) stopOnClose() {
+	var cause error
+	if c.restoreOnClose.Load() {
+		cause = platform.ErrViewerStopped
+	}
+	c.stopStream(cause)
+}
+
+func (c *clientConn) stopStream(cause error) {
 	c.srv.setPrivacy(c, false, false)
-	c.stopWindowStream(0)
+	c.stopWindowStream(0, cause)
 	// Pictures of the streams that ended must not reach the next one's decoder.
 	for {
 		select {
@@ -3098,6 +3108,9 @@ func (c *clientConn) endRecord() {
 
 func (c *clientConn) closeSession(byHost bool) {
 	c.closeOne.Do(func() {
+		if byHost {
+			c.restoreOnClose.Store(true)
+		}
 		close(c.closed)
 		if byHost {
 			// Bound the wait for a busy media writer. If the encrypted notice is
@@ -3109,7 +3122,7 @@ func (c *clientConn) closeSession(byHost bool) {
 		_ = c.ws.Close()
 		c.srv.mic.release(c)
 		c.endRecord()
-		c.stopStream()
+		c.stopOnClose()
 		c.stopAudio()
 		c.closeUploads()
 		c.ports.Close()

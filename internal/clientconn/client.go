@@ -1306,7 +1306,13 @@ func (c *Client) unregisterTermSink(sessionID string) {
 	c.termMu.Unlock()
 }
 
-func (c *Client) Close() error {
+// Disconnect sends the existing stop message before closing a user-ended session.
+// Transport failures use Close so the host can retain the display for a reconnect.
+func (c *Client) Disconnect() { _ = c.closeConnection(true) }
+
+func (c *Client) Close() error { return c.closeConnection(false) }
+
+func (c *Client) closeConnection(notify bool) error {
 	if c == nil {
 		return nil
 	}
@@ -1314,7 +1320,16 @@ func (c *Client) Close() error {
 		if c.closed != nil {
 			close(c.closed)
 		}
-		// Close WebSocket socket first so any blocked ReadMessage/WriteMessage wakes in 0ms
+		// Bypass the asynchronous stream queue, which is no longer drained.
+		// Bound the wait for a stalled writer or broken network.
+		if notify && c.ws != nil && c.sec != nil {
+			cutoff := time.AfterFunc(150*time.Millisecond, func() { _ = c.ws.Close() })
+			c.writeMu.Lock()
+			env, _ := protocol.NewEnvelope(protocol.MsgStopWindowStream, "", nil)
+			_ = writeJSONEnvelope(c.sec, env)
+			c.writeMu.Unlock()
+			cutoff.Stop()
+		}
 		if c.ws != nil {
 			_ = c.ws.Close()
 		}

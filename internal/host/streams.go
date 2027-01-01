@@ -13,7 +13,7 @@ import (
 // once (split screen): each has its own capture, frame numbers and keyframe state.
 type winStream struct {
 	winID      uint32
-	cancel     context.CancelFunc
+	cancel     context.CancelCauseFunc
 	ctrl       platform.StreamController // set once the capture runs, under streamMu: read it with control
 	showCursor atomic.Bool
 
@@ -127,7 +127,7 @@ func (c *clientConn) runStreamOps() {
 		}
 		op.run()
 		if op.starts && c.isClosed() {
-			c.stopStream() // the device left while it started: close may have come too early to stop it
+			c.stopOnClose() // the device left while it started: close may have come too early to stop it
 		}
 	}
 }
@@ -188,7 +188,7 @@ func (c *clientConn) releaseUnusedCurtain() {
 }
 
 // stopWindowStream stops one window's stream (0: all of them).
-func (c *clientConn) stopWindowStream(winID uint32) {
+func (c *clientConn) stopWindowStream(winID uint32, cause error) {
 	c.streamMu.Lock()
 	var stop []*winStream
 	for id, s := range c.streams {
@@ -203,7 +203,7 @@ func (c *clientConn) stopWindowStream(winID uint32) {
 		c.releaseUnusedCurtain()
 	}
 	for _, s := range stop {
-		s.cancel()
+		s.cancel(cause)
 	}
 	// A new capture of the physical display can only undo mirroring once the old
 	// one has released its phone screen. Wait on the stream worker, outside streamMu.
