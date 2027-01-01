@@ -30,7 +30,7 @@ func TestEnglishCatalogCoversTexts(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		ast.Inspect(f, func(n ast.Node) bool {
+		ast.PreorderStack(f, nil, func(n ast.Node, stack []ast.Node) bool {
 			call, ok := n.(*ast.CallExpr)
 			if !ok || len(call.Args) != 1 {
 				return true
@@ -43,6 +43,14 @@ func TestEnglishCatalogCoversTexts(t *testing.T) {
 				return true
 			}
 			zh, _ := strconv.Unquote(lit.Value)
+			// Matching translations can still produce %!(EXTRA ...) if a plain
+			// label is formatted with a provider name (#10).
+			parent, _ := stack[len(stack)-1].(*ast.CallExpr)
+			if parent != nil && len(parent.Args) > 1 && parent.Args[0] == call {
+				if sel, ok := parent.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "Sprintf" && !verbs.MatchString(strings.ReplaceAll(zh, "%%", "")) {
+					t.Errorf("%s: Sprintf passes arguments to plain text %q", fset.Position(lit.Pos()), zh)
+				}
+			}
 			got, ok := en[zh]
 			if !ok || got == "" {
 				t.Errorf("%s: no English for %q", fset.Position(lit.Pos()), zh)

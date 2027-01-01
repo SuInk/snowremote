@@ -55,6 +55,13 @@ func TestSignInBrowserFallback(t *testing.T) {
 	tt.FailOpenURL(nil)
 	click("重新打开")
 	see("在浏览器里完成 GitHub 登录")
+	func() {
+		defer english.Store(english.Swap(true))
+		see("Finish signing in with GitHub in your browser")
+		if strings.Contains(strings.Join(tt.Texts(), " "), "%!") {
+			t.Fatal("GitHub sign-in showed a formatting error")
+		}
+	}()
 	see("复制登录链接")
 	if urls := tt.OpenedURLs(); len(urls) != 2 || urls[1] != flow.URL || a.oauth.flow != flow {
 		t.Fatal("retry must preserve the original authorization flow")
