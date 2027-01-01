@@ -15,7 +15,7 @@ Spraakinvoer voor meer dan 20 AI-tools, vastgezette goedkeuringsmeldingen en dir
 [![Go](https://img.shields.io/badge/Go-1.27.5%2B-00ADD8)](https://go.dev/)
 [![License](https://img.shields.io/badge/License-Limited%20Redistribution-informational)](./LICENSE)
 
-[Website](https://snowremote.com/en/) · [Downloaden en installeren](#downloaden-en-installeren) · [Releases](https://github.com/SuInk/snowremote/releases/latest) · [Bouwhandleiding](./docs/build.md) · [Wijzigingslog](https://snowremote.com/en/#changelog)
+[Website](https://snowremote.com/en/) · [Snel aan de slag](#snel-aan-de-slag) · [Releases](https://github.com/SuInk/snowremote/releases/latest) · [Bouwhandleiding](./docs/build.md) · [Wijzigingslog](https://snowremote.com/en/#changelog)
 
 </div>
 
@@ -24,7 +24,9 @@ Spraakinvoer voor meer dan 20 AI-tools, vastgezette goedkeuringsmeldingen en dir
   <a href="./docs/assets/phone-terminal.en.webp"><img src="./docs/assets/phone-terminal.en.webp" width="22%" alt="Claude Code-testresultaten bekijken en met spraak antwoorden op een telefoon" /></a>
 </p>
 
-## Downloaden en installeren
+## Snel aan de slag
+
+### 1. Downloaden en installeren
 
 Installeer SnowRemote zowel op de hostcomputer als op het bedienende apparaat (telefoon of tweede computer). Via onderstaande links download je direct de nieuwste stabiele versie van [GitHub Releases](https://github.com/SuInk/snowremote/releases/latest):
 
@@ -42,11 +44,7 @@ Installeer SnowRemote zowel op de hostcomputer als op het bedienende apparaat (t
 - **Linux-installatie & desktopsessies**: installeer via `sudo apt install ./snowremote-linux-*.deb` of `sudo dnf install ./snowremote-linux-*.rpm`. Ondersteunt X11; start onder Wayland de host binnen een aangemelde desktopsessie (desktopportaal op GNOME / KDE Plasma, `grim` en `wtype` op Sway). Zie de [Wayland-handleiding](./docs/wayland.md#english).
 - **iOS-sideloading**: zonder TestFlight kun je het [IPA-pakket](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-ios-arm64.ipa) ondertekenen en installeren met [AltStore](https://altstore.io/), [SideStore](https://sidestore.io/) of [Sideloadly](https://sideloadly.io/).
 
-## Verbinden in drie minuten
-
-**1. [Op beide apparaten installeren](#downloaden-en-installeren)** — Open SnowRemote op de computer die je wilt bedienen en op je telefoon of tweede computer.
-
-**2. Computer vinden & toestemming geven**
+### 2. Computer vinden & toestemming geven
 
 - **Op hetzelfde wifi-netwerk**: open het tabblad **Computers** op je telefoon en tik op de gevonden computer. Controleer of de 6-cijferige code op beide schermen overeenkomt en klik op de computer op **Toestaan**.
 - **Automatisch vertrouwen / externe netwerken**: log optioneel in op een SnowRemote-account (apparaten op hetzelfde account vertrouwen elkaar automatisch) of koppel met een koppelcode. Gebruik buiten je LAN de ingebouwde **Tailscale** (multi-account & Headscale) of **WireGuard** voor directe verbindingen zonder relay.

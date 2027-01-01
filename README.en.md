@@ -15,7 +15,7 @@ Built-in voice input for 20+ AI tools, pinned approval alerts, and agentless SSH
 [![Go](https://img.shields.io/badge/Go-1.27.5%2B-00ADD8)](https://go.dev/)
 [![License](https://img.shields.io/badge/License-Limited%20Redistribution-informational)](./LICENSE)
 
-[Website](https://snowremote.com/en/) · [Download & Install](#download--install) · [Releases](https://github.com/SuInk/snowremote/releases/latest) · [Build Guide](./docs/build.md) · [Changelog](https://snowremote.com/en/#changelog)
+[Website](https://snowremote.com/en/) · [Quick Start](#quick-start) · [Releases](https://github.com/SuInk/snowremote/releases/latest) · [Build Guide](./docs/build.md) · [Changelog](https://snowremote.com/en/#changelog)
 
 </div>
 
@@ -24,7 +24,9 @@ Built-in voice input for 20+ AI tools, pinned approval alerts, and agentless SSH
   <a href="./docs/assets/phone-terminal.en.webp"><img src="./docs/assets/phone-terminal.en.webp" width="22%" alt="Reviewing Claude Code test results and dictating a reply on a phone" /></a>
 </p>
 
-## Download & Install
+## Quick Start
+
+### 1. Download & Install
 
 Install SnowRemote on both the host computer and your controller (phone or another computer). All links below download the latest stable release directly from [GitHub Releases](https://github.com/SuInk/snowremote/releases/latest):
 
@@ -42,11 +44,7 @@ Install SnowRemote on both the host computer and your controller (phone or anoth
 - **Linux setup & desktop sessions**: Install the downloaded package via your package manager (`sudo apt install ./snowremote-linux-*.deb` or `sudo dnf install ./snowremote-linux-*.rpm`). Supports X11; on Wayland, start the host inside a logged-in desktop session—GNOME and KDE Plasma share screens via the desktop portal, while Sway requires `grim` and `wtype`. See [Wayland requirements and coverage](./docs/wayland.md#english).
 - **iOS sideloading**: When not using TestFlight, download the [IPA package](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-ios-arm64.ipa) and sign it with [AltStore](https://altstore.io/), [SideStore](https://sidestore.io/), or [Sideloadly](https://sideloadly.io/).
 
-## Connect in Three Minutes
-
-**1. [Install on both devices](#download--install)** — Open SnowRemote on the computer you want to control and on your phone or second computer.
-
-**2. Find & authorize your computer**
+### 2. Find & Authorize Your Computer
 
 - **On the same Wi-Fi**: Open the **Computers** tab on your phone and tap the discovered computer. Verify that the 6-digit confirmation code matches on both screens, then click **Allow** on the computer. Your device is remembered for future connections.
 - **Zero-prompt across devices / remote networks**: Optionally sign in to a SnowRemote account (devices on the same account trust each other automatically) or link with a pairing code. For cross-network direct connections, use built-in **Tailscale** (multi-account & Headscale supported) or **WireGuard** (direct connections, no official relay).

@@ -15,7 +15,7 @@ PC 画面をスマホに自動フィット、ピンチ拡大は不要。単一�
 [![Go](https://img.shields.io/badge/Go-1.27.5%2B-00ADD8)](https://go.dev/)
 [![License](https://img.shields.io/badge/License-Limited%20Redistribution-informational)](./LICENSE)
 
-[公式サイト](https://snowremote.com/ja/) · [ダウンロードとインストール](#ダウンロードとインストール) · [リリース](https://github.com/SuInk/snowremote/releases/latest) · [ビルドガイド](./docs/build.md) · [更新履歴](https://snowremote.com/ja/#changelog)
+[公式サイト](https://snowremote.com/ja/) · [クイックスタート](#クイックスタート) · [リリース](https://github.com/SuInk/snowremote/releases/latest) · [ビルドガイド](./docs/build.md) · [更新履歴](https://snowremote.com/ja/#changelog)
 
 </div>
 
@@ -24,7 +24,9 @@ PC 画面をスマホに自動フィット、ピンチ拡大は不要。単一�
   <a href="./docs/assets/phone-terminal.en.webp"><img src="./docs/assets/phone-terminal.en.webp" width="22%" alt="スマホで Claude Code のテスト結果を確認して音声で返信" /></a>
 </p>
 
-## ダウンロードとインストール
+## クイックスタート
+
+### ① ダウンロードとインストール
 
 ホスト PC と操作側（スマホまたは別の PC）に SnowRemote をインストールします。以下のリンクから [GitHub Releases](https://github.com/SuInk/snowremote/releases/latest) の最新安定版を直接ダウンロードできます：
 
@@ -42,11 +44,7 @@ PC 画面をスマホに自動フィット、ピンチ拡大は不要。単一�
 - **Linux の導入とデスクトップ環境**：ダウンロード後にパッケージマネージャーで導入します（`sudo apt install ./snowremote-linux-*.deb` または `sudo dnf install ./snowremote-linux-*.rpm`）。X11 に対応し、Wayland ではログイン中のデスクトップセッション内でホストを起動します（GNOME / KDE Plasma はデスクトップポータル経由で共有、Sway は `grim` と `wtype` が必要）。詳細は [Wayland の要件とテスト範囲](./docs/wayland.md#english) を参照してください。
 - **iOS サイドロード**：TestFlight を使わない場合は [IPA パッケージ](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-ios-arm64.ipa) をダウンロードし、[AltStore](https://altstore.io/)・[SideStore](https://sidestore.io/)・[Sideloadly](https://sideloadly.io/) で署名導入できます。
 
-## 3 分で PC に接続
-
-**① [両端末にインストール](#ダウンロードとインストール)**　操作したい PC とスマホ（または別の PC）で SnowRemote を起動します。
-
-**② PC を見つけて承認**
+### ② PC を見つけて承認
 
 - **同じ Wi-Fi 内**：スマホの「PC」タブで自動検出された PC をタップします。スマホと PC に表示される 6 桁の確認コードが一致していることを確認し、PC 側のダイアログで「許可」をクリックすると接続されます（以降は自動で記憶されます）。
 - **複数端末の自動信頼 / 外出先からの直接接続**：SnowRemote アカウントにログイン（同一アカウント端末を自動信頼）またはペアリングコードで連携できます。外部ネットワークからの直接接続には内蔵 **Tailscale**（複数アカウント・Headscale 対応）または **WireGuard** をご利用ください（直接接続・中継なし）。

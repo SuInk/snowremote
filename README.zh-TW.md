@@ -15,7 +15,7 @@
 [![Go](https://img.shields.io/badge/Go-1.27.5%2B-00ADD8)](https://go.dev/)
 [![License](https://img.shields.io/badge/License-Limited%20Redistribution-informational)](./LICENSE)
 
-[官網](https://snowremote.com/zh-TW/) · [下載與安裝](#下載與安裝) · [正式版](https://github.com/SuInk/snowremote/releases/latest) · [從原始碼建置](./docs/build.md) · [更新日誌](https://snowremote.com/zh-TW/#changelog)
+[官網](https://snowremote.com/zh-TW/) · [快速使用](#快速使用) · [正式版](https://github.com/SuInk/snowremote/releases/latest) · [從原始碼建置](./docs/build.md) · [更新日誌](https://snowremote.com/zh-TW/#changelog)
 
 </div>
 
@@ -24,7 +24,9 @@
   <a href="./docs/assets/phone-terminal.webp"><img src="./docs/assets/phone-terminal.webp" width="22%" alt="在手機上查看 Claude Code 的測試結果並用語音回覆" /></a>
 </p>
 
-## 下載與安裝
+## 快速使用
+
+### ① 下載與安裝
 
 在被控電腦與控制端（手機或另一台電腦）分別安裝 SnowRemote，點擊下方連結直接從 [GitHub Releases](https://github.com/SuInk/snowremote/releases/latest) 下載最新正式版：
 
@@ -42,11 +44,7 @@
 - **Linux 安裝與桌面環境**：下載後透過套件管理器安裝（`sudo apt install ./snowremote-linux-*.deb` 或 `sudo dnf install ./snowremote-linux-*.rpm`）。支援 X11；Wayland 下請在已登入的桌面工作階段內啟動被控端，GNOME 與 KDE Plasma 透過系統遠端桌面入口授權分享，Sway 需安裝 `grim` 與 `wtype`，詳見 [Wayland 說明](./docs/wayland.md)。
 - **iOS 側載**：不使用 TestFlight 時，下載 [IPA 安裝包](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-ios-arm64.ipa) 後可用 [AltStore](https://altstore.io/)、[SideStore](https://sidestore.io/) 或 [Sideloadly](https://sideloadly.io/) 自簽安裝。
 
-## 三分鐘連上電腦
-
-**① [兩端安裝](#下載與安裝)**　在被控電腦與控制端（手機或另一台電腦）開啟安裝好的 SnowRemote。
-
-**② 找到並授權電腦**
+### ② 找到並授權電腦
 
 - **在同一 Wi-Fi 下**：開啟手機的「電腦」頁，點選自動發現的電腦。核對手機與電腦上的 6 位數字一致後，在電腦彈窗點「允許」即可連線，之後會自動記住這台裝置。
 - **多裝置免確認 / 跨網直連**：可選擇登入 SnowRemote 帳號（同一帳號裝置自動互信），或使用配對碼關聯；跨網直連請搭配內建 Tailscale（支援多帳號與 Headscale）或自有 WireGuard（直連，不含中繼）。

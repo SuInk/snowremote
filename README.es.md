@@ -15,7 +15,7 @@ Dictado por voz para más de 20 herramientas de IA, avisos de aprobación fijado
 [![Go](https://img.shields.io/badge/Go-1.27.5%2B-00ADD8)](https://go.dev/)
 [![License](https://img.shields.io/badge/License-Limited%20Redistribution-informational)](./LICENSE)
 
-[Sitio web](https://snowremote.com/en/) · [Descarga e instalación](#descarga-e-instalación) · [Versiones](https://github.com/SuInk/snowremote/releases/latest) · [Guía de compilación](./docs/build.md) · [Cambios](https://snowremote.com/en/#changelog)
+[Sitio web](https://snowremote.com/en/) · [Inicio rápido](#inicio-rápido) · [Versiones](https://github.com/SuInk/snowremote/releases/latest) · [Guía de compilación](./docs/build.md) · [Cambios](https://snowremote.com/en/#changelog)
 
 </div>
 
@@ -24,7 +24,9 @@ Dictado por voz para más de 20 herramientas de IA, avisos de aprobación fijado
   <a href="./docs/assets/phone-terminal.en.webp"><img src="./docs/assets/phone-terminal.en.webp" width="22%" alt="Revisando resultados de Claude Code y respondiendo por voz desde el móvil" /></a>
 </p>
 
-## Descarga e instalación
+## Inicio rápido
+
+### 1. Descarga e instalación
 
 Instala SnowRemote tanto en el ordenador anfitrión como en el dispositivo controlador (móvil u otro ordenador). Todos los enlaces descargan directamente la última versión estable desde [GitHub Releases](https://github.com/SuInk/snowremote/releases/latest):
 
@@ -42,11 +44,7 @@ Instala SnowRemote tanto en el ordenador anfitrión como en el dispositivo contr
 - **Instalación en Linux y sesiones gráficas**: instala con `sudo apt install ./snowremote-linux-*.deb` o `sudo dnf install ./snowremote-linux-*.rpm`. Compatible con X11; en Wayland, inicia el anfitrión dentro de una sesión gráfica activa (portal de escritorio en GNOME / KDE Plasma, `grim` y `wtype` en Sway). Consulta la [guía de Wayland](./docs/wayland.md#english).
 - **Sideload en iOS**: si no usas TestFlight, descarga el [paquete IPA](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-ios-arm64.ipa) e instálalo con [AltStore](https://altstore.io/), [SideStore](https://sidestore.io/) o [Sideloadly](https://sideloadly.io/).
 
-## Conéctate en tres minutos
-
-**1. [Instalar en ambos dispositivos](#descarga-e-instalación)** — Abre SnowRemote en el ordenador que quieras controlar y en tu móvil o segundo ordenador.
-
-**2. Encontrar y autorizar el ordenador**
+### 2. Encontrar y autorizar el ordenador
 
 - **En la misma red Wi-Fi**: abre la pestaña **Ordenadores** en el móvil y toca el equipo detectado. Comprueba que el código de 6 dígitos coincide en ambas pantallas y pulsa **Permitir** en el ordenador.
 - **Confianza entre dispositivos / redes externas**: inicia sesión opcionalmente con una cuenta SnowRemote (confianza mutua automática) o vincula mediante código de emparejamiento. Fuera de tu red local, usa **Tailscale** integrado (multicuenta y Headscale) o **WireGuard** en conexión directa sin relés.

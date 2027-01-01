@@ -15,7 +15,7 @@ Spracheingabe für über 20 KI-Tools, angeheftete Freigabeanfragen und agentenlo
 [![Go](https://img.shields.io/badge/Go-1.27.5%2B-00ADD8)](https://go.dev/)
 [![License](https://img.shields.io/badge/License-Limited%20Redistribution-informational)](./LICENSE)
 
-[Website](https://snowremote.com/en/) · [Herunterladen und Installieren](#herunterladen-und-installieren) · [Releases](https://github.com/SuInk/snowremote/releases/latest) · [Build-Anleitung](./docs/build.md) · [Changelog](https://snowremote.com/en/#changelog)
+[Website](https://snowremote.com/en/) · [Schnellstart](#schnellstart) · [Releases](https://github.com/SuInk/snowremote/releases/latest) · [Build-Anleitung](./docs/build.md) · [Changelog](https://snowremote.com/en/#changelog)
 
 </div>
 
@@ -24,7 +24,9 @@ Spracheingabe für über 20 KI-Tools, angeheftete Freigabeanfragen und agentenlo
   <a href="./docs/assets/phone-terminal.en.webp"><img src="./docs/assets/phone-terminal.en.webp" width="22%" alt="Claude-Code-Testergebnisse auf dem Smartphone prüfen und per Sprache antworten" /></a>
 </p>
 
-## Herunterladen und Installieren
+## Schnellstart
+
+### 1. Herunterladen und Installieren
 
 Installiere SnowRemote sowohl auf dem gesteuerten Host-Computer als auch auf dem Steuergerät (Smartphone oder zweiter Computer). Alle Links laden die aktuelle stabile Version direkt von [GitHub Releases](https://github.com/SuInk/snowremote/releases/latest):
 
@@ -42,11 +44,7 @@ Installiere SnowRemote sowohl auf dem gesteuerten Host-Computer als auch auf dem
 - **Linux-Installation & Desktop-Sitzungen**: Installation über `sudo apt install ./snowremote-linux-*.deb` bzw. `sudo dnf install ./snowremote-linux-*.rpm`. Unterstützt X11; unter Wayland wird der Host in einer angemeldeten Desktop-Sitzung gestartet (Desktop-Portal unter GNOME / KDE Plasma, `grim` und `wtype` unter Sway). Siehe [Wayland-Hinweise](./docs/wayland.md#english).
 - **iOS-Sideloading**: Alternativ zu TestFlight kann das [IPA-Paket](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-ios-arm64.ipa) mit [AltStore](https://altstore.io/), [SideStore](https://sidestore.io/) oder [Sideloadly](https://sideloadly.io/) installiert werden.
 
-## In drei Minuten verbunden
-
-**1. [Auf beiden Geräten installieren](#herunterladen-und-installieren)** — Öffne SnowRemote auf dem Zielcomputer und auf deinem Smartphone oder Zweitrechner.
-
-**2. Computer finden & freigeben**
+### 2. Computer finden & freigeben
 
 - **Im selben WLAN**: Öffne auf dem Smartphone den Tab **Computer** und tippe auf den gefundenen Rechner. Vergleiche den 6-stelligen Bestätigungscode auf beiden Bildschirmen und klicke am Computer auf **Erlauben**.
 - **Mehrgeräte-Vertrauen / Fernzugriff**: Melde dich optional mit einem SnowRemote-Konto an (automatisches Vertrauen zwischen eigenen Geräten) oder kopple per Pairing-Code. Für netzübergreifende Direktverbindungen nutze das integrierte **Tailscale** (Multi-Account & Headscale) oder **WireGuard** ohne Relay.

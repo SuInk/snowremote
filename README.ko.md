@@ -15,7 +15,7 @@
 [![Go](https://img.shields.io/badge/Go-1.27.5%2B-00ADD8)](https://go.dev/)
 [![License](https://img.shields.io/badge/License-Limited%20Redistribution-informational)](./LICENSE)
 
-[공식 사이트](https://snowremote.com/en/) · [다운로드 및 설치](#다운로드-및-설치) · [릴리스](https://github.com/SuInk/snowremote/releases/latest) · [빌드 가이드](./docs/build.md) · [변경 로그](https://snowremote.com/en/#changelog)
+[공식 사이트](https://snowremote.com/en/) · [빠른 시작](#빠른-시작) · [릴리스](https://github.com/SuInk/snowremote/releases/latest) · [빌드 가이드](./docs/build.md) · [변경 로그](https://snowremote.com/en/#changelog)
 
 </div>
 
@@ -24,7 +24,9 @@
   <a href="./docs/assets/phone-terminal.en.webp"><img src="./docs/assets/phone-terminal.en.webp" width="22%" alt="스마트폰에서 Claude Code 테스트 결과를 확인하고 음성으로 답장하는 화면" /></a>
 </p>
 
-## 다운로드 및 설치
+## 빠른 시작
+
+### ① 다운로드 및 설치
 
 제어할 호스트 컴퓨터와 컨트롤러(스마트폰 또는 다른 컴퓨터) 양쪽에 SnowRemote를 설치하세요. 아래 링크에서 [GitHub Releases](https://github.com/SuInk/snowremote/releases/latest) 최신 정식 버전을 바로 내려받을 수 있습니다:
 
@@ -42,11 +44,7 @@
 - **Linux 설치 및 데스크톱 세션**: 패키지 관리자(`sudo apt install ./snowremote-linux-*.deb` 또는 `sudo dnf install ./snowremote-linux-*.rpm`)로 설치합니다. X11을 지원하며, Wayland에서는 로그인된 데스크톱 세션에서 호스트를 실행하세요(GNOME / KDE Plasma는 데스크톱 포털 공유, Sway는 `grim` 및 `wtype` 필요). 자세한 내용은 [Wayland 안내](./docs/wayland.md#english)를 참고하세요.
 - **iOS 사이드로딩**: TestFlight 대신 [IPA 패키지](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-ios-arm64.ipa)를 내려받아 [AltStore](https://altstore.io/), [SideStore](https://sidestore.io/), [Sideloadly](https://sideloadly.io/)로 서명해 설치할 수 있습니다.
 
-## 3분 만에 연결하기
-
-**1. [양쪽 기기에 설치](#다운로드-및-설치)** — 제어할 컴퓨터와 스마트폰(또는 다른 컴퓨터)에서 SnowRemote를 엽니다.
-
-**2. 컴퓨터 찾기 및 승인**
+### ② 컴퓨터 찾기 및 승인
 
 - **같은 Wi-Fi에서**: 스마트폰의 **컴퓨터** 탭에서 자동 검색된 컴퓨터를 탭합니다. 양쪽 화면의 6자리 확인 코드가 일치하는지 확인한 뒤 컴퓨터에서 **허용**을 누르면 연결되며 이후 자동으로 기억됩니다.
 - **여러 기기 자동 신뢰 / 외부 네트워크 직결**: 선택적으로 SnowRemote 계정에 로그인(동일 계정 기기 자동 신뢰)하거나 페어링 코드로 연결할 수 있습니다. 외부 네트워크에서는 내장 **Tailscale**(다중 계정 및 Headscale 지원) 또는 **WireGuard**로 중계 없이 직접 연결하세요.
