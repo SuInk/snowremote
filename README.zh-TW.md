@@ -89,7 +89,7 @@ SnowRemote 是一款跨平台遠端桌面與終端工具。只看單一應用視
   # 或免 root 一鍵安裝至目前使用者目錄 (~/.local/snowremote.app)
   curl -fsSL https://dl.snowremote.com/anyremote/latest/install.sh | sh
   ```
-  *Linux 支援 **X11（Xorg）**。Wayland 全螢幕控制已在 Sway 上驗證，請安裝 `grim` 和 `wtype` 並在桌面工作階段內啟動被控端。合成器須支援螢幕擷取、虛擬指標和虛擬鍵盤。預設 WSLg 缺少這些協定。終端與檔案傳輸仍可使用。*
+  Linux 支援 **X11（Xorg）**。使用 Wayland 時，在已登入的桌面工作階段內啟動被控端。Sway 需要 `grim` 和 `wtype`。GNOME 與 KDE Plasma 透過系統入口網站分享一個螢幕，請依本機提示允許遠端操作與剪貼簿存取。詳見 [Wayland 設定與測試範圍](docs/wayland.md)。
 - **iPhone / iPad（`.ipa` 側載）**：下載 [`.ipa`](https://snowremote.com/download/ios-ipa) 後，可用 [AltStore](https://altstore.io/)、[SideStore](https://sidestore.io/) 或 [Sideloadly](https://sideloadly.io/)（免費 Apple ID 即可自簽安裝）安裝；若有安裝 Xcode 的 Mac，也可插線在專案根目錄執行 `make install-iphone` 直接編譯安裝。
 
 ## 支援的平台

@@ -156,6 +156,11 @@ func (p *linuxProvider) SetPreventSleep(enable bool) error { return p.setInhibit
 
 func (p *linuxProvider) Close() error {
 	p.inputMu.Lock()
+	if p.wl != nil {
+		if active := p.wl.active.Load(); active != nil {
+			active.cancel()
+		}
+	}
 	if p.wl != nil && p.wl.pointer != nil {
 		p.wl.pointer.Close()
 	}

@@ -31,6 +31,9 @@ const waylandDisplayID = protocol.DisplayStreamFlag | 1
 // waylandSession provides pure-Wayland desktop streaming, clipboard, and input when capture works
 // and standard Wayland desktop tools (grim / spectacle / gnome-screenshot, wl-clipboard, ydotool/wtype) exist.
 type waylandSession struct {
+	kde         bool
+	portal      bool
+	active      atomic.Pointer[portalStream]
 	pointer     *wlPointer
 	grimPNG     bool
 	name        string
@@ -55,6 +58,15 @@ type waylandSession struct {
 func probeWaylandSession(waylandDisplay string) *waylandSession {
 	if waylandDisplay == "" {
 		return nil
+	}
+	for _, desktop := range strings.Split(os.Getenv("XDG_CURRENT_DESKTOP"), ":") {
+		if (strings.EqualFold(desktop, "GNOME") || strings.EqualFold(desktop, "KDE")) && portalAvailable() {
+			// The portal reveals the selected monitor and its size only after consent.
+			ws := &waylandSession{name: waylandDisplay, captureTool: "RemoteDesktop portal", portal: true, kde: strings.EqualFold(desktop, "KDE"), width: 1280, height: 720}
+			ws.wlCopy, _ = exec.LookPath("wl-copy")
+			ws.wlPaste, _ = exec.LookPath("wl-paste")
+			return ws
+		}
 	}
 	for _, tool := range []string{"grim", "spectacle", "gnome-screenshot"} {
 		path, err := exec.LookPath(tool)
@@ -86,6 +98,10 @@ func probeWaylandSession(waylandDisplay string) *waylandSession {
 }
 
 func (ws *waylandSession) hasInput() bool {
+	if ws.portal {
+		p := ws.active.Load()
+		return p != nil && p.ready.Load() && p.devices&3 == 3
+	}
 	return ws.ydotool != "" || (ws.wtype != "" && ws.pointer != nil)
 }
 
@@ -106,6 +122,9 @@ func (ws *waylandSession) listDisplays() []protocol.DisplayInfo {
 }
 
 func (ws *waylandSession) captureJPEG(maxW, quality int, cursor bool) ([]byte, int, int, uint64, error) {
+	if ws.portal {
+		return nil, 0, 0, 0, errors.New("连接后由被控端选择共享屏幕")
+	}
 	if quality <= 0 {
 		quality = 75
 	}
@@ -139,7 +158,11 @@ func (ws *waylandSession) captureJPEG(maxW, quality int, cursor bool) ([]byte, i
 		defer os.Remove(tmpPath)
 		var cmd *exec.Cmd
 		if tool == "spectacle" {
-			cmd = exec.CommandContext(ctx, ws.captureTool, "-b", "-n", "-f", "-o", tmpPath)
+			mode := "-f"
+			if ws.kde {
+				mode = "-m"
+			}
+			cmd = exec.CommandContext(ctx, ws.captureTool, "-b", "-n", mode, "-o", tmpPath)
 		} else {
 			cmd = exec.CommandContext(ctx, ws.captureTool, "-f", tmpPath)
 		}
@@ -153,6 +176,10 @@ func (ws *waylandSession) captureJPEG(maxW, quality int, cursor bool) ([]byte, i
 		raw = b
 		isJPEG = bytes.HasPrefix(b, []byte{0xff, 0xd8})
 	}
+	return ws.encodeCapture(raw, isJPEG, maxW, quality)
+}
+
+func (ws *waylandSession) encodeCapture(raw []byte, isJPEG bool, maxW, quality int) ([]byte, int, int, uint64, error) {
 	sum := maphash.Bytes(pictureSeed, raw)
 	var img image.Image
 	var err error
@@ -196,6 +223,9 @@ func (ws *waylandSession) startStream(ctx context.Context, opts StreamOptions, o
 		return nil, errors.New("Wayland 只支持整屏串流")
 	}
 	opts = normalizeX11Stream(opts)
+	if ws.portal {
+		return ws.startPortal(ctx, opts, onFrame)
+	}
 	// Fail the stream request if capture disappeared after the startup probe.
 	data, w, h, sum, err := ws.captureJPEG(opts.MaxWidth, opts.Quality, opts.ShowCursor)
 	if err != nil {
@@ -239,16 +269,17 @@ func (ws *waylandSession) startStream(ctx context.Context, opts StreamOptions, o
 }
 
 func (ws *waylandSession) readClipboard(lastChange int64) (string, int64, bool) {
-	if ws.wlPaste == "" {
+	// wl-paste needs a focus-stealing surface on Mutter. Do not poll it.
+	if ws.wlPaste == "" || (ws.portal && !ws.kde) {
 		return "", lastChange, false
 	}
+	ws.clipMu.Lock()
+	defer ws.clipMu.Unlock()
 	out, err := exec.Command(ws.wlPaste, "--no-newline").Output()
 	if err != nil {
 		return "", ws.clipChanges.Load(), false
 	}
 	text := string(out)
-	ws.clipMu.Lock()
-	defer ws.clipMu.Unlock()
 	if text == ws.ownClip || text == ws.lastClip {
 		return "", ws.clipChanges.Load(), false
 	}
@@ -278,7 +309,8 @@ func (ws *waylandSession) writeClipboardMime(mime string, data []byte) error {
 }
 
 func (ws *waylandSession) readClipboardImage(lastChange int64) ([]byte, int64, bool) {
-	if ws.wlPaste == "" {
+	// wl-paste needs a focus-stealing surface on Mutter. Do not poll it.
+	if ws.wlPaste == "" || (ws.portal && !ws.kde) {
 		return nil, lastChange, false
 	}
 	typesOut, err := exec.Command(ws.wlPaste, "--list-types").Output()
@@ -314,6 +346,9 @@ func (ws *waylandSession) writeClipboardImage(pngData []byte) error {
 }
 
 func (ws *waylandSession) injectInput(ev protocol.InputEvent) error {
+	if ws.portal {
+		return ws.active.Load().input(ev, ws)
+	}
 	switch ev.Kind {
 	case protocol.InputMouseMove, protocol.InputMouseDrag, protocol.InputMouseDown, protocol.InputMouseUp, protocol.InputMouseScroll:
 		w, h := ws.dims()

@@ -89,7 +89,7 @@ Claude Code や Codex が承認待ちで止まったときも、スマホから�
   # root 不要で ~/.local/snowremote.app へ導入
   curl -fsSL https://dl.snowremote.com/anyremote/latest/install.sh | sh
   ```
-  *Linux は **X11（Xorg）** に対応します。Wayland の画面全体の操作は Sway で動作確認済みです。`grim` と `wtype` をインストールし、デスクトップセッション内でホストを起動してください。画面キャプチャ、仮想ポインター、仮想キーボードに対応したコンポジターが必要です。標準の WSLg ではこれらのプロトコルは使えません。端末とファイル転送は利用できます。*
+  Linux は **X11（Xorg）** に対応します。Wayland ではログイン中のデスクトップ内でホストを起動してください。Sway では `grim` と `wtype` が必要です。GNOME と KDE Plasma はデスクトップポータルで画面を 1 つ共有します。画面の指示に従って遠隔操作とクリップボードへのアクセスを許可してください。[Wayland の要件とテスト範囲](docs/wayland.md#english)も参照してください。
 - **iPhone / iPad（`.ipa` サイドロード）**：[`.ipa`](https://snowremote.com/download/ios-ipa) をダウンロードし、[AltStore](https://altstore.io/)・[SideStore](https://sidestore.io/)・[Sideloadly](https://sideloadly.io/)（無料 Apple ID 対応）でインストールできます。Xcode 入りの Mac があれば、リポジトリ直下で `make install-iphone` でも直接ビルド導入可能です。
 
 ## 対応プラットフォーム
