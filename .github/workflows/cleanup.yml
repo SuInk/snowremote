@@ -4,7 +4,7 @@ on:
   pull_request_target:
     types: [closed]
 
-# Package artifacts expire after one day in package.yml. Failed and cancelled
+# Package artifacts expire after three days in package.yml. Failed and cancelled
 # runs need their successful uploads for "Re-run failed jobs".
 # Never check out or execute PR code in this privileged workflow.
 permissions:
