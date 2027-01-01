@@ -75,6 +75,12 @@ enum PortraitMode: String, CaseIterable, Identifiable {
         own.turned ?? ((desktop ? own.mode ?? "" : savedWindowMode(own)) == "rotate")
     }
 
+    /// Explicit saved orientation choice, or nil when following system auto-rotation.
+    static func orientationPref(_ own: ComputerPrefs, desktop: Bool) -> Bool? {
+        if let t = own.turned { return t }
+        return (desktop ? own.mode ?? "" : savedWindowMode(own)) == "rotate" ? true : nil
+    }
+
     func detail(desktop: Bool) -> String {
         desktop && self == .reflow ? "将远端屏幕临时适配为\(Self.onPad ? " iPad " : "手机")屏幕比例，退出时自动还原" : detail
     }
@@ -558,8 +564,7 @@ private final class FrameReceiver: NSObject, MobilecoreFrameSinkProtocol {
                 waitingForKeyframe = false
                 pendingVideo.append((data, hevc))
             } else if waitingForKeyframe {
-                lock.unlock()
-                return
+                needKey = true
             } else if pendingVideo.count >= Self.maxPendingVideo {
                 pendingVideo.removeAll(keepingCapacity: true)
                 waitingForKeyframe = true
@@ -629,7 +634,13 @@ final class StreamSession: ObservableObject {
         }
     }
 
-    func turn(_ on: Bool) { turned = on }
+    private(set) var orientationPref: Bool?
+
+    func turn(_ on: Bool) {
+        orientationPref = on
+        turned = on
+        SystemOrientation.apply(on)
+    }
 
     /// The space for the picture as the computer's side of it lies: turned with it.
     private var area: CGSize { laid(viewport) }
@@ -769,6 +780,7 @@ final class StreamSession: ObservableObject {
         controlMode = target.isDesktop ? ControlMode.loadDesktop(from: d) : .touch
         // Half a screen (split) shows the whole window, as it is: no trackpad, not turned.
         mode = alongside ? .fitWidth : target.isDesktop ? PortraitMode.desktop(own) : PortraitMode.window(own)
+        orientationPref = alongside ? nil : PortraitMode.orientationPref(own, desktop: target.isDesktop)
         turned = !alongside && PortraitMode.turned(own, desktop: target.isDesktop)
         before = alongside || PortraitMode.turned(own, desktop: target.isDesktop) || Self.latest?.host != model.connection.host.hostID ? nil : Self.latest?.picture
         room = ScreenRoom.of(own)

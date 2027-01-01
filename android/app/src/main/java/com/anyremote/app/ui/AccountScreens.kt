@@ -195,7 +195,7 @@ private fun SignInMethodsGroup(acct: AccountModel, adding: Boolean = false) {
             }
             if (!adding && st?.identity("password") != null) add { method("password", "用户名和密码", false) {} }
             add("github", p?.gitHubOn == true) { acct.signInWithGitHub(context, link = true) }
-            add("google", p?.googleWebClientId != null) { acct.signInWithGoogle(context, link = true) }
+            add("google", p?.googleOn == true) { acct.signInWithGoogle(context, link = true) }
             add("apple", p?.appleOn == true) { acct.signInWithApple(context, link = true) }
             add("discord", false) {}
             add("vercel", false) {}

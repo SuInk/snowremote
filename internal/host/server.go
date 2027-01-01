@@ -2570,6 +2570,10 @@ func (c *clientConn) startStream(req protocol.StartWindowStreamRequest, reqID st
 	c.streamMu.Lock()
 	ws.ctrl = ctrl
 	c.streamMu.Unlock()
+	if ws.wantKey.Swap(false) {
+		ws.lastKeyReq.Store(0)
+		c.requestKeyframe(ws)
+	}
 	c.retune() // the boost may have begun or ended meanwhile
 	c.srv.syncSleepAssertion()
 
@@ -2711,12 +2715,20 @@ func (c *clientConn) loseH264(ws *winStream) {
 
 // requestKeyframe asks the window's encoder for a keyframe, at most a few times a second.
 func (c *clientConn) requestKeyframe(ws *winStream) {
+	if ws == nil {
+		return
+	}
+	ctrl := c.control(ws)
+	if ctrl == nil {
+		ws.wantKey.Store(true)
+		return
+	}
 	now := time.Now().UnixMilli()
 	if now-ws.lastKeyReq.Load() < 250 {
 		return
 	}
 	ws.lastKeyReq.Store(now)
-	if kr, ok := c.control(ws).(platform.KeyframeRequester); ok {
+	if kr, ok := ctrl.(platform.KeyframeRequester); ok {
 		kr.RequestKeyframe()
 	}
 }

@@ -23,6 +23,8 @@ class VideoDecoder(
     private val lock = Object()
     private val queueLock = Object()
     private val pending = ArrayDeque<QueuedFrame>()
+    private var savedKey: QueuedFrame? = null
+    private var hasSurface = false
     private var waitingForKeyframe = true
     private var lastKeyframeReqMs = 0L
     private var feeder: Thread? = null
@@ -99,24 +101,49 @@ class VideoDecoder(
             release()
             surface = s
         }
+        var askKey = false
         synchronized(queueLock) {
+            hasSurface = s != null
             pending.clear()
-            waitingForKeyframe = true
+            val key = if (s != null) savedKey else null
+            if (key != null) {
+                waitingForKeyframe = false
+                pending.addLast(key)
+                ensureFeederLocked()
+                queueLock.notifyAll()
+            } else {
+                waitingForKeyframe = true
+                askKey = s != null
+            }
         }
-        onBroken() // a fresh surface needs a keyframe to start from
+        if (askKey) onBroken() // a fresh surface without a buffered keyframe needs one to start from
     }
 
     /// The surface goes away: unless another took its place already.
-    fun detach(s: Surface?) = synchronized(lock) {
-        if (s === surface) {
-            release()
-            surface = null
+    fun detach(s: Surface?) {
+        var detached = false
+        synchronized(lock) {
+            if (s === surface) {
+                release()
+                surface = null
+                detached = true
+            }
+        }
+        if (detached) {
+            synchronized(queueLock) {
+                hasSurface = false
+                savedKey = null
+                pending.clear()
+                waitingForKeyframe = true
+            }
         }
     }
 
     fun close() {
         closed = true
         synchronized(queueLock) {
+            hasSurface = false
+            savedKey = null
             pending.clear()
             queueLock.notifyAll()
         }
@@ -144,11 +171,20 @@ class VideoDecoder(
                     if (closed) return
                     when {
                         isKey -> {
+                            val frame = QueuedFrame(m, w.toInt(), h.toInt(), data, true)
+                            savedKey = frame
                             pending.clear()
-                            waitingForKeyframe = false
-                            pending.addLast(QueuedFrame(m, w.toInt(), h.toInt(), data, true))
+                            if (hasSurface) {
+                                waitingForKeyframe = false
+                                pending.addLast(frame)
+                            } else {
+                                waitingForKeyframe = true
+                            }
                         }
-                        waitingForKeyframe -> return
+                        waitingForKeyframe -> {
+                            if (hasSurface) needKey = true
+                            return@synchronized
+                        }
                         pending.size >= MAX_PENDING_VIDEO -> {
                             pending.clear()
                             waitingForKeyframe = true
@@ -205,7 +241,16 @@ class VideoDecoder(
             }
             val c = codec ?: return
             try {
-                val i = c.dequeueInputBuffer(20_000)
+                // Hardware C2 decoders allocate input buffers asynchronously right after start();
+                // give a keyframe up to ~250ms instead of dropping the stream's only IDR after 20ms.
+                var i = c.dequeueInputBuffer(if (isKey) 25_000 else 20_000)
+                if (i < 0 && isKey) {
+                    var tries = 0
+                    while (i < 0 && tries < 9 && !closed) {
+                        tries += 1
+                        i = c.dequeueInputBuffer(25_000)
+                    }
+                }
                 if (i < 0) {
                     synchronized(queueLock) {
                         pending.clear()
@@ -229,6 +274,7 @@ class VideoDecoder(
                 pts += 16_666
                 val flags = if (isKey) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0
                 c.queueInputBuffer(i, 0, data.size, pts, flags)
+                synchronized(queueLock) { if (savedKey?.data === data) savedKey = null }
             } catch (e: Exception) {
                 Log.w(TAG, "queue: $e")
                 release()

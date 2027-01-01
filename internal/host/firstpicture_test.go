@@ -52,6 +52,61 @@ func (p *screenProvider) StartWindowStream(ctx context.Context, opts platform.St
 	return c, err
 }
 
+type keyCtrl struct {
+	platform.StreamController
+	keys *atomic.Int32
+}
+
+func (k keyCtrl) RequestKeyframe() { k.keys.Add(1) }
+
+type delayedKeyProvider struct {
+	screenProvider
+	keys atomic.Int32
+}
+
+func (p *delayedKeyProvider) StartWindowStream(ctx context.Context, opts platform.StreamOptions, f func(platform.CapturedFrame)) (platform.StreamController, error) {
+	c, err := p.screenProvider.StartWindowStream(ctx, opts, f)
+	return keyCtrl{StreamController: c, keys: &p.keys}, err
+}
+
+func TestEarlyKeyframeRequestDeliveredOnceCaptureStarts(t *testing.T) {
+	plat := &delayedKeyProvider{screenProvider: screenProvider{gate: make(chan struct{})}}
+	srv, err := host.NewServer(host.Config{ListenAddr: "127.0.0.1:0", ConfigDir: t.TempDir(), FixedPIN: "246810", Platform: plat})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := srv.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Shutdown()
+	store, err := auth.LoadOrCreateStore(t.TempDir(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cli, _, err := clientconn.Connect(clientconn.ConnectOptions{
+		Endpoint: fmt.Sprintf("127.0.0.1:%d", srv.Port()), PIN: "246810", Store: store, ForceTCP: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cli.Close()
+
+	cli.SetDisplayFit(393, 852)
+	if err := cli.StartWindowStreamEx(fakeDisplay, 30, 1200, 80, false, false); err != nil {
+		t.Fatal(err)
+	}
+	plat.wait(t, "capture blocked on phone screen", func() bool { return len(plat.starts) == 2 })
+	// Surface attaches on the client before startCapture finishes and sets ws.ctrl.
+	if err := cli.RequestKeyframe(fakeDisplay); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(50 * time.Millisecond)
+	close(plat.gate)
+	plat.wait(t, "deferred keyframe request delivered", func() bool { return plat.keys.Load() >= 1 })
+}
+
 // The phone gets a picture of the display as it is before its phone-shaped screen is begun; then the
 // new shape takes over for good. With the screen there already, nothing else is started.
 func TestDisplayShowsBeforeItsPhoneScreenIsMade(t *testing.T) {

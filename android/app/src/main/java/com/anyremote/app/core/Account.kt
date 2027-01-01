@@ -111,15 +111,20 @@ data class SignInProviders(
     data class GitHubProvider(@SerialName("client_id") val clientId: String = "")
 
     @Serializable
-    data class GoogleClients(@SerialName("web_client_id") val webClientId: String = "")
+    data class GoogleClients(
+        @SerialName("web_client_id") val webClientId: String = "",
+        @SerialName("desktop_client_id") val desktopClientId: String = "",
+    )
 
     val gitHubOn: Boolean get() = !github?.clientId.isNullOrEmpty()
     val discordOn: Boolean get() = !discord?.clientId.isNullOrEmpty()
     val vercelOn: Boolean get() = !vercel?.clientId.isNullOrEmpty()
     /// Sign in with Apple through Apple's web page (the account service's Services ID).
     val appleOn: Boolean get() = !appleWeb?.clientId.isNullOrEmpty()
-    /// Credential Manager needs the "Web application" client's ID; without it Google is off here.
+    /// Credential Manager needs the "Web application" client's ID; browser fallback uses the desktop loopback client.
     val googleWebClientId: String? get() = googleClients?.webClientId?.takeIf { google && it.isNotEmpty() }
+    val googleDesktopClientId: String? get() = googleClients?.desktopClientId?.takeIf { google && it.isNotEmpty() }
+    val googleOn: Boolean get() = googleWebClientId != null || googleDesktopClientId != null
 }
 
 @Serializable
@@ -388,12 +393,14 @@ class AccountModel(private val core: Core?, private val prefs: SharedPreferences
         openWebSignIn(context, "passkey", true) { c.accountPasskeyAddURL() }
     }
 
-    /// The anyremote://auth/<provider> link a Discord, Vercel or passkey page ended on.
+    /// The anyremote://auth/<provider> link a Discord, Vercel, Google or passkey page ended on.
     fun finishLink(provider: String, link: String) {
         val c = core ?: return
         finishWebSignIn(provider) { linkIt ->
             when {
                 provider == "passkey" && linkIt -> c.accountStatusJSON() // the page added it: read the account
+                provider == "google" && linkIt -> c.accountGoogleLinkFinish(link)
+                provider == "google" -> c.accountGoogleFinish(ACCOUNT_SERVICE, link)
                 provider == "discord" && linkIt -> c.accountDiscordLink(link)
                 provider == "discord" -> c.accountDiscordFinish(ACCOUNT_SERVICE, link)
                 linkIt -> c.accountCodeLink(link)
@@ -467,11 +474,18 @@ class AccountModel(private val core: Core?, private val prefs: SharedPreferences
         if (gitHubWaiting && leftForBrowser) giveUpOAuth()
     }
 
-    /// Google's account picker (Credential Manager), then the ID token to the account service.
+    /// Google's account picker (Credential Manager), falling back to Custom Tab browser OAuth when
+    /// Google Play Services is unavailable, blocked by split-tunnel VPN, or rejects the package signer.
     fun signInWithGoogle(context: Context, link: Boolean = false) {
         val c = core ?: return
-        val clientId = providers?.googleWebClientId ?: return
-        if (working) return
+        val p = providers ?: return
+        if (!p.googleOn || working) return
+        val clientId = p.googleWebClientId
+        val canWebFallback = p.googleDesktopClientId != null
+        if (clientId == null) {
+            openWebSignIn(context, "google", link) { c.accountGoogleWebBegin(ACCOUNT_SERVICE) }
+            return
+        }
         oauthInFlight = "google"
         error = null
         scope.launch {
@@ -479,29 +493,40 @@ class AccountModel(private val core: Core?, private val prefs: SharedPreferences
                 .setNonce(c.accountGoogleNonce())
                 .build()
             val request = GetCredentialRequest.Builder().addCredentialOption(option).build()
+            var tryBrowser = false
             val idToken = try {
                 val cred = CredentialManager.create(context).getCredential(context, request).credential
                 if (cred is CustomCredential && cred.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                     GoogleIdTokenCredential.createFrom(cred.data).idToken
                 } else {
-                    error = "未能获取 Google 登录凭据，请重试"
+                    tryBrowser = canWebFallback
+                    if (!tryBrowser) error = "未能获取 Google 登录凭据，请重试"
                     null
                 }
             } catch (e: GetCredentialCancellationException) {
                 null
             } catch (e: NoCredentialException) {
-                Log.w("AccountModel", "google sign-in no credential: ${e.type} ${e.errorMessage}", e)
-                val detail = e.errorMessage?.toString()?.trim()?.takeIf { it.isNotEmpty() }
-                error = if (detail != null) "无法使用 Google 登录：$detail" else "无法使用 Google 登录（请确认手机已启用 Google 服务并登录账号）"
+                Log.w("AccountModel", "google sign-in no credential (browser fallback=$canWebFallback): ${e.type} ${e.errorMessage}", e)
+                tryBrowser = canWebFallback
+                if (!tryBrowser) {
+                    val detail = e.errorMessage?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+                    error = if (detail != null) "无法使用 Google 登录：$detail" else "无法使用 Google 登录（请确认手机已启用 Google 服务并登录账号）"
+                }
                 null
             } catch (e: GetCredentialException) {
-                Log.w("AccountModel", "google sign-in failed: ${e.type} ${e.errorMessage}", e)
-                val detail = e.errorMessage?.toString()?.trim()?.takeIf { it.isNotEmpty() }
-                error = "Google 登录未完成" + (detail?.let { "：$it" } ?: "")
+                Log.w("AccountModel", "google sign-in failed (browser fallback=$canWebFallback): ${e.type} ${e.errorMessage}", e)
+                tryBrowser = canWebFallback
+                if (!tryBrowser) {
+                    val detail = e.errorMessage?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+                    error = "Google 登录未完成" + (detail?.let { "：$it" } ?: "")
+                }
                 null
             }
             if (idToken == null) {
                 giveUpOAuth()
+                if (tryBrowser) {
+                    openWebSignIn(context, "google", link) { c.accountGoogleWebBegin(ACCOUNT_SERVICE) }
+                }
                 return@launch
             }
             io { if (link) c.accountGoogleLink(idToken) else c.accountGoogleSignIn(ACCOUNT_SERVICE, idToken) }

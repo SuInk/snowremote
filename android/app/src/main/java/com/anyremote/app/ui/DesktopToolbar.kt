@@ -58,6 +58,7 @@ internal fun DesktopToolbar(
     layout: EditableLayout<DeskTool>, save: (EditableLayout<DeskTool>) -> Unit,
     typing: Boolean, active: DeskTool?, ready: Boolean, scale: Float, fill: Float,
     display: DesktopDisplay, zoom: (Float) -> Unit,
+    vertical: Boolean = false,
     mouseIcon: ImageVector = DeskTool.MOUSE.icon,
     mouseTitle: String = DeskTool.MOUSE.title,
     back: () -> Unit, interact: () -> Unit, perform: (DeskTool) -> Unit,
@@ -77,8 +78,89 @@ internal fun DesktopToolbar(
     val customizeBar = { more = false; screen = false; edit = true }
     val rowHeight = 60.dp
     val rowOffset = with(LocalDensity.current) { (rowHeight + 6.dp).roundToPx() }
-    val panelMax = LocalConfiguration.current.screenHeightDp.dp * 0.62f
-    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp)) {
+    val cfg = LocalConfiguration.current
+    val panelMax = if (vertical) (cfg.screenHeightDp.dp - 20.dp).coerceAtLeast(160.dp) else cfg.screenHeightDp.dp * 0.62f
+    if (vertical) {
+        val railWidth = 56.dp
+        val railOffset = with(LocalDensity.current) { (railWidth + 8.dp).roundToPx() }
+        val popupWidth = minOf(420.dp, (cfg.screenWidthDp.dp - railWidth - 24.dp).coerceAtLeast(260.dp))
+        BoxWithConstraints(Modifier.fillMaxHeight().padding(horizontal = 4.dp, vertical = 6.dp)) {
+            val count = visible.size + 2
+            val fits = maxHeight >= 56.dp * count + 12.dp
+            @Composable fun verticalTools() {
+                visible.forEach { tool ->
+                    key(tool) {
+                        Box {
+                            val hide = tool == DeskTool.KEYBOARD && typing
+                            val icon = when {
+                                hide -> Icons.Outlined.KeyboardHide
+                                tool == DeskTool.MOUSE -> mouseIcon
+                                else -> tool.icon
+                            }
+                            val label = when {
+                                hide -> say("收起", "Hide")
+                                tool == DeskTool.MOUSE -> mouseTitle
+                                else -> tool.title
+                            }
+                            RowButton(48.dp, icon, label,
+                                on = hide || tool == active || (tool == DeskTool.SCREEN && screen)) { runTool(tool) }
+                            if (tool == DeskTool.PASSWORD) passwordMenu()
+                        }
+                    }
+                }
+            }
+            Surface(shape = CircleShape, color = Color(0xFF1C1C1F)) {
+                Column(
+                    Modifier.width(railWidth).fillMaxHeight().padding(vertical = 6.dp),
+                    verticalArrangement = if (fits) Arrangement.SpaceBetween else Arrangement.Top,
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    RowButton(48.dp, Icons.AutoMirrored.Filled.ArrowBack, say("返回", "Back"), onClick = back)
+                    Box {
+                        RowButton(48.dp, Icons.Outlined.GridView, say("更多", "More"), on = more) {
+                            interact()
+                            more = true
+                        }
+                        if (DeskTool.PASSWORD in hidden) passwordMenu()
+                    }
+                    CompositionLocalProvider(LocalRowHeld provides customizeBar) {
+                        if (fits) verticalTools()
+                        else Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()),
+                        ) { verticalTools() }
+                    }
+                }
+            }
+            if (more || screen) {
+                val dismiss = { more = false; screen = false }
+                Popup(
+                    alignment = Alignment.CenterEnd, offset = IntOffset(-railOffset, 0),
+                    onDismissRequest = dismiss, properties = PopupProperties(focusable = true),
+                ) {
+                    Panel(Modifier.width(popupWidth), max = panelMax) {
+                        if (screen) DesktopDisplayPanel(display, scale, fill, zoom, dismiss)
+                        else {
+                            val tiles = hidden.filter { ready || it != DeskTool.PASSWORD } + listOf(null)
+                            tiles.chunked(4).forEach { row ->
+                                PanelRow {
+                                    row.forEach { tool ->
+                                        if (tool == null) PanelTile(Icons.Outlined.Tune, customize, onClick = customizeBar)
+                                        else {
+                                            val icon = if (tool == DeskTool.MOUSE) mouseIcon else tool.icon
+                                            val label = if (tool == DeskTool.MOUSE) mouseTitle else tool.title
+                                            PanelTile(icon, label, on = tool == active) { runTool(tool) }
+                                        }
+                                    }
+                                    repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    } else BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp)) {
         val barWidth = maxWidth
         val count = visible.size + 2
         val room = barWidth - 12.dp

@@ -85,6 +85,15 @@ final class RemoteDesktopSession: ObservableObject, TypingTarget {
     }
     var pointer: Bool { controlMode == .mouse }
     @Published var turned = false { didSet { scheduleDisplay() } }
+    private(set) var orientationPref: Bool?
+
+    @MainActor
+    func turn(_ on: Bool) {
+        orientationPref = on
+        turned = on
+        UserDefaults.standard.set(on, forKey: displayKey + "turned")
+        SystemOrientation.apply(on)
+    }
     @Published var mode: PortraitMode { didSet { scheduleDisplay() } }
     @Published var room: ScreenRoom { didSet { scheduleDisplay() } }
     @Published var size: ScreenSize { didSet { scheduleDisplay() } }
@@ -115,7 +124,8 @@ final class RemoteDesktopSession: ObservableObject, TypingTarget {
         room = ScreenRoom(rawValue: prefs.string(forKey: key + "room") ?? "") ?? .large
         let parts = (prefs.string(forKey: key + "size") ?? "").split(separator: "x").map(String.init)
         size = (parts.count == 2 ? ScreenSize(parts[0], parts[1]) : nil) ?? .standard
-        turned = prefs.bool(forKey: key + "turned")
+        orientationPref = prefs.object(forKey: key + "turned") as? Bool
+        turned = orientationPref ?? false
     }
 
     var requestedSize: (Int, Int) {
@@ -139,7 +149,7 @@ final class RemoteDesktopSession: ObservableObject, TypingTarget {
         prefs.set(mode.rawValue, forKey: displayKey + "mode")
         prefs.set(room.rawValue, forKey: displayKey + "room")
         prefs.set(size.saved, forKey: displayKey + "size")
-        prefs.set(turned, forKey: displayKey + "turned")
+        if let orientationPref { prefs.set(orientationPref, forKey: displayKey + "turned") }
         displayTask?.cancel()
         guard let core, phase == .connected, sessionId != 0, shape.size != .zero else { return }
         let (w, h) = requestedSize
@@ -343,10 +353,15 @@ struct RemoteDesktopScreen: View {
 
     private var host: SSHHost { session.host }
 
+    private var sideBar: Bool {
+        session.viewport.width > session.viewport.height && !typing
+    }
+
     var body: some View {
+        let mainLayout = sideBar ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
         NavigationStack {
             if session.phase == .connected {
-                VStack(spacing: 0) {
+                mainLayout {
                     ZStack {
                         DesktopSurface(session: session, typing: typing)
                         if session.controlMode == .joystick {
@@ -371,7 +386,7 @@ struct RemoteDesktopScreen: View {
                             )
                         }
                     }
-                    DesktopControls(session: session, typing: $typing, back: { dismiss() })
+                    DesktopControls(session: session, typing: $typing, back: { dismiss() }, vertical: sideBar)
                         .background {
                             DirectTyping(session: session, active: $typing).frame(width: 1, height: 1).opacity(0.01)
                         }
@@ -379,6 +394,7 @@ struct RemoteDesktopScreen: View {
                 .background(Color.black.ignoresSafeArea())
                 .environment(\.colorScheme, .dark)
                 .toolbar(.hidden, for: .navigationBar)
+                .onAppear { SystemOrientation.apply(session.orientationPref) }
             } else {
                 overlay
                     .navigationTitle(host.displayTitle)
@@ -389,6 +405,9 @@ struct RemoteDesktopScreen: View {
                         }
                     }
             }
+        }
+        .onDisappear {
+            SystemOrientation.apply(nil)
         }
         .alert(say("输入锁屏密码", "Enter lock screen password"), isPresented: $session.askingPassword) {
             SecureField(say("密码", "Password"), text: $unlockPassword)

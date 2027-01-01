@@ -26,6 +26,7 @@ internal class DesktopDisplay(val session: DesktopSession, private val prefs: Sh
     var mode by mutableStateOf(PortraitMode.of(prefs.getString(key + "mode", null), PortraitMode.FIT_WIDTH))
     var room by mutableStateOf(ScreenRoom.of(prefs.getString(key + "room", null)))
     var size by mutableStateOf(ScreenSize.of(prefs.getString(key + "size", null)))
+    var orientationPref by mutableStateOf(if (prefs.contains(key + "turned")) prefs.getBoolean(key + "turned", false) else null)
     var status by mutableStateOf("")
     var retry by mutableIntStateOf(0)
     val fallback get() = session.host.kind == "vnc" && mode == PortraitMode.REFLOW &&
@@ -41,8 +42,11 @@ internal class DesktopDisplay(val session: DesktopSession, private val prefs: Sh
     }
 
     fun save() {
-        prefs.edit().putString(key + "mode", mode.name).putString(key + "room", room.id)
-            .putString(key + "size", size.saved).apply()
+        val edit = prefs.edit().putString(key + "mode", mode.name).putString(key + "room", room.id)
+            .putString(key + "size", size.saved)
+        val orient = orientationPref
+        if (orient != null) edit.putBoolean(key + "turned", orient)
+        edit.apply()
     }
 }
 
@@ -133,6 +137,21 @@ internal fun DesktopDisplayPanel(d: DesktopDisplay, scale: Float, fill: Float, z
         }
     }
     HorizontalDivider()
+    val isLandscape = LocalConfiguration.current.run { screenWidthDp > screenHeightDp }
+    val landscapeSelected = d.orientationPref ?: isLandscape
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(say("方向", "Orientation"), Modifier.padding(start = 6.dp))
+        Box(Modifier.weight(1f)) {
+            Segments(listOf(false, true), landscapeSelected, {
+                if (it) say("横", "Landscape") else say("竖", "Portrait")
+            }) {
+                if (it != landscapeSelected) {
+                    d.orientationPref = it
+                    d.save()
+                }
+            }
+        }
+    }
     Text(say("本地缩放", "Local zoom"), Modifier.padding(start = 6.dp))
     val levels = listOf(1f, fill, 1.5f, 2f)
     Segments(levels.indices.toList(), levels.indexOf(scale), {

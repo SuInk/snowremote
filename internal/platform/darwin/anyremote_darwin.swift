@@ -1654,7 +1654,9 @@ final class PhoneScreen: @unchecked Sendable {
     /// Offers the modes of a w × h point screen and switches to the Retina one (optionally
     /// mirroring mirrorPhysical onto it in the same atomic display configuration transaction).
     private func reshapePooled(w: Int, h: Int, mirrorPhysical: CGDirectDisplayID = 0, mirrored: UnsafeMutablePointer<Bool>? = nil) -> Bool {
-        if wantHz > 60, !no120 {
+        let physHz = mirrorPhysical != 0 ? (CGDisplayCopyDisplayMode(mirrorPhysical)?.refreshRate ?? 0) : 0
+        let can120 = physHz <= 0 || physHz > 66
+        if wantHz > 60, !no120, can120 {
             if reshapeOnce(w: w, h: h, hz: wantHz, mirrorPhysical: mirrorPhysical, mirrored: mirrored) { return true }
             no120 = true
         }
@@ -2191,11 +2193,16 @@ let displayModeHelperFlag = "--anyremote-display-mode"
 @_cdecl("ar_display_mode_helper")
 public func ar_display_mode_helper(_ displayID: UInt32, _ w: Int32, _ pw: Int32, _ mirrorPhysicalID: UInt32, _ h: Int32) -> Int32 {
     var mode: CGDisplayMode?
+    var seenModes = 0
     for _ in 0..<300 { // the screen's modes show up a moment after it is made (up to 6s)
         let opts = [kCGDisplayShowDuplicateLowResolutionModes: kCFBooleanTrue] as CFDictionary
         let all = (CGDisplayCopyAllDisplayModes(displayID, opts) as? [CGDisplayMode]) ?? []
         mode = all.first { $0.width == Int(w) && $0.height == Int(h) && $0.pixelWidth == Int(pw) }
         if mode != nil { break }
+        if !all.isEmpty {
+            seenModes += 1
+            if seenModes >= 25 { break } // modes are published already (0.5s): an unsupported refresh rate won't appear
+        }
         Thread.sleep(forTimeInterval: 0.02)
     }
     guard let mode else { return 1 }
