@@ -19,10 +19,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.Devices
-import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.Laptop
 import androidx.compose.material.icons.outlined.MoreHoriz
-import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.outlined.WebAsset
 import androidx.compose.material3.AlertDialog
@@ -34,8 +32,19 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.GridView
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.sp
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -94,24 +103,39 @@ fun Root(model: AppModel) {
         var workspaceShowUrgent by remember(rootCtx) {
             mutableStateOf(rootCtx.getSharedPreferences(WorkspaceUiPrefs.PREFS, android.content.Context.MODE_PRIVATE).getBoolean(WorkspaceUiPrefs.SHOW_URGENT, true))
         }
+        val pages = rememberSaveableStateHolder()
         Scaffold(
             bottomBar = {
-                if (!arranging) NavigationBar {
+                if (!arranging) FloatingTabs {
                     TabItem(model, AppModel.Tab.DEVICES, say("电脑", "Computers"), Icons.Outlined.Laptop, if (model.newNearby) -1 else 0)
                     TabItem(
-                        model, AppModel.Tab.TERMINALS, say("工作台", "Workspace"), Icons.Outlined.GridView,
+                        model, AppModel.Tab.TERMINALS, say("工作台", "Workspace"), Icons.Filled.GridView,
                         if (workspaceShowUrgent) model.windowsNeedingYou + model.terminalsNeedingYou else 0,
                         selected = model.tab == AppModel.Tab.TERMINALS || model.tab == AppModel.Tab.WINDOWS,
                     )
-                    TabItem(model, AppModel.Tab.SETTINGS, say("设置", "Settings"), Icons.Outlined.Settings, if (model.announcements.unread > 0 || model.account.approvals.isNotEmpty() || model.tailnet.status.state == "error" || model.updater.available != null) -1 else 0)
+                    val notices = model.announcements.unread + model.account.approvals.size
+                    val needsAttention = model.tailnet.status.state == "error" || model.updater.available != null
+                    TabItem(model, AppModel.Tab.SETTINGS, say("设置", "Settings"), Icons.Filled.Settings,
+                        if (notices == 0 && needsAttention) -1 else notices)
                 }
             },
         ) { inner ->
             Box(Modifier.padding(bottom = inner.calculateBottomPadding())) {
-                when (model.tab) {
-                    AppModel.Tab.WINDOWS, AppModel.Tab.TERMINALS -> WorkspaceScreen(model) { workspaceShowUrgent = it }
-                    AppModel.Tab.DEVICES -> DevicesScreen(model, arranging) { arranging = it }
-                    AppModel.Tab.SETTINGS -> SettingsScreen(model)
+                val current = if (model.tab == AppModel.Tab.WINDOWS) AppModel.Tab.TERMINALS else model.tab
+                pages.SaveableStateProvider(current.name) {
+                    when (current) {
+                        AppModel.Tab.WINDOWS, AppModel.Tab.TERMINALS -> {
+                            // Like iOS, the empty workspace starts with discovery and manual setup.
+                            // Keep saved SSH servers and in-progress connections reachable.
+                            if (!model.connection.live && model.computers.first.isEmpty() && model.ssh.hosts.isEmpty()) {
+                                DevicesScreen(model, arranging, say("工作台", "Workspace")) { arranging = it }
+                            } else {
+                                WorkspaceScreen(model) { workspaceShowUrgent = it }
+                            }
+                        }
+                        AppModel.Tab.DEVICES -> DevicesScreen(model, arranging) { arranging = it }
+                        AppModel.Tab.SETTINGS -> SettingsScreen(model)
+                    }
                 }
             }
         }
@@ -196,18 +220,44 @@ fun Root(model: AppModel) {
 }
 
 @Composable
+private fun FloatingTabs(content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Box(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp),
+        contentAlignment = Alignment.Center) {
+        Row(
+            Modifier.widthIn(max = 286.dp).fillMaxWidth()
+                .shadow(9.dp, CircleShape, ambientColor = Color.Black.copy(alpha = .18f),
+                    spotColor = Color.Black.copy(alpha = .20f))
+                .background(colors.surfaceContainerHigh.copy(alpha = .96f), CircleShape)
+                .border(.7.dp, colors.outlineVariant, CircleShape)
+                .padding(4.dp).selectableGroup(),
+            verticalAlignment = Alignment.CenterVertically,
+            content = content,
+        )
+    }
+}
+
+@Composable
 private fun androidx.compose.foundation.layout.RowScope.TabItem(
     model: AppModel, tab: AppModel.Tab, label: String, icon: ImageVector, badge: Int,
     selected: Boolean = model.tab == tab,
 ) {
-    NavigationBarItem(
-        selected = selected,
-        onClick = { model.tab = tab },
-        icon = {
-            BadgedBox(badge = { if (badge > 0) Badge { Text("$badge") } else if (badge < 0) Badge() }) { Icon(icon, contentDescription = null) }
-        },
-        label = { Text(label) },
-    )
+    val colors = MaterialTheme.colorScheme
+    val tint by animateColorAsState(if (selected) colors.primary else colors.onSurface, label = "tab tint")
+    val fill by animateColorAsState(if (selected) colors.surfaceContainerHighest else Color.Transparent, label = "tab selection")
+    Column(
+        Modifier.weight(1f).heightIn(min = 54.dp).clip(CircleShape).background(fill)
+            .selectable(selected, role = Role.Tab, onClick = { model.tab = tab })
+            .padding(vertical = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
+    ) {
+        BadgedBox(badge = { if (badge > 0) Badge { Text("$badge") } else if (badge < 0) Badge() }) {
+            Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(26.dp))
+        }
+        Text(label, color = tint, fontSize = 11.sp, lineHeight = 14.sp, fontWeight = FontWeight.SemiBold,
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
 }
 
 @Composable

@@ -98,10 +98,10 @@ internal object WorkspaceUiPrefs {
 }
 
 enum class WorkspaceGroupBy(val raw: String, val title: String) {
-    CUSTOM("custom", "我的分组"),
-    BY_TYPE("type", "按类型分组"),
-    BY_COMPUTER("computer", "按电脑分组"),
-    NONE("none", "不分组");
+    CUSTOM("custom", say("我的分组", "My groups")),
+    BY_TYPE("type", say("按类型分组", "By type")),
+    BY_COMPUTER("computer", say("按电脑分组", "By computer")),
+    NONE("none", say("不分组", "No grouping"));
 
     companion object {
         fun of(raw: String?) = entries.firstOrNull { it.raw == raw } ?: BY_TYPE
@@ -289,9 +289,9 @@ fun WorkspaceScreen(model: AppModel, onShowUrgentChanged: (Boolean) -> Unit = {}
                         },
                     )
                 } else {
-                    TabTopBar(say("工作台", "Workspace"), bar, "搜索应用、终端或服务器", sorts = false) {
+                    TabTopBar(say("工作台", "Workspace"), bar, say("搜索应用、终端或服务器", "Search apps, terminals or servers"), sorts = false) {
                         Box {
-                            IconButton(onClick = { optionsMenu = true }) { Icon(Icons.Filled.Checklist, "分组、提醒与选择") }
+                            IconButton(onClick = { optionsMenu = true }) { Icon(Icons.Filled.Checklist, say("分组、提醒与选择", "Grouping, reminders and selection")) }
                             DropdownMenu(expanded = optionsMenu, onDismissRequest = { optionsMenu = false }) {
                                 WorkspaceGroupBy.entries.forEach { mode ->
                                     DropdownMenuItem(
@@ -302,7 +302,7 @@ fun WorkspaceScreen(model: AppModel, onShowUrgentChanged: (Boolean) -> Unit = {}
                                 }
                                 HorizontalDivider()
                                 DropdownMenuItem(
-                                    text = { Text("待回复提醒") },
+                                    text = { Text(say("待回复提醒", "Reply reminders")) },
                                     leadingIcon = { Icon(if (showUrgent) Icons.Outlined.NotificationsActive else Icons.Outlined.NotificationsOff, null) },
                                     trailingIcon = { if (showUrgent) Icon(Icons.Filled.Check, null, tint = MaterialTheme.colorScheme.primary) },
                                     onClick = { optionsMenu = false; setShowUrgent(!showUrgent) },
@@ -310,7 +310,7 @@ fun WorkspaceScreen(model: AppModel, onShowUrgentChanged: (Boolean) -> Unit = {}
                                 if (allSelectableKeys.isNotEmpty()) {
                                     HorizontalDivider()
                                     DropdownMenuItem(
-                                        text = { Text("选择和排序") },
+                                        text = { Text(say("选择和排序", "Select and sort")) },
                                         leadingIcon = { Icon(Icons.Filled.Checklist, null) },
                                         onClick = { optionsMenu = false; selecting = true },
                                     )
@@ -318,10 +318,10 @@ fun WorkspaceScreen(model: AppModel, onShowUrgentChanged: (Boolean) -> Unit = {}
                             }
                         }
                         Box {
-                            IconButton(onClick = { addMenu = true }) { Icon(Icons.Filled.Add, "添加") }
+                            IconButton(onClick = { addMenu = true }) { Icon(Icons.Filled.Add, say("添加", "Add")) }
                             DropdownMenu(expanded = addMenu, onDismissRequest = { addMenu = false }) {
                                 DropdownMenuItem(
-                                    text = { Text("添加应用") },
+                                    text = { Text(say("添加应用", "Add app")) },
                                     enabled = snap != null,
                                     leadingIcon = { Icon(Icons.Outlined.WebAsset, null) },
                                     onClick = {
@@ -330,7 +330,7 @@ fun WorkspaceScreen(model: AppModel, onShowUrgentChanged: (Boolean) -> Unit = {}
                                     },
                                 )
                                 DropdownMenuItem(
-                                    text = { Text("新建终端") },
+                                    text = { Text(say("新建终端", "New terminal")) },
                                     enabled = snap != null,
                                     leadingIcon = { Icon(Icons.Outlined.Terminal, null) },
                                     onClick = {
@@ -339,7 +339,7 @@ fun WorkspaceScreen(model: AppModel, onShowUrgentChanged: (Boolean) -> Unit = {}
                                     },
                                 )
                                 DropdownMenuItem(
-                                    text = { Text("添加 SSH 服务器") },
+                                    text = { Text(say("添加 SSH 服务器", "Add SSH server")) },
                                     leadingIcon = { Icon(Icons.Outlined.Laptop, null) },
                                     onClick = {
                                         addMenu = false
@@ -348,7 +348,7 @@ fun WorkspaceScreen(model: AppModel, onShowUrgentChanged: (Boolean) -> Unit = {}
                                 )
                                 HorizontalDivider()
                                 DropdownMenuItem(
-                                    text = { Text("新建分组") },
+                                    text = { Text(say("新建分组", "New group")) },
                                     leadingIcon = { Icon(Icons.Outlined.Folder, null) },
                                     onClick = {
                                         addMenu = false

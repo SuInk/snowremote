@@ -1,7 +1,6 @@
 package com.anyremote.app.ui
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -152,7 +151,7 @@ import com.anyremote.app.core.say
 enum class DeviceGroupBy(val raw: String, val title: String) {
     CUSTOM("custom", say("我的分组", "My groups")),
     PROTO("proto", say("按连接方式", "By protocol")),
-    NETWORK("network", "按网络");
+    NETWORK("network", say("按网络", "Network"));
 
     companion object {
         fun of(raw: String?) = entries.firstOrNull { it.raw == raw } ?: CUSTOM
@@ -191,7 +190,7 @@ private fun serverIgnoreKey(s: com.anyremote.app.core.FoundService): String = "s
 /// servers — grouped by custom groups, connection protocol, or network, matching iOS ComputersView.
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun DevicesScreen(model: AppModel, arranging: Boolean, arrange: (Boolean) -> Unit) {
+fun DevicesScreen(model: AppModel, arranging: Boolean, title: String = say("电脑", "Computers"), arrange: (Boolean) -> Unit) {
     val ctx = LocalContext.current
     val prefs = remember(ctx) { ctx.getSharedPreferences("anyremote_ui", android.content.Context.MODE_PRIVATE) }
     var groupBy by remember { mutableStateOf(DeviceGroupBy.of(prefs.getString("computersGroupBy", null))) }
@@ -228,7 +227,7 @@ fun DevicesScreen(model: AppModel, arranging: Boolean, arrange: (Boolean) -> Uni
                 val hint = say("搜索电脑或服务器", "Search computers or servers")
                 if (bar.searching && !arranging) {
                     SearchTopBar(bar, hint, onSelect = if (ids.isEmpty()) null else ({ arrange(true) }))
-                } else if (!arranging) TabTopBar(say("电脑", "Computers"), bar, hint, sorts = false) {
+                } else if (!arranging) TabTopBar(title, bar, hint, sorts = false) {
                     // Grouping mode, new group, & multi-select/reorder in one clean menu, matching iOS.
                     if (ids.isNotEmpty() || model.computerGroups.isNotEmpty() || hasAuto) {
                         Box {
@@ -299,7 +298,7 @@ fun DevicesScreen(model: AppModel, arranging: Boolean, arrange: (Boolean) -> Uni
     }
     if (showingDiscovery) {
         AutoDiscoverySheet(
-            model = model,
+            model = model, query = bar.q,
             ignoredMap = ignoredMap,
             onIgnore = { key, name -> updateIgnored(ignoredMap + (key to name)) },
             onRestore = { key -> updateIgnored(ignoredMap - key) },
@@ -307,7 +306,7 @@ fun DevicesScreen(model: AppModel, arranging: Boolean, arrange: (Boolean) -> Uni
             onDismiss = { showingDiscovery = false },
         )
     }
-    if (adding) SshHostSheet(model, null, showNearby = false, title = "手动添加") { adding = false }
+    if (adding) SshHostSheet(model, null, showNearby = false, title = say("手动添加", "Add manually")) { adding = false }
     if (newGroup) GroupNameDialog(GroupPrompt(), { newGroup = false }) { model.addGroup(it, emptyList()) }
 }
 
@@ -435,9 +434,9 @@ fun ComputerList(
                 (query.isEmpty() || it.name.contains(query, true)) && serverIgnoreKey(it) !in ignoredMap
             }
             val autoCount = autoComputers.size + autoServers.size
-            if (query.isEmpty() && !arranging && autoCount > 0) {
+            if (!arranging && autoCount > 0) {
                 val previewNames = (autoComputers.map { it.name.ifEmpty { "电脑" } } + autoServers.map { it.name })
-                val summary = previewNames.take(2).joinToString(" · ") + if (previewNames.size > 2) " 等" else ""
+                val summary = previewNames.take(2).joinToString(" · ") + if (previewNames.size > 2) say(" 等", " and more") else ""
                 DeviceCard {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -447,12 +446,12 @@ fun ComputerList(
                             .padding(horizontal = 16.dp, vertical = 12.dp),
                     ) {
                         Column(Modifier.weight(1f)) {
-                            Text("发现 $autoCount 台新设备", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                            Text(summary.ifEmpty { "点此一键连接或添加" }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(say("发现 $autoCount 台新设备", if (autoCount == 1) "1 new device found" else "$autoCount new devices found"), style = MaterialTheme.typography.bodyLarge, fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold)
+                            Text(summary.ifEmpty { say("点此一键连接或添加", "Tap to connect or add") }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                         Spacer(Modifier.width(8.dp))
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("查看", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                            Text(say("查看", "View"), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
                             Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
                         }
                     }
@@ -529,7 +528,7 @@ fun ComputerList(
                             val count = rows.size + srvs.size
                             // The ungrouped one is left out when every computer is in a group; in 编辑 it is there to
                             // drag to, last, so no card moves for it.
-                            if (count == 0 && (query.isNotEmpty() || g == null && !arranging && (model.computerGroups.isNotEmpty() || autoCount > 0))) continue
+                            if (count == 0 && (query.isNotEmpty() || g == null && !arranging)) continue
                             GroupSection(
                                 model, g, rows, srvs, ask, searching = query.isNotEmpty(),
                                 place = if (arranging) arrange.place("g:" + g.orEmpty()) else Modifier,
@@ -596,14 +595,17 @@ fun ComputerList(
             model.unlistedFailure?.let { f ->
                 Box(Modifier.clip(RoundedCornerShape(8.dp)).clickable { failure = f }.padding(horizontal = 8.dp, vertical = 12.dp)) { FailureLabel(f.label) }
             }
-            if (!arranging && !model.account.signedIn && !model.onSomeAccount && query.isEmpty()) {
-                if (all.isEmpty() && allServers.isEmpty() && autoCount == 0) {
-                    Text("在电脑访问 snowremote.com 打开 SnowRemote，同一 Wi-Fi 下会自动出现。",
+            if (!arranging && query.isEmpty() && all.isEmpty() && allServers.isEmpty() && autoCount == 0) {
+                DeviceCard {
+                    Text(say("在电脑访问 snowremote.com 打开 SnowRemote，同一 Wi-Fi 下会自动出现。",
+                        "Open SnowRemote on your computer from snowremote.com. Devices on the same Wi-Fi appear here."),
                         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp))
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp))
                 }
-                TextButton(onClick = { model.openDevices() }, modifier = Modifier.align(Alignment.CenterHorizontally)) {
-                    Text(say("登录账号，跨网直连同账号设备", "Sign in to connect your devices anywhere"))
+            }
+            if (!arranging && !model.account.signedIn && !model.onSomeAccount && query.isEmpty()) {
+                TextButton(onClick = { model.tab = AppModel.Tab.SETTINGS }, modifier = Modifier.align(Alignment.CenterHorizontally)) {
+                    Text(say("登录账号，跨网直连同账号设备", "Sign in to connect your devices anywhere"), fontSize = 13.sp, fontWeight = FontWeight.Normal, textAlign = TextAlign.Center)
                 }
             }
             Spacer(Modifier.height(16.dp))
@@ -613,9 +615,9 @@ fun ComputerList(
 @Composable
 private fun DeviceCard(content: @Composable () -> Unit) {
     Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        contentColor = MaterialTheme.colorScheme.onSurface,
         modifier = Modifier
             .fillMaxWidth()
             .padding(bottom = 10.dp),
@@ -1379,7 +1381,7 @@ private fun PickRow(title: String, sub: String?, on: Boolean, picture: (@Composa
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun AutoDiscoverySheet(
-    model: AppModel,
+    model: AppModel, query: String,
     ignoredMap: Map<String, String>,
     onIgnore: (String, String) -> Unit,
     onRestore: (String) -> Unit,
@@ -1387,8 +1389,8 @@ private fun AutoDiscoverySheet(
     onDismiss: () -> Unit,
 ) {
     val nearbyAll = model.computers.second.filter { it.found }
-    val computers = nearbyAll.filter { ignoredMap[it.id] == null }
-    val servers = model.foundServers.filter { ignoredMap[serverIgnoreKey(it)] == null }
+    val computers = nearbyAll.filter { ignoredMap[it.id] == null && it.name.contains(query, true) }
+    val servers = model.foundServers.filter { ignoredMap[serverIgnoreKey(it)] == null && it.name.contains(query, true) }
     val ignoredItems = ignoredMap.entries.sortedBy { it.value.lowercase() }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
@@ -1405,11 +1407,11 @@ private fun AutoDiscoverySheet(
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
                 Text(say("发现新设备", "Discover new devices"), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                TextButton(onClick = onDismiss) { Text("完成") }
+                TextButton(onClick = onDismiss) { Text(say("完成", "Done")) }
             }
 
             if (computers.isNotEmpty() || servers.isNotEmpty()) {
-                Text("附近设备", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 6.dp))
+                Text(say("附近设备", "Nearby devices"), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 6.dp))
             }
             Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.5f), modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
                 Column {
@@ -1429,16 +1431,16 @@ private fun AutoDiscoverySheet(
                             Column(Modifier.weight(1f)) {
                                 Text(comp.name, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text(
-                                    if (comp.nearby?.hasGui == false) "SnowRemote · 仅终端" else "SnowRemote · ${comp.reachText}",
+                                    if (comp.nearby?.hasGui == false) say("SnowRemote · 仅终端", "SnowRemote · Terminal only") else if (comp.reach == Computer.Reach.LAN) say("SnowRemote · 局域网", "SnowRemote · Local network") else "SnowRemote · ${comp.reachText}",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
                             Spacer(Modifier.width(4.dp))
                             IconButton(onClick = { onIgnore(comp.id, comp.name.ifEmpty { "电脑" }) }) {
-                                Icon(Icons.Outlined.VisibilityOff, "忽略", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Icon(Icons.Outlined.VisibilityOff, say("忽略", "Ignore"), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
-                            FilledTonalButton(onClick = { onRestore(comp.id); onDismiss(); model.switchTo(comp) }) { Text("连接") }
+                            FilledTonalButton(onClick = { onRestore(comp.id); onDismiss(); model.switchTo(comp) }) { Text(say("连接", "Connect")) }
                         }
                     }
                     servers.forEachIndexed { i, srv ->
@@ -1468,9 +1470,9 @@ private fun AutoDiscoverySheet(
                             }
                             Spacer(Modifier.width(4.dp))
                             IconButton(onClick = { onIgnore(serverIgnoreKey(srv), srv.name) }) {
-                                Icon(Icons.Outlined.VisibilityOff, "忽略", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Icon(Icons.Outlined.VisibilityOff, say("忽略", "Ignore"), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
-                            FilledTonalButton(onClick = { onRestore(serverIgnoreKey(srv)); onDismiss(); model.add(srv) }) { Text("添加") }
+                            FilledTonalButton(onClick = { onRestore(serverIgnoreKey(srv)); onDismiss(); model.add(srv) }) { Text(say("添加", "Add")) }
                         }
                     }
                     if (computers.isNotEmpty() || servers.isNotEmpty()) {
@@ -1480,7 +1482,7 @@ private fun AutoDiscoverySheet(
                         CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 1.8.dp)
                         Spacer(Modifier.width(10.dp))
                         Text(
-                            if (computers.isEmpty() && servers.isEmpty()) "正在发现同一网络下的新设备…" else "正在继续扫描附近新设备…",
+                            if (computers.isEmpty() && servers.isEmpty()) say("正在发现同一网络下的新设备…", "Looking for devices on this network…") else say("正在继续扫描附近新设备…", "Looking for more devices…"),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -1489,7 +1491,7 @@ private fun AutoDiscoverySheet(
             }
             if (computers.isEmpty() && servers.isEmpty()) {
                 Text(
-                    "确保电脑已在 snowremote.com 下载并打开 SnowRemote，且处于同一 Wi-Fi。",
+                    say("确保电脑已在 snowremote.com 下载并打开 SnowRemote，且处于同一 Wi-Fi。", "Open SnowRemote from snowremote.com on a computer on the same Wi-Fi."),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(start = 4.dp, end = 4.dp, bottom = 12.dp),
@@ -1498,9 +1500,9 @@ private fun AutoDiscoverySheet(
 
             if (ignoredItems.isNotEmpty()) {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 6.dp)) {
-                    Text("已忽略", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                    Text(say("已忽略", "Ignored"), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
                     if (ignoredItems.size > 1) {
-                        TextButton(onClick = onRestoreAll) { Text("全部恢复") }
+                        TextButton(onClick = onRestoreAll) { Text(say("全部恢复", "Restore all")) }
                     }
                 }
                 Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.5f), modifier = Modifier.fillMaxWidth()) {
@@ -1516,9 +1518,9 @@ private fun AutoDiscoverySheet(
                                 Spacer(Modifier.width(12.dp))
                                 Column(Modifier.weight(1f)) {
                                     Text(liveComp?.name ?: name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text(if (liveComp != null) "已忽略 · 当前在线" else "已忽略", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text(if (liveComp != null) say("已忽略 · 当前在线", "Ignored · Online") else say("已忽略", "Ignored"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
-                                TextButton(onClick = { onRestore(key) }) { Text("恢复") }
+                                TextButton(onClick = { onRestore(key) }) { Text(say("恢复", "Restore")) }
                             }
                         }
                     }

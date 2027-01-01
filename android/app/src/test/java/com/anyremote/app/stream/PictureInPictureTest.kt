@@ -20,6 +20,14 @@ class PictureInPictureTest {
         assertNull(PictureInPicture.aspect(0, 0))
     }
 
+    @Test fun automaticSwitchRestoresManualAndNeverOptsInByDefault() {
+        assertEquals(PipMode.AUTOMATIC, PipMode.automaticMode(true, null))
+        assertEquals(PipMode.MANUAL, PipMode.automaticMode(false, "manual"))
+        for (previous in listOf(null, "automatic", "off", "unknown")) {
+            assertEquals(PipMode.OFF, PipMode.automaticMode(false, previous))
+        }
+    }
+
     @Test fun pipModeRoundTripAndFallback() {
         assertEquals(PipMode.OFF, PipMode.of(null))
         assertEquals(PipMode.OFF, PipMode.of("unknown"))

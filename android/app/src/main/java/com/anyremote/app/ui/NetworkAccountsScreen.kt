@@ -34,6 +34,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -472,7 +474,7 @@ internal fun Note(text: String) = Text(
 )
 
 @Composable
-internal fun RowScope.Chevron() = Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+internal fun RowScope.Chevron() = Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = .6f))
 
 @Composable
 internal fun TwoLines(title: String, sub: String, color: Color = Color.Unspecified, onClick: () -> Unit) =
@@ -517,7 +519,7 @@ internal fun AccountRow(avatar: @Composable () -> Unit, title: String, sub: Stri
 @Composable
 internal fun SwitchRow(title: String, sub: String?, on: Boolean, icon: ImageVector? = null, onChange: (Boolean) -> Unit) = Row(
     verticalAlignment = Alignment.CenterVertically,
-    modifier = Modifier.fillMaxWidth().clickable(role = Role.Switch) { onChange(!on) }.padding(horizontal = 16.dp, vertical = 10.dp),
+    modifier = Modifier.fillMaxWidth().toggleable(value = on, role = Role.Switch, onValueChange = onChange).padding(horizontal = 16.dp, vertical = 8.dp),
 ) {
     if (icon != null) {
         Icon(icon, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(24.dp))
@@ -528,5 +530,5 @@ internal fun SwitchRow(title: String, sub: String?, on: Boolean, icon: ImageVect
         if (sub != null) Small(sub)
     }
     Spacer(Modifier.width(12.dp))
-    Switch(checked = on, onCheckedChange = null)
+    Switch(checked = on, onCheckedChange = null, colors = SwitchDefaults.colors(checkedTrackColor = Color(0xFF34C759), checkedThumbColor = Color.White))
 }
