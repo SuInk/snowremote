@@ -22,7 +22,7 @@ Claude Code や Codex が承認待ちで止まったときも、スマホから�
 
 <p align="center">
   <img src="https://snowremote.com/img/phone-desktop.webp" width="30%" alt="スマホ縦画面にフィットしたリモートデスクトップ" />
-  <img src="https://snowremote.com/img/phone-switcher.webp" width="30%" alt="PC のウィンドウやアプリを切り替え" />
+  <img src="https://snowremote.com/img/phone-switcher.webp?v=2" width="30%" alt="PC のウィンドウやアプリを切り替え" />
   <img src="https://snowremote.com/img/phone-terminal.webp" width="30%" alt="スマホで Claude Code ターミナルを続行" />
 </p>
 
