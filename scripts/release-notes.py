@@ -34,20 +34,41 @@ def entry(commit, url):
     return f"* {title} —— {author} {link}" + (f"\n  {detail}" if detail else "")
 
 
+def download_table(url, tag, ver, is_canary):
+    dl = f"{url}/releases/download/{tag}"
+    mac_note = "（临时签名，供预览）" if is_canary else "（Apple Developer ID 签名并公证）"
+    return "\n".join([
+        f"**手动下载 {tag}**",
+        "",
+        "| 平台 | 下载 |",
+        "| --- | --- |",
+        f"| macOS | [Apple 芯片]({dl}/snowremote-macos-arm64-{ver}.dmg) · [Intel]({dl}/snowremote-macos-amd64-{ver}.dmg){mac_note} |",
+        f"| Windows | [x64]({dl}/snowremote-windows-amd64-{ver}.exe) · [ARM64]({dl}/snowremote-windows-arm64-{ver}.exe) |",
+        f"| Linux | DEB：[x64]({dl}/snowremote-linux-amd64-{ver}.deb) · [ARM64]({dl}/snowremote-linux-arm64-{ver}.deb) / RPM：[x64]({dl}/snowremote-linux-amd64-{ver}.rpm) · [ARM64]({dl}/snowremote-linux-arm64-{ver}.rpm) |",
+        f"| Android | [APK]({dl}/snowremote-android-debug-{ver}.apk) |",
+        f"| iPhone / iPad | [TestFlight](https://snowremote.com/download/ios) · [IPA]({dl}/snowremote-ios-arm64-{ver}.ipa) |",
+        "",
+        f"自动下载可读取附件 [`latest.json`]({dl}/latest.json)，手动校验可使用 [`SHA256SUMS`]({dl}/SHA256SUMS)。",
+    ])
+
+
 def main():
     repo = os.environ["GITHUB_REPOSITORY"]
     tag = os.environ.get("RELEASE_TAG") or os.environ["GITHUB_REF_NAME"]
+    ver = os.environ.get("PACKAGE_VERSION") or tag.lstrip("v")
     sha = os.environ["GITHUB_SHA"]
     is_canary = os.environ.get("IS_CANARY") == "true" or "-canary." in tag
     url = f"https://github.com/{repo}"
     if is_canary:
-        print("> **Canary 预览版**：`main` 每次合并自动构建，未经人工验证；正式版请下载带 `Latest` 标记的版本。\n")
+        print("Canary 预览版：`main` 每次合并自动构建，未经人工验证，发正式版时删除。\n")
     print(Path(".github/release-notes.md").read_text(encoding="utf-8").rstrip())
+    print()
+    print(download_table(url, tag, ver, is_canary))
 
     # Use GitHub's choice of base, but include direct pushes as well as PRs.
     notes = api(f"repos/{repo}/releases/generate-notes",
                 "-f", f"tag_name={tag}", "-f", f"target_commitish={sha}")
-    base = re.search(re.escape(url) + r"/compare/(v\d+\.\d+\.\d+)\.\.\."
+    base = re.search(re.escape(url) + r"/compare/([^/\s]+)\.\.\."
                      + re.escape(tag) + r"(?=\s|$)", notes["body"])
     if not base:
         return  # No previous version on the first release.
@@ -64,7 +85,7 @@ def main():
                 print("\n更多提交见下方完整对比。")
                 break
             print(item)
-    print(f"\n[完整对比 {previous}…{tag}]({url}/compare/{previous}...{tag})")
+    print(f"\n**完整对比**：{url}/compare/{previous}...{tag}")
 
 
 if __name__ == "__main__":

@@ -216,40 +216,27 @@ func (a *App) updateRows() []func(*ui.Context) {
 	})
 }
 
-// renderSidebarUpdateNotice shows a compact reminder card at the bottom-left of the sidebar
-// whenever a newer version is available, so updates are visible without opening 设置.
-func (a *App) renderSidebarUpdateNotice(c *ui.Context) {
-	if !updatesOn.Load() || !mygo.Updater.Enabled() {
-		return
-	}
-	a.watchUpdates()
-	newer, _ := updateStatus()
-	if newer == "" {
-		return
-	}
+// updateSidebarRow renders a compact single-line update reminder inside the sidebar notice card.
+func (a *App) updateSidebarRow(c *ui.Context, newer string) {
 	t := c.Theme()
 	accent := macAccent(t)
 	title := fmt.Sprintf(tr("发现新版本 %s"), newer)
-	ui.Box(c.Key("side-update-notice")).FillWidth().Shrink(0).Padding(4, sideInset, 6, sideInset).Children(func() {
-		b := ui.ButtonBase(c.Key("side-update-btn")).FillWidth().Padding(8, 10).Gap(8).Radius(10).
-			AlignItems(ui.Center).Label(title).Tooltip(tr("点击查看并更新")).FocusRing(false)
-		bg := accent.Alpha(0.11)
-		if b.Hovered() {
-			bg = accent.Alpha(0.17)
-		}
-		b.Background(bg).Children(func() {
-			ui.Box(c).Size(18, 18).Shrink(0).Center().Children(func() {
-				sf(c, "arrow.down.circle.fill", svgRefresh, 15).Color(accent)
-			})
-			ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
-				ui.Text(c, title).FontSize(12.5).FontWeight(600).TextColor(t.Text.Alpha(0.94)).SingleLine()
-				ui.Text(c, tr("点击查看并更新")).FontSize(11).TextColor(t.TextMuted).SingleLine()
-			})
+	b := ui.ButtonBase(c.Key("side-update-btn")).FillWidth().Height(34).Padding(0, 10).Gap(9).
+		AlignItems(ui.Center).Label(title).Tooltip(tr("点击查看并更新")).FocusRing(false)
+	bg := accent.Alpha(0.08)
+	if b.Hovered() {
+		bg = accent.Alpha(0.14)
+	}
+	b.Background(bg).Children(func() {
+		ui.Box(c).Size(18, 18).Shrink(0).Center().Children(func() {
+			sf(c, "arrow.down.circle.fill", svgRefresh, 14.5).Color(accent)
 		})
-		if b.Clicked() {
-			updater.CheckForUpdates()
-		}
+		ui.Text(c, title).FontSize(12).FontWeight(600).TextColor(t.Text.Alpha(0.92)).Grow(1).MinWidth(0).SingleLine()
+		sf(c, "chevron.right", svgChevronRight, 10).Color(accent.Alpha(0.75))
 	})
+	if b.Clicked() {
+		updater.CheckForUpdates()
+	}
 }
 
 // watchUpdates draws the settings again when a check finishes.
