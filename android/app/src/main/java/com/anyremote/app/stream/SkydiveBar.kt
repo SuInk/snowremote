@@ -59,7 +59,7 @@ internal fun SkydiveBar(model: AppModel, askMic: () -> Unit, close: () -> Unit) 
                 if (action == "send" && draft == text) draft = ""
                 if (busy != action) return@launch
                 notice = when (action) {
-                    "open" -> "按住麦克风听写"
+                    "open" -> if (voice.canDictate && !LiveMicrophone.active) "按住麦克风听写" else ""
                     "stop" -> "已请求停止，请确认桌面"
                     else -> "已发送"
                 }
@@ -142,7 +142,7 @@ internal fun SkydiveBar(model: AppModel, askMic: () -> Unit, close: () -> Unit) 
                 focusedPlaceholderColor = Color.LightGray, unfocusedPlaceholderColor = Color.LightGray,
             ),
         )
-        if (!LiveMicrophone.active) Icon(
+        if (voice.canDictate && !LiveMicrophone.active) Icon(
             Icons.Filled.Mic, "按住听写，松开转文字", tint = Color.White,
             modifier = Modifier.size(48.dp)
                 .background(if (voice.isIdle) Color.DarkGray else stopColor, CircleShape)

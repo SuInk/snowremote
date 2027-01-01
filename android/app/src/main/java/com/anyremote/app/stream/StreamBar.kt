@@ -26,7 +26,7 @@ enum class StreamBarItem(
     FILES("files", "传文件"),
     SKYDIVE("skydive", "Skydive"),
     MICROPHONE("microphone", say("麦克风", "Mic"), null, true),
-    VOICE("voice", "听写"),
+    VOICE("voice", say("听写", "Dictate")),
     KEYBOARD("keyboard", "键盘"),
     // Not in the row until added.
     ENTER("enter", "回车", null, true),

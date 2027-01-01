@@ -462,8 +462,8 @@ data class ConnectFailure(
                 } else {
                     ConnectFailure(
                         say("请更新本机", "Update this device"),
-                        say("请在本机安装最新版 SnowRemote 安卓客户端，然后重新连接。", "Install the latest SnowRemote for Android on this device, then reconnect."),
-                        say("可在「设置」中检查更新，或前往官网下载。", "Check for updates in Settings or visit the official download page."),
+                        say("请在本机更新 SnowRemote，然后重新连接。", "Update SnowRemote on this device, then reconnect."),
+                        say("可在「设置」中检查更新。", "Check for updates in Settings."),
                         answered = true, download = Download.ANDROID,
                     )
                 }
