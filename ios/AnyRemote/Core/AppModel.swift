@@ -1552,7 +1552,7 @@ final class AppModel: ObservableObject {
 
     /// Jumps directly to a 1-based virtual desktop index on the computer.
     func switchSpaceTo(_ index: Int) {
-        core?.switchSpaceTo(index)
+        core?.switchSpace(to: index)
     }
 
     /// Shows one window. One that isn't on screen (minimized, or on another desktop) comes to the
