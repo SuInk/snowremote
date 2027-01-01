@@ -17,16 +17,37 @@ import (
 )
 
 // A fixed nudge, with no host information, destination or port supplied by the sender.
-const phoneNotice = BeaconMagic + " tailnet"
-const sourcePhone = "system-tailnet"
+const (
+	phoneNotice       = BeaconMagic + " tailnet"
+	legacyPhoneNotice = LegacyBeaconMagic + " tailnet"
+	sourcePhone       = "system-tailnet"
+)
+
+func isValidPhoneNotice(msg string) bool {
+	return msg == phoneNotice || msg == legacyPhoneNotice
+}
 
 // NotifyPhones reverses discovery for the system Tailscale apps on phones,
 // which route traffic but don't give SnowRemote a peer list.
 func NotifyPhones(ctx context.Context, system bool, skip func(netip.Addr) bool) {
+	go tailnet.NotifyPhones(ctx, LegacyDiscoveryUDPPort, []byte(legacyPhoneNotice), system, skip)
 	tailnet.NotifyPhones(ctx, DiscoveryUDPPort, []byte(phoneNotice), system, skip)
 }
 
 func (s *Scanner) listenForComputers(ctx context.Context) {
+	// Best-effort legacy listener so older <=1.0.4 hosts still wake this phone over system Tailscale.
+	if legacyConn, err := net.ListenUDP("udp4", &net.UDPAddr{Port: LegacyDiscoveryUDPPort}); err == nil {
+		stopLegacy := context.AfterFunc(ctx, func() { _ = legacyConn.Close() })
+		go func() {
+			defer stopLegacy()
+			defer legacyConn.Close()
+			client := &http.Client{
+				Transport:     &http.Transport{DisableKeepAlives: true},
+				CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+			}
+			s.receiveNotices(ctx, legacyConn, client)
+		}()
+	}
 	// StopDiscovery and a refresh can overlap briefly while the old socket closes.
 	var conn *net.UDPConn
 	for ctx.Err() == nil {
@@ -62,14 +83,14 @@ func (s *Scanner) receiveNotices(ctx context.Context, conn net.PacketConn, clien
 	defer wg.Wait()
 	recent := make(map[netip.Addr]time.Time)
 	slots := make(chan struct{}, 8)
-	buf := make([]byte, len(phoneNotice)+1)
+	buf := make([]byte, max(len(phoneNotice), len(legacyPhoneNotice))+1)
 	for {
 		n, from, err := conn.ReadFrom(buf)
 		if err != nil || ctx.Err() != nil {
 			return
 		}
 		peer, ok := from.(*net.UDPAddr)
-		if !ok || string(buf[:n]) != phoneNotice {
+		if !ok || !isValidPhoneNotice(string(buf[:n])) {
 			continue
 		}
 		ip := peer.AddrPort().Addr().Unmap()

@@ -2,59 +2,171 @@ import dnssd
 import Foundation
 import Network
 
-/// Finds computers on the local network through Bonjour (_anyremote._tcp). iOS lets an app browse
-/// Bonjour with the Local Network permission alone, where UDP broadcast needs Apple's multicast
-/// entitlement. Each computer's TXT record says its ID, name, port and addresses.
+/// Finds computers on the local network through Bonjour (_snowremote._tcp, plus _anyremote._tcp for
+/// older hosts). iOS lets an app browse Bonjour with the Local Network permission alone, where UDP
+/// broadcast needs Apple's multicast entitlement. Each computer's TXT record says its ID, name,
+/// port and addresses.
 final class BonjourBrowser {
-    private var browser: NWBrowser?
-    private let queue = DispatchQueue(label: "net.0oq.anyremote.bonjour")
+    private static let serviceTypes = ["_snowremote._tcp", "_anyremote._tcp"]
+    private var browsers: [String: NWBrowser] = [:]
+    private var resultsByType: [String: Set<NWBrowser.Result>] = [:]
+    private var deniedByType: [String: Bool] = [:]
+    private let queue = DispatchQueue(label: "com.snowremote.app.bonjour")
     var onChange: (([NearbyHost]) -> Void)?
     /// Whether iOS keeps the app off the local network (设置 › 隐私与安全性 › 本地网络 is off).
     var onDenied: ((Bool) -> Void)?
 
     func start() {
-        guard browser == nil else { return }
+        queue.async { [weak self] in
+            self?.startAllLocked()
+        }
+    }
+
+    private func startAllLocked() {
+        for type in Self.serviceTypes where browsers[type] == nil {
+            startTypeLocked(type)
+        }
+    }
+
+    private func startTypeLocked(_ type: String) {
         let params = NWParameters.tcp
         params.includePeerToPeer = true
-        let b = NWBrowser(for: .bonjourWithTXTRecord(type: "_anyremote._tcp", domain: nil), using: params)
+        let b = NWBrowser(for: .bonjourWithTXTRecord(type: type, domain: nil), using: params)
         b.browseResultsChangedHandler = { [weak self] results, _ in
-            self?.report(results)
+            guard let self else { return }
+            self.resultsByType[type] = results
+            self.reportLocked()
         }
-        b.stateUpdateHandler = { [weak self] state in
+        b.stateUpdateHandler = { [weak self, weak b] state in
+            guard let self else { return }
             var denied = false
             if case let .waiting(e) = state, case let .dns(code) = e { denied = code == kDNSServiceErr_PolicyDenied }
-            NSLog("[bonjour] %@", String(describing: state))
-            DispatchQueue.main.async { self?.onDenied?(denied) }
+            self.deniedByType[type] = denied
+            let anyDenied = self.deniedByType.values.contains(true)
+            NSLog("[bonjour:%@] %@", type, String(describing: state))
+            DispatchQueue.main.async { self.onDenied?(anyDenied) }
             if case .failed = state { // e.g. the network went away: start over
-                self?.stop()
-                self?.queue.asyncAfter(deadline: .now() + 2) { self?.start() }
+                b?.cancel()
+                if self.browsers[type] === b {
+                    self.browsers[type] = nil
+                    self.resultsByType[type] = nil
+                    self.queue.asyncAfter(deadline: .now() + 2) { [weak self] in
+                        self?.startTypeLocked(type)
+                    }
+                }
             }
         }
-        browser = b
+        browsers[type] = b
         b.start(queue: queue)
     }
 
     func stop() {
-        browser?.cancel()
-        browser = nil
+        queue.async { [weak self] in
+            guard let self else { return }
+            self.browsers.values.forEach { $0.cancel() }
+            self.browsers = [:]
+            self.resultsByType = [:]
+            self.deniedByType = [:]
+        }
     }
 
-    private func report(_ results: Set<NWBrowser.Result>) {
+    private func reportLocked() {
+        let localV4s = Self.localPhysicalIPv4s()
         var byID: [String: NearbyHost] = [:]
-        for r in results {
-            guard case let .bonjour(txt) = r.metadata else { continue }
-            let d = txt.dictionary
-            guard let id = d["id"], !id.isEmpty, let port = d["port"], !port.isEmpty else { continue }
-            let addrs = (d["addrs"] ?? "").split(separator: ",").map(String.init).filter { !$0.isEmpty }
-            guard !addrs.isEmpty else { continue }
-            var name = d["name"] ?? ""
-            if name.isEmpty, case let .service(service, _, _, _) = r.endpoint { name = service }
-            let eps = addrs.map { $0.contains(":") ? "[\($0)]:\(port)" : "\($0):\(port)" }
-            byID[id] = NearbyHost(hostID: id, name: name, endpoint: eps.joined(separator: ","),
-                                  source: "lan", hasGUI: d["gui"] != "0")
+        // Read legacy _anyremote._tcp first so _snowremote._tcp wins metadata while keeping all addresses.
+        for type in Self.serviceTypes.reversed() {
+            guard let results = resultsByType[type] else { continue }
+            for r in results {
+                guard case let .bonjour(txt) = r.metadata else { continue }
+                let d = txt.dictionary
+                guard let id = d["id"], !id.isEmpty, let port = d["port"], !port.isEmpty else { continue }
+                let rawAddrs = (d["addrs"] ?? "").split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+                let addrs = Self.prioritizeAddrs(rawAddrs, localV4s: localV4s)
+                guard !addrs.isEmpty else { continue }
+                var name = d["name"] ?? ""
+                if name.isEmpty, case let .service(service, _, _, _) = r.endpoint { name = service }
+                var eps = addrs.map { $0.contains(":") ? "[\($0)]:\(port)" : "\($0):\(port)" }
+                if let prev = byID[id] {
+                    for old in prev.endpoint.split(separator: ",").map(String.init) where !eps.contains(old) {
+                        eps.append(old)
+                    }
+                }
+                byID[id] = NearbyHost(hostID: id, name: name, endpoint: eps.joined(separator: ","),
+                                      source: "lan", hasGUI: d["gui"] != "0")
+            }
         }
         let list = byID.values.sorted { $0.name < $1.name }
         DispatchQueue.main.async { self.onChange?(list) }
+    }
+
+    /// Reads the iPhone/iPad's own Wi-Fi / Ethernet IPv4 octets so same-subnet LAN addresses sort
+    /// ahead of virtual adapters (WSL, Hyper-V, Docker) a Windows or Linux host may also have.
+    private static func localPhysicalIPv4s() -> [[UInt8]] {
+        var ptr: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&ptr) == 0, let first = ptr else { return [] }
+        defer { freeifaddrs(first) }
+        var out: [[UInt8]] = []
+        var cur: UnsafeMutablePointer<ifaddrs>? = first
+        while let ifa = cur?.pointee {
+            cur = ifa.ifa_next
+            guard (ifa.ifa_flags & UInt32(IFF_UP)) != 0,
+                  (ifa.ifa_flags & UInt32(IFF_LOOPBACK)) == 0,
+                  let sa = ifa.ifa_addr, sa.pointee.sa_family == sa_family_t(AF_INET) else { continue }
+            let name = String(cString: ifa.ifa_name).lowercased()
+            if name.hasPrefix("utun") || name.hasPrefix("ipsec") || name.hasPrefix("ppp") ||
+               name.hasPrefix("awdl") || name.hasPrefix("llw") || name.hasPrefix("anpi") { continue }
+            let sin = UnsafeRawPointer(sa).assumingMemoryBound(to: sockaddr_in.self).pointee
+            let raw = UInt32(bigEndian: sin.sin_addr.s_addr)
+            let o: [UInt8] = [UInt8((raw >> 24) & 0xff), UInt8((raw >> 16) & 0xff), UInt8((raw >> 8) & 0xff), UInt8(raw & 0xff)]
+            if isPrivateIPv4(o), !out.contains(o) { out.append(o) }
+        }
+        return out
+    }
+
+    private static func parseIPv4(_ s: String) -> [UInt8]? {
+        let parts = s.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count == 4 else { return nil }
+        var out: [UInt8] = []
+        for p in parts {
+            guard let b = UInt8(p) else { return nil }
+            out.append(b)
+        }
+        return out
+    }
+
+    private static func isPrivateIPv4(_ o: [UInt8]) -> Bool {
+        o[0] == 10 || (o[0] == 172 && (16...31).contains(o[1])) || (o[0] == 192 && o[1] == 168)
+    }
+
+    static func prioritizeAddrs(_ raw: [String], localV4s: [[UInt8]]) -> [String] {
+        struct Item { let addr: String; let rank: Int; let index: Int }
+        var items: [Item] = []
+        var seen = Set<String>()
+        for (idx, s) in raw.enumerated() where seen.insert(s).inserted {
+            if let o = parseIPv4(s) {
+                // Drop loopback, link-local 169.254/16, unspecified, and Clash/Surge Fake-IP 198.18/15.
+                if o[0] == 0 || o[0] == 127 || o[0] >= 240 || (o[0] == 169 && o[1] == 254) ||
+                   (o[0] == 198 && (o[1] == 18 || o[1] == 19)) { continue }
+                let rank: Int
+                if localV4s.contains(where: { $0[0] == o[0] && $0[1] == o[1] && $0[2] == o[2] }) {
+                    rank = 0
+                } else if o[0] == 192 && o[1] == 168 {
+                    rank = 1
+                } else if o[0] == 10 {
+                    rank = 2
+                } else if isPrivateIPv4(o) {
+                    rank = 3
+                } else if o[0] == 100 && (64...127).contains(o[1]) {
+                    rank = 6 // Tailscale CGNAT has its own discovery source; keep only as last resort
+                } else {
+                    rank = 4
+                }
+                items.append(Item(addr: s, rank: rank, index: idx))
+            } else if s.contains(":") && !s.lowercased().hasPrefix("fe80:") && s != "::1" {
+                items.append(Item(addr: s, rank: 5, index: idx))
+            }
+        }
+        return items.sorted { $0.rank != $1.rank ? $0.rank < $1.rank : $0.index < $1.index }.map(\.addr)
     }
 }
 

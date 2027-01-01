@@ -7,7 +7,10 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"net"
+	"net/netip"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -42,16 +45,48 @@ func Target(ep string) string {
 }
 
 type Device struct {
-	ID       string `json:"device_id"`
-	Name     string `json:"device_name"`
-	Platform string `json:"platform"`
-	Key      string `json:"public_key"`
-	Online   bool   `json:"online,omitempty"`
-	Host     bool   `json:"host,omitempty"`
-	GUI      bool   `json:"has_gui,omitempty"`
-	Self     bool   `json:"is_self,omitempty"`
+	ID       string   `json:"device_id"`
+	Name     string   `json:"device_name"`
+	Platform string   `json:"platform"`
+	Key      string   `json:"public_key"`
+	Online   bool     `json:"online,omitempty"`
+	Host     bool     `json:"host,omitempty"`
+	GUI      bool     `json:"has_gui,omitempty"`
+	Self     bool     `json:"is_self,omitempty"`
+	LANAddrs []string `json:"lan_addrs,omitempty"`
 	// Hash of the verified legacy enrollment, assigned only by the database import.
 	Legacy string `json:"legacy_enrollment,omitempty"`
+}
+
+// CleanLANAddrs retains up to 8 normalized RFC 1918 private IPv4 host:port endpoints.
+func CleanLANAddrs(in []string) []string {
+	var out []string
+	for _, raw := range in {
+		host, portStr, err := net.SplitHostPort(strings.TrimSpace(raw))
+		if err != nil {
+			continue
+		}
+		port, err := strconv.Atoi(portStr)
+		if err != nil || port <= 0 || port > 65535 {
+			continue
+		}
+		ip, err := netip.ParseAddr(host)
+		if err != nil {
+			continue
+		}
+		ip = ip.Unmap()
+		if !ip.Is4() || !ip.IsPrivate() {
+			continue
+		}
+		norm := net.JoinHostPort(ip.String(), strconv.Itoa(port))
+		if !slices.Contains(out, norm) {
+			out = append(out, norm)
+			if len(out) >= 8 {
+				break
+			}
+		}
+	}
+	return out
 }
 
 func (d Device) valid() bool {
@@ -71,6 +106,7 @@ func (p proof) message(nonce, op string) []byte {
 	return b
 }
 func sign(id auth.Identity, d Device, target, nonce, op string) proof {
+	d.LANAddrs = nil // keep handshake proof byte-identical across older and newer coordinators
 	p := proof{Device: d, Target: target}
 	p.Signature = ed25519.Sign(id.PrivateKey, p.message(nonce, op))
 	return p
@@ -80,5 +116,6 @@ type packet struct {
 	Op      string
 	Value   string   `json:",omitempty"`
 	Name    string   `json:",omitempty"`
+	Addrs   []string `json:",omitempty"`
 	Devices []Device `json:",omitempty"`
 }

@@ -141,4 +141,18 @@ final class ConnectWayTests: XCTestCase {
         XCTAssertTrue(link.update(.wifi))
         XCTAssertFalse(link.update(.wifi))
     }
+
+    func testBonjourPrioritizesSameSubnetPhysicalIPv4() {
+        let local: [[UInt8]] = [[192, 168, 31, 42]]
+        let ordered = BonjourBrowser.prioritizeAddrs([
+            "198.18.0.1",
+            "100.88.1.2",
+            "172.25.160.1",
+            "169.254.9.10",
+            "127.0.0.1",
+            "10.0.0.8",
+            "192.168.31.99",
+        ], localV4s: local)
+        XCTAssertEqual(ordered, ["192.168.31.99", "10.0.0.8", "172.25.160.1", "100.88.1.2"])
+    }
 }

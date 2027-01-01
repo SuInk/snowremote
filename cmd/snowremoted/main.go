@@ -98,6 +98,7 @@ func main() {
 		log.Fatalf("failed to start snowremoted: %v", err)
 	}
 
+	group.SetHostPort(srv.Port())
 	group.SetHost(true, srv.Permissions().HasGUI)
 	go group.Run(ctx)
 	if *tsOn {

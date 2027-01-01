@@ -81,7 +81,7 @@ Install SnowRemote on both the host computer and your controller (phone or anoth
 
 ## Connectivity & Unattended Access
 
-**Connecting away from home**: SnowRemote prefers direct LAN routes when available, and uses built-in **Tailscale** or **WireGuard** for cross-network direct connections. Manual connections default to TCP `24946`; LAN discovery uses UDP `7891`.
+**Connecting away from home**: SnowRemote prefers direct LAN routes when available, and uses built-in **Tailscale** or **WireGuard** for cross-network direct connections. Manual connections default to TCP `24946`; LAN discovery uses mDNS (`_snowremote._tcp`) and UDP `24947` (compatible with legacy `7891`).
 
 **Network drops**: Desktop clients reconnect automatically, and mobile apps resume as soon as they return to the foreground. As long as the host daemon and terminal processes stay alive, you return to the exact same session.
 

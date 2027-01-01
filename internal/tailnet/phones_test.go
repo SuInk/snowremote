@@ -48,8 +48,8 @@ func TestPhoneNoticeUsesOwningInterface(t *testing.T) {
 		return &sink, nil
 	}
 	var schedule phoneSchedule
-	schedule.notifyVia(t.Context(), time.Now(), status, listen, 7891, []byte("notice"), nil)
-	if !slices.Equal(sink.destinations, []string{"100.70.1.2:7891 notice"}) {
+	schedule.notifyVia(t.Context(), time.Now(), status, listen, 24947, []byte("notice"), nil)
+	if !slices.Equal(sink.destinations, []string{"100.70.1.2:24947 notice"}) {
 		t.Fatalf("unexpected packets: %v", sink.destinations)
 	}
 }

@@ -964,6 +964,7 @@ func (a *App) startEmbeddedHost() {
 	// Catch an update received while the listener was starting.
 	srv.SetGroup(a.group.State(), nil)
 	a.groupHostMu.Unlock()
+	a.group.SetHostPort(srv.Port())
 	a.group.SetHost(true, srv.Permissions().HasGUI)
 	a.localHostCtx = ctx
 	a.localHostCancel = cancel

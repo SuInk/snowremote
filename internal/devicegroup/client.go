@@ -9,11 +9,13 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"anyremote/internal/auth"
+	"anyremote/internal/protocol"
 	"github.com/gorilla/websocket"
 )
 
@@ -30,6 +32,8 @@ type Client struct {
 	state         State
 	store         *auth.Store
 	self          Device
+	hostPort      int
+	lastLAN       []string
 	path          string
 	send          chan packet
 	wake          chan struct{}
@@ -83,17 +87,26 @@ func (c *Client) State() State {
 	return s
 }
 
-// WithRelay includes the group route for a known online host, even when
-// the caller only remembered its direct address.
+// WithRelay includes any advertised LAN candidates and the group relay route for a known online
+// host, even when the caller only remembered an older address. Direct LAN addresses race first.
 func (c *Client) WithRelay(routes []string, hostID string) []string {
-	if hostID == "" || slices.ContainsFunc(routes, func(ep string) bool { return Target(ep) == hostID }) {
+	if hostID == "" {
 		return routes
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for _, d := range c.state.Devices {
 		if d.ID == hostID && !d.Self && d.Online && d.Host {
-			return append(routes, Endpoint(hostID))
+			out := slices.Clone(routes)
+			for _, ep := range CleanLANAddrs(d.LANAddrs) {
+				if !slices.Contains(out, ep) {
+					out = append([]string{ep}, out...)
+				}
+			}
+			if !slices.ContainsFunc(out, func(ep string) bool { return Target(ep) == hostID }) {
+				out = append(out, Endpoint(hostID))
+			}
+			return out
 		}
 	}
 	return routes
@@ -103,6 +116,15 @@ func (c *Client) changed(removed []string) {
 	if c.Changed != nil {
 		c.Changed(c.State(), removed)
 	}
+}
+func (c *Client) SetHostPort(port int) {
+	c.mu.Lock()
+	changed := c.hostPort != port
+	c.hostPort = port
+	if changed && c.state.Connected && c.self.Host {
+		c.announceHost()
+	}
+	c.mu.Unlock()
 }
 func (c *Client) SetHost(on, gui bool) {
 	c.mu.Lock()
@@ -116,13 +138,79 @@ func (c *Client) SetHost(on, gui bool) {
 func (c *Client) announceHost() {
 	on, gui := c.self.Host, c.self.GUI
 	v := ""
+	var addrs []string
 	if on {
 		v = "host"
 		if gui {
 			v = "gui"
 		}
+		port := c.hostPort
+		if port <= 0 {
+			port = protocol.DefaultPort
+		}
+		addrs = localPrivateLANEndpoints(port)
 	}
-	c.queue(packet{Op: "host", Value: v})
+	c.lastLAN = addrs
+	c.queue(packet{Op: "host", Value: v, Addrs: addrs})
+}
+
+func localPrivateLANEndpoints(port int) []string {
+	if port <= 0 || port > 65535 {
+		return nil
+	}
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return nil
+	}
+	isVirt := func(name string) bool {
+		low := strings.ToLower(strings.TrimSpace(name))
+		for _, sub := range []string{"vethernet", "wsl", "hyper-v", "tailscale", "wireguard", "zerotier", "docker", "vmware", "virtualbox", "vboxnet", "vmnet", "clash", "mihomo", "sing", "surge", "loopback"} {
+			if strings.Contains(low, sub) {
+				return true
+			}
+		}
+		for _, p := range []string{"lo", "utun", "tun", "tap", "wintun", "wg", "zt", "awdl", "llw", "anpi", "anri", "gif", "stf", "p2p", "veth", "virbr", "br-"} {
+			if strings.HasPrefix(low, p) {
+				return true
+			}
+		}
+		return false
+	}
+	pStr := strconv.Itoa(port)
+	var phys, virt []string
+	for _, iface := range ifaces {
+		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
+			continue
+		}
+		v := isVirt(iface.Name)
+		addrs, err := iface.Addrs()
+		if err != nil {
+			continue
+		}
+		for _, a := range addrs {
+			var raw net.IP
+			switch x := a.(type) {
+			case *net.IPNet:
+				raw = x.IP
+			case *net.IPAddr:
+				raw = x.IP
+			}
+			ip4 := raw.To4()
+			if ip4 == nil || !ip4.IsPrivate() {
+				continue
+			}
+			ep := net.JoinHostPort(ip4.String(), pStr)
+			if v {
+				virt = append(virt, ep)
+			} else {
+				phys = append(phys, ep)
+			}
+		}
+	}
+	if len(phys) > 0 {
+		return CleanLANAddrs(phys)
+	}
+	return CleanLANAddrs(virt)
 }
 func (c *Client) queue(p packet) {
 	select {
@@ -342,6 +430,17 @@ func (c *Client) watch(ctx context.Context, ws *websocket.Conn) {
 			return
 		case out = <-c.send:
 		case <-tick.C:
+			c.mu.Lock()
+			if c.self.Host {
+				port := c.hostPort
+				if port <= 0 {
+					port = protocol.DefaultPort
+				}
+				if nowLAN := localPrivateLANEndpoints(port); !slices.Equal(nowLAN, c.lastLAN) {
+					c.announceHost()
+				}
+			}
+			c.mu.Unlock()
 			out.Op = "ping"
 		case msg, ok := <-in:
 			if !ok {
@@ -430,6 +529,7 @@ func (c *Client) cacheLocked(devices []Device) {
 	cached := slices.Clone(devices)
 	for i := range cached {
 		cached[i].Online = false
+		cached[i].LANAddrs = nil
 	}
 	data, _ := json.Marshal(cached)
 	if os.WriteFile(c.path+".tmp", data, 0600) != nil || os.Rename(c.path+".tmp", c.path) != nil {
