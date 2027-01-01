@@ -199,6 +199,20 @@ func (c *Conn) Modifiers(names []string, down bool) error {
 	return c.sendEvents(evs...)
 }
 
+// KeyHold presses or releases a named or single-character key by hardware scancode, for held
+// movement keys such as WASD and arrow keys.
+func (c *Conn) KeyHold(name string, down bool) (bool, error) {
+	k := strings.ToLower(name)
+	s, ok := namedScans[k]
+	if !ok && len(k) == 1 {
+		s, ok = charScan(k[0])
+	}
+	if !ok {
+		return false, nil
+	}
+	return true, c.sendEvents(scanEvent(s.code, s.extended, !down))
+}
+
 // Key presses and releases a named key ("enter", "f5", "c") with modifiers held. A lone character
 // without modifiers goes as text. It reports whether it knew the key.
 func (c *Conn) Key(name string, mods []string) (bool, error) {

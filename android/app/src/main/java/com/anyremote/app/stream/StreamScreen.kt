@@ -23,14 +23,15 @@ import androidx.compose.animation.core.tween
 import androidx.compose.material.icons.outlined.DesktopWindows
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import com.anyremote.app.core.say
 import com.anyremote.app.ui.LockPage
 import com.anyremote.app.ui.LockMotion
 import android.Manifest
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.graphics.Bitmap
+import com.anyremote.app.core.say
 import android.os.Build
 import android.os.SystemClock
 import android.speech.RecognizerIntent
@@ -243,8 +244,11 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
     var size by remember(target.windowId) { mutableStateOf(ScreenSize.of(own.size)) }
     var typingSize by remember { mutableStateOf(false) }
     var quality by remember(target.windowId) { mutableStateOf(StreamQuality.of(own.quality ?: prefs.getString(StreamQuality.KEY, null))) }
-    // 鼠标 (whole desktop): a cursor moved like a trackpad, as on the iPhone; 触摸 taps where the finger is.
-    var pointer by remember { mutableStateOf(isDesktop && prefs.getBoolean("desktopPointer", true)) }
+    // 鼠标 / 触摸 / 摇杆: trackpad cursor, direct touch, or floating virtual joystick.
+    var controlMode by remember(target.windowId) { mutableStateOf(if (isDesktop) ControlMode.loadDesktop(prefs) else ControlMode.TOUCH) }
+    var joystickAction by remember { mutableStateOf(JoystickAction.load(prefs)) }
+    var leftStickKeys by remember { mutableStateOf(LeftStickKeys.load(prefs)) }
+    var joystickSpeed by remember { mutableStateOf(JoystickSpeed.load(prefs)) }
     val cursor = remember(target.windowId) { mutableStateOf(Offset(0.5f, 0.5f)) }
     // 快捷键, open above the bottom row.
     var barHeight by remember { mutableIntStateOf(0) }
@@ -269,8 +273,31 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
     var mainResized by remember(target.windowId) { mutableStateOf(false) }
     val mainInput = remember(target.windowId, model.connection.host.hostId) { InputSender(model, target.windowId) }
     val splitInput = remember(split?.windowId, second, model.connection.host.hostId) { split?.let { InputSender(model, it.windowId, second) } }
+    var splitControlMode by remember(split?.windowId, second) {
+        mutableStateOf(if (split != null && split!!.appId.isEmpty()) ControlMode.loadDesktop(prefs) else ControlMode.TOUCH)
+    }
+    val splitCursor = remember(split?.windowId, second) { mutableStateOf(Offset(0.5f, 0.5f)) }
     val input = if (splitActive && splitInput != null) splitInput else mainInput
     val activeTarget = if (splitActive && split != null) split!! else target
+    val activeCursor = if (splitActive && split != null) splitCursor else cursor
+    val activeControlMode = if (splitActive && split != null) splitControlMode else controlMode
+    val pointer = activeControlMode == ControlMode.MOUSE
+    fun setActiveControlMode(m: ControlMode) {
+        if (splitActive && split != null) splitControlMode = m else controlMode = m
+        if (activeTarget.appId.isEmpty()) m.saveDesktop(prefs)
+    }
+    fun setJoystickMode(a: JoystickAction) {
+        joystickAction = a
+        a.save(prefs)
+    }
+    fun setLeftStickKeys(k: LeftStickKeys) {
+        leftStickKeys = k
+        k.save(prefs)
+    }
+    fun setJoystickSpeed(sp: JoystickSpeed) {
+        joystickSpeed = sp
+        sp.save(prefs)
+    }
     val activeWindow = activeTarget.windowId
     var skydive by remember(target.windowId) { mutableStateOf(false) }
     var askMic by remember(hostId, model.connection.connected, otherActive) { mutableStateOf(false) }
@@ -334,9 +361,8 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
     var appAsked by remember(target.windowId) { mutableStateOf<String?>(null) }
     var picked by remember { mutableStateOf<StreamBarItem?>(null) }
     fun useful(item: StreamBarItem) = if (otherActive) {
-        item in listOf(StreamBarItem.KEYBOARD, StreamBarItem.KEYS, StreamBarItem.ENTER, StreamBarItem.SPLIT)
+        item in listOf(StreamBarItem.KEYBOARD, StreamBarItem.KEYS, StreamBarItem.ENTER, StreamBarItem.SPLIT, StreamBarItem.MOUSE, StreamBarItem.RIGHT_CLICK)
     } else when (item) {
-        StreamBarItem.MOUSE, StreamBarItem.RIGHT_CLICK -> isDesktop
         StreamBarItem.PRIVACY -> isDesktop && (hostInfo.os != "windows" || hostInfo.privacyCurtain)
         StreamBarItem.HOME, StreamBarItem.SHARE -> link != null
         StreamBarItem.PIP -> pip != null && pipMode != PipMode.OFF
@@ -429,9 +455,10 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                 toggle(Over.APPS)
             }
             StreamBarItem.DISPLAY -> RowButton(cell, item.icon, "屏幕：${mode.title}", label = item.title, on = over == Over.DISPLAY) { toggle(Over.DISPLAY) }
-            // 鼠标 or 触摸, and the clicks a single tap can't give.
+            // 鼠标, 触摸, or 摇杆, and the clicks a single tap can't give.
             StreamBarItem.MOUSE -> RowButton(
-                cell, if (pointer) Icons.Outlined.Mouse else Icons.Outlined.TouchApp, if (pointer) "鼠标" else "触摸", on = over == Over.MOUSE,
+                cell, activeControlMode.icon, activeControlMode.title,
+                on = over == Over.MOUSE,
             ) { toggle(Over.MOUSE) }
             StreamBarItem.KEYS -> RowButton(cell, item.icon(model.snapshot?.host?.os), item.title, on = over == Over.KEYS) { toggle(Over.KEYS) }
             // 分屏: another window of the computer below this one, both live.
@@ -455,7 +482,7 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                     input.key("enter", emptyList())
                 }
             }
-            StreamBarItem.RIGHT_CLICK -> RowButton(cell, item.icon, item.title) { mainInput.click(cursor.value, 1) }
+            StreamBarItem.RIGHT_CLICK -> RowButton(cell, item.icon, item.title) { input.click(activeCursor.value, 1) }
             StreamBarItem.QUALITY -> RowButton(cell, item.icon, "画质：${quality.title}", label = "画质", on = over == Over.QUALITY) { toggle(Over.QUALITY) }
             StreamBarItem.PIP -> RowButton(cell, item.icon, item.title) {
                 over = null
@@ -532,7 +559,14 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                 StreamPane(
                     model, target, alongside = false, mode = mode, turned = turned, room = room, size = size, fill = false, quality = quality, privacy = privacy, typing = typing,
                     active = split != null && !splitActive,
-                    cursor = if (pointer) cursor else null,
+                    cursor = cursor,
+                    controlMode = controlMode,
+                    joystickAction = joystickAction,
+                    leftStickKeys = leftStickKeys,
+                    onLeftStickKeys = ::setLeftStickKeys,
+                    joystickSpeed = joystickSpeed,
+                    joystickEnabled = split == null || !splitActive,
+                    prefs = prefs,
                     pointerPicture = events.pointerPicture,
                     label = if (second == null) target.title else model.connection.host.hostname,
                     onActivate = { if (split != null) splitActive = false },
@@ -554,6 +588,15 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                                     (model.prefsOf(host.hostId).privacy ?: prefs.getBoolean("desktopPrivacy", true))
                             } ?: privacy,
                             typing = typing, active = splitActive, label = s.title, peer = second,
+                            cursor = splitCursor,
+                            controlMode = splitControlMode,
+                            joystickAction = joystickAction,
+                            leftStickKeys = leftStickKeys,
+                            onLeftStickKeys = ::setLeftStickKeys,
+                            joystickSpeed = joystickSpeed,
+                            joystickEnabled = splitActive,
+                            prefs = prefs,
+                            pointerPicture = if (second == null) events.pointerPicture else null,
                             onActivate = { splitActive = true },
                             onClose = { closeSplit() },
                             followStarts = if (second == null) mainStarts else 0,
@@ -703,17 +746,28 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
             }
         }
         if (over == Over.MOUSE && quiet) AnyRemoteTheme(dark = true) { Panel(overPanel, panelMax) {
-            PanelTitle("鼠标", null, "收起", close)
-            fun use(on: Boolean) {
-                pointer = on
-                prefs.edit().putBoolean("desktopPointer", on).apply()
-            }
-            Segments(listOf(true, false), pointer, { if (it) "鼠标" else "触摸" }) { use(it) }
+            PanelTitle(say("鼠标", "Mouse"), null, say("收起", "Hide"), close)
+            Segments(ControlMode.entries, activeControlMode, { it.title }) { setActiveControlMode(it) }
             Column {
-                SettingRow("右键", Modifier.clickable(role = Role.Button) { mainInput.click(cursor.value, 1) }, StreamBarItem.RIGHT_CLICK.icon) {}
-                SettingRow("双击", Modifier.clickable(role = Role.Button) { mainInput.doubleClick(cursor.value) }, Icons.Outlined.TouchApp) {}
+                if (activeControlMode == ControlMode.JOYSTICK) {
+                    SettingRow(say("摇杆布局", "Layout")) {
+                        Segments(JoystickAction.entries, joystickAction, { it.title }) { setJoystickMode(it) }
+                    }
+                    if (joystickAction == JoystickAction.DUAL) {
+                        SettingRow(say("左摇杆", "Left stick")) {
+                            Segments(LeftStickKeys.entries, leftStickKeys, { it.title }) { setLeftStickKeys(it) }
+                        }
+                    }
+                    if (joystickAction.hasRightStick) {
+                        SettingRow(say("指针速度", "Pointer speed")) {
+                            Segments(JoystickSpeed.entries, joystickSpeed, { it.title }) { setJoystickSpeed(it) }
+                        }
+                    }
+                }
+                SettingRow(say("右键", "Right click"), Modifier.clickable(role = Role.Button) { input.click(activeCursor.value, 1) }, StreamBarItem.RIGHT_CLICK.icon) {}
+                SettingRow(say("双击", "Double click"), Modifier.clickable(role = Role.Button) { input.doubleClick(activeCursor.value) }, Icons.Outlined.TouchApp) {}
             }
-            PanelHeading(if (pointer) "单指移动 · 轻点点击 · 双指滚动 · 长按拖动" else "点哪里就点哪里 · 长按拖动 · 双指点一下右键")
+            PanelHeading(activeControlMode.hint(joystickAction))
         } }
         if (over == Over.DISPLAY && quiet) AnyRemoteTheme(dark = true) { Panel(overPanel, panelMax) {
             PanelTitle("屏幕", null, "收起", close)
@@ -871,22 +925,56 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
             PanelTitle("应用", null, "完成", close)
             AppTiles(model, target, onApp = { appAsked = it }, onAll = { close(); switching = true }, close = close)
         }
-        // A list as in the system's settings. What 屏幕 has isn't here again.
+        // Compact 4-column icon tile grid matching iOS morePanel (with 定制工具栏 as the trailing tile).
         if (over == Over.MORE && quiet) AnyRemoteTheme(dark = true) { Panel(overPanel, panelMax) {
-            PanelTitle("更多", null, "收起", close)
-            Column {
-                StreamBarItem.more(otherItems).forEach { item ->
-                    key2(item) {
-                        when (item) {
-                            StreamBarItem.SOUND -> SettingRow(item.title, Modifier.toggleable(model.sound.on, role = Role.Switch) { model.sound.turn(it) }, soundIcon) { Switch(model.sound.on, null) }
-                            StreamBarItem.PRIVACY -> SettingRow(item.title, Modifier.toggleable(privacy, role = Role.Switch) { togglePrivacy() }, privacyIcon) { Switch(privacy, null) }
-                            // How the connection is.
-                            StreamBarItem.NETWORK -> DetailRow(item.title, speedText(model, events.stats).orEmpty(), item.icon) { networkShown = true }
-                            else -> button(item, null)
+            val hostOs = model.snapshot?.host?.os
+            val tiles: List<StreamBarItem?> = StreamBarItem.more(otherItems) + listOf(null)
+            tiles.chunked(4).forEach { row ->
+                PanelRow {
+                    row.forEach { item ->
+                        if (item == null) {
+                            PanelTile(Icons.Outlined.Tune, say("定制工具栏", "Customize")) { customize() }
+                        } else key2(item) {
+                            when (item) {
+                                StreamBarItem.APPS -> PanelTile(item.icon, item.title) { over = Over.APPS }
+                                StreamBarItem.DISPLAY -> PanelTile(item.icon, item.title) { over = Over.DISPLAY }
+                                // Peer modes (鼠标 / 触摸 / 摇杆): never permanently highlighted blue.
+                                StreamBarItem.MOUSE -> PanelTile(activeControlMode.icon, activeControlMode.title, on = false) { over = Over.MOUSE }
+                                StreamBarItem.KEYS -> PanelTile(item.icon(hostOs), item.title) { over = Over.KEYS }
+                                StreamBarItem.SPLIT -> PanelTile(item.icon, item.title, on = split != null) { over = Over.SPLIT }
+                                StreamBarItem.FILES -> PanelTile(item.icon, item.title) { over = null; launchFilePicker() }
+                                StreamBarItem.SKYDIVE -> PanelTile(item.icon, item.title) { over = null; typing = false; skydive = true }
+                                StreamBarItem.MICROPHONE -> PanelTile(item.icon, item.title) { over = null; askMic = true }
+                                StreamBarItem.VOICE -> PanelTile(item.icon, item.title, on = !voice.isIdle) { over = null; speak() }
+                                StreamBarItem.KEYBOARD -> PanelTile(
+                                    if (typing) Icons.Outlined.KeyboardHide else item.icon,
+                                    if (typing) say("收起", "Hide") else item.title,
+                                ) { over = null; typing = !typing }
+                                StreamBarItem.ENTER -> PanelTile(item.icon, item.title) {
+                                    over = null
+                                    if (typing && text.isNotEmpty()) {
+                                        input.type(text, submit = true)
+                                        field = blank
+                                    } else {
+                                        input.key("enter", emptyList())
+                                    }
+                                }
+                                StreamBarItem.RIGHT_CLICK -> PanelTile(item.icon, item.title) { over = null; input.click(activeCursor.value, 1) }
+                                StreamBarItem.QUALITY -> PanelTile(item.icon, item.title) { over = Over.QUALITY }
+                                StreamBarItem.PIP -> PanelTile(item.icon, item.title, on = small) {
+                                    over = null
+                                    if (pip?.enter() == false && events.stats != null) model.alert = "请在系统设置里允许 SnowRemote 使用画中画"
+                                }
+                                StreamBarItem.SOUND -> PanelTile(soundIcon, item.title, on = model.sound.on) { model.sound.turn(!model.sound.on) }
+                                StreamBarItem.PRIVACY -> PanelTile(privacyIcon, item.title, on = privacy) { togglePrivacy() }
+                                StreamBarItem.NETWORK -> PanelTile(item.icon, item.title, on = networkPinned) { over = null; networkShown = true }
+                                StreamBarItem.HOME -> PanelTile(item.icon, item.title) { over = null; pinHome() }
+                                StreamBarItem.SHARE -> PanelTile(item.icon, item.title) { over = null; shareLink() }
+                            }
                         }
                     }
+                    repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
                 }
-                DetailRow("定制工具栏", "", Icons.Outlined.Tune) { customize() }
             }
         } }
         if (over == Over.CUSTOMIZE) Panel(overPanel, panelMax) {
@@ -1415,6 +1503,13 @@ private fun ColumnScope.StreamPane(
     active: Boolean,
     label: String,
     cursor: MutableState<Offset>? = null,
+    controlMode: ControlMode = ControlMode.TOUCH,
+    joystickAction: JoystickAction = JoystickAction.DUAL,
+    leftStickKeys: LeftStickKeys = LeftStickKeys.WASD,
+    onLeftStickKeys: (LeftStickKeys) -> Unit = {},
+    joystickSpeed: JoystickSpeed = JoystickSpeed.NORMAL,
+    joystickEnabled: Boolean = true,
+    prefs: SharedPreferences? = null,
     pointerPicture: PointerPicture? = null,
     onActivate: () -> Unit,
     input: InputSender,
@@ -1803,7 +1898,11 @@ private fun ColumnScope.StreamPane(
         return if (base.height > 0 && winH > 0) winH / (base.height * scale) else 1f
     }
 
-    val pointerOn = cursor != null
+    val pointerOn = cursor != null && (
+        controlMode == ControlMode.MOUSE ||
+            (controlMode == ControlMode.JOYSTICK && joystickAction.usesTrackpadScreen)
+        )
+    val showCursor = cursor != null && (controlMode == ControlMode.MOUSE || controlMode == ControlMode.JOYSTICK)
     // How far a finger held down may stray before that is a drag: a hand isn't quite still.
     val dragSlop = with(density) { 12.dp.toPx() }
     // Like the iPhone's: a tap clicks; a long press right-clicks or, moved, drags (selects text, moves
@@ -2072,15 +2171,6 @@ private fun ColumnScope.StreamPane(
                 // The keyboard, for typing or for the lock's password, is no new size for the computer.
                 if (viewport.width == 0 || !typing && !lockShown && !imeUp) fitTo(it)
             }
-            .pointerInput(target.windowId) {
-                // Touching a pane makes it the one keys and typing go to.
-                awaitEachGesture {
-                    if (awaitFirstDown(requireUnconsumed = false).isConsumed) return@awaitEachGesture
-                    input.touchDown()
-                    activate()
-                }
-            }
-            .then(if (pointerOn) pointerGestures else touchGestures)
             .then(if (active) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(4.dp)) else Modifier),
     ) {
         Box(
@@ -2119,8 +2209,22 @@ private fun ColumnScope.StreamPane(
             )
             jpeg?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize()) }
         }
+        // Sibling gesture surface under overlays so two-thumb WASD wheel + right-hand trackpad
+        // (or holding Left while steering the stick) have independent pointer streams.
+        Box(
+            Modifier
+                .fillMaxSize()
+                .pointerInput(target.windowId) {
+                    awaitEachGesture {
+                        if (awaitFirstDown(requireUnconsumed = false).isConsumed) return@awaitEachGesture
+                        input.touchDown()
+                        activate()
+                    }
+                }
+                .then(if (pointerOn) pointerGestures else touchGestures),
+        )
         if (small) return@Box
-        cursor?.let { state ->
+        if (showCursor) cursor?.let { state ->
             val p = screenPoint(state.value)
             Canvas(Modifier.fillMaxSize()) {
                 val window = (model.liveWindow(target.windowId)?.bounds
@@ -2191,6 +2295,27 @@ private fun ColumnScope.StreamPane(
         LaunchedEffect(ready) { onReady(ready) }
         // Closed on the computer: nothing more comes of it.
         val gone = !lockShown && connected && target.windowId in goneWindows
+        if (joystickEnabled && controlMode == ControlMode.JOYSTICK && ready && !gone && prefs != null) {
+            val aspect = if (shownSize.width > 0 && shownSize.height > 0) shownSize.width.toFloat() / shownSize.height else 1f
+            JoystickOverlay(
+                prefs = prefs,
+                action = joystickAction,
+                leftStickKeys = leftStickKeys,
+                onLeftStickKeysChange = onLeftStickKeys,
+                speed = joystickSpeed,
+                aspect = aspect,
+                zoom = scale,
+                cursor = { cursor?.value ?: Offset(0.5f, 0.5f) },
+                onCursorMove = { next, dragging -> moveCursor(next, dragging) },
+                onLeftClick = { cursor?.value?.let { input.click(it, 0) } },
+                onRightClick = { cursor?.value?.let { input.click(it, 1) } },
+                onDragBegin = { input.mouseDown(it) },
+                onDragEnd = { input.mouseUp(it) },
+                onScroll = { dy -> cursor?.value?.let { input.scroll(it, 0f, dy * pointsPerPixel()) } },
+                onKeyDown = { k, rep -> input.keyHold(k, down = true, isRepeat = rep) },
+                onKeyUp = { k -> input.keyHold(k, down = false) },
+            )
+        }
         // Nothing done here reaches the computer. Closed, it is said again the next time.
         val blockedBy = host?.inputBlockedBy.orEmpty()
         var blockedClosed by remember(host?.hostId, blockedBy) { mutableStateOf(false) }
@@ -2507,6 +2632,15 @@ private class InputSender(private val model: AppModel, private val windowId: Lon
         send(buildJsonObject {
             put("kind", "key_shortcut"); put("key", name)
             putJsonArray("modifiers") { modifiers.forEach { add(JsonPrimitive(it)) } }
+        })
+    }
+
+    fun keyHold(name: String, down: Boolean, isRepeat: Boolean = false) {
+        stopFling()
+        send(buildJsonObject {
+            put("kind", if (down) "key_down" else "key_up")
+            put("key", name)
+            if (down) put("repeat", isRepeat)
         })
     }
 

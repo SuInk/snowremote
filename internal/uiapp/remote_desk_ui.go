@@ -440,7 +440,7 @@ func (a *App) deskInput(d *remoteDesk, ev ui.InputEvent, w, h float32, fw, fh in
 	case ui.InputKeyDown:
 		mods := modNames(ev.Mods, a.settings.SwapCtrlCmd)
 		if name, ok := specialKeyName(ev.Key); ok {
-			d.send(protocol.InputEvent{Kind: protocol.InputKeyDown, Key: name, Modifiers: mods})
+			d.send(protocol.InputEvent{Kind: protocol.InputKeyShortcut, Key: name, Modifiers: mods})
 			return true
 		}
 		if ev.Mods&(ui.Super|ui.Ctrl) == 0 {

@@ -32,6 +32,23 @@ internal data class PictureTransform(val scale: Float = 1f, val offset: Offset =
         return Offset(x.coerceIn(0f, 1f), y.coerceIn(0f, 1f))
     }
 
+    fun screenPoint(view: IntSize, picture: Size, cursor: Offset): Offset = Offset(
+        view.width / 2f + offset.x + (cursor.x - 0.5f) * picture.width * scale,
+        view.height / 2f + offset.y + (cursor.y - 0.5f) * picture.height * scale,
+    )
+
+    fun followCursor(view: IntSize, picture: Size, cursor: Offset, margin: Float): PictureTransform {
+        if (view.width <= 0 || view.height <= 0 || scale <= 1.01f) return this
+        val p = screenPoint(view, picture, cursor)
+        val dx = ScreenDrag.follow(p.x, 0f, view.width.toFloat(), margin)
+        val dy = ScreenDrag.follow(p.y, 0f, view.height.toFloat(), margin)
+        if (dx == 0f && dy == 0f) return this
+        return copy(offset = Offset(
+            ScreenDrag.held(offset.x + dx, picture.width * scale, view.width.toFloat()),
+            ScreenDrag.held(offset.y + dy, picture.height * scale, view.height.toFloat()),
+        ))
+    }
+
     companion object {
         fun fillScale(view: IntSize, picture: Size): Float {
             if (picture.width <= 0 || picture.height <= 0) return 1f

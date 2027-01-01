@@ -80,7 +80,10 @@ final class RemoteDesktopSession: ObservableObject, TypingTarget {
     var onFirstFrame: ((CGImage) -> Void)?
     @Published var command = false
     var commandChanges: Published<Bool>.Publisher { $command }
-    @Published var pointer = false
+    @Published var controlMode: ControlMode = ControlMode.loadRemoteDesktop() {
+        didSet { controlMode.saveRemoteDesktop() }
+    }
+    var pointer: Bool { controlMode == .mouse }
     @Published var turned = false { didSet { scheduleDisplay() } }
     @Published var mode: PortraitMode { didSet { scheduleDisplay() } }
     @Published var room: ScreenRoom { didSet { scheduleDisplay() } }
@@ -231,6 +234,10 @@ final class RemoteDesktopSession: ObservableObject, TypingTarget {
         send(["kind": "key_shortcut", "key": name, "modifiers": host.desktopModifiers(mods)])
     }
 
+    func keyHold(_ name: String, down: Bool, isRepeat: Bool = false) {
+        send(["kind": down ? "key_down" : "key_up", "key": name, "repeat": isRepeat])
+    }
+
     func type(_ text: String, submit: Bool) {
         if command {
             command = false
@@ -276,8 +283,9 @@ extension SSHHost {
 }
 
 private struct DesktopSurface: UIViewRepresentable {
-    let session: RemoteDesktopSession
+    @ObservedObject var session: RemoteDesktopSession
     let typing: Bool
+    @AppStorage(JoystickAction.key) private var joystickActionRaw = JoystickAction.dual.rawValue
 
     func makeUIView(context: Context) -> RemoteScreenUIView {
         let v = RemoteScreenUIView()
@@ -308,8 +316,11 @@ private struct DesktopSurface: UIViewRepresentable {
 
     func updateUIView(_ v: RemoteScreenUIView, context: Context) {
         v.turned = session.turned
-        v.pointer = session.pointer
-        v.cursor = session.pointer ? session.cursor : nil
+        let action = JoystickAction(rawValue: joystickActionRaw) ?? .dual
+        let trackpad = session.pointer || (session.controlMode == .joystick && action.usesTrackpadScreen)
+        let showCursor = session.pointer || session.controlMode == .joystick
+        v.pointer = trackpad
+        v.cursor = showCursor ? session.cursor : nil
         v.keyboardUp = typing
     }
 }
@@ -333,7 +344,30 @@ struct RemoteDesktopScreen: View {
         NavigationStack {
             if session.phase == .connected {
                 VStack(spacing: 0) {
-                    DesktopSurface(session: session, typing: typing)
+                    ZStack {
+                        DesktopSurface(session: session, typing: typing)
+                        if session.controlMode == .joystick {
+                            let aspect: CGFloat = {
+                                guard let f = session.frame, f.height > 0 else { return 1 }
+                                return CGFloat(f.width) / CGFloat(f.height)
+                            }()
+                            JoystickOverlay(
+                                turned: StreamSession.turns(session.turned, in: session.viewport),
+                                aspect: aspect,
+                                cursor: { session.cursor },
+                                onCursorMove: { p, dragging in
+                                    session.mouse(dragging ? "mouse_drag" : "mouse_move", at: p)
+                                },
+                                onLeftClick: { session.click(at: session.cursor, button: 0) },
+                                onRightClick: { session.click(at: session.cursor, button: 1) },
+                                onDragBegin: { session.mouse("mouse_down", at: $0) },
+                                onDragEnd: { session.mouse("mouse_up", at: $0) },
+                                onScroll: { dy in session.scroll(at: session.cursor, dx: 0, dy: dy) },
+                                onKeyDown: { k, rep in session.keyHold(k, down: true, isRepeat: rep) },
+                                onKeyUp: { k in session.keyHold(k, down: false) }
+                            )
+                        }
+                    }
                     DesktopControls(session: session, typing: $typing, back: { dismiss() })
                         .background {
                             DirectTyping(session: session, active: $typing).frame(width: 1, height: 1).opacity(0.01)
