@@ -173,7 +173,7 @@ func TestDesktopLayout(t *testing.T) {
 	tt := ui.NewTesterWith(a.View, 1120, 760, ui.TesterOptions{})
 	tt.SetScale(2)
 	if !pump(t, tt, 3*time.Second, func() bool {
-		return tt.HasText("设备互联") && tt.HasText(thisComputerName()) && !tt.HasText("帮别人远程协助")
+		return tt.HasText("设备互联") && tt.HasText("添加电脑") && !tt.HasText("帮别人远程协助")
 	}) {
 		t.Fatalf("desktop home; texts: %v", tt.Texts())
 	}
@@ -192,6 +192,10 @@ func TestDesktopLayout(t *testing.T) {
 			}
 		}
 		return false
+	}
+	// The footer shows a standalone status. macOS permission checks can take precedence.
+	if !exact("仅局域网") && !exact("需授权") && !exact("可被连接") {
+		t.Fatalf("missing standalone desktop status: %v", tt.Texts())
 	}
 	if exact("设备") {
 		t.Fatal("the phone tab bar is shown on desktop")
