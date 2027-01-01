@@ -1,6 +1,7 @@
 package com.anyremote.app.stream
 
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.wrapContentWidth
@@ -583,31 +584,34 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                     )
                 }
                 if (typing) {
+                    // Direct typing matching iOS (DirectTyping / KeyCatcher): no visible local text
+                    // box or Send buttons. Letters and committed IME words go straight to the
+                    // computer; Backspace, Enter, arrows and spacebar-slide cursor moves follow.
                     LaunchedEffect(Unit) { focus.requestFocus() }
-                    // 填入 only types it; 发送 presses Enter after it, and with nothing typed is the Enter key.
-                    val fill = {
-                        input.type(text, submit = false)
-                        field = blank
-                    }
-                    val submit = {
-                        if (text.isEmpty()) input.key("enter", emptyList()) else input.type(text, submit = true)
-                        field = blank
-                    }
-                    Box(contentAlignment = Alignment.CenterStart) {
-                    OutlinedTextField(
+                    BasicTextField(
                         value = field,
                         onValueChange = { v ->
                             val now = CaretPad.strip(v.text)
                             val held = if (input.command && text.isEmpty()) StreamKey.typed(now) else null
                             when {
-                                // With ⌘ held a letter is a key, though the input method be still choosing a word.
+                                // With ⌘ held a letter is a shortcut key, even if IME started composing.
                                 held != null -> {
                                     input.key(held.name, held.modifiers)
                                     field = blank
                                 }
-                                now.isNotEmpty() -> field = if (v.composition != null || !v.selection.collapsed) v
-                                    else v.copy(selection = TextRange(CaretPad.held(v.text, v.selection.start)))
-                                text.isNotEmpty() -> field = blank // the last letter taken away
+                                // Keep IME pre-edit composition locally until the word is committed.
+                                now.isNotEmpty() && v.composition != null -> {
+                                    field = v
+                                }
+                                // Committed text: send immediately to the remote computer and stay empty.
+                                now.isNotEmpty() -> {
+                                    val submit = now.endsWith("\n")
+                                    val body = now.trimEnd('\n')
+                                    if (body.isNotEmpty()) input.type(body, submit = submit)
+                                    else if (submit) input.key("enter", emptyList())
+                                    field = blank
+                                }
+                                text.isNotEmpty() -> field = blank // composition cleared / deleted
                                 else -> {
                                     if (v.selection.collapsed) CaretPad.keys(field.text.length, field.selection.start, v.text.length, v.selection.start)
                                         .forEach { input.key(it, emptyList()) }
@@ -615,29 +619,22 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                                 }
                             }
                         },
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                        keyboardActions = KeyboardActions(onSend = { submit() }),
-                        singleLine = false,
-                        maxLines = 4,
-                        modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 8.dp).focusRequester(focus)
+                        keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Send),
+                        keyboardActions = KeyboardActions(onSend = {
+                            if (text.isNotEmpty()) input.type(text, submit = true) else input.key("enter", emptyList())
+                            field = blank
+                        }),
+                        singleLine = true,
+                        modifier = Modifier
+                            .size(1.dp)
+                            .alpha(0f)
+                            .focusRequester(focus)
                             .onPreviewKeyEvent { e ->
-                                // Nothing typed here: an arrow (some keyboards send them for a slide) moves the computer's caret.
                                 val arrow = if (text.isEmpty()) arrowName(e.key) else null
                                 if (arrow != null && e.type == KeyEventType.KeyDown) input.key(arrow, emptyList())
                                 arrow != null
-                            }
-                            .pointerInput(input, text.isEmpty()) { if (text.isEmpty()) detectCaretSlide { input.key(it, emptyList()) } },
+                            },
                     )
-                    // Over the box, whose own shows only while it has no characters at all.
-                    if (text.isEmpty()) Text(
-                        "输入文字，滑空格或在这里滑动移光标", maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 28.dp, end = 28.dp, top = 8.dp),
-                    )
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 8.dp)) {
-                        FilledTonalButton(onClick = fill, enabled = text.isNotEmpty(), modifier = Modifier.weight(1f).height(48.dp)) { Text("填入") }
-                        Button(onClick = submit, modifier = Modifier.weight(1f).height(48.dp)) { Text(if (text.isEmpty()) "回车" else "发送") }
-                    }
                 }
                 // The row while typing, unless 快捷键 have a button of their own: the keys, and 收起.
                 val keysOnly = typing && over == null && StreamBarItem.KEYS in bar.hidden
