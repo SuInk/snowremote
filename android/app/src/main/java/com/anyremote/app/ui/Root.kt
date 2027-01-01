@@ -273,7 +273,8 @@ private fun AppUpdateHost(updater: AppUpdater) {
                 Text("当前版本 v${updater.currentVersion}$sizeText", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (updater.websiteOnly && updater.statusMessage == null) {
                     Spacer(Modifier.height(10.dp))
-                    Text("新版 SnowRemote 的包名与当前应用不同，无法覆盖安装。请前往 snowremote.com 下载安卓版，确认新版能连接后再决定是否保留旧版。")
+                    Text(say("请从 snowremote.com 安装 SnowRemote。新版会单独安装，不会自动卸载旧版。确认新版能连接电脑后，请手动卸载旧版 AnyRemote，保留 SnowRemote。",
+                        "Install SnowRemote from snowremote.com. It installs separately and leaves the old app in place. Once you can connect to your computer with SnowRemote, uninstall the old AnyRemote app and keep SnowRemote."))
                 }
                 if (rel.notes.isNotEmpty()) {
                     val codeBg = MaterialTheme.colorScheme.surfaceContainerHighest
