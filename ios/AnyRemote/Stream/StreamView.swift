@@ -48,11 +48,6 @@ struct StreamView: View {
             && !lockCovers && busyText(session) == nil
     }
 
-    private var sideBar: Bool {
-        session.viewport.width > session.viewport.height && !session.inPip && split == nil
-            && !typing && !skydive && !voiceCardOpen && voice.phase == .idle && !mic.active
-    }
-
     /// Where speech goes: pure AI chat apps auto-submit; AI IDEs and desktop let the user choose
     /// one-tap insert vs send (and toggle default auto-submit in options).
     private var voiceTarget: VoiceInput.Target {
@@ -73,14 +68,13 @@ struct StreamView: View {
     }
 
     var body: some View {
-        let mainLayout = sideBar ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
         VStack(spacing: 0) {
             if let host = model.snapshot?.host, PermissionBanner.needed(host) {
                 PermissionBanner(host: host, compact: true)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 6)
             }
-            mainLayout {
+            StreamWorkspace(allowSidebar: !skydive && !session.inPip && split == nil && !mic.active) {
                 VStack(spacing: 0) {
                     pane(session, isActive: !splitActive)
                     if let split {
@@ -109,6 +103,7 @@ struct StreamView: View {
                         voiceCardOpen = false
                     }
                 }
+            } controls: {
                 VStack(spacing: 0) {
                     if mic.active { LiveMicStatus(mic: mic) }
                     // Bottom in portrait, or a compact vertical rail on the trailing short edge in
@@ -120,7 +115,7 @@ struct StreamView: View {
                             StreamControls(session: session, active: active, voice: voice, voiceCardOpen: $voiceCardOpen, mic: mic, askMic: $askMic, skydive: $skydive, typing: $typing, typingBump: $typingBump, panel: $panel,
                                            status: connectionText, appLink: appLink, homeScreenHelp: $homeScreenHelp,
                                            below: split?.target.window.windowID, otherHost: splitComputer?.connection.host.hostID,
-                                           openComputer: openComputer, floating: false, vertical: sideBar) { t in
+                                           openComputer: openComputer, floating: false) { t in
                                 if let t { openSplit(t) } else { closeSplit() }
                             } back: {
                                 backButton
@@ -964,6 +959,39 @@ enum StreamPanel: Hashable { case apps, display, mouse, keys }
 /// The row under a remote screen.
 let streamRowHeight: CGFloat = 54
 
+private extension EnvironmentValues {
+    @Entry var streamSidebarRoom: CGSize? = nil
+}
+
+/// Keep the same remote surface and keyboard responder alive while the controls change edges.
+struct StreamWorkspace<Picture: View, Controls: View>: View {
+    var allowSidebar = true
+    @ViewBuilder let picture: () -> Picture
+    @ViewBuilder let controls: () -> Controls
+    @Environment(\.verticalSizeClass) private var height
+    @Environment(\.horizontalSizeClass) private var width
+
+    var body: some View {
+        GeometryReader { proxy in
+            // A software keyboard can make a portrait phone's remaining area wider than tall.
+            let side = allowSidebar && (height == .compact ||
+                (width == .regular && proxy.size.width > proxy.size.height))
+            let layout = side ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
+            let barWidth = streamRowHeight + 12
+            layout {
+                picture().frame(maxWidth: .infinity, maxHeight: .infinity)
+                controls()
+                    .frame(width: side ? barWidth : nil)
+                    .environment(\.streamSidebarRoom, side ? CGSize(
+                        width: max(0, proxy.size.width - barWidth), height: proxy.size.height
+                    ) : nil)
+            }
+        }
+        // Use the short edge on a landscape phone without suppressing keyboard insets.
+        .ignoresSafeArea(.container, edges: height == .compact && allowSidebar ? [.horizontal, .bottom] : [])
+    }
+}
+
 /// The row under a terminal.
 let controlRowHeight: CGFloat = 58
 
@@ -1042,13 +1070,13 @@ struct AttachmentFocus {
     var ready: UInt32? { closed && resume ? window : nil }
 }
 
-private enum StreamOverlay: Equatable { case more, customize, windows(String), quality, size, split, files, choices(StreamPanel) }
+enum StreamOverlay: Equatable { case more, customize, windows(String), quality, size, split, files, choices(StreamPanel) }
 
 /// The bottom of a remote screen, in one row: 返回, 更多 (everything not in the row, and 定制工具栏), then
 /// the buttons 定制工具栏 put there, as it comes 应用 (the app shown, and the others to go to), 显示 (how
 /// it shows, quality, sound), files, speech and the keyboard. What a button has to choose from opens
 /// above the row, over the picture, whose size stays; the row stays too, the button lit.
-private struct StreamControls<Back: View>: ToolbarStyling {
+struct StreamControls<Back: View>: ToolbarStyling {
     @EnvironmentObject private var model: AppModel
     @ObservedObject var session: StreamSession
     @ObservedObject var active: StreamSession
@@ -1068,14 +1096,13 @@ private struct StreamControls<Back: View>: ToolbarStyling {
     @AppStorage(StreamPip.autoKey) private var backgroundPip = false
     @AppStorage(NetworkStatus.pinnedKey) private var networkPinned = false
     /// What is open above the row.
-    @State private var over: StreamOverlay?
+    @State var over: StreamOverlay? = nil
     /// 分屏: the window in the lower half, and what puts one there (nil: closes it).
     let below: UInt32?
     let otherHost: String?
     let openComputer: (StateSnapshot) -> Void
     /// It is over the picture, not under it.
     let floating: Bool
-    var vertical = false
     let onSplit: (StreamTarget?) -> Void
     @ViewBuilder var back: Back
 
@@ -1099,11 +1126,11 @@ private struct StreamControls<Back: View>: ToolbarStyling {
     var body: some View {
         StreamToolbar(typing: $typing, panel: $panel, over: $over, command: $active.command,
                       controlMode: $active.controlMode, os: active.hostOS, viewport: session.viewport,
-                      turned: turned, floating: floating, vertical: vertical, useful: useful, key: active.key,
+                      turned: turned, floating: floating, useful: useful, key: active.key,
                       rightClick: { active.click(at: active.cursor, button: 1) },
                       doubleClick: { active.doubleClick(at: active.cursor) },
                       back: { back }, appFace: { barFace(on: false) },
-                      extraButton: button, extraRow: moreRow, extraPanel: nativePanel)
+                      extraButton: button, extraRow: moreRow, extraPanel: { AnyView(nativePanel($0)) })
         .onChange(of: ObjectIdentifier(active)) { _, _ in
             pickerFocus = AttachmentFocus()
             close()
@@ -1734,7 +1761,6 @@ struct DesktopControls: ToolbarStyling {
     @ObservedObject var session: RemoteDesktopSession
     @Binding var typing: Bool
     let back: () -> Void
-    var vertical = false
     @State private var panel: StreamPanel?
     @State private var over: StreamOverlay?
 
@@ -1745,7 +1771,7 @@ struct DesktopControls: ToolbarStyling {
     var body: some View {
         StreamToolbar(typing: $typing, panel: $panel, over: $over, command: $session.command,
                       controlMode: $session.controlMode, os: session.host.desktopOS, viewport: session.viewport,
-                      turned: StreamSession.turns(session.turned, in: session.viewport), floating: false, vertical: vertical,
+                      turned: StreamSession.turns(session.turned, in: session.viewport), floating: false,
                       useful: { $0.availableOnRemoteDesktop }, key: session.key,
                       rightClick: { session.click(at: session.cursor, button: 1) },
                       doubleClick: { for _ in 0..<2 { session.click(at: session.cursor) } },
@@ -1958,7 +1984,6 @@ private struct StreamToolbar<Back: View, Face: View, ExtraButton: View, ExtraRow
     let viewport: CGSize
     let turned: Bool
     let floating: Bool
-    var vertical = false
     let useful: (StreamBarItem) -> Bool
     let key: (String, [String]) -> Void
     let rightClick: () -> Void
@@ -1995,40 +2020,81 @@ private struct StreamToolbar<Back: View, Face: View, ExtraButton: View, ExtraRow
         over = nil
     }
 
-    private let sideRailWidth: CGFloat = 54
+    @Environment(\.streamSidebarRoom) private var sidebarRoom
 
     var body: some View {
-        VStack(spacing: 0) {
         Group {
-            if vertical {
-                if over == .customize {
-                    customColumn
+            if let room = sidebarRoom {
+                sidebar(room)
+            } else {
+                bottomBar
+            }
+        }
+        .environment(\.barTurned, turned)
+        .animation(.easeOut(duration: 0.15), value: open)
+        .onChange(of: typing) { _, on in if on { close() } } // the keyboard needs the room
+        .frame(maxWidth: .infinity)
+    }
+
+    @ViewBuilder private var sidebarItems: some View {
+        if !remoteDesktop, typing, layout.hidden.contains(.keys) { keyChips }
+        ForEach(shownItems) { rowButton($0) }
+    }
+
+    private func sidebar(_ room: CGSize) -> some View {
+        Group(subviews: sidebarItems) { items in
+            // Read the saved row from the bottom up. Back and More stay put even on overflow.
+            let slot = (room.height - 28) / CGFloat(items.count + 2)
+            let fixedHeight = max(44, slot)
+            VStack(spacing: 0) {
+                if slot >= 44 {
+                    ForEach(items.reversed()) { item in item.frame(height: slot) }
                 } else {
-                    ViewThatFits(in: .vertical) {
-                        VStack(spacing: 4) {
-                            back().named("返回")
-                            moreButton
-                            ForEach(shownItems) { rowButton($0) }
-                        }
-                        VStack(spacing: 4) {
-                            back().named("返回").frame(height: 44)
-                            moreButton.frame(height: 44)
-                            ScrollView(.vertical, showsIndicators: false) {
-                                VStack(spacing: 4) { ForEach(shownItems) { rowButton($0).frame(height: 46) } }
-                            }
+                    ScrollView(.vertical) {
+                        VStack(spacing: 0) {
+                            ForEach(items.reversed()) { item in item.frame(height: streamRowHeight) }
                         }
                     }
-                    .foregroundStyle(.white)
-                    .padding(.vertical, 8)
-                    .frame(width: sideRailWidth)
-                    .environment(\.inGlassBar, true)
-                    .barGlass(Capsule())
-                    .background(Color.black.opacity(floating ? 0.7 : 0), in: Capsule())
-                    .padding(.vertical, 8)
-                    .padding(.leading, 4)
-                    .padding(.trailing, 6)
+                    .defaultScrollAnchor(typing ? .top : .bottom)
+                    .scrollIndicators(.hidden)
                 }
-            } else if !remoteDesktop, typing, open == nil, layout.hidden.contains(.keys) {
+                moreButton.frame(height: fixedHeight)
+                back().named(say("返回", "Back")).frame(height: fixedHeight)
+            }
+        }
+        .foregroundStyle(.white)
+        .frame(width: streamRowHeight)
+        .padding(.vertical, 8)
+        .environment(\.inGlassBar, true)
+        .barGlass(RoundedRectangle(cornerRadius: 26, style: .continuous))
+        .padding(6)
+        .overlay(alignment: .trailing) {
+            if let open {
+                ZStack(alignment: .trailing) {
+                    if open != .choices(.keys), open != .customize {
+                        Color.clear.contentShape(Rectangle()).onTapGesture { close() }.accessibilityHidden(true)
+                    }
+                    if open == .files {
+                        extraPanel(.files).frame(width: min(280, room.width)).padding(.trailing, 6)
+                    } else {
+                        VStack(spacing: 0) {
+                            above(open)
+                            if open == .customize { customRow }
+                        }
+                        .frame(width: min(560, room.width))
+                    }
+                }
+                .frame(width: room.width, height: room.height, alignment: .trailing)
+                .accessibilityAction(.escape, close)
+                .padding(.trailing, streamRowHeight + 12)
+            }
+        }
+    }
+
+    private var bottomBar: some View {
+        VStack(spacing: 0) {
+        Group {
+            if !remoteDesktop, typing, open == nil, layout.hidden.contains(.keys) {
                 typingRow
             } else if over == .customize {
                 customRow
@@ -2058,7 +2124,7 @@ private struct StreamToolbar<Back: View, Face: View, ExtraButton: View, ExtraRow
             .padding(.vertical, 6)
             }
         }
-        .overlay(alignment: vertical ? .trailing : .bottom) {
+        .overlay(alignment: .bottom) {
             // Swallow the dismissing tap before it reaches the remote picture. Shortcuts
             // stay open so they can be used in combination with clicks on the computer.
             if let open, open != .choices(.keys), open != .customize {
@@ -2067,49 +2133,34 @@ private struct StreamToolbar<Back: View, Face: View, ExtraButton: View, ExtraRow
                     .contentShape(Rectangle())
                     .onTapGesture { close() }
                     .accessibilityHidden(true)
-                    .padding(.bottom, vertical ? 0 : streamRowHeight + 12)
-                    .padding(.trailing, vertical ? sideRailWidth + 12 : 0)
+                    .padding(.bottom, streamRowHeight + 12)
             }
         }
         .overlayPreferenceValue(FileButtonAnchor.self) { anchor in
             if open == .files {
-                if vertical {
+                GeometryReader { proxy in
+                    let width = min(280, max(0, proxy.size.width - 24))
+                    let center = anchor.map { proxy[$0].x } ?? 0 // from 更多 at the leading edge
+                    let limit = max(0, (proxy.size.width - width) / 2 - 12)
                     extraPanel(.files)
-                        .frame(width: 260)
-                        .padding(.trailing, sideRailWidth + 14)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
+                        .frame(width: width)
+                        .quarterTurned(turned)
+                        .offset(x: turned ? 0 : min(limit, max(-limit, center - proxy.size.width / 2)))
+                        .padding(.bottom, streamRowHeight + 14)
+                        .frame(width: proxy.size.width, height: proxy.size.height, alignment: .bottom)
                         .accessibilityAction(.escape, close)
-                        .transition(.panel)
-                } else {
-                    GeometryReader { proxy in
-                        let width = min(280, max(0, proxy.size.width - 24))
-                        let center = anchor.map { proxy[$0].x } ?? 0 // from 更多 at the leading edge
-                        let limit = max(0, (proxy.size.width - width) / 2 - 12)
-                        extraPanel(.files)
-                            .frame(width: width)
-                            .quarterTurned(turned)
-                            .offset(x: turned ? 0 : min(limit, max(-limit, center - proxy.size.width / 2)))
-                            .padding(.bottom, streamRowHeight + 14)
-                            .frame(width: proxy.size.width, height: proxy.size.height, alignment: .bottom)
-                            .accessibilityAction(.escape, close)
-                    }
-                    .transition(.panel)
                 }
+                .transition(.panel)
             }
         }
-        .overlay(alignment: vertical ? .trailing : .bottom) {
+        .overlay(alignment: .bottom) {
             if let open, open != .files {
                 above(open)
                     .accessibilityAction(.escape, close)
-                    .padding(.bottom, vertical ? 0 : streamRowHeight + 12)
-                    .padding(.trailing, vertical ? sideRailWidth + 12 : 0)
+                    .padding(.bottom, streamRowHeight + 12)
             }
         }
         }
-        .environment(\.barTurned, turned)
-        .animation(.easeOut(duration: 0.15), value: open)
-        .onChange(of: typing) { _, on in if on { close() } } // the keyboard needs the room
-        .frame(maxWidth: vertical ? nil : .infinity, maxHeight: vertical ? .infinity : nil)
     }
 
     private var layout: StreamBarLayout { StreamBarLayout(saved: remoteDesktop ? savedDesktopBar : savedBar) }
@@ -2181,42 +2232,47 @@ private struct StreamToolbar<Back: View, Face: View, ExtraButton: View, ExtraRow
 
     // MARK: - Above the row
 
+    // Keep the selected panel out of the generic layout tree. Copying all of the
+    // native panels into each ViewThatFits branch exhausted the iPhone main stack.
+    private func panelContent(_ what: StreamOverlay) -> AnyView {
+        switch what {
+        case .more: return AnyView(morePanel)
+        case .customize: return AnyView(customPanel)
+        case .choices(.mouse): return AnyView(mousePanel)
+        case .choices(.keys): return AnyView(keysPanel)
+        default: return AnyView(extraPanel(what))
+        }
+    }
+
     @ViewBuilder
     private func above(_ what: StreamOverlay) -> some View {
-        let content = Group {
-            switch what {
-            case .more: morePanel
-            case .customize: customPanel
-            case .choices(.mouse): mousePanel
-            case .choices(.keys): keysPanel
-            default: extraPanel(what)
-            }
-        }
+        let content = panelContent(what)
         .foregroundStyle(.white)
         .environment(\.inGlassBar, true)
         .environment(\.barTurned, false) // turned as a whole
         .padding(.horizontal, 14)
         .padding(.vertical, what == .choices(.keys) ? 9 : 14)
         Group {
-            if turned { // as tall as the phone is wide
+            if let room = sidebarRoom {
+                let limit = max(1, room.height - (what == .customize ? streamRowHeight + 28 : 16))
+                ScrollView { content }
+                    .scrollBounceBehavior(.basedOnSize)
+                    .frame(maxHeight: limit)
+            } else if turned { // as tall as the phone is wide
                 ViewThatFits(in: .vertical) {
                     content
                     ScrollView { content }
                 }
-            } else if vertical {
+            } else if height == .compact { // on its side: short panels hug content, tall ones scroll
                 ViewThatFits(in: .vertical) {
                     content
-                    ScrollView { content }
+                    ScrollView { content }.frame(maxHeight: max(180, min(250, viewport.height - 16)))
                 }
-                .frame(maxHeight: max(220, viewport.height - 20))
-            } else if height == .compact { // on its side: what doesn't fit is scrolled to
-                ScrollView { content }.frame(maxHeight: 220)
             } else {
                 content
             }
         }
-        .frame(width: vertical ? min(430, max(280, viewport.width - sideRailWidth - 24)) : nil)
-        .frame(maxWidth: vertical ? nil : 560)
+        .frame(maxWidth: 560)
         .barGlass(RoundedRectangle(cornerRadius: 24, style: .continuous))
         .contentShape(Rectangle())
         .onTapGesture {} // between the buttons: not the picture's
@@ -2317,8 +2373,8 @@ private struct StreamToolbar<Back: View, Face: View, ExtraButton: View, ExtraRow
             Group {
                 if let p = picked, shown.contains(p) {
                     HStack(spacing: 8) {
-                        customAction(vertical ? say("上移", "Up") : say("左移", "Left")) { move(p, -1) }.disabled(p == shown.first)
-                        customAction(vertical ? say("下移", "Down") : say("右移", "Right")) { move(p, 1) }.disabled(p == shown.last)
+                        customAction(say("左移", "Left")) { move(p, -1) }.disabled(p == shown.first)
+                        customAction(say("右移", "Right")) { move(p, 1) }.disabled(p == shown.last)
                         customAction(say("移除", "Remove"), tint: Color(red: 1, green: 0.54, blue: 0.5)) { take(p) }
                     }
                 } else {
@@ -2342,28 +2398,6 @@ private struct StreamToolbar<Back: View, Face: View, ExtraButton: View, ExtraRow
     private func take(_ item: StreamBarItem) {
         if picked == item { picked = nil }
         change { $0.hide(item) }
-    }
-
-    private var customColumn: some View {
-        let items = shownItems
-        return VStack(spacing: 4) {
-            BarIcon(symbol: "chevron.left").named("返回").frame(height: 44).opacity(0.4).accessibilityHidden(true)
-            BarIcon(symbol: "square.grid.2x2").named(say("更多", "More")).frame(height: 44).opacity(0.4).accessibilityHidden(true)
-            ScrollView(.vertical, showsIndicators: false) {
-                VStack(spacing: 4) {
-                    ForEach(Array(items.enumerated()), id: \.element) { i, item in
-                        customButton(item, at: i, of: items.count, width: sideRailWidth - 6)
-                    }
-                }
-            }
-        }
-        .foregroundStyle(.white)
-        .padding(.vertical, 8)
-        .frame(width: sideRailWidth)
-        .barGlass(Capsule())
-        .padding(.vertical, 8)
-        .padding(.leading, 4)
-        .padding(.trailing, 6)
     }
 
     /// The row while it is changed: 返回 and 更多 stay, the others are tapped, dragged or taken away.
@@ -2522,10 +2556,12 @@ private struct StreamToolbar<Back: View, Face: View, ExtraButton: View, ExtraRow
                 ) { $0.title }
                 if action == .dual {
                     segments(
-                        say("左摇杆", "Left stick"),
+                        say("左摇杆按键", "Left stick keys"),
                         LeftStickKeys.allCases,
                         Binding(get: { leftKeys }, set: { leftKeysRaw = $0.rawValue })
                     ) { $0.title }
+                    DualStickEditor(landscape: sidebarRoom != nil)
+                        .id(sidebarRoom != nil)
                 }
                 if action.hasRightStick {
                     segments(

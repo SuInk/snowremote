@@ -68,6 +68,11 @@ internal class TwoFingers {
     var upDown = true
         private set
 
+    // Only pan the picture if it overflows along the gesture. A trackpad always
+    // scrolls at the cursor, even when the picture is magnified.
+    fun scrolls(wide: Boolean, tall: Boolean, pointer: Boolean = false): Boolean =
+        kind == Kind.SCROLL && (pointer || !(sideways && wide || upDown && tall))
+
     /// x, y: how far the middle between the fingers has gone, in dp; spread: how much further apart
     /// they are, or closer when negative.
     fun feed(x: Float, y: Float, spread: Float) {

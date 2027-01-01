@@ -35,7 +35,7 @@ struct GestureHintCard: View {
                 row("hand.draw", say("单指滑动移动指针，轻点点击", "Slide one finger to move, tap to click"))
                 row("arrow.up.and.down", say("双指滚动，捏合放大", "Two fingers scroll, pinch to zoom"))
                 row(arrow ? "chevron.left" : "dock.rectangle", arrow ? say("键盘与返回：轻点屏幕边缘箭头", "Tap the edge arrow for keyboard and back")
-                    : say("键盘与返回位于底部工具栏", "Use the bottom toolbar for keyboard and back"))
+                    : say("键盘与返回位于工具栏", "Use the toolbar for keyboard and back"))
                 Button(action: done) {
                     Text(say("知道了", "Got it")).font(.headline).frame(maxWidth: .infinity, minHeight: 40)
                 }

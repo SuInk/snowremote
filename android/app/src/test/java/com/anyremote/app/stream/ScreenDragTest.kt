@@ -8,6 +8,22 @@ import org.junit.Test
 
 /// The same cases as the iPhone app's ScreenDragTests.swift.
 class ScreenDragTest {
+    @Test fun twoFingerScrollUsesGestureAxisAndTrackpadIgnoresZoom() {
+        for (dy in listOf(-20f, 20f)) {
+            val two = TwoFingers()
+            two.feed(2f, dy, 0f)
+            assertEquals(true, two.scrolls(wide = true, tall = false))
+            assertEquals(false, two.scrolls(wide = true, tall = true))
+            assertEquals(true, two.scrolls(wide = true, tall = true, pointer = true))
+            two.feed(2f, dy, 80f)
+            assertEquals(false, two.scrolls(wide = true, tall = true, pointer = true))
+        }
+        val horizontal = TwoFingers()
+        horizontal.feed(20f, 0f, 0f)
+        assertEquals(false, horizontal.scrolls(wide = true, tall = false))
+        assertEquals(true, horizontal.scrolls(wide = false, tall = true))
+    }
+
     @Test fun zoomedInSidewaysMovesThePicture() {
         assertEquals(MOVE_PICTURE, ScreenDrag.decide(12f, 0f, wide = true, zoomed = true))
         assertEquals(MOVE_PICTURE, ScreenDrag.decide(-12f, 5f, wide = true, zoomed = true))

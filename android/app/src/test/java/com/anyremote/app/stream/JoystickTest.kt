@@ -9,6 +9,15 @@ import kotlin.math.hypot
 
 /// The same cases as the iPhone app's JoystickTests.swift.
 class JoystickTest {
+    @Test fun joystickScrollsAtCursorEvenWhenZoomed() {
+        val two = TwoFingers()
+        two.feed(0f, -20f, 0f)
+        assertTrue(two.scrolls(wide = true, tall = true, pointer = ControlMode.JOYSTICK.scrollsAtCursor))
+        assertFalse(two.scrolls(wide = true, tall = true, pointer = ControlMode.TOUCH.scrollsAtCursor))
+        two.feed(0f, -20f, 80f)
+        assertFalse(two.scrolls(wide = true, tall = true, pointer = ControlMode.JOYSTICK.scrollsAtCursor))
+    }
+
     @Test fun dualAndSingleStickLayoutCapabilities() {
         assertTrue(JoystickAction.DUAL.hasLeftStick)
         assertTrue(JoystickAction.DUAL.hasRightStick)

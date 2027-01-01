@@ -344,11 +344,75 @@ private final class TouchSurfaceUIView: UIView {
     }
 }
 
+/// Dual positions are relative to each stick's own half of the picture. Single-stick
+/// layouts keep their original full-screen positions.
+struct DualStickSlot: DynamicProperty {
+    @AppStorage var x: Double
+    @AppStorage var y: Double
+    @AppStorage var size: Double
+    let defaultX: Double
+
+    init(left: Bool, landscape: Bool, store: UserDefaults? = nil) {
+        let key = "dualStick." + (landscape ? "landscape." : "portrait.") + (left ? "left." : "right.")
+        defaultX = left ? 0.32 : 0.68
+        _x = AppStorage(wrappedValue: defaultX, key + "x", store: store)
+        _y = AppStorage(wrappedValue: 0.74, key + "y", store: store)
+        _size = AppStorage(wrappedValue: 1.0, key + "size", store: store)
+    }
+
+    func reset() {
+        x = defaultX
+        y = 0.74
+        size = 1
+    }
+
+    static func scale(_ requested: Double, in area: CGSize, widget: CGSize) -> CGFloat {
+        max(0.1, min(requested, (area.width - 12) / widget.width, (area.height - 12) / widget.height))
+    }
+}
+
+struct DualStickEditor: View {
+    private var left: DualStickSlot
+    private var right: DualStickSlot
+
+    init(landscape: Bool) {
+        left = DualStickSlot(left: true, landscape: landscape)
+        right = DualStickSlot(left: false, landscape: landscape)
+    }
+
+    var body: some View {
+        VStack(spacing: 6) {
+            row(say("左摇杆", "Left stick"), left)
+            row(say("右摇杆", "Right stick"), right)
+            Text(say("拖动摇杆上方的标签调整位置，横竖屏分别保存。", "Drag each stick’s label to move it. Portrait and landscape are saved separately."))
+                .font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private func row(_ title: String, _ slot: DualStickSlot) -> some View {
+        HStack {
+            Text(title).font(.subheadline)
+            Picker(title, selection: slot.$size) {
+                Text(say("小", "S")).tag(0.8)
+                Text(say("中", "M")).tag(1.0)
+                Text(say("大", "L")).tag(1.2)
+            }.pickerStyle(.segmented).labelsHidden()
+            Button(say("复位", "Reset")) { slot.reset() }
+                .buttonStyle(.bordered).accessibilityLabel(title + " " + say("复位", "Reset"))
+        }
+    }
+}
+
 /// Floating virtual joystick overlay supporting simultaneous Left Movement Stick + Right Pointer/Buttons Stick.
 struct JoystickOverlay: View {
     @AppStorage(JoystickAction.key) private var actionRaw = JoystickAction.dual.rawValue
     @AppStorage(JoystickAction.leftKeysKey) private var leftKeysRaw = LeftStickKeys.wasd.rawValue
     @AppStorage(JoystickSpeed.key) private var speedRaw = JoystickSpeed.normal.rawValue
+    @Environment(\.verticalSizeClass) private var height
+    private var portraitLeft = DualStickSlot(left: true, landscape: false)
+    private var portraitRight = DualStickSlot(left: false, landscape: false)
+    private var landscapeLeft = DualStickSlot(left: true, landscape: true)
+    private var landscapeRight = DualStickSlot(left: false, landscape: true)
     @AppStorage("joystickMousePosX") private var mousePosX = 0.80
     @AppStorage("joystickMousePosY") private var mousePosY = 0.72
     @AppStorage("joystickKeyPosX") private var keyPosX = 0.18
@@ -381,8 +445,12 @@ struct JoystickOverlay: View {
 
     var body: some View {
         GeometryReader { geo in
-            let area = geo.size
-            ZStack {
+            let landscape = height == .compact || geo.size.width > geo.size.height
+            let dual = action == .dual
+            let area = CGSize(width: geo.size.width / (dual ? 2 : 1), height: geo.size.height)
+            let left = landscape ? landscapeLeft : portraitLeft
+            let right = landscape ? landscapeRight : portraitRight
+            HStack(spacing: 0) {
                 if action.hasLeftStick {
                     LeftMovementStickUnit(
                         area: area,
@@ -390,11 +458,13 @@ struct JoystickOverlay: View {
                         keyAction: effectiveLeftAction,
                         canToggleKeysOnHandle: action == .dual,
                         onToggleKeys: { leftKeysRaw = leftKeysMode.next.rawValue },
-                        posX: $keyPosX,
-                        posY: $keyPosY,
+                        sizeFactor: dual ? left.size : 1,
+                        posX: dual ? left.$x : $keyPosX,
+                        posY: dual ? left.$y : $keyPosY,
                         onKeyDown: onKeyDown,
                         onKeyUp: onKeyUp
                     )
+                    .frame(width: area.width, height: area.height)
                 }
                 if action.hasRightStick {
                     RightPointerStickUnit(
@@ -403,8 +473,9 @@ struct JoystickOverlay: View {
                         aspect: aspect,
                         speed: speed.multiplier,
                         badgeTitle: action == .dual ? say("右摇杆", "Right") : action.title,
-                        posX: $mousePosX,
-                        posY: $mousePosY,
+                        sizeFactor: dual ? right.size : 1,
+                        posX: dual ? right.$x : $mousePosX,
+                        posY: dual ? right.$y : $mousePosY,
                         cursor: cursor,
                         onCursorMove: onCursorMove,
                         onLeftClick: onLeftClick,
@@ -413,6 +484,7 @@ struct JoystickOverlay: View {
                         onDragEnd: onDragEnd,
                         onScroll: onScroll
                     )
+                    .frame(width: area.width, height: area.height)
                 }
             }
         }
@@ -426,6 +498,7 @@ private struct LeftMovementStickUnit: View {
     let keyAction: JoystickAction
     let canToggleKeysOnHandle: Bool
     let onToggleKeys: () -> Void
+    let sizeFactor: Double
     @Binding var posX: Double
     @Binding var posY: Double
     let onKeyDown: (String, _ isRepeat: Bool) -> Void
@@ -441,7 +514,9 @@ private struct LeftMovementStickUnit: View {
     private static let rawSize = CGSize(width: 124, height: 152)
 
     var body: some View {
-        let clampedSize = turned ? CGSize(width: Self.rawSize.height, height: Self.rawSize.width) : Self.rawSize
+        let widget = turned ? CGSize(width: Self.rawSize.height, height: Self.rawSize.width) : Self.rawSize
+        let scale = DualStickSlot.scale(sizeFactor, in: area, widget: widget)
+        let clampedSize = CGSize(width: widget.width * scale, height: widget.height * scale)
         let center = JoystickMath.clampedCenter(
             normalized: CGPoint(x: posX, y: posY), area: area, widgetSize: clampedSize
         )
@@ -454,6 +529,7 @@ private struct LeftMovementStickUnit: View {
         .opacity(active ? 0.95 : 0.52)
         .animation(.easeOut(duration: 0.16), value: active)
         .quarterTurned(turned)
+        .scaleEffect(scale)
         .position(center)
         .onChange(of: keyAction) { _, _ in stopActive() }
         .onChange(of: scenePhase) { _, phase in
@@ -624,6 +700,7 @@ private struct RightPointerStickUnit: View {
     let aspect: CGFloat
     let speed: CGFloat
     let badgeTitle: String
+    let sizeFactor: Double
     @Binding var posX: Double
     @Binding var posY: Double
     let cursor: () -> CGPoint
@@ -644,10 +721,12 @@ private struct RightPointerStickUnit: View {
     @State private var wheelDetentCarry: CGFloat = 0
     @State private var dragStartCenter: CGPoint?
 
-    private static let rawSize = CGSize(width: 144, height: 174)
+    private static let rawSize = CGSize(width: 144, height: 184)
 
     var body: some View {
-        let clampedSize = turned ? CGSize(width: Self.rawSize.height, height: Self.rawSize.width) : Self.rawSize
+        let widget = turned ? CGSize(width: Self.rawSize.height, height: Self.rawSize.width) : Self.rawSize
+        let scale = DualStickSlot.scale(sizeFactor, in: area, widget: widget)
+        let clampedSize = CGSize(width: widget.width * scale, height: widget.height * scale)
         let center = JoystickMath.clampedCenter(
             normalized: CGPoint(x: posX, y: posY), area: area, widgetSize: clampedSize
         )
@@ -660,6 +739,7 @@ private struct RightPointerStickUnit: View {
         .opacity(active ? 0.95 : 0.52)
         .animation(.easeOut(duration: 0.16), value: active)
         .quarterTurned(turned)
+        .scaleEffect(scale)
         .position(center)
         .onChange(of: scenePhase) { _, phase in
             if phase != .active { stopActive() }

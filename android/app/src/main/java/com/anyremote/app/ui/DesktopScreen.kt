@@ -356,10 +356,10 @@ private fun DesktopContent(model: AppModel, s: DesktopSession) {
                                             two.feed(pressed)
                                             if (two.kind == null) continue
                                             twoTap = false
-                                            if (two.kind == TwoFingers.Kind.PINCH || (!pointerMode && transform.scale > 1.01f)) {
+                                            if (two.kind == TwoFingers.Kind.PINCH || (!controlMode.scrollsAtCursor && transform.scale > 1.01f)) {
                                                 transform = transform.change(box, picture, two.focus, two.pan, two.zoom)
                                             } else {
-                                                val at = if (pointerMode) cursor else (transform.relative(box, picture, two.middle) ?: continue)
+                                                val at = if (controlMode.scrollsAtCursor) cursor else (transform.relative(box, picture, two.middle) ?: continue)
                                                 val motion = two.along(two.pan)
                                                 val (x, y) = wheel.take(-motion.x / (48f * density), -motion.y / (48f * density))
                                                 if (x != 0 || y != 0) send("mouse_scroll", at, dx = x.toDouble(), dy = y.toDouble())
@@ -433,7 +433,7 @@ private fun DesktopContent(model: AppModel, s: DesktopSession) {
                         },
                 )
                 if (frame != null) {
-                    val showCursor = controlMode == ControlMode.MOUSE || controlMode == ControlMode.JOYSTICK
+                    val showCursor = controlMode.scrollsAtCursor
                     if (showCursor && picture.width > 0f && picture.height > 0f) {
                         val p = transform.screenPoint(box, picture, cursor)
                         val densityVal = androidx.compose.ui.platform.LocalDensity.current.density

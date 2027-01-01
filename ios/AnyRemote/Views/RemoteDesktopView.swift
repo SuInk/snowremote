@@ -353,15 +353,10 @@ struct RemoteDesktopScreen: View {
 
     private var host: SSHHost { session.host }
 
-    private var sideBar: Bool {
-        session.viewport.width > session.viewport.height && !typing
-    }
-
     var body: some View {
-        let mainLayout = sideBar ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
         NavigationStack {
             if session.phase == .connected {
-                mainLayout {
+                StreamWorkspace {
                     ZStack {
                         DesktopSurface(session: session, typing: typing)
                         if session.controlMode == .joystick {
@@ -386,7 +381,8 @@ struct RemoteDesktopScreen: View {
                             )
                         }
                     }
-                    DesktopControls(session: session, typing: $typing, back: { dismiss() }, vertical: sideBar)
+                } controls: {
+                    DesktopControls(session: session, typing: $typing, back: { dismiss() })
                         .background {
                             DirectTyping(session: session, active: $typing).frame(width: 1, height: 1).opacity(0.01)
                         }
