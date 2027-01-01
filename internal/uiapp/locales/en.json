@@ -16,7 +16,7 @@
   "请求已发送。请核对两端数字，无需输入。": "Request sent. Compare the digits on both devices. No typing required.",
   "请登录同一账号，或在同一局域网内请求电脑允许连接": "Sign in to the same account or request access on the same local network.",
   "连接安全校验未通过，请确认两端已更新到最新版本后重试": "Connection verification failed. Update both devices and try again.",
-  "账号 登录 设备互联 设备组 控制服务器 在线设备 局域网 连接记录 有设备连上、收到消息或文件时通知 本机地址 剪贴板 隐私屏保 手机麦克风 虚拟显示器": "Account Sign in Devices & Network Device group Control server Online devices LAN Connection log Notifications Local IP address Clipboard Privacy screen Phone microphone Virtual display",
+  "账号 登录 设备互联 设备组 控制服务器 在线设备 局域网 连接记录 本机地址 剪贴板 隐私屏保 手机麦克风 虚拟显示器": "Account Sign in Devices & Network Device group Control server Online devices LAN Connection log Local IP address Clipboard Privacy screen Phone microphone Virtual display",
   "消息中心": "Messages",
   "全部已读": "Mark all read",
   "%d 条未读": "%d unread",
