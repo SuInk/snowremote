@@ -309,14 +309,14 @@ func TestSidebarDeleteComputer(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	for _, action := range []string{"取消", "删除"} {
+	for _, action := range []string{"取消", "移除"} {
 		if err := tt.RightClick("客厅 iMac"); err != nil {
 			t.Fatal(err)
 		}
-		if err := tt.ChooseMenuItem("删除设备…"); err != nil {
+		if err := tt.ChooseMenuItem("移除设备…"); err != nil {
 			t.Fatal(err)
 		}
-		if !pump(t, tt, time.Second, func() bool { return tt.HasText("删除“客厅 iMac”？") }) {
+		if !pump(t, tt, time.Second, func() bool { return tt.HasText("移除“客厅 iMac”？") }) {
 			t.Fatal(tt.Texts())
 		}
 		tt.Advance(400 * time.Millisecond)

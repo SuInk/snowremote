@@ -153,9 +153,7 @@ func (a *App) removeDevice(r deviceRemoval) {
 func (a *App) renderRemoveDeviceSheet(c *ui.Context) {
 	r := a.removeAsk
 	note := tr("这台 Mac 将撤销对该设备的授权并断开当前连接。下次连接时需要重新授权。")
-	title, action := fmt.Sprintf(tr("移除“%s”？"), r.name), tr("移除")
 	if r.hostID != "" {
-		title, action = fmt.Sprintf(tr("删除“%s”？"), r.name), tr("删除")
 		note = tr("将断开连接，永久删除本机的配对、解锁凭据、MCP 授权、会话记录和未发送消息。在线电脑可能再次被发现。")
 	}
 	if len(r.accounts) > 0 {
@@ -164,13 +162,13 @@ func (a *App) renderRemoveDeviceSheet(c *ui.Context) {
 	if len(r.groups) > 0 {
 		note += "\n" + tr("该设备也会从设备组移除，其他成员将失去组内访问权限。")
 	}
-	macDialog(c, &a.removeAskOpen, title, note, func() {
+	macDialog(c, &a.removeAskOpen, fmt.Sprintf(tr("移除“%s”？"), r.name), note, func() {
 		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Spacer(c)
 			if macButton(c.Key("rmdev-cancel"), tr("取消"), false).Clicked() {
 				a.removeAskOpen = false
 			}
-			if dangerButton(c, "rmdev-go", action) {
+			if dangerButton(c, "rmdev-go", tr("移除")) {
 				a.removeAskOpen = false
 				a.removeDevice(r)
 			}

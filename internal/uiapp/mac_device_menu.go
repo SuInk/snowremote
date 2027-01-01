@@ -87,11 +87,7 @@ func (a *App) buildDeviceMenu(c *ui.Context, m *ui.Menu, d sideDevice) {
 	a.groupMenu(m, orderID(d))
 	if _, ok := a.removalOf(d); ok {
 		m.Separator()
-		label := tr("移除设备…")
-		if d.kind == devPC || d.kind == devOffline {
-			label = tr("删除设备…")
-		}
-		if m.Item(label).Danger().Chosen() {
+		if m.Item(tr("移除设备…")).Danger().Chosen() {
 			a.askRemoveDevice(d)
 		}
 	}
