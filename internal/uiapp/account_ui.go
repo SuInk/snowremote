@@ -287,11 +287,15 @@ type acctDevice struct {
 	Platform   string
 	LastSeen   int64
 	IsSelf     bool
+	Host       bool // confirmed by the group or a previous outgoing connection
 }
 
 func (d acctDevice) isComputer() bool {
-	switch d.Platform {
-	case "ios", "android":
+	if d.Host {
+		return true
+	}
+	switch strings.ToLower(strings.TrimSpace(d.Platform)) {
+	case "ios", "ipados", "android":
 		return false
 	case "":
 		return !isPhoneName(d.DeviceName)
@@ -407,7 +411,9 @@ func accountDeviceName(hostname string) string {
 }
 
 func isPhoneName(name string) bool {
-	return strings.HasPrefix(name, "iPhone") || strings.HasPrefix(name, "iPad") || strings.HasPrefix(name, "Android")
+	name = strings.ToLower(strings.TrimSpace(name))
+	return strings.Contains(name, "iphone") || strings.Contains(name, "ipad") ||
+		strings.Contains(name, "android") || strings.HasPrefix(name, "pixel")
 }
 
 func deviceIcon(d acctDevice) (string, *ui.SVG) {
