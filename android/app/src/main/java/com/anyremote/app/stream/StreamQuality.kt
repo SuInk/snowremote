@@ -63,6 +63,17 @@ enum class StreamFpsPref(val fps: Int, val title: String, val detail: String) {
     }
 }
 
+enum class StreamTitlePref(val id: String, val title: String, val detail: String) {
+    AUTO("auto", say("自动", "Auto"), say("进入或切换画面时短暂提示，随后自动收起", "Shows briefly when entering or switching screens, then hides")),
+    HIDDEN("hidden", say("隐藏", "Hide"), say("始终隐藏顶部显示器或窗口名称", "Always hides the top display or window title")),
+    PINNED("pinned", say("常显", "Pin"), say("在画面顶部中间常驻显示名称", "Keeps the title pinned at the top center"));
+
+    companion object {
+        const val KEY = "streamTitleMode"
+        fun of(id: String?): StreamTitlePref = entries.firstOrNull { it.id == id } ?: AUTO
+    }
+}
+
 /// The choices of 画质, in a menu.
 @Composable
 fun QualityMenu(open: Boolean, now: StreamQuality, close: () -> Unit, pick: (StreamQuality) -> Unit) {

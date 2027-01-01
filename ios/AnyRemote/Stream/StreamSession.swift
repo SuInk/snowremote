@@ -188,6 +188,23 @@ enum StreamFPSPref: Int, CaseIterable, Identifiable {
     }
 }
 
+enum StreamTitlePref: String, CaseIterable, Identifiable {
+    case auto = "auto"
+    case hidden = "hidden"
+    case pinned = "pinned"
+
+    static let key = "streamTitleMode"
+    var id: String { rawValue }
+
+    var shortTitle: String {
+        switch self {
+        case .auto: return say("自动", "Auto")
+        case .hidden: return say("隐藏", "Hide")
+        case .pinned: return say("常显", "Pin")
+        }
+    }
+}
+
 /// Whether the phone is on a metered network (cellular, a personal hotspot).
 final class NetworkWatch {
     static let shared = NetworkWatch()
@@ -718,6 +735,11 @@ final class StreamSession: ObservableObject {
             pushSettings(restart: false)
         }
     }
+    @Published var titlePref: StreamTitlePref {
+        didSet {
+            UserDefaults.standard.set(titlePref.rawValue, forKey: StreamTitlePref.key)
+        }
+    }
     @Published private(set) var hasPicture = false
     /// What was on this phone's screen when it switched here from another window or screen of the same
     /// computer: shown until the first picture, instead of nothing.
@@ -848,6 +870,7 @@ final class StreamSession: ObservableObject {
         quality = StreamQuality(rawValue: own.quality ?? d.string(forKey: "streamQuality") ?? "") ?? .auto
         codecPref = StreamCodecPref(rawValue: d.string(forKey: StreamCodecPref.key) ?? "") ?? .auto
         fpsPref = StreamFPSPref(rawValue: d.integer(forKey: StreamFPSPref.key)) ?? .auto
+        titlePref = StreamTitlePref(rawValue: d.string(forKey: StreamTitlePref.key) ?? "") ?? .auto
         if let p = own.privacy { privacy = p }
         // From Wi-Fi to cellular with the stream going on (Tailscale keeps the connection), or back.
         meteredWatch = NotificationCenter.default.publisher(for: NetworkWatch.changed).sink { [weak self] _ in

@@ -135,6 +135,7 @@ func buildFFmpegH264Args(b linuxH264Backend, w, h, fps, quality int, boost bool)
 			"-maxrate", bitrate,
 			"-bufsize", bitrate,
 			"-bf", "0",
+			"-refs", "1",
 			"-g", gop,
 			"-forced-idr", "1",
 			"-repeat-headers", "1",
@@ -148,6 +149,7 @@ func buildFFmpegH264Args(b linuxH264Backend, w, h, fps, quality int, boost bool)
 			"-b:v", bitrate,
 			"-maxrate", bitrate,
 			"-bf", "0",
+			"-refs", "1",
 			"-g", gop,
 		)
 	default:
@@ -159,9 +161,10 @@ func buildFFmpegH264Args(b linuxH264Backend, w, h, fps, quality int, boost bool)
 			"-maxrate", bitrate,
 			"-bufsize", bitrate,
 			"-bf", "0",
+			"-refs", "1",
 			"-g", gop,
 			"-pix_fmt", "yuv420p",
-			"-x264-params", "repeat-headers=1:annexb=1:aud=1:scenecut=0",
+			"-x264-params", "ref=1:repeat-headers=1:annexb=1:aud=1:scenecut=0",
 		)
 	}
 	args = append(args,
@@ -360,6 +363,9 @@ func (sp *annexBAUSplitter) emitCurrent(emit func(data []byte, key bool)) {
 	out := make([]byte, len(sp.au))
 	copy(out, sp.au)
 	key := sp.hasIDR
+	if key {
+		out = plainH264(out)
+	}
 	sp.au = sp.au[:0]
 	sp.hasVCL = false
 	sp.hasIDR = false

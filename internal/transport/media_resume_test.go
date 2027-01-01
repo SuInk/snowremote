@@ -67,3 +67,28 @@ func TestStandbyKeepsRateWithoutRecovery(t *testing.T) {
 		})
 	}
 }
+
+func TestLANProbeUnlocksLowLatencyRate(t *testing.T) {
+	now := time.Now()
+	s := newMediaSender(func([]byte) {})
+	defer s.close()
+	s.noteRTT(2 * time.Millisecond)
+	if !s.rttKnown || s.rtt != 2*time.Millisecond || s.rate != mediaLANRate0 {
+		t.Fatalf("LAN probe: rttKnown=%v rtt=%v rate=%.0f, want %.0f", s.rttKnown, s.rtt, s.rate, float64(mediaLANRate0))
+	}
+	// Once congestion cut has occurred on a weak Wi-Fi link, noteRTT must not force mediaLANRate0 back.
+	s.cutAt = now
+	s.rate = 2e6
+	s.noteRTT(3 * time.Millisecond)
+	if s.rate != 2e6 {
+		t.Fatalf("post-cut LAN rate jumped to %.0f, want 2000000", s.rate)
+	}
+
+	// WAN RTT (>10ms) keeps the conservative startup rate mediaRate0.
+	wan := newMediaSender(func([]byte) {})
+	defer wan.close()
+	wan.noteRTT(25 * time.Millisecond)
+	if wan.rate != mediaRate0 {
+		t.Fatalf("WAN probe rate=%.0f, want %.0f", wan.rate, float64(mediaRate0))
+	}
+}

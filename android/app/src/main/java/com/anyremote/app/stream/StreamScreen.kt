@@ -257,6 +257,7 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
     var quality by remember(target.windowId) { mutableStateOf(StreamQuality.of(own.quality ?: prefs.getString(StreamQuality.KEY, null))) }
     var codecPref by remember(target.windowId) { mutableStateOf(StreamCodecPref.of(prefs.getString(StreamCodecPref.KEY, null))) }
     var fpsPref by remember(target.windowId) { mutableStateOf(StreamFpsPref.of(prefs.getInt(StreamFpsPref.KEY, 0))) }
+    var titlePref by remember(target.windowId) { mutableStateOf(StreamTitlePref.of(prefs.getString(StreamTitlePref.KEY, null))) }
     // 鼠标 / 触摸 / 摇杆: trackpad cursor, direct touch, or floating virtual joystick.
     var controlMode by remember(target.windowId) { mutableStateOf(if (isDesktop) ControlMode.loadDesktop(prefs) else ControlMode.TOUCH) }
     var joystickAction by remember { mutableStateOf(JoystickAction.load(prefs)) }
@@ -443,6 +444,10 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
         fpsPref = f
         prefs.edit().putInt(StreamFpsPref.KEY, f.fps).apply()
     }
+    fun pickTitlePref(t: StreamTitlePref) {
+        titlePref = t
+        prefs.edit().putString(StreamTitlePref.KEY, t.id).apply()
+    }
     fun togglePrivacy() {
         privacy = !privacy
         if (hostInfo.os != "windows") model.setPrefs(hostId, model.prefsOf(hostId).copy(privacy = privacy))
@@ -583,7 +588,7 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
             Column(Modifier.fillMaxSize().then(if (small || sideBar) Modifier else Modifier.statusBarsPadding())) {
                 StreamPane(
                     model, target, alongside = false, mode = mode, turned = turned, room = room, size = size, fill = false,
-                    quality = quality, codecPref = codecPref, fpsPref = fpsPref, privacy = privacy, typing = typing,
+                    quality = quality, codecPref = codecPref, fpsPref = fpsPref, titlePref = titlePref, privacy = privacy, typing = typing,
                     active = split != null && !splitActive,
                     cursor = cursor,
                     controlMode = controlMode,
@@ -608,7 +613,7 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                     key2(second to s.windowId) {
                         StreamPane(
                             model, s, alongside = true, mode = PortraitMode.FIT_WIDTH,
-                            quality = quality, codecPref = codecPref, fpsPref = fpsPref, privacy = second?.let {
+                            quality = quality, codecPref = codecPref, fpsPref = fpsPref, titlePref = titlePref, privacy = second?.let {
                                 val host = it.snapshot.host
                                 host.os.isNotBlank() && host.os != "windows" &&
                                     (model.prefsOf(host.hostId).privacy ?: prefs.getBoolean("desktopPrivacy", true))
@@ -862,6 +867,7 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                 SettingRow(say("画质", "Quality")) { Segments(StreamQuality.entries, quality, { it.title }) { pick(it) } }
                 SettingRow(say("编码", "Codec")) { Segments(StreamCodecPref.visibleEntries(), codecPref, { it.title }) { pickCodec(it) } }
                 SettingRow(say("帧率", "FPS")) { Segments(StreamFpsPref.entries, fpsPref, { it.title }) { pickFps(it) } }
+                SettingRow(say("顶部名称", "Top label")) { Segments(StreamTitlePref.entries, titlePref, { it.title }) { pickTitlePref(it) } }
                 if (pip != null) {
                     SettingRow("画中画") {
                         Segments(PipMode.entries, pipMode, { it.title }) { pickedMode ->
@@ -1638,6 +1644,7 @@ private fun ColumnScope.StreamPane(
     quality: StreamQuality,
     codecPref: StreamCodecPref = StreamCodecPref.AUTO,
     fpsPref: StreamFpsPref = StreamFpsPref.AUTO,
+    titlePref: StreamTitlePref = StreamTitlePref.AUTO,
     privacy: Boolean,
     typing: Boolean,
     active: Boolean,
@@ -1719,10 +1726,23 @@ private fun ColumnScope.StreamPane(
         )
     }
 
-    // Zoomed in past what 2880 pixels show sharply: ask for more. Not on a metered network.
-    var wide by remember(target.windowId) { mutableStateOf(false) }
+    // Cap adaptive stream resolution to the physical pixels actually shown on screen (expanding
+    // smoothly when zoomed in, matching iOS StreamSession.shownWidth) to avoid over-encoding and
+    // over-decoding 3K/4K frames onto a smaller viewport.
+    val localContext = LocalContext.current
+    val initialScreenWidthCap = remember(target.windowId) {
+        val dm = localContext.resources.displayMetrics
+        val px = maxOf(dm.widthPixels, dm.heightPixels)
+        maxOf(640L, ((px.toLong() + 1L) and 1L.inv()))
+    }
+    var shownWidthCap by remember(target.windowId) { mutableStateOf(initialScreenWidthCap) }
     val activeCodec = codecPref.resolved()
-    fun maxW() = if (pip?.on == true) minOf(PictureInPicture.MAX_WIDTH, q.maxWidth) else if (wide && q == StreamQuality.AUTO) MAX_W_ZOOMED else q.maxWidth
+    fun maxW(): Long {
+        if (pip?.on == true) return minOf(PictureInPicture.MAX_WIDTH, q.maxWidth)
+        if (!q.adaptive) return q.maxWidth
+        val ceiling = if (q == StreamQuality.AUTO && !model.meteredNetwork && VideoDecoder.decodes(MAX_W_ZOOMED.toInt(), 60, activeCodec)) MAX_W_ZOOMED else q.maxWidth
+        return if (shownWidthCap > 0L) minOf(ceiling, shownWidthCap) else q.maxWidth
+    }
     // Metered or through a relay: no more than usual. 省流量 and 30fps never ask for more.
     fun boost() = when (fpsPref) {
         StreamFpsPref.FPS_30 -> false
@@ -1990,14 +2010,14 @@ private fun ColumnScope.StreamPane(
             if (boost() != was) { was = !was; update() }
         }
     }
-    LaunchedEffect(scale, measured.width) {
-        val shown = measured.width * scale
-        val want = shown > MAX_W * 1.1f && !model.meteredNetwork && VideoDecoder.decodes(MAX_W_ZOOMED.toInt(), 60)
-        // A little less before it goes back, so that it doesn't go to and fro.
-        if (want == wide || (wide && !model.meteredNetwork && shown > MAX_W * 0.95f)) return@LaunchedEffect
+    LaunchedEffect(scale, measured.width, activeCodec) {
+        if (measured.width <= 0) return@LaunchedEffect
+        val shownPx = (measured.width * scale).roundToInt().toLong()
+        val wantCap = maxOf(640L, ((shownPx + 1L) and 1L.inv()))
+        if (abs(wantCap - shownWidthCap).toFloat() / maxOf(1L, shownWidthCap) <= 0.12f) return@LaunchedEffect
         delay(350) // a pinch settles first
-        wide = want
-        update()
+        shownWidthCap = wantCap
+        if (q.adaptive) update()
     }
 
     // A new mode or picture shape: start from the whole, columns from the left edge. The same shape
@@ -2420,16 +2440,36 @@ private fun ColumnScope.StreamPane(
         if (network != null && !lockShown && (videoSize != IntSize.Zero || jpeg != null)) {
             NetworkStatusOverlay(network, networkPinned, Modifier.align(Alignment.TopStart), onNetworkDetails)
         }
-        // The window's name, small, over the top of the picture.
-        Text(
-            label, color = Color.White.copy(alpha = 0.85f), maxLines = 1, overflow = TextOverflow.Ellipsis,
-            style = MaterialTheme.typography.labelMedium,
+        // The window's or monitor's name, small, over the top of the picture (auto-fades by default so it never blocks remote menu bars).
+        var titleBrieflyShown by remember(target.windowId, label) { mutableStateOf(true) }
+        LaunchedEffect(target.windowId, label, titlePref) {
+            if (titlePref == StreamTitlePref.AUTO) {
+                titleBrieflyShown = true
+                delay(2000)
+                titleBrieflyShown = false
+            }
+        }
+        val showTitle = label.isNotBlank() && !lockShown && when (titlePref) {
+            StreamTitlePref.HIDDEN -> false
+            StreamTitlePref.PINNED -> true
+            StreamTitlePref.AUTO -> titleBrieflyShown
+        }
+        androidx.compose.animation.AnimatedVisibility(
+            visible = showTitle,
+            enter = fadeIn(tween(180)),
+            exit = fadeOut(tween(260)),
             modifier = Modifier
                 .align(Alignment.TopCenter)
-                .padding(top = 6.dp, start = 104.dp, end = 104.dp) // clear of the corner
-                .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(50))
-                .padding(horizontal = 10.dp, vertical = 3.dp),
-        )
+                .padding(top = 6.dp, start = 104.dp, end = 104.dp), // clear of the corner
+        ) {
+            Text(
+                label, color = Color.White.copy(alpha = 0.85f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.labelMedium,
+                modifier = Modifier
+                    .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(50))
+                    .padding(horizontal = 10.dp, vertical = 3.dp),
+            )
+        }
         if (onClose != null) {
             FilledTonalIconButton(
                 onClick = onClose,
@@ -2766,8 +2806,8 @@ private class InputSender(private val model: AppModel, private val windowId: Lon
     private fun move(ev: JsonObject) {
         val first = pendingMove == null
         pendingMove = ev
-        // The first move after a pause goes at once; the ones close behind it wait their turn.
-        val wait = lastMove + 16 - SystemClock.uptimeMillis()
+        // The first move after a pause goes at once; the ones close behind it coalesce at 120Hz (8ms).
+        val wait = lastMove + 8 - SystemClock.uptimeMillis()
         if (wait <= 0) flush() else if (first) main.postDelayed(flusher, wait)
     }
 

@@ -1378,6 +1378,17 @@ func (c *Client) acknowledgeAndDeliverFrame(vf protocol.VideoFrame) {
 	}
 	c.recv.frames.Add(1)
 	c.recv.bytes.Add(int64(len(vf.Data)))
+	if cb := c.callbacks(); cb.OnVideoFrame != nil {
+		// The relay and direct readers run concurrently. Keep the timestamp
+		// check and delivery together so a late delta cannot follow a new key.
+		// Hand the frame to the decoder before writing FrameAck over TCP so
+		// control-socket write contention never stalls WebRTC/UDP frame rendering.
+		c.shownMu.Lock()
+		if c.inTime(vf) {
+			cb.OnVideoFrame(vf)
+		}
+		c.shownMu.Unlock()
+	}
 	// Immediately send lightweight FrameAck so Host paces TCP in-flight window & runs ABR!
 	_ = c.sendControl(protocol.MsgFrameAck, protocol.FrameAckPayload{
 		WindowID:   vf.WindowID,
@@ -1385,15 +1396,6 @@ func (c *Client) acknowledgeAndDeliverFrame(vf protocol.VideoFrame) {
 		SentTsUs:   vf.TimestampUs,
 		ByteLength: len(vf.Data),
 	})
-	if cb := c.callbacks(); cb.OnVideoFrame != nil {
-		// The relay and direct readers run concurrently. Keep the timestamp
-		// check and delivery together so a late delta cannot follow a new key.
-		c.shownMu.Lock()
-		defer c.shownMu.Unlock()
-		if c.inTime(vf) {
-			cb.OnVideoFrame(vf)
-		}
-	}
 }
 
 // The direct (WebRTC) path is tried again and again while the connection lasts, as tailcat's

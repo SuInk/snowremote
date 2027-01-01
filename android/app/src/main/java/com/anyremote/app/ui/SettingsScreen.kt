@@ -17,6 +17,7 @@ import com.anyremote.app.stream.PipMode
 import com.anyremote.app.stream.StreamCodecPref
 import com.anyremote.app.stream.StreamFpsPref
 import com.anyremote.app.stream.StreamQuality
+import com.anyremote.app.stream.StreamTitlePref
 import java.net.Inet4Address
 import java.net.NetworkInterface
 import androidx.activity.compose.BackHandler
@@ -493,6 +494,7 @@ private fun DisplayPreferencesPage(close: () -> Unit) {
     var quality by remember { mutableStateOf(StreamQuality.of(prefs.getString(StreamQuality.KEY, null))) }
     var codecPref by remember { mutableStateOf(StreamCodecPref.of(prefs.getString(StreamCodecPref.KEY, null))) }
     var fpsPref by remember { mutableStateOf(StreamFpsPref.of(prefs.getInt(StreamFpsPref.KEY, 0))) }
+    var titlePref by remember { mutableStateOf(StreamTitlePref.of(prefs.getString(StreamTitlePref.KEY, null))) }
     var pinned by remember { mutableStateOf(prefs.getBoolean(NetworkStatus.PINNED, false)) }
 
     SubPage(say("画面与操作", "Display and controls"), close) {
@@ -597,6 +599,32 @@ private fun DisplayPreferencesPage(close: () -> Unit) {
                             Text(f.detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         if (f == fpsPref) {
+                            Spacer(Modifier.width(12.dp))
+                            Icon(Icons.Filled.Check, null, tint = MaterialTheme.colorScheme.primary)
+                        }
+                    }
+                }
+            }
+        }
+        item {
+            Group(say("顶部屏幕名称", "Top screen title")) {
+                StreamTitlePref.entries.forEachIndexed { i, t ->
+                    if (i > 0) Divider()
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                titlePref = t
+                                prefs.edit().putString(StreamTitlePref.KEY, t.id).apply()
+                            }
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(t.title)
+                            Text(t.detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        if (t == titlePref) {
                             Spacer(Modifier.width(12.dp))
                             Icon(Icons.Filled.Check, null, tint = MaterialTheme.colorScheme.primary)
                         }
