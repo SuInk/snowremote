@@ -27,6 +27,24 @@ When Claude Code or Codex pauses for approval, pick up the same session on your 
 > [!IMPORTANT]
 > **Upgrading from AnyRemote?** Keep your existing app data and install directly over the old version—do not sign out, uninstall, or clear config first. Existing device trust and settings migrate automatically; **once the upgrade is complete and verified, remember to uninstall the old AnyRemote app**.
 
+## Download & Install
+
+Install SnowRemote on both the host computer and your controller (phone or another computer). All links below download the latest stable release directly from [GitHub Releases](https://github.com/SuInk/snowremote/releases/latest):
+
+| Platform | Download | Requirements & Notes |
+| --- | --- | --- |
+| **macOS** | [Apple Silicon](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-macos-arm64.dmg) · [Intel](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-macos-amd64.dmg) | macOS 13.0+; signed and notarized, drag to `Applications` |
+| **Windows** | [x64](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-windows-amd64.exe) · [ARM64](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-windows-arm64.exe) | Windows 10 / 11; run the installer and allow firewall access on first launch |
+| **Linux** | Ubuntu / Debian (`.deb`): [x64](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-linux-amd64.deb) · [ARM64](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-linux-arm64.deb)<br>Fedora / RHEL (`.rpm`): [x64](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-linux-x86_64.rpm) · [ARM64](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-linux-aarch64.rpm) | X11 or Wayland (GNOME, KDE, etc.) |
+| **Android** | [APK](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-android-arm64.apk) | Android 8.0+ (ARM64); signed release APK with in-place upgrades |
+| **iPhone / iPad** | [TestFlight](https://snowremote.com/download/ios) · [IPA](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-ios-arm64.ipa) | iOS / iPadOS 18.0+; IPA requires sideload signing |
+
+<sub>Desktop builds bundle both controller and host with built-in auto-updates. SHA-256 checksums for all installers are published in [`latest.json`](https://github.com/SuInk/snowremote/releases/latest/download/latest.json).</sub>
+
+- **macOS permissions**: To control a Mac remotely, enable **Screen Recording** and **Accessibility** in *System Settings → Privacy & Security* when prompted on first launch.
+- **Linux setup & desktop sessions**: Install the downloaded package via your package manager (`sudo apt install ./snowremote-linux-*.deb` or `sudo dnf install ./snowremote-linux-*.rpm`). Supports X11; on Wayland, start the host inside a logged-in desktop session—GNOME and KDE Plasma share screens via the desktop portal, while Sway requires `grim` and `wtype`. See [Wayland requirements and coverage](./docs/wayland.md#english).
+- **iOS sideloading**: When not using TestFlight, download the [IPA package](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-ios-arm64.ipa) and sign it with [AltStore](https://altstore.io/), [SideStore](https://sidestore.io/), or [Sideloadly](https://sideloadly.io/).
+
 ## Connect in Three Minutes
 
 **1. [Install on both devices](#download--install)** — Open SnowRemote on the computer you want to control and on your phone. The desktop app already includes the host service. On macOS, grant **Screen Recording** and **Accessibility** in *System Settings → Privacy & Security*.
@@ -51,24 +69,6 @@ When Claude Code or Codex pauses for approval, pick up the same session on your 
 | Working across two computers | Put two computers in split view, tap either side to type, and keep sessions alive when switching. |
 | Send a screenshot or file to a remote app | Use Share to send images, files, or text, or paste straight into the remote window. |
 | Let AI tools use remote terminals | Pick specific computers and SSH hosts in *Settings → MCP* so connected tools can inspect terminal history and run commands. [Permissions guide](./docs/terminal-mcp.md) |
-
-## Download & Install
-
-Install SnowRemote on both the host computer and your controller (phone or another computer). All links below download the latest stable release directly from [GitHub Releases](https://github.com/SuInk/snowremote/releases/latest):
-
-| Platform | Download | Requirements & Notes |
-| --- | --- | --- |
-| **macOS** | [Apple Silicon](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-macos-arm64.dmg) · [Intel](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-macos-amd64.dmg) | macOS 13.0+; signed and notarized, drag to `Applications` |
-| **Windows** | [x64](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-windows-amd64.exe) · [ARM64](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-windows-arm64.exe) | Windows 10 / 11; run the installer and allow firewall access on first launch |
-| **Linux** | DEB: [x64](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-linux-amd64.deb) · [ARM64](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-linux-arm64.deb)<br>RPM: [x64](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-linux-x86_64.rpm) · [ARM64](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-linux-aarch64.rpm) | Ubuntu, Debian, Fedora, etc. (X11 or Wayland) |
-| **Android** | [APK](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-android-arm64.apk) | Android 8.0+ (ARM64); signed release APK with in-place upgrades |
-| **iPhone / iPad** | [TestFlight](https://snowremote.com/download/ios) · [IPA](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-ios-arm64.ipa) | iOS / iPadOS 18.0+; IPA requires sideload signing |
-
-<sub>Desktop builds bundle both controller and host with built-in auto-updates. SHA-256 checksums for all installers are published in [`latest.json`](https://github.com/SuInk/snowremote/releases/latest/download/latest.json).</sub>
-
-- **macOS permissions**: To control a Mac remotely, enable **Screen Recording** and **Accessibility** in *System Settings → Privacy & Security* when prompted on first launch.
-- **Linux setup & desktop sessions**: Install the downloaded package via your package manager (`sudo apt install ./snowremote-linux-*.deb` or `sudo dnf install ./snowremote-linux-*.rpm`). Supports X11; on Wayland, start the host inside a logged-in desktop session—GNOME and KDE Plasma share screens via the desktop portal, while Sway requires `grim` and `wtype`. See [Wayland requirements and coverage](./docs/wayland.md#english).
-- **iOS sideloading**: When not using TestFlight, download the [IPA package](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-ios-arm64.ipa) and sign it with [AltStore](https://altstore.io/), [SideStore](https://sidestore.io/), or [Sideloadly](https://sideloadly.io/).
 
 ## Supported Platforms
 

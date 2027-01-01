@@ -28,6 +28,24 @@ Claude Code 或 Codex 等你确认时，拿出手机就能继续。
 > [!IMPORTANT]
 > **从旧版 AnyRemote 升级？** 请保留原应用数据，直接覆盖升级，不要先退出账号、卸载或清空配置。原有设备信任关系与配置会自动迁移保留；**升级完成并确认连接正常后，记得卸载原来的 AnyRemote 应用**。
 
+## 下载与安装
+
+在被控电脑和控制端（手机或另一台电脑）上分别安装 SnowRemote，点击下方链接直接从 [GitHub Releases](https://github.com/SuInk/snowremote/releases/latest) 下载最新正式版：
+
+| 平台 | 下载 | 系统要求与说明 |
+| --- | --- | --- |
+| **macOS** | [Apple Silicon](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-macos-arm64.dmg) · [Intel](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-macos-amd64.dmg) | macOS 13.0+；已签名并公证，拖入 `Applications` 即可 |
+| **Windows** | [x64](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-windows-amd64.exe) · [ARM64](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-windows-arm64.exe) | Windows 10 / 11；运行安装程序，首次启动按提示允许防火墙访问 |
+| **Linux** | Ubuntu / Debian (`.deb`)：[x64](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-linux-amd64.deb) · [ARM64](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-linux-arm64.deb)<br>Fedora / RHEL (`.rpm`)：[x64](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-linux-x86_64.rpm) · [ARM64](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-linux-aarch64.rpm) | 支持 X11 与 Wayland（GNOME、KDE 等） |
+| **Android** | [APK](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-android-arm64.apk) | Android 8.0+（ARM64）；正式签名包，可直接覆盖升级 |
+| **iPhone / iPad** | [TestFlight](https://snowremote.com/download/ios) · [IPA](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-ios-arm64.ipa) | iOS / iPadOS 18.0+；IPA 需自签安装 |
+
+<sub>桌面端内置控制端与被控服务，支持应用内自动更新。各安装包的 SHA-256 校验值见发布页的 [`latest.json`](https://github.com/SuInk/snowremote/releases/latest/download/latest.json)。</sub>
+
+- **macOS 权限**：Mac 作为被控端时，首次打开请按系统提示在 **系统设置 → 隐私与安全性** 中允许「屏幕录制」与「辅助功能」。
+- **Linux 安装与桌面环境**：下载后通过包管理器安装（`sudo apt install ./snowremote-linux-*.deb` 或 `sudo dnf install ./snowremote-linux-*.rpm`）。支持 X11；Wayland 下需在已登录的桌面会话中启动被控端，GNOME 与 KDE Plasma 通过系统远程桌面门户授权共享，Sway 需安装 `grim` 和 `wtype`，详见 [Wayland 说明](./docs/wayland.md)。
+- **iOS 侧载**：不使用 TestFlight 时，下载 [IPA 安装包](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-ios-arm64.ipa) 后可用 [AltStore](https://altstore.io/)、[SideStore](https://sidestore.io/) 或 [Sideloadly](https://sideloadly.io/) 自签安装。
+
 ## 三分钟连上电脑
 
 **① [两端安装](#下载与安装)**　在要控制的电脑和手机上打开 SnowRemote。桌面版已经包含被控服务。首次控制 Mac 时，在「系统设置 → 隐私与安全性」中允许屏幕录制和辅助功能。
@@ -52,24 +70,6 @@ Claude Code 或 Codex 等你确认时，拿出手机就能继续。
 | 同时用两台电脑 | 分屏显示两台电脑，点哪一边就在哪一边输入。切走时保留连接。 |
 | 给远端应用发一张图 | 用「互传」发送图片、文件或文字，或直接粘贴到远程窗口。 |
 | 让 AI 使用远程终端 | 在「设置 → MCP」里只勾选需要的电脑和 SSH 服务器。接入的工具可以读取终端历史并执行命令。[权限说明](./docs/terminal-mcp.md) |
-
-## 下载与安装
-
-在被控电脑和控制端（手机或另一台电脑）上分别安装 SnowRemote，点击下方链接直接从 [GitHub Releases](https://github.com/SuInk/snowremote/releases/latest) 下载最新正式版：
-
-| 平台 | 下载 | 系统要求与说明 |
-| --- | --- | --- |
-| **macOS** | [Apple Silicon](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-macos-arm64.dmg) · [Intel](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-macos-amd64.dmg) | macOS 13.0+；已签名并公证，拖入 `Applications` 即可 |
-| **Windows** | [x64](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-windows-amd64.exe) · [ARM64](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-windows-arm64.exe) | Windows 10 / 11；运行安装程序，首次启动按提示允许防火墙访问 |
-| **Linux** | DEB：[x64](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-linux-amd64.deb) · [ARM64](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-linux-arm64.deb)<br>RPM：[x64](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-linux-x86_64.rpm) · [ARM64](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-linux-aarch64.rpm) | Ubuntu、Debian、Fedora 等（支持 X11 与 Wayland） |
-| **Android** | [APK](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-android-arm64.apk) | Android 8.0+（ARM64）；正式签名包，可直接覆盖升级 |
-| **iPhone / iPad** | [TestFlight](https://snowremote.com/download/ios) · [IPA](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-ios-arm64.ipa) | iOS / iPadOS 18.0+；IPA 需自签安装 |
-
-<sub>桌面端内置控制端与被控服务，支持应用内自动更新。各安装包的 SHA-256 校验值见发布页的 [`latest.json`](https://github.com/SuInk/snowremote/releases/latest/download/latest.json)。</sub>
-
-- **macOS 权限**：Mac 作为被控端时，首次打开请按系统提示在 **系统设置 → 隐私与安全性** 中允许「屏幕录制」与「辅助功能」。
-- **Linux 安装与桌面环境**：下载后通过包管理器安装（`sudo apt install ./snowremote-linux-*.deb` 或 `sudo dnf install ./snowremote-linux-*.rpm`）。支持 X11；Wayland 下需在已登录的桌面会话中启动被控端，GNOME 与 KDE Plasma 通过系统远程桌面门户授权共享，Sway 需安装 `grim` 和 `wtype`，详见 [Wayland 说明](./docs/wayland.md)。
-- **iOS 侧载**：不使用 TestFlight 时，下载 [IPA 安装包](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-ios-arm64.ipa) 后可用 [AltStore](https://altstore.io/)、[SideStore](https://sidestore.io/) 或 [Sideloadly](https://sideloadly.io/) 自签安装。
 
 ## 支持的平台
 
