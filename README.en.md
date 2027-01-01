@@ -42,18 +42,6 @@ Install SnowRemote on both the host computer and your controller (phone or anoth
 - **Linux setup & desktop sessions**: Install the downloaded package via your package manager (`sudo apt install ./snowremote-linux-*.deb` or `sudo dnf install ./snowremote-linux-*.rpm`). Supports X11; on Wayland, start the host inside a logged-in desktop session—GNOME and KDE Plasma share screens via the desktop portal, while Sway requires `grim` and `wtype`. See [Wayland requirements and coverage](./docs/wayland.md#english).
 - **iOS sideloading**: When not using TestFlight, download the [IPA package](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-ios-arm64.ipa) and sign it with [AltStore](https://altstore.io/), [SideStore](https://sidestore.io/), or [Sideloadly](https://sideloadly.io/).
 
-## Connect in Three Minutes
-
-**1. [Install on both devices](#download--install)** — Open SnowRemote on the computer you want to control and on your phone or second computer.
-
-**2. Find & authorize your computer**
-
-- **On the same Wi-Fi**: Open the **Computers** tab on your phone and tap the discovered computer. Verify that the 6-digit confirmation code matches on both screens, then click **Allow** on the computer. Your device is remembered for future connections.
-- **Zero-prompt across devices / remote networks**: Optionally sign in to a SnowRemote account (devices on the same account trust each other automatically). For cross-network direct connections, use built-in **Tailscale** or **WireGuard** (direct connections, no official relay).
-
-> [!TIP]
-> See [Advanced Usage](./docs/usage.md) for Tailscale, split view, and MCP tips.
-
 ## What You Can Do
 
 | Scenario | How it works |
@@ -66,6 +54,18 @@ Install SnowRemote on both the host computer and your controller (phone or anoth
 | Working across two computers | Put two computers in split view, tap either side to type, and keep sessions alive when switching. |
 | Send a screenshot or file to a remote app | Use Share to send images, files, or text, or paste straight into the remote window. |
 | Let AI tools use remote terminals | Pick specific computers and SSH hosts in *Settings → MCP* so connected tools can inspect terminal history and run commands. [Permissions guide](./docs/terminal-mcp.md) |
+
+## Connect in Three Minutes
+
+**1. [Install on both devices](#download--install)** — Open SnowRemote on the computer you want to control and on your phone or second computer.
+
+**2. Find & authorize your computer**
+
+- **On the same Wi-Fi**: Open the **Computers** tab on your phone and tap the discovered computer. Verify that the 6-digit confirmation code matches on both screens, then click **Allow** on the computer. Your device is remembered for future connections.
+- **Zero-prompt across devices / remote networks**: Optionally sign in to a SnowRemote account (devices on the same account trust each other automatically). For cross-network direct connections, use built-in **Tailscale** or **WireGuard** (direct connections, no official relay).
+
+> [!TIP]
+> See [Advanced Usage](./docs/usage.md) for Tailscale, split view, and MCP tips.
 
 ## Connectivity & Unattended Access
 

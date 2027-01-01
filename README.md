@@ -42,18 +42,6 @@ Claude Code 或 Codex 等你确认时，拿出手机就能继续。
 - **Linux 安装与桌面环境**：下载后通过包管理器安装（`sudo apt install ./snowremote-linux-*.deb` 或 `sudo dnf install ./snowremote-linux-*.rpm`）。支持 X11；Wayland 下需在已登录的桌面会话中启动被控端，GNOME 与 KDE Plasma 通过系统远程桌面门户授权共享，Sway 需安装 `grim` 和 `wtype`，详见 [Wayland 说明](./docs/wayland.md)。
 - **iOS 侧载**：不使用 TestFlight 时，下载 [IPA 安装包](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-ios-arm64.ipa) 后可用 [AltStore](https://altstore.io/)、[SideStore](https://sidestore.io/) 或 [Sideloadly](https://sideloadly.io/) 自签安装。
 
-## 三分钟连上电脑
-
-**① [两端安装](#下载与安装)**　在被控电脑和控制端（手机或另一台电脑）上打开安装好的 SnowRemote。
-
-**② 找到并授权电脑**
-
-- **在同一 Wi-Fi 下**：打开手机的「电脑」页，点选自动发现的电脑。核对手机和电脑上的 6 位数字一致后，在电脑弹窗点「允许」即可连接，之后自动记住这台设备。
-- **多设备免确认 / 跨网直连**：可选登录 SnowRemote 账号（同一账号设备自动互信）；跨网直连请搭配内置 Tailscale 或 WireGuard（直连，不含中继）。
-
-> [!TIP]
-> 更多跨网、分屏与进阶用法见 [进阶使用](./docs/usage.md)。
-
 ## 能做什么
 
 | 场景 | 怎么用 |
@@ -66,6 +54,18 @@ Claude Code 或 Codex 等你确认时，拿出手机就能继续。
 | 同时用两台电脑 | 分屏显示两台电脑，点哪一边就在哪一边输入。切走时保留连接。 |
 | 给远端应用发一张图 | 用「互传」发送图片、文件或文字，或直接粘贴到远程窗口。 |
 | 让 AI 使用远程终端 | 在「设置 → MCP」里只勾选需要的电脑和 SSH 服务器。接入的工具可以读取终端历史并执行命令。[权限说明](./docs/terminal-mcp.md) |
+
+## 三分钟连上电脑
+
+**① [两端安装](#下载与安装)**　在被控电脑和控制端（手机或另一台电脑）上打开安装好的 SnowRemote。
+
+**② 找到并授权电脑**
+
+- **在同一 Wi-Fi 下**：打开手机的「电脑」页，点选自动发现的电脑。核对手机和电脑上的 6 位数字一致后，在电脑弹窗点「允许」即可连接，之后自动记住这台设备。
+- **多设备免确认 / 跨网直连**：可选登录 SnowRemote 账号（同一账号设备自动互信）；跨网直连请搭配内置 Tailscale 或 WireGuard（直连，不含中继）。
+
+> [!TIP]
+> 更多跨网、分屏与进阶用法见 [进阶使用](./docs/usage.md)。
 
 ## 连接与无人值守
 
