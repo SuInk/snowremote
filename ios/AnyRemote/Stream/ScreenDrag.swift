@@ -143,7 +143,9 @@ enum ScreenRoom: String, CaseIterable, Identifiable {
         }
     }
 
-    static func of(_ own: ComputerPrefs) -> ScreenRoom { ScreenRoom(rawValue: own.room ?? "") ?? .large }
+    static func of(_ own: ComputerPrefs, macWindowScale: CGFloat) -> ScreenRoom {
+        ScreenRoom(rawValue: own.room ?? "") ?? (macWindowScale >= 3 ? .wide : .large)
+    }
 
     /// Single-window logical width in portrait 跟随手机 mode: narrower logical width renders larger text on the phone.
     var windowWidth: Double {
@@ -173,7 +175,7 @@ enum ScreenRoom: String, CaseIterable, Identifiable {
     }
 
     /// Target logical window size (points) for single-window 跟随手机 reflow in an oriented viewport.
-    func windowReflow(for area: CGSize) -> (Double, Double) {
+    func windowReflow(for area: CGSize, macWindowScale: CGFloat = 0) -> (Double, Double) {
         guard area.width > 0, area.height > 0 else {
             return (windowWidth, (windowWidth * 1.64).rounded())
         }
@@ -181,7 +183,10 @@ enum ScreenRoom: String, CaseIterable, Identifiable {
             let h = windowLandscapeHeight
             return (min(1680, (h * Double(area.width / area.height)).rounded()), h)
         }
-        let w = windowWidth
+        // On a Retina Mac each point supplies two pixels. Match a 3x phone's
+        // portrait width without making Wide narrower than Medium on small panes.
+        let native = (area.width * macWindowScale / 2).rounded(.up)
+        let w = self == .wide && macWindowScale >= 3 && (540...700).contains(native) ? native : windowWidth
         let h = (w * Double(area.height / area.width)).rounded()
         return (w, min(1360, max(windowLandscapeHeight, h)))
     }
