@@ -437,7 +437,7 @@ func (a *App) renderDeviceRow(c *ui.Context, d sideDevice, shortcut int) {
 		}
 	}
 
-	b.PopoverMenu(func(m *ui.Menu) {
+	b.ContextMenu(func(m *ui.Menu) {
 		if d.kind == devSSH {
 			a.buildSSHMenu(m, d.ssh.ID)
 			return

@@ -140,7 +140,7 @@ func (a *App) renderAllDevicesRow(c *ui.Context, d sideDevice) {
 		}
 		a.buildDeviceMenu(c, m, d)
 	}
-	row.PopoverMenu(menu)
+	row.ContextMenu(menu)
 	opened := false
 	row.Children(func() {
 		b := ui.ButtonBase(c.Key("open")).Grow(1).MinWidth(0).MinHeight(54).Padding(8, 6, 8, 14).Gap(12).
