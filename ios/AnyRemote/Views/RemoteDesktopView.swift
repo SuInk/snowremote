@@ -332,9 +332,12 @@ struct RemoteDesktopScreen: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var unlockPassword = ""
     @State private var typing = false
-    @State private var remember = false
+    @State private var remember: Bool
+    private let launch: ServerLaunch?
 
-    init(host: SSHHost, core: MobilecoreCore?) {
+    init(host: SSHHost, core: MobilecoreCore?, launch: ServerLaunch? = nil) {
+        self.launch = launch
+        _remember = State(initialValue: launch?.remember ?? true)
         _session = StateObject(wrappedValue: RemoteDesktopSession(host: host, core: core))
     }
 
@@ -418,7 +421,7 @@ struct RemoteDesktopScreen: View {
             session.onFirstFrame = { [weak model, id = host.id] img in
                 model?.saveDesktopStill(id, image: UIImage(cgImage: img))
             }
-            session.connect()
+            session.connect(password: launch?.takePassword() ?? "", remember: remember)
         }
         .onDisappear {
             if let img = session.frame {
@@ -477,7 +480,7 @@ private struct DesktopLoginForm: View {
                 if !host.user.isEmpty {
                     LabeledContent("用户名", value: host.user)
                 }
-                DesktopPasswordField(prompt: "请输入密码", password: $password)
+                DesktopPasswordField(prompt: say("请输入密码", "Enter password"), password: $password)
                     .focused($focused)
                     .submitLabel(.go)
                     .onSubmit(submit)
@@ -491,7 +494,7 @@ private struct DesktopLoginForm: View {
             }
 
             Section {
-                Toggle("记住密码", isOn: $remember)
+                Toggle(say("记住密码", "Remember password"), isOn: $remember)
             } footer: {
                 Text("开启后，连接成功时将密码保存到本机钥匙串。")
             }

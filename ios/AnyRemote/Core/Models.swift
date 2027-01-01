@@ -934,7 +934,7 @@ struct SSHHost: Codable, Identifiable, Hashable {
     var addr: String = ""
     var port: Int = 22
     var user: String = ""
-    var auth: String = "key" // "key" (this phone's key) or "password" (asked when connecting)
+    var auth: String = "key" // "key", "private" or "password"
     var label: String = ""   // the name, or user@addr
     var target: String = ""  // user@addr[:port]
     var kind: String = "ssh" // "ssh", "vnc" or "rdp"
@@ -966,6 +966,7 @@ struct SSHHost: Codable, Identifiable, Hashable {
     /// Clean protocol/auth summary for server rows (keeps raw IP/user@host out of home lists).
     var summaryText: String {
         if isDesktop { return "\(kind.uppercased()) · 远程桌面" }
+        if auth == "private" { return say("SSH · 私钥", "SSH · Private key") }
         return auth == "password" ? "SSH · 密码登录" : "SSH · 本机密钥"
     }
 

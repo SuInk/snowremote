@@ -210,13 +210,41 @@ func (s *Store) Password(id string) (string, bool) {
 func (s *Store) SetPassword(id, pw string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.setPasswordLocked(id, pw)
+}
+
+// A connection may finish after the user edited or removed the server.
+func (s *Store) setDialPassword(h Host, pw string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, current := range s.hosts {
+		if current.ID == h.ID && current.sameLogin(h) {
+			return s.setPasswordLocked(h.ID, pw)
+		}
+	}
+	return nil
+}
+
+func (s *Store) setPasswordLocked(id, pw string) error {
 	s.loadCredsLocked()
+	old := s.creds.Passwords[id]
+	if old == pw {
+		return nil
+	}
 	if pw == "" {
 		delete(s.creds.Passwords, id)
 	} else {
 		s.creds.Passwords[id] = pw
 	}
-	return s.saveCredsLocked()
+	if err := s.saveCredsLocked(); err != nil {
+		if old == "" {
+			delete(s.creds.Passwords, id)
+		} else {
+			s.creds.Passwords[id] = old
+		}
+		return err
+	}
+	return nil
 }
 
 // KnownServers are the servers whose keys this device trusts.

@@ -40,12 +40,55 @@ class MobileParityTest {
     }
 
     @Test fun sshStatsHandleInitialSampleAndMissingMetrics() {
-        val stats = json.decodeFromString(SshStats.serializer(), """{"ok":true,"usage":true,"cpu":-1,"mem_used":50,"mem_total":100,"rx_rate":537,"extra":true}""")
+        val stats = json.decodeFromString(SshStats.serializer(), """{"ok":true,"usage":true,"cpu":-1,"cores":4,"load1":0.42,"uptime_s":93600,"mem_used":50,"mem_total":100,"rx_rate":537,"extra":true}""")
+        assertTrue(stats.hasLiveMetrics)
+        assertNull(stats.cpuFraction)
+        assertEquals(0.5f, stats.memFraction!!, 0.001f)
+        assertNull(stats.diskFraction)
+        assertEquals("537 B/s", SshStats.formatRate(stats.rx_rate))
+        assertEquals("1.5 GB", SshStats.formatBytes(1.5 * 1024 * 1024 * 1024))
+        assertTrue(SshStats.formatUptime(stats.uptime_s).contains("1"))
         assertTrue(stats.summary().contains("CPU —"))
         assertTrue(stats.summary().contains("内存 50%"))
         assertTrue(stats.summary().contains("磁盘 —"))
         assertTrue(stats.summary().contains("537 B/s"))
         assertTrue(stats.copy(cpu = 25.2).summary().contains("CPU 25%"))
+        assertFalse(SshStats(ok = true, usage = false).hasLiveMetrics)
         assertTrue(SshStats(error = "断开").summary().contains("断开"))
+    }
+
+    @Test fun sshSnippetsAddAndRemovePreserveCustomCommands() {
+        val initial = SshSnippets.decode("")
+        assertTrue(initial.isNotEmpty())
+        val addedRaw = SshSnippets.add("查看容器日志", "docker logs -f web", "")
+        val afterAdd = SshSnippets.decode(addedRaw)
+        assertEquals(initial.size + 1, afterAdd.size)
+        val created = afterAdd.last()
+        assertEquals("查看容器日志", created.title)
+        assertEquals("docker logs -f web", created.command)
+        val removedRaw = SshSnippets.remove(created.id, addedRaw)
+        assertEquals(initial.size, SshSnippets.decode(removedRaw).size)
+    }
+
+    @Test fun terminalHandleStickyModifiersAndWordJumpArrows() {
+        val sent = mutableListOf<String>()
+        val handle = com.anyremote.app.term.TerminalHandle(
+            com.anyremote.app.term.TerminalEmulator(80, 24) {},
+        ) { sent += it.decodeToString() }
+
+        handle.alt = true
+        handle.type("b")
+        assertFalse(handle.alt)
+        assertEquals("\u001bb", sent.last())
+
+        handle.alt = true
+        handle.arrow('D')
+        assertFalse(handle.alt)
+        assertEquals("\u001b[1;3D", sent.last())
+
+        handle.ctrl = true
+        handle.arrow('C')
+        assertFalse(handle.ctrl)
+        assertEquals("\u001b[1;5C", sent.last())
     }
 }

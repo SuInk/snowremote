@@ -38,6 +38,8 @@ def main():
     swift = source("ios/AnyRemote", "*.swift")
     # Swift imports gomobile's SignIn methods with an "in" argument label.
     swift = swift.replace("Sign(in:", "SignIn(")
+    # Swift moves the WithKey suffix of SaveSSHHostWithKey into the first label.
+    swift = swift.replace("saveSSHHost(withKey:", "saveSSHHostWithKey(")
     kotlin = source("android/app/src/main", "*.kt")
     methods = re.findall(r"^func (?:\(\w+ \*Core\) )?([A-Z]\w*)\(", go, re.M)
     exports = {name.lower(): name for name in methods}

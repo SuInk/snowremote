@@ -1,5 +1,6 @@
 package com.anyremote.app.core
 
+import android.content.SharedPreferences
 import android.os.Handler
 import android.os.Looper
 import androidx.compose.runtime.getValue
@@ -16,6 +17,7 @@ import kotlinx.serialization.builtins.ListSerializer
 import mobilecore.Core
 import mobilecore.Mobilecore
 import mobilecore.SSHSink
+import mobilecore.SSHKeyVault
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.serialization.json.Json
 import java.util.concurrent.Executors
@@ -27,6 +29,16 @@ private val sshJson = Json { encodeDefaults = true; ignoreUnknownKeys = true }
 /// opened after it.
 private val sshThread = Executors.newSingleThreadExecutor { Thread(it, "ssh").apply { isDaemon = true } }.asCoroutineDispatcher()
 
+internal class PhoneSSHKeyVault(private val prefs: SharedPreferences) : SSHKeyVault {
+    override fun readKey(slot: String): String =
+        if (slot.startsWith("ssh.private.")) SessionVault.load(prefs, slot).orEmpty() else ""
+
+    override fun writeKey(slot: String, value: String): Boolean {
+        if (!slot.startsWith("ssh.private.")) return false
+        return if (value.isEmpty()) prefs.edit().remove(slot).commit() else SessionVault.save(prefs, value, slot)
+    }
+}
+
 /// A server reached over SSH, as the core keeps it (mobilecore/ssh.go).
 @Serializable
 data class SshHost(
@@ -35,12 +47,12 @@ data class SshHost(
     val addr: String = "",
     val port: Int = 22,
     val user: String = "",
-    val auth: String = "key", // "key" or "password"
+    val auth: String = "key", // "key", "private" or "password"
     val label: String = "",
     val target: String = "",
     val kind: String = "ssh", // "ssh", "vnc" or "rdp"
 ) {
-    val usesKey: Boolean get() = auth != "password" && !isDesktop
+    val usesKey: Boolean get() = auth == "key" && !isDesktop
     /// A remote desktop (VNC or RDP) rather than an SSH terminal.
     val isDesktop: Boolean get() = kind == "vnc" || kind == "rdp"
     val kindLabel: String get() = kind.uppercase()
@@ -69,6 +81,7 @@ data class SshHost(
     val summaryText: String
         get() = when {
             isDesktop -> say("$kindLabel · 远程桌面", "$kindLabel · Remote desktop")
+            auth == "private" -> say("SSH · 私钥", "SSH · Private key")
             usesKey -> say("SSH · 本机密钥", "SSH · Local key")
             else -> say("SSH · 密码登录", "SSH · Password")
         }
@@ -126,12 +139,12 @@ class SshModel(private val core: Core?, private val scope: CoroutineScope) {
     }
 
     /// Adds or changes a server; the core's message when it won't.
-    suspend fun save(h: SshHost, saved: (SshHost) -> Unit = {}): String? {
+    suspend fun save(h: SshHost, privateKey: String, passphrase: String, saved: (SshHost) -> Unit = {}): String? {
         val c = core ?: return "SnowRemote 核心未就绪"
         val body = sshJson.encodeToString(SshHost.serializer(), h)
         var kept = ""
         val err = withContext(Dispatchers.IO) {
-            try { kept = c.saveSSHHost(body); null } catch (e: Exception) { e.message ?: "保存失败" }
+            try { kept = c.saveSSHHostWithKey(body, privateKey, passphrase); null } catch (e: Exception) { e.message ?: "保存失败" }
         }
         reload()
         if (err == null) runCatching { sshJson.decodeFromString(SshHost.serializer(), kept) }.onSuccess(saved)
@@ -152,14 +165,14 @@ class SshModel(private val core: Core?, private val scope: CoroutineScope) {
         return k
     }
 
-    fun open(h: SshHost) {
+    fun open(h: SshHost, password: String = "", remember: Boolean = true) {
         val c = core ?: return
         session?.close()
         session = null
         desktop?.close()
         desktop = null
-        if (h.isDesktop) desktop = DesktopSession(h, c, scope)
-        else session = SshSession(h, c, scope)
+        if (h.isDesktop) desktop = DesktopSession(h, c, scope, password, remember)
+        else session = SshSession(h, c, scope, password, remember)
     }
 
     fun close() {
@@ -170,28 +183,130 @@ class SshModel(private val core: Core?, private val scope: CoroutineScope) {
     }
 }
 
+/// Quick reusable SSH command snippet stored locally on the phone.
+@Serializable
+data class SshSnippet(
+    val id: String,
+    val title: String,
+    val command: String,
+)
+
+object SshSnippets {
+    const val KEY = "sshSnippets"
+
+    val defaults: List<SshSnippet>
+        get() = listOf(
+            SshSnippet("tmux", "tmux", "tmux attach || tmux"),
+            SshSnippet("top", say("进程监控", "Processes"), "htop || top"),
+            SshSnippet("docker", "Docker", "docker ps"),
+            SshSnippet("disk", say("磁盘空间", "Disk free"), "df -h"),
+            SshSnippet("git", "Git Status", "git status -sb"),
+            SshSnippet("ports", say("监听端口", "Listening ports"), "ss -tulpn 2>/dev/null || netstat -an | head -n 30"),
+        )
+
+    fun decode(raw: String): List<SshSnippet> {
+        if (raw.isBlank()) return defaults
+        return runCatching { sshJson.decodeFromString(ListSerializer(SshSnippet.serializer()), raw) }
+            .getOrElse { defaults }
+    }
+
+    fun encode(list: List<SshSnippet>): String =
+        runCatching { sshJson.encodeToString(ListSerializer(SshSnippet.serializer()), list) }.getOrDefault("")
+
+    fun add(title: String, command: String, raw: String): String {
+        val cleanCmd = command.trim()
+        if (cleanCmd.isEmpty()) return raw
+        val cleanTitle = title.trim().ifEmpty { cleanCmd }
+        val next = decode(raw) + SshSnippet(java.util.UUID.randomUUID().toString(), cleanTitle, cleanCmd)
+        return encode(next)
+    }
+
+    fun remove(id: String, raw: String): String =
+        encode(decode(raw).filterNot { it.id == id })
+}
+
 /// One SSH terminal: connecting (with the questions that takes), connected, or ended.
 @Serializable
 internal data class SshStats(
-    val ok: Boolean = false, val error: String = "", val usage: Boolean = false,
-    val cpu: Double = -1.0, val mem_used: Long = 0, val mem_total: Long = 0,
-    val disk_used: Long = 0, val disk_total: Long = 0, val rx_rate: Double = 0.0, val tx_rate: Double = 0.0,
+    val ok: Boolean = false,
+    val error: String = "",
+    val hostname: String = "",
+    val system: String = "",
+    val usage: Boolean = false,
+    val uptime_s: Double = 0.0,
+    val cpu: Double = -1.0,
+    val cores: Int = 0,
+    val load1: Double = 0.0,
+    val load5: Double = 0.0,
+    val load15: Double = 0.0,
+    val mem_used: Long = 0,
+    val mem_total: Long = 0,
+    val swap_used: Long = 0,
+    val swap_total: Long = 0,
+    val disk_used: Long = 0,
+    val disk_total: Long = 0,
+    val rx_rate: Double = 0.0,
+    val tx_rate: Double = 0.0,
+    val rx_total: Long = 0,
+    val tx_total: Long = 0,
 ) {
+    val hasLiveMetrics: Boolean get() = ok && usage
+
+    val cpuFraction: Float?
+        get() = if (cpu.isFinite() && cpu >= 0.0) (cpu / 100.0).toFloat().coerceIn(0f, 1f) else null
+
+    val memFraction: Float?
+        get() = fraction(mem_used, mem_total)
+
+    val diskFraction: Float?
+        get() = fraction(disk_used, disk_total)
+
     fun summary(): String {
         if (!ok) return "无法获取服务器状态：$error"
         if (!usage) return "仅支持显示 Linux 与 macOS 服务器的资源占用"
         fun percent(value: Double) = if (!value.isFinite() || value < 0) "—" else "${value.toInt().coerceAtMost(100)}%"
-        fun fraction(used: Long, total: Long) = if (total > 0) percent(used * 100.0 / total) else "—"
-        fun rate(bytes: Double) = when {
-            bytes >= 1048576 -> "%.1f MB/s".format(bytes / 1048576)
-            bytes >= 1024 -> "%.1f KB/s".format(bytes / 1024)
-            else -> "${bytes.toInt().coerceAtLeast(0)} B/s"
+        fun fracStr(used: Long, total: Long) = if (total > 0) percent(used * 100.0 / total) else "—"
+        return "CPU ${percent(cpu)}   内存 ${fracStr(mem_used, mem_total)}   磁盘 ${fracStr(disk_used, disk_total)}   ↓ ${formatRate(rx_rate)}   ↑ ${formatRate(tx_rate)}"
+    }
+
+    companion object {
+        fun fraction(used: Long, total: Long): Float? =
+            if (total > 0L) (used.toDouble() / total.toDouble()).toFloat().coerceIn(0f, 1f) else null
+
+        fun formatBytes(bytes: Double): String {
+            val clamped = if (bytes.isFinite() && bytes > 0.0) bytes else 0.0
+            if (clamped < 1024.0) return "${clamped.toLong()} B"
+            val units = arrayOf("KB", "MB", "GB", "TB")
+            var v = clamped / 1024.0
+            var idx = 0
+            while (v >= 1024.0 && idx < units.lastIndex) {
+                v /= 1024.0
+                idx++
+            }
+            return if (v >= 100.0) "%.0f %s".format(v, units[idx]) else "%.1f %s".format(v, units[idx])
         }
-        return "CPU ${percent(cpu)}   内存 ${fraction(mem_used, mem_total)}   磁盘 ${fraction(disk_used, disk_total)}   ↓ ${rate(rx_rate)}   ↑ ${rate(tx_rate)}"
+
+        fun formatRate(bytesPerSec: Double): String = formatBytes(bytesPerSec) + "/s"
+
+        fun formatUptime(seconds: Double): String {
+            val total = if (seconds.isFinite() && seconds > 0.0) seconds.toLong() else 0L
+            if (total <= 0L) return "—"
+            val days = total / 86400L
+            val hours = (total % 86400L) / 3600L
+            val mins = (total % 3600L) / 60L
+            return when {
+                days > 0L -> say("$days 天 $hours 小时", "${days}d ${hours}h")
+                hours > 0L -> say("$hours 小时 $mins 分", "${hours}h ${mins}m")
+                else -> say("${maxOf(1L, mins)} 分钟", "${maxOf(1L, mins)}m")
+            }
+        }
     }
 }
 
-class SshSession(val host: SshHost, private val core: Core, private val scope: CoroutineScope) {
+class SshSession(
+    val host: SshHost, private val core: Core, private val scope: CoroutineScope,
+    initialPassword: String, remember: Boolean,
+) {
     enum class Phase { WAITING, CONNECTING, CONNECTED, RECONNECTING, CLOSED, FAILED }
 
     internal suspend fun stats(): SshStats = withContext(Dispatchers.IO) {
@@ -225,8 +340,9 @@ class SshSession(val host: SshHost, private val core: Core, private val scope: C
     private var cols = 0
     private var rows = 0
     // Only for the questions of one connect (a password asked, then the fingerprint): never kept.
-    private var password = ""
-    private var rememberPw = false
+    private var password = initialPassword
+    var rememberPw = remember
+        private set
 
     /// The terminal's size, from its view; the first one starts connecting.
     fun sized(c: Int, r: Int) {
@@ -272,7 +388,6 @@ class SshSession(val host: SshHost, private val core: Core, private val scope: C
             val r = runCatching { json.decodeFromString(SshResult.serializer(), out) }.getOrDefault(SshResult(code = "error", message = "连接失败"))
             if (r.ok) {
                 password = ""
-                rememberPw = false
                 phase = Phase.CONNECTED
                 core.sshResize(cols.toLong(), rows.toLong())
                 early?.invoke()
@@ -284,12 +399,14 @@ class SshSession(val host: SshHost, private val core: Core, private val scope: C
 
     private fun refused(r: SshResult) {
         when (r.code) {
-            "need-password" -> ask = Ask.Password(r.message)
+            "need-password" -> {
+                password = ""
+                ask = Ask.Password(r.message)
+            }
             "unknown-host" -> ask = Ask.UnknownHost(r.fingerprint, r.message)
             "host-changed" -> ask = Ask.HostChanged(r.fingerprint, r.message)
             else -> {
                 password = ""
-                rememberPw = false
                 keyRefused = r.code == "auth" && host.usesKey
                 failure = r.message.ifEmpty { "连接失败" }
                 phase = Phase.FAILED
@@ -325,6 +442,14 @@ class SshSession(val host: SshHost, private val core: Core, private val scope: C
     /// Gives up on reconnecting.
     fun stopReconnecting() {
         scope.launch(sshThread) { core.closeSSH() }
+    }
+
+    fun runSnippet(command: String, execute: Boolean = true) {
+        if (phase != Phase.CONNECTED) return
+        terminal.ctrl = false
+        terminal.alt = false
+        val payload = if (execute) "$command\r" else command
+        core.sshWrite(payload.toByteArray())
     }
 
     fun withPassword(pw: String, remember: Boolean = false) {

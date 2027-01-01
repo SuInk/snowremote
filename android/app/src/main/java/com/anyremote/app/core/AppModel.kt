@@ -223,6 +223,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         account = AccountModel(core, prefs, viewModelScope)
         group = DeviceGroup(core)
         viewModelScope.launch { snapshotFlow { messageIdentity }.drop(1).collect { if (active) refreshMessages() } }
+        core?.setSSHKeyVault(PhoneSSHKeyVault(prefs))
         ssh = SshModel(core, viewModelScope)
         unlock = UnlockModel(core, this)
         forwards = PortForwardModel(core)

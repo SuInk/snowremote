@@ -1,14 +1,51 @@
 package com.anyremote.app.ui
 
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.AddBox
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.ContentPaste
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Dns
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Equalizer
+import androidx.compose.material.icons.outlined.GridView
+import androidx.compose.material.icons.outlined.Key
+import androidx.compose.material.icons.outlined.Keyboard
+import androidx.compose.material.icons.outlined.KeyboardHide
+import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.MoreHoriz
+import androidx.compose.material.icons.outlined.PushPin
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.sp
+import com.anyremote.app.core.SshSnippet
+import com.anyremote.app.core.SshSnippets
+import com.anyremote.app.core.SshStats
+import com.anyremote.app.stream.BarButton
+import com.anyremote.app.stream.Panel
+import com.anyremote.app.stream.PanelHeading
+import com.anyremote.app.stream.PanelRow
+import com.anyremote.app.stream.PanelTile
+import com.anyremote.app.term.TermBgColor
+import com.anyremote.app.term.TermChromeColor
+import com.anyremote.app.term.TerminalFont
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.Manifest
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import android.app.Activity
 import android.speech.RecognizerIntent
 import androidx.activity.compose.BackHandler
@@ -43,6 +80,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.outlined.DesktopWindows
 import androidx.compose.material.icons.outlined.Terminal
@@ -224,7 +262,7 @@ internal fun ServerRow(h: SshHost, onOpen: () -> Unit, onEdit: () -> Unit, onDel
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun SshHostSheet(model: AppModel, editing: SshHost?, allowSnowRemote: Boolean = false, showNearby: Boolean = true, title: String? = null, saved: (SshHost) -> Unit = {}, close: () -> Unit) {
+internal fun SshHostSheet(model: AppModel, editing: SshHost?, allowSnowRemote: Boolean = false, showNearby: Boolean = true, title: String? = null, connectOnSave: Boolean = false, close: () -> Unit) {
     val isNew = editing?.id.isNullOrEmpty()
     val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
@@ -234,7 +272,11 @@ internal fun SshHostSheet(model: AppModel, editing: SshHost?, allowSnowRemote: B
     fun defaultPort(k: String) = when (k) { "vnc" -> 5900; "rdp" -> 3389; else -> 22 }
     var port by remember { mutableStateOf((editing?.port?.takeIf { it > 0 } ?: defaultPort(kind)).toString()) }
     var user by remember { mutableStateOf(editing?.user.orEmpty()) }
-    var useKey by remember { mutableStateOf(editing?.usesKey ?: true) }
+    var auth by remember { mutableStateOf(if (isNew) "password" else editing?.auth ?: "password") }
+    var privateKey by remember(kind, auth) { mutableStateOf("") }
+    var passphrase by remember(kind, auth) { mutableStateOf("") }
+    var password by remember(kind, auth) { mutableStateOf("") }
+    var rememberPassword by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var triedSnowRemote by remember { mutableStateOf(false) }
@@ -255,7 +297,7 @@ internal fun SshHostSheet(model: AppModel, editing: SshHost?, allowSnowRemote: B
         if (t.port > 0) port = t.port.toString()
         if (t.user.isNotEmpty()) user = t.user
         keyFile = t.keyFile
-        if (keyFile.isNotEmpty()) useKey = true
+        if (keyFile.isNotEmpty()) auth = "private"
     }
 
     fun submit() {
@@ -270,15 +312,27 @@ internal fun SshHostSheet(model: AppModel, editing: SshHost?, allowSnowRemote: B
         if (error != null) return
         val p = port.trim().ifEmpty { defaultPort(kind).toString() }.toIntOrNull()
         if (p == null || p !in 1..65535) { error = "端口号须为 1–65535 之间的整数"; return }
+        val login = if (kind == "ssh") auth else "password"
+        val secret = if (login == "password") password else ""
+        val pem = if (login == "private") privateKey else ""
+        val phrase = if (login == "private") passphrase else ""
+        val persist = rememberPassword
         busy = true
         error = null
         scope.launch {
             var kept: SshHost? = null
             val err = model.ssh.save(
-                SshHost(id = editing?.id.orEmpty(), name = name.trim(), addr = addr.trim(), port = p, user = user.trim(), auth = if (useKey && kind == "ssh") "key" else "password", kind = kind),
+                SshHost(id = editing?.id.orEmpty(), name = name.trim(), addr = addr.trim(), port = p, user = user.trim(), auth = login, kind = kind),
+                pem, phrase,
             ) { kept = it }
             busy = false
-            if (err == null) { close(); kept?.let(saved) } else error = err
+            if (err == null) {
+                password = ""
+                privateKey = ""
+                passphrase = ""
+                close()
+                if (connectOnSave || secret.isNotEmpty() || pem.isNotEmpty()) kept?.let { model.ssh.open(it, secret, persist) }
+            } else error = err
         }
     }
 
@@ -293,10 +347,10 @@ internal fun SshHostSheet(model: AppModel, editing: SshHost?, allowSnowRemote: B
                 .padding(bottom = 16.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                Text(title ?: if (isNew) (if (allowSnowRemote) "手动添加" else "添加电脑") else "编辑", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                Text(title ?: if (isNew) (if (allowSnowRemote) say("手动添加", "Add manually") else say("添加电脑", "Add computer")) else say("编辑", "Edit"), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                 if (busy || snowRemoteConnecting) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
                 else TextButton(onClick = { submit() }, enabled = addr.isNotBlank() && (kind == "snowremote" || kind == "vnc" || user.isNotBlank())) {
-                    Text(if (kind == "snowremote") "连接" else if (isNew) "添加" else "保存", fontWeight = FontWeight.SemiBold)
+                    Text(if (kind == "snowremote") say("连接", "Connect") else if (password.isNotEmpty() || privateKey.isNotEmpty()) say("保存并连接", "Save & connect") else if (isNew) say("添加", "Add") else say("保存", "Save"), fontWeight = FontWeight.SemiBold)
                 }
             }
             if (isNew && !allowSnowRemote && showNearby) {
@@ -344,9 +398,9 @@ internal fun SshHostSheet(model: AppModel, editing: SshHost?, allowSnowRemote: B
             Text(
                 when (kind) {
                     "snowremote" -> "输入已打开 SnowRemote 的电脑 IP 或域名（支持局域网、系统 Tailscale 100.x、MagicDNS 等）。"
-                    "vnc" -> "连接 macOS「屏幕共享」或 Linux / 树莓派 VNC 远程桌面。"
-                    "rdp" -> "连接 Windows 远程桌面（默认端口 3389）。"
-                    else -> "无需在服务端安装 SnowRemote，开启 SSH 服务即可连接。"
+                    "vnc" -> say("连接 macOS「屏幕共享」或 Linux / 树莓派 VNC 远程桌面。", "Connect to macOS Screen Sharing or a VNC server.")
+                    "rdp" -> say("连接 Windows 远程桌面（默认端口 3389）。", "Connect to Windows Remote Desktop (default port 3389).")
+                    else -> say("无需在服务端安装 SnowRemote，开启 SSH 服务即可连接。", "Enable SSH on the remote computer to connect.")
                 },
                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -370,6 +424,35 @@ internal fun SshHostSheet(model: AppModel, editing: SshHost?, allowSnowRemote: B
                     ) { Text(label) }
                 }
             }
+            if (kind == "ssh") {
+                var expanded by remember { mutableStateOf(false) }
+                val options = mapOf(
+                    "key" to say("本机密钥", "Local key"),
+                    "password" to say("密码", "Password"),
+                    "private" to say("私钥", "Private key"),
+                )
+                Row(
+                    Modifier.fillMaxWidth().clickable { expanded = true }.heightIn(min = 48.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(say("认证方式", "Authentication"), modifier = Modifier.weight(1f))
+                    Box {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(options[auth].orEmpty(), color = MaterialTheme.colorScheme.primary)
+                            Icon(Icons.Filled.ArrowDropDown, null, tint = MaterialTheme.colorScheme.primary)
+                        }
+                        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                            options.forEach { (mode, label) ->
+                                DropdownMenuItem(text = { Text(label) }, onClick = {
+                                    auth = mode
+                                    error = null
+                                    expanded = false
+                                })
+                            }
+                        }
+                    }
+                }
+            }
             Spacer(Modifier.height(12.dp))
             Row(Modifier.fillMaxWidth()) {
                 OutlinedTextField(
@@ -379,14 +462,14 @@ internal fun SshHostSheet(model: AppModel, editing: SshHost?, allowSnowRemote: B
                         error = null
                         triedSnowRemote = false
                         if (pasted) takeCommand()
-                    }, label = { Text("地址") }, singleLine = true, modifier = Modifier.weight(1f),
-                    placeholder = { Text(if (kind == "snowremote") "100.101.102.103 或 192.168.1.20" else "192.168.1.20 或 example.com") },
+                    }, label = { Text(say("地址", "Address")) }, singleLine = true, modifier = Modifier.weight(1f),
+                    placeholder = { Text(if (kind == "snowremote") "100.101.102.103 或 192.168.1.20" else say("192.168.1.20 或 example.com", "192.168.1.20 or example.com")) },
                     keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false, keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next),
                 )
                 if (kind != "snowremote") {
                     Spacer(Modifier.width(8.dp))
                     OutlinedTextField(
-                        port, { port = it.filter(Char::isDigit).take(5) }, label = { Text("端口") }, singleLine = true, modifier = Modifier.width(96.dp),
+                        port, { port = it.filter(Char::isDigit).take(5) }, label = { Text(say("端口", "Port")) }, singleLine = true, modifier = Modifier.width(96.dp),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Next),
                     )
                 }
@@ -394,13 +477,60 @@ internal fun SshHostSheet(model: AppModel, editing: SshHost?, allowSnowRemote: B
             if (kind != "snowremote") {
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(
-                    user, { user = it }, label = { Text(if (kind == "vnc") "用户名（连接 Mac 时必填，其他选填）" else "用户名") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                    user, { user = it }, label = { Text(if (kind == "vnc") say("用户名（连接 Mac 时必填，其他选填）", "Username (required for Mac)") else say("用户名", "Username")) }, singleLine = true, modifier = Modifier.fillMaxWidth(),
                     keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false, keyboardType = KeyboardType.Ascii, imeAction = ImeAction.Next),
                 )
+                if (kind == "ssh") {
+                    if (keyFile.isNotEmpty() || isNew) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            if (keyFile.isNotEmpty() && auth == "private" && privateKey.isEmpty()) say("请导入命令指定的私钥 $keyFile。", "Import the specified private key $keyFile.")
+                            else say("可直接粘贴 SSH 命令", "You can paste an SSH command here."),
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Spacer(Modifier.height(16.dp))
+                    Text(
+                        when (auth) {
+                            "key" -> say("本机公钥", "Local public key")
+                            "private" -> say("私钥", "Private key")
+                            else -> say("登录密码", "Login password")
+                        },
+                        style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (kind == "ssh" && auth == "key") {
+                    PublicKeyBlock(model, compact = true)
+                } else if (kind == "ssh" && auth == "private") {
+                    val existing = editing?.auth == "private" && editing.addr == addr.trim() &&
+                        editing.user == user.trim() && editing.port == (port.toIntOrNull() ?: 22)
+                    ServerPrivateKeyFields(privateKey.isNotEmpty(), existing, passphrase, { passphrase = it }) { text, message ->
+                        privateKey = text
+                        passphrase = ""
+                        error = message
+                    }
+                } else {
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        password, { password = it }, label = { Text(say("密码", "Password")) },
+                        placeholder = { Text(say("可在连接时输入", "Can enter when connecting")) },
+                        singleLine = true, modifier = Modifier.fillMaxWidth(),
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Next),
+                    )
+                    RememberPassword(rememberPassword) { rememberPassword = it }
+                    if (kind == "ssh") {
+                        Text(
+                            if (rememberPassword) say("登录成功后在本机保存密码。", "Saved on this device after sign-in.")
+                            else say("本次输入的密码不会保存。", "This password won’t be saved."),
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
             }
             Spacer(Modifier.height(8.dp))
             OutlinedTextField(
-                name, { name = it }, label = { Text("名称（选填）") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                name, { name = it }, label = { Text(say("名称（选填）", "Name (optional)")) }, singleLine = true, modifier = Modifier.fillMaxWidth(),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
             )
             if (kind == "snowremote") {
@@ -412,30 +542,6 @@ internal fun SshHostSheet(model: AppModel, editing: SshHost?, allowSnowRemote: B
                     snowRemoteConnecting -> Text("正在连接电脑…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     else -> Text("连接成功后会自动记住该电脑。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-            } else if (kind == "ssh" && (editing == null || keyFile.isNotEmpty())) {
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    if (keyFile.isNotEmpty()) "该命令使用密钥 $keyFile 登录，请先在「凭证」中导入此密钥。" else "可以直接粘贴整条 ssh 命令",
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            if (kind == "vnc" || kind == "rdp") {
-                Spacer(Modifier.height(12.dp))
-                Text("密码在连接时输入", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            } else if (kind == "ssh") {
-            Spacer(Modifier.height(16.dp))
-            Text("登录方式", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Spacer(Modifier.height(6.dp))
-            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                SegmentedButton(selected = useKey, onClick = { useKey = true }, shape = SegmentedButtonDefaults.itemShape(0, 2)) { Text("本机密钥") }
-                SegmentedButton(selected = !useKey, onClick = { useKey = false }, shape = SegmentedButtonDefaults.itemShape(1, 2)) { Text("密码") }
-            }
-            Spacer(Modifier.height(12.dp))
-            if (useKey) {
-                PublicKeyBlock(model)
-            } else {
-                Text("连接时输入密码，可选择保存在本机。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
             }
             error?.let {
                 Spacer(Modifier.height(8.dp))
@@ -445,16 +551,103 @@ internal fun SshHostSheet(model: AppModel, editing: SshHost?, allowSnowRemote: B
     }
 }
 
+@Composable
+private fun ServerPrivateKeyFields(
+    supplied: Boolean, existing: Boolean, passphrase: String, setPassphrase: (String) -> Unit,
+    accept: (String, String?) -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    fun receive(text: String?) {
+        if (text == null || text.length > 65536 || !text.trimStart().startsWith("-----BEGIN ")) {
+            accept("", say("请提供完整的 OpenSSH 或 PEM 私钥（最多 64 KB）。", "Choose an OpenSSH or PEM private key up to 64 KB."))
+        } else accept(text, null)
+    }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) scope.launch {
+            val text = withContext(Dispatchers.IO) {
+                runCatching {
+                    context.contentResolver.openInputStream(uri)?.use { input ->
+                        val bytes = ByteArray(65537)
+                        var n = 0
+                        while (n < bytes.size) {
+                            val count = input.read(bytes, n, bytes.size - n)
+                            if (count <= 0) break
+                            n += count
+                        }
+                        if (n <= 65536) String(bytes, 0, n, Charsets.UTF_8) else null
+                    }
+                }.getOrNull()
+            }
+            receive(text)
+        }
+    }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        TextButton(onClick = {
+            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            receive(cm.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString())
+        }) { Text(say("粘贴私钥", "Paste key")) }
+        TextButton(onClick = { picker.launch(arrayOf("*/*")) }) { Text(say("从文件导入", "Import file")) }
+    }
+    if (supplied) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(say("已填写私钥", "Key supplied"), Modifier.weight(1f))
+            TextButton(onClick = { accept("", null) }) { Text(say("清除", "Clear")) }
+        }
+    }
+    OutlinedTextField(
+        passphrase, setPassphrase, label = { Text(say("私钥口令（选填）", "Passphrase (optional)")) },
+        enabled = supplied, singleLine = true, modifier = Modifier.fillMaxWidth(),
+        visualTransformation = PasswordVisualTransformation(),
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Next),
+    )
+    Spacer(Modifier.height(6.dp))
+    Text(
+        if (existing && !supplied) say("留空保留此服务器的私钥。", "Leave empty to keep the saved private key.")
+        else say("支持 OpenSSH 和 PEM。私钥在本机加密保存，仅用于此服务器。", "OpenSSH or PEM. Encrypted on this device for this server only."),
+        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
+
 /// This phone's public key, to put in the server's authorized_keys, with a copy button.
 @Composable
-internal fun PublicKeyBlock(model: AppModel) {
+internal fun PublicKeyBlock(model: AppModel, compact: Boolean = false) {
     val context = LocalContext.current
     var key by remember { mutableStateOf<String?>(null) }
     var copied by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { key = model.ssh.publicKey() }
     LaunchedEffect(copied) { if (copied) { delay(2000); copied = false } }
 
-    Text("将此公钥添加到服务器的 ~/.ssh/authorized_keys 中", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    val hint = say("将公钥添加到服务器的 ~/.ssh/authorized_keys", "Add this key to ~/.ssh/authorized_keys on the server.")
+    fun copyKey() {
+        val k = key?.takeIf { it.isNotEmpty() } ?: return
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        cm.setPrimaryClip(ClipData.newPlainText("SSH public key", k))
+        copied = true
+    }
+    if (compact) {
+        val k = key
+        when {
+            k == null -> CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+            k.isEmpty() -> Text(say("无法生成本机密钥", "Could not generate key"), color = MaterialTheme.colorScheme.error)
+            else -> {
+                val type = k.substringBefore(' ')
+                val data = k.substringAfter(' ').substringBefore(' ')
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(type.removePrefix("ssh-").uppercase(), modifier = Modifier.weight(1f))
+                    TextButton(onClick = ::copyKey) {
+                        Text(if (copied) say("已复制", "Copied") else say("复制公钥", "Copy public key"))
+                    }
+                }
+                Text("$type " + if (data.length > 22) data.take(14) + "…" + data.takeLast(8) else data,
+                    fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(hint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        return
+    }
+    Text(hint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     Spacer(Modifier.height(6.dp))
     Surface(shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.surfaceContainerHighest, modifier = Modifier.fillMaxWidth()) {
         Box(Modifier.padding(12.dp)) {
@@ -470,13 +663,7 @@ internal fun PublicKeyBlock(model: AppModel) {
     }
     Spacer(Modifier.height(6.dp))
     OutlinedButton(
-        onClick = {
-            val k = key ?: return@OutlinedButton
-            if (k.isEmpty()) return@OutlinedButton
-            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-            cm.setPrimaryClip(ClipData.newPlainText("SSH 公钥", k))
-            copied = true
-        },
+        onClick = ::copyKey,
         enabled = !key.isNullOrEmpty(),
     ) { Text(if (copied) "已复制" else "复制") }
 }
@@ -485,10 +672,48 @@ internal fun PublicKeyBlock(model: AppModel) {
 
 // region The SSH terminal
 
-/// A server's terminal, full screen on black. Leaving it ends the SSH connection.
+private enum class SshBottomPanel { MORE, QUICK, STATS, SERVERS }
+
+private fun sshMeterColor(f: Float): Color = when {
+    f >= 0.9f -> Color(0xFFFF453A)
+    f >= 0.75f -> Color(0xFFFF9F0A)
+    else -> Color(0xFF32D74B)
+}
+
+/// A server's terminal, full screen on cohesive dark chrome: compact top header, optional live
+/// stats strip, SnowRemote capsule bottom dock when browsing, and unified SSH key bar when typing.
 @Composable
 fun SshTerminalScreen(model: AppModel, s: SshSession) {
-    BackHandler { model.ssh.close() }
+    val context = LocalContext.current
+    val prefs = remember(context) { context.getSharedPreferences("anyremote_ui", Context.MODE_PRIVATE) }
+    var showStatsStrip by remember { mutableStateOf(prefs.getBoolean("sshShowStatsStrip", true)) }
+    var snippetsRaw by remember { mutableStateOf(prefs.getString(SshSnippets.KEY, "").orEmpty()) }
+    val snippets = remember(snippetsRaw) { SshSnippets.decode(snippetsRaw) }
+    fun saveStatsStrip(on: Boolean) {
+        showStatsStrip = on
+        prefs.edit().putBoolean("sshShowStatsStrip", on).apply()
+    }
+    fun saveSnippets(nextRaw: String) {
+        snippetsRaw = nextRaw
+        prefs.edit().putString(SshSnippets.KEY, nextRaw).apply()
+    }
+
+    var panel by remember { mutableStateOf<SshBottomPanel?>(null) }
+    var addingSnippet by remember { mutableStateOf(false) }
+    var showKey by remember { mutableStateOf(false) }
+    var topMenu by remember { mutableStateOf(false) }
+    var serverDropdown by remember { mutableStateOf(false) }
+    var keyQuickMenu by remember { mutableStateOf(false) }
+    var copiedAddr by remember { mutableStateOf(false) }
+    LaunchedEffect(copiedAddr) { if (copiedAddr) { delay(1500); copiedAddr = false } }
+
+    val typing = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    LaunchedEffect(typing) { if (typing) panel = null }
+    LaunchedEffect(s) { panel = null }
+
+    BackHandler {
+        if (panel != null) panel = null else model.ssh.close()
+    }
     // The terminal's input view takes the keyboard; put it away when leaving.
     val hostView = androidx.compose.ui.platform.LocalView.current
     androidx.compose.runtime.DisposableEffect(Unit) {
@@ -497,14 +722,13 @@ fun SshTerminalScreen(model: AppModel, s: SshSession) {
             imm?.hideSoftInputFromWindow(hostView.windowToken, 0)
         }
     }
-    var showKey by remember { mutableStateOf(false) }
     LifecycleResumeEffect(s) {
         s.wake()
         onPauseOrDispose {}
     }
     val h = s.host
+    val sshServers = remember(model.ssh.hosts) { model.ssh.hosts.filter { !it.isDesktop } }
     val voice = rememberVoiceController()
-    val context = LocalContext.current
     val sshSpeechLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
         val words = if (res.resultCode == Activity.RESULT_OK) {
             res.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
@@ -516,145 +740,915 @@ fun SshTerminalScreen(model: AppModel, s: SshSession) {
             runCatching { sshSpeechLauncher.launch(VoiceController.recognizerIntent(context)) }
         }
     }
+    fun startDictation() {
+        panel = null
+        if (voice.hasMicPermission()) {
+            if (!voice.start(VoiceController.Target.Ssh)) {
+                runCatching { sshSpeechLauncher.launch(VoiceController.recognizerIntent(context)) }
+            }
+        } else {
+            sshMicPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
 
     LaunchedEffect(s.phase) {
         if (s.phase == SshSession.Phase.CONNECTED) s.terminal.showKeyboard()
     }
 
-    // Nothing under it sets a light-on-dark text colour, so say it here.
-    androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides Color.White) {
-    Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding().navigationBarsPadding().imePadding()) {
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(end = 12.dp, top = 2.dp, bottom = 2.dp)) {
-            IconButton(onClick = { model.ssh.close() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") }
-            Column(Modifier.weight(1f)) {
-                Text(h.displayTitle, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                val sub = when (s.phase) {
-                    SshSession.Phase.WAITING, SshSession.Phase.CONNECTING, SshSession.Phase.RECONNECTING -> h.summaryText
-                    SshSession.Phase.CONNECTED -> h.summaryText
-                    SshSession.Phase.CLOSED -> "连接已断开"
-                    SshSession.Phase.FAILED -> "连接失败"
-                }
-                Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            if (s.phase == SshSession.Phase.CONNECTED) {
-                if (voice.canDictate) IconButton(onClick = {
-                    if (voice.hasMicPermission()) {
-                        if (!voice.start(VoiceController.Target.Ssh)) {
-                            runCatching { sshSpeechLauncher.launch(VoiceController.recognizerIntent(context)) }
-                        }
-                    } else {
-                        sshMicPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                    }
-                }) {
-                    Icon(Icons.Filled.Mic, say("听写", "Dictate"))
-                }
-                Box(Modifier.size(7.dp).background(Color(0xFF30D158), RoundedCornerShape(50)))
+    var stats by remember(s) { mutableStateOf<SshStats?>(null) }
+    if (model.active && s.phase == SshSession.Phase.CONNECTED) {
+        LaunchedEffect(s) {
+            while (true) {
+                stats = s.stats()
+                delay(3000)
             }
         }
+    }
 
-        if (model.active && s.phase == SshSession.Phase.CONNECTED) {
-            var usage by remember(s) { mutableStateOf("") }
-            LaunchedEffect(s) {
-                while (true) {
-                    usage = s.stats().summary()
-                    delay(3000)
+    val live = s.phase == SshSession.Phase.CONNECTED || s.phase == SshSession.Phase.RECONNECTING
+    val dotColor = when (s.phase) {
+        SshSession.Phase.CONNECTED -> Color(0xFF30D158)
+        SshSession.Phase.WAITING, SshSession.Phase.CONNECTING, SshSession.Phase.RECONNECTING -> Color(0xFFFF9F0A)
+        SshSession.Phase.CLOSED, SshSession.Phase.FAILED -> Color(0xFFFF453A)
+    }
+    val subtitle = when (s.phase) {
+        SshSession.Phase.WAITING, SshSession.Phase.CONNECTING -> say("正在连接…", "Connecting…")
+        SshSession.Phase.RECONNECTING -> say("正在重连（第 ${maxOf(1, s.attempt)} 次）…", "Reconnecting (#${maxOf(1, s.attempt)})…")
+        SshSession.Phase.CONNECTED -> h.target.ifEmpty { h.summaryText }
+        SshSession.Phase.CLOSED -> say("连接已断开", "Disconnected")
+        SshSession.Phase.FAILED -> say("连接失败", "Connection failed")
+    }
+
+    fun copyHostAddress() {
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        cm.setPrimaryClip(ClipData.newPlainText("SSH", h.target.ifEmpty { h.addr }))
+        copiedAddr = true
+    }
+
+    androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides Color.White) {
+        Column(
+            Modifier
+                .fillMaxSize()
+                .background(TermBgColor)
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .imePadding(),
+        ) {
+            // Compact Top Bar
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .padding(horizontal = 4.dp),
+            ) {
+                IconButton(onClick = { model.ssh.close() }) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, say("返回", "Back"))
                 }
-            }
-            if (usage.isNotEmpty()) Text(
-                usage, style = MaterialTheme.typography.labelSmall, color = Color.LightGray, maxLines = 1,
-                modifier = Modifier.fillMaxWidth().background(Color(0xFF1A1A1A))
-                    .horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 6.dp),
-            )
-        }
-        Box(Modifier.weight(1f).fillMaxWidth()) {
-            TerminalView(s.terminal, Modifier.fillMaxSize(), hold = !voice.isIdle) { c, r -> s.sized(c, r) }
-            when (s.phase) {
-                SshSession.Phase.WAITING, SshSession.Phase.CONNECTING -> if (s.ask == null) {
-                    CircularProgressIndicator(Modifier.align(Alignment.Center))
-                }
-                SshSession.Phase.RECONNECTING -> Notice(
-                    Modifier.align(Alignment.BottomCenter), null, null,
-                ) {
-                    CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                    Spacer(Modifier.width(16.dp))
-                    Button(onClick = { s.wake() }) { Text("立即重连") }
-                    Spacer(Modifier.width(8.dp))
-                    OutlinedButton(onClick = { s.stopReconnecting() }) { Text("停止") }
-                }
-                SshSession.Phase.CLOSED -> Notice(
-                    Modifier.align(Alignment.BottomCenter), "连接已断开", s.failure,
-                ) { Button(onClick = { s.connect() }) { Text("重新连接") } }
-                SshSession.Phase.FAILED -> Notice(
-                    Modifier.align(Alignment.Center), "无法连接 ${h.displayTitle}", s.failure,
-                ) {
-                    Button(onClick = { s.connect() }) { Text("重试") }
-                    if (h.usesKey) {
+
+                Box(Modifier.weight(1f)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color.White.copy(alpha = if (sshServers.size > 1) 0.06f else 0f))
+                            .then(
+                                if (sshServers.size > 1) Modifier.clickable {
+                                    if (typing) serverDropdown = true
+                                    else panel = if (panel == SshBottomPanel.SERVERS) null else SshBottomPanel.SERVERS
+                                } else Modifier,
+                            )
+                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                    ) {
+                        Box(Modifier.size(7.dp).background(dotColor, CircleShape))
                         Spacer(Modifier.width(8.dp))
-                        OutlinedButton(onClick = { showKey = true }) { Text("查看本机公钥") }
+                        Column(Modifier.weight(1f, fill = false)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    h.displayTitle,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                if (sshServers.size > 1) {
+                                    Spacer(Modifier.width(3.dp))
+                                    Icon(Icons.Filled.KeyboardArrowDown, null, tint = Color.White.copy(alpha = 0.55f), modifier = Modifier.size(15.dp))
+                                }
+                            }
+                            Text(
+                                subtitle,
+                                fontSize = 11.sp,
+                                color = Color.White.copy(alpha = 0.58f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    DropdownMenu(expanded = serverDropdown, onDismissRequest = { serverDropdown = false }) {
+                        sshServers.forEach { other ->
+                            DropdownMenuItem(
+                                text = { Text(other.displayTitle) },
+                                trailingIcon = { if (other.id == h.id) Icon(Icons.Filled.Check, null) },
+                                onClick = {
+                                    serverDropdown = false
+                                    if (other.id != h.id) model.ssh.open(other)
+                                },
+                            )
+                        }
                     }
                 }
-                SshSession.Phase.CONNECTED -> Unit
+
+                val liveSt = stats?.takeIf { s.phase == SshSession.Phase.CONNECTED && it.hasLiveMetrics }
+                if (liveSt != null && (!showStatsStrip || typing)) {
+                    val cpuFrac = liveSt.cpuFraction ?: 0f
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.09f))
+                            .clickable {
+                                if (typing) saveStatsStrip(!showStatsStrip)
+                                else panel = if (panel == SshBottomPanel.STATS) null else SshBottomPanel.STATS
+                            }
+                            .padding(horizontal = 9.dp, vertical = 5.dp),
+                    ) {
+                        Box(Modifier.size(6.dp).background(sshMeterColor(cpuFrac), CircleShape))
+                        Text(
+                            liveSt.cpuFraction?.let { "${(it * 100).toInt()}%" } ?: "—",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            fontFamily = FontFamily.Monospace,
+                        )
+                    }
+                }
+
+                Box {
+                    IconButton(onClick = { topMenu = true }) {
+                        Icon(Icons.Outlined.MoreHoriz, say("SSH 选项", "SSH options"))
+                    }
+                    DropdownMenu(expanded = topMenu, onDismissRequest = { topMenu = false }) {
+                        DropdownMenuItem(
+                            text = { Text(say("粘贴", "Paste")) },
+                            leadingIcon = { Icon(Icons.Outlined.ContentPaste, null) },
+                            enabled = s.phase == SshSession.Phase.CONNECTED,
+                            onClick = { topMenu = false; s.terminal.paste(context) },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(say("清屏 (^L)", "Clear (^L)")) },
+                            leadingIcon = { Icon(Icons.Outlined.AutoAwesome, null) },
+                            enabled = s.phase == SshSession.Phase.CONNECTED,
+                            onClick = { topMenu = false; s.terminal.key("\u000c") },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(say("顶部状态条", "Top status strip")) },
+                            leadingIcon = { Icon(Icons.Outlined.Equalizer, null) },
+                            trailingIcon = { if (showStatsStrip) Icon(Icons.Filled.Check, null) },
+                            onClick = { topMenu = false; saveStatsStrip(!showStatsStrip) },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(say("复制服务器地址", "Copy host address")) },
+                            leadingIcon = { Icon(Icons.Outlined.Link, null) },
+                            onClick = { topMenu = false; copyHostAddress() },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(say("查看本机公钥", "Device public key")) },
+                            leadingIcon = { Icon(Icons.Outlined.Key, null) },
+                            onClick = { topMenu = false; showKey = true },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(say("重新连接", "Reconnect")) },
+                            leadingIcon = { Icon(Icons.Outlined.Refresh, null) },
+                            onClick = { topMenu = false; s.connect() },
+                        )
+                        HorizontalDivider()
+                        val red = MaterialTheme.colorScheme.error
+                        DropdownMenuItem(
+                            text = { Text(say("断开并退出", "Disconnect"), color = red) },
+                            leadingIcon = { Icon(Icons.Filled.Close, null, tint = red) },
+                            onClick = { topMenu = false; model.ssh.close() },
+                        )
+                    }
+                }
             }
-        }
-        if (s.phase == SshSession.Phase.CONNECTED) {
-            if (!voice.isIdle) {
+            Box(Modifier.fillMaxWidth().height(0.5.dp).background(Color.White.copy(alpha = 0.08f)))
+
+            // Non-intrusive Live Server Telemetry Strip (shown only when Linux/macOS metrics exist)
+            val stripStats = stats?.takeIf { showStatsStrip && s.phase == SshSession.Phase.CONNECTED && it.hasLiveMetrics }
+            if (stripStats != null) {
+                SshStatsStrip(stripStats) {
+                    if (typing) s.terminal.hideKeyboard()
+                    panel = if (panel == SshBottomPanel.STATS) null else SshBottomPanel.STATS
+                }
+            }
+
+            // Full-bleed Terminal + Floating Panels + State Overlays
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                TerminalView(
+                    s.terminal,
+                    Modifier.fillMaxSize(),
+                    hold = typing || !voice.isIdle || panel != null,
+                ) { c, r -> s.sized(c, r) }
+
+                when (s.phase) {
+                    SshSession.Phase.WAITING, SshSession.Phase.CONNECTING -> if (s.ask == null) {
+                        CircularProgressIndicator(Modifier.align(Alignment.Center))
+                    }
+                    SshSession.Phase.RECONNECTING -> Notice(
+                        Modifier.align(Alignment.BottomCenter), null, null,
+                    ) {
+                        CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.width(16.dp))
+                        Button(onClick = { s.wake() }) { Text(say("立即重连", "Reconnect Now")) }
+                        Spacer(Modifier.width(8.dp))
+                        OutlinedButton(onClick = { s.stopReconnecting() }) { Text(say("停止", "Stop")) }
+                    }
+                    SshSession.Phase.CLOSED -> Notice(
+                        Modifier.align(Alignment.BottomCenter), say("连接已断开", "Disconnected"), s.failure,
+                    ) { Button(onClick = { s.connect() }) { Text(say("重新连接", "Reconnect")) } }
+                    SshSession.Phase.FAILED -> Notice(
+                        Modifier.align(Alignment.Center), say("无法连接 ${h.displayTitle}", "Cannot connect to ${h.displayTitle}"), s.failure,
+                    ) {
+                        Button(onClick = { s.connect() }) { Text(say("重试", "Retry")) }
+                        if (h.usesKey) {
+                            Spacer(Modifier.width(8.dp))
+                            OutlinedButton(onClick = { showKey = true }) { Text(say("查看本机公钥", "Device Public Key")) }
+                        }
+                    }
+                    SshSession.Phase.CONNECTED -> Unit
+                }
+
+                if (panel != null) {
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .background(Color.Black.copy(alpha = 0.32f))
+                            .pointerInput(Unit) { detectTapGestures { panel = null } },
+                    )
+                }
+
+                val panelPlace = Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp)
+                when (panel) {
+                    SshBottomPanel.MORE -> SshMorePanel(
+                        session = s,
+                        hasMultipleServers = sshServers.size > 1,
+                        showStatsStrip = showStatsStrip,
+                        copiedAddr = copiedAddr,
+                        modifier = panelPlace,
+                        onPaste = { panel = null; s.terminal.paste(context) },
+                        onSwitchServer = { panel = SshBottomPanel.SERVERS },
+                        onClear = { panel = null; s.terminal.key("\u000c") },
+                        onReconnect = { panel = null; s.connect() },
+                        onToggleStrip = { saveStatsStrip(!showStatsStrip) },
+                        onShowKey = { panel = null; showKey = true },
+                        onCopyHost = ::copyHostAddress,
+                    )
+                    SshBottomPanel.QUICK -> SshQuickPanel(
+                        session = s,
+                        snippets = snippets,
+                        modifier = panelPlace,
+                        onAddSnippet = { addingSnippet = true },
+                        onRunSnippet = { cmd, exec ->
+                            panel = null
+                            s.runSnippet(cmd, execute = exec)
+                            if (!exec) s.terminal.showKeyboard()
+                        },
+                        onDeleteSnippet = { id -> saveSnippets(SshSnippets.remove(id, snippetsRaw)) },
+                        onClose = { panel = null },
+                    )
+                    SshBottomPanel.STATS -> SshStatsDetailPanel(
+                        stats = stats,
+                        showTopStrip = showStatsStrip,
+                        modifier = panelPlace,
+                        onToggleStrip = { saveStatsStrip(!showStatsStrip) },
+                        onClose = { panel = null },
+                    )
+                    SshBottomPanel.SERVERS -> SshServersPanel(
+                        servers = sshServers,
+                        currentId = h.id,
+                        modifier = panelPlace,
+                        onSelect = { next ->
+                            panel = null
+                            if (next.id != h.id) model.ssh.open(next)
+                        },
+                        onClose = { panel = null },
+                    )
+                    null -> Unit
+                }
+            }
+
+            // Two-Mode Bottom Bar: VoiceBar -> KeyBar (while typing) -> SnowRemote Capsule Dock (while browsing)
+            if (s.phase == SshSession.Phase.CONNECTED && !voice.isIdle) {
                 VoiceBar(
                     voice = voice,
                     target = VoiceController.Target.Ssh,
                     core = model.core,
                     showIdleButton = false,
                 )
+            } else if (live) {
+                if (typing) {
+                    TerminalKeyBar(s.terminal) {
+                        Box {
+                            IconButton(onClick = { keyQuickMenu = true }, modifier = Modifier.size(38.dp)) {
+                                Icon(Icons.Filled.Bolt, say("快捷命令与粘贴", "Quick commands & paste"), modifier = Modifier.size(18.dp))
+                            }
+                            DropdownMenu(expanded = keyQuickMenu, onDismissRequest = { keyQuickMenu = false }) {
+                                DropdownMenuItem(
+                                    text = { Text(say("粘贴剪贴板", "Paste")) },
+                                    leadingIcon = { Icon(Icons.Outlined.ContentPaste, null) },
+                                    onClick = { keyQuickMenu = false; s.terminal.paste(context) },
+                                )
+                                if (snippets.isNotEmpty()) {
+                                    HorizontalDivider()
+                                    snippets.forEach { item ->
+                                        DropdownMenuItem(
+                                            text = { Text(item.title) },
+                                            onClick = { keyQuickMenu = false; s.runSnippet(item.command, execute = true) },
+                                        )
+                                    }
+                                }
+                                HorizontalDivider()
+                                DropdownMenuItem(
+                                    text = { Text(say("添加快捷命令…", "New quick command…")) },
+                                    leadingIcon = { Icon(Icons.Filled.Add, null) },
+                                    onClick = { keyQuickMenu = false; addingSnippet = true },
+                                )
+                            }
+                        }
+                        if (voice.canDictate) {
+                            IconButton(onClick = ::startDictation, modifier = Modifier.size(38.dp)) {
+                                Icon(Icons.Filled.Mic, say("听写", "Dictate"), modifier = Modifier.size(18.dp))
+                            }
+                        }
+                        IconButton(onClick = { s.terminal.hideKeyboard() }, modifier = Modifier.size(38.dp)) {
+                            Icon(Icons.Outlined.KeyboardHide, say("收起键盘", "Hide keyboard"), modifier = Modifier.size(19.dp))
+                        }
+                    }
+                } else {
+                    Surface(
+                        shape = CircleShape,
+                        color = Color(0xFF1C1C1F),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(58.dp)
+                                .padding(horizontal = 6.dp),
+                        ) {
+                            BarButton(Icons.AutoMirrored.Filled.ArrowBack, say("返回", "Back")) {
+                                model.ssh.close()
+                            }
+                            BarButton(Icons.Outlined.GridView, say("更多", "More"), on = panel == SshBottomPanel.MORE) {
+                                panel = if (panel == SshBottomPanel.MORE) null else SshBottomPanel.MORE
+                            }
+                            BarButton(Icons.Outlined.Terminal, say("快捷", "Quick"), on = panel == SshBottomPanel.QUICK) {
+                                panel = if (panel == SshBottomPanel.QUICK) null else SshBottomPanel.QUICK
+                            }
+                            BarButton(Icons.Outlined.Equalizer, say("状态", "Stats"), on = panel == SshBottomPanel.STATS) {
+                                panel = if (panel == SshBottomPanel.STATS) null else SshBottomPanel.STATS
+                            }
+                            if (voice.canDictate) {
+                                BarButton(Icons.Filled.Mic, say("听写", "Dictate")) {
+                                    startDictation()
+                                }
+                            }
+                            BarButton(Icons.Outlined.Keyboard, say("键盘", "Keyboard")) {
+                                panel = null
+                                s.terminal.showKeyboard()
+                            }
+                        }
+                    }
+                }
             }
-            TerminalKeyBar(s.terminal)
         }
-    }
     }
 
     when (val a = s.ask) {
-        is SshSession.Ask.Password -> PasswordDialog(a.message, onCancel = { model.ssh.close() }) { pw, rem -> s.withPassword(pw, rem) }
+        is SshSession.Ask.Password -> PasswordDialog(a.message, s.rememberPw, onCancel = { model.ssh.close() }) { pw, rem -> s.withPassword(pw, rem) }
         is SshSession.Ask.UnknownHost -> AlertDialog(
             onDismissRequest = {},
-            title = { Text("核对服务器指纹") },
+            title = { Text(say("核对服务器指纹", "Verify Server Fingerprint")) },
             text = {
                 Column {
                     Text(a.message)
                     Spacer(Modifier.height(12.dp))
                     Fingerprint(a.fingerprint)
                     Spacer(Modifier.height(8.dp))
-                    Text("可以在服务器上运行 ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub 对照。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(
+                        say("可以在服务器上运行 ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub 对照。", "Run ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub on the server to verify."),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             },
-            confirmButton = { TextButton(onClick = { s.trust(a.fingerprint) }) { Text("信任并连接") } },
-            dismissButton = { TextButton(onClick = { model.ssh.close() }) { Text("取消") } },
+            confirmButton = { TextButton(onClick = { s.trust(a.fingerprint) }) { Text(say("信任并连接", "Trust & Connect")) } },
+            dismissButton = { TextButton(onClick = { model.ssh.close() }) { Text(say("取消", "Cancel")) } },
         )
         is SshSession.Ask.HostChanged -> AlertDialog(
             onDismissRequest = {},
             icon = { Icon(Icons.Outlined.WarningAmber, null, tint = MaterialTheme.colorScheme.error) },
-            title = { Text("服务器指纹已变更") },
+            title = { Text(say("服务器指纹已变更", "Host Fingerprint Changed")) },
             text = {
                 Column {
                     Text(a.message)
                     Spacer(Modifier.height(12.dp))
-                    Text("当前指纹", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(say("当前指纹", "Current fingerprint"), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(Modifier.height(4.dp))
                     Fingerprint(a.fingerprint)
                 }
             },
             confirmButton = {
-                TextButton(onClick = { s.forgetKeyAndRetry() }) { Text("忘记旧指纹并重新连接", color = MaterialTheme.colorScheme.error) }
+                TextButton(onClick = { s.forgetKeyAndRetry() }) { Text(say("忘记旧指纹并重新连接", "Forget Old Key & Reconnect"), color = MaterialTheme.colorScheme.error) }
             },
-            dismissButton = { TextButton(onClick = { model.ssh.close() }) { Text("取消") } },
+            dismissButton = { TextButton(onClick = { model.ssh.close() }) { Text(say("取消", "Cancel")) } },
         )
         null -> Unit
+    }
+
+    if (addingSnippet) {
+        var snipTitle by remember { mutableStateOf("") }
+        var snipCmd by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { addingSnippet = false },
+            title = { Text(say("添加快捷命令", "New Quick Command")) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        snipTitle, { snipTitle = it },
+                        label = { Text(say("名称（选填）", "Label (optional)")) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        snipCmd, { snipCmd = it },
+                        label = { Text(say("命令", "Command")) },
+                        placeholder = { Text("docker compose ps") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false),
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        saveSnippets(SshSnippets.add(snipTitle, snipCmd, snippetsRaw))
+                        addingSnippet = false
+                    },
+                    enabled = snipCmd.isNotBlank(),
+                ) { Text(say("保存", "Save")) }
+            },
+            dismissButton = {
+                TextButton(onClick = { addingSnippet = false }) { Text(say("取消", "Cancel")) }
+            },
+        )
     }
 
     if (showKey) {
         AlertDialog(
             onDismissRequest = { showKey = false },
-            title = { Text("本机公钥") },
+            title = { Text(say("本机公钥", "Device Public Key")) },
             text = { Column { PublicKeyBlock(model) } },
-            confirmButton = { TextButton(onClick = { showKey = false }) { Text("好") } },
+            confirmButton = { TextButton(onClick = { showKey = false }) { Text(say("完成", "Done")) } },
         )
+    }
+}
+
+@Composable
+private fun SshStatsStrip(stats: SshStats, onClick: () -> Unit) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .background(TermChromeColor)
+            .clickable(onClick = onClick),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+        ) {
+            StripMeter("CPU", stats.cpuFraction)
+            StripMeter(say("内存", "RAM"), stats.memFraction)
+            StripMeter(say("磁盘", "Disk"), stats.diskFraction)
+            Spacer(Modifier.width(4.dp))
+            Text(
+                "↓ ${SshStats.formatRate(stats.rx_rate)}  ↑ ${SshStats.formatRate(stats.tx_rate)}",
+                fontSize = 11.sp,
+                fontFamily = FontFamily.Monospace,
+                color = Color.White.copy(alpha = 0.72f),
+                maxLines = 1,
+            )
+        }
+        Box(Modifier.fillMaxWidth().height(0.5.dp).background(Color.White.copy(alpha = 0.08f)))
+    }
+}
+
+@Composable
+private fun StripMeter(label: String, fraction: Float?) {
+    val f = (fraction ?: 0f).coerceIn(0f, 1f)
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+        Text(label, fontSize = 11.sp, color = Color.White.copy(alpha = 0.56f))
+        Text(
+            fraction?.let { "${(it * 100).toInt()}%" } ?: "—",
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium,
+            fontFamily = FontFamily.Monospace,
+            color = Color.White.copy(alpha = 0.9f),
+        )
+        Box(
+            Modifier
+                .size(width = 34.dp, height = 4.dp)
+                .clip(CircleShape)
+                .background(Color.White.copy(alpha = 0.12f)),
+        ) {
+            Box(
+                Modifier
+                    .fillMaxWidth(f)
+                    .height(4.dp)
+                    .clip(CircleShape)
+                    .background(sshMeterColor(f)),
+            )
+        }
+    }
+}
+
+@Composable
+private fun SshMorePanel(
+    session: SshSession,
+    hasMultipleServers: Boolean,
+    showStatsStrip: Boolean,
+    copiedAddr: Boolean,
+    modifier: Modifier,
+    onPaste: () -> Unit,
+    onSwitchServer: () -> Unit,
+    onClear: () -> Unit,
+    onReconnect: () -> Unit,
+    onToggleStrip: () -> Unit,
+    onShowKey: () -> Unit,
+    onCopyHost: () -> Unit,
+) {
+    val context = LocalContext.current
+    Panel(modifier) {
+        PanelHeading(say("终端工具", "Terminal Tools"))
+        PanelRow {
+            PanelTile(Icons.Outlined.ContentPaste, say("粘贴", "Paste"), onClick = onPaste)
+            if (hasMultipleServers) {
+                PanelTile(Icons.Outlined.Dns, say("切换主机", "Servers"), onClick = onSwitchServer)
+            }
+            PanelTile(Icons.Outlined.AutoAwesome, say("清屏", "Clear"), onClick = onClear)
+            PanelTile(Icons.Outlined.Refresh, say("重连", "Reconnect"), onClick = onReconnect)
+        }
+        PanelRow {
+            PanelTile(Icons.Outlined.Equalizer, say("状态条", "Top strip"), on = showStatsStrip, onClick = onToggleStrip)
+            PanelTile(Icons.Outlined.Key, say("本机公钥", "Public key"), onClick = onShowKey)
+            PanelTile(
+                if (copiedAddr) Icons.Filled.Check else Icons.Outlined.Link,
+                if (copiedAddr) say("已复制", "Copied") else say("复制地址", "Copy host"),
+                on = copiedAddr,
+                onClick = onCopyHost,
+            )
+            Spacer(Modifier.weight(1f))
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            PanelHeading(say("字号", "Font size"))
+            Spacer(Modifier.weight(1f))
+            session.terminal.version
+            PanelHeading(say("每行 ${session.terminal.emulator.cols} 列 × ${session.terminal.emulator.rows} 行", "${session.terminal.emulator.cols} × ${session.terminal.emulator.rows}"))
+        }
+        PanelRow {
+            val currentSp = TerminalFont.size(context)
+            TerminalFont.entries.forEach { f ->
+                val selected = currentSp == f.sp
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (selected) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.1f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(38.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable { TerminalFont.set(context, f) },
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(
+                            "${f.sp}sp",
+                            fontSize = 13.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                            color = if (selected) MaterialTheme.colorScheme.onPrimary else Color.White,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SshQuickPanel(
+    session: SshSession,
+    snippets: List<SshSnippet>,
+    modifier: Modifier,
+    onAddSnippet: () -> Unit,
+    onRunSnippet: (String, Boolean) -> Unit,
+    onDeleteSnippet: (String) -> Unit,
+    onClose: () -> Unit,
+) {
+    Panel(modifier) {
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+            Text(say("快捷按键与命令", "Quick Keys & Snippets"), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            FilledTonalButton(
+                onClick = onAddSnippet,
+                modifier = Modifier.height(30.dp),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+            ) {
+                Icon(Icons.Filled.Add, null, modifier = Modifier.size(15.dp))
+                Spacer(Modifier.width(4.dp))
+                Text(say("新建", "Add"), fontSize = 12.sp)
+            }
+            IconButton(onClick = onClose, modifier = Modifier.size(32.dp)) {
+                Icon(Icons.Filled.Close, say("关闭", "Close"), modifier = Modifier.size(18.dp))
+            }
+        }
+
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        ) {
+            val quickKeys = listOf(
+                "Esc" to "\u001b",
+                "Tab" to "\t",
+                "^C" to "\u0003",
+                "^D" to "\u0004",
+                "^Z" to "\u001a",
+                "^R" to "\u0012",
+                "tmux ^B" to "\u0002",
+                "↑" to session.terminal.emulator.arrow('A'),
+                "↓" to session.terminal.emulator.arrow('B'),
+                "PgUp" to "\u001b[5~",
+                "PgDn" to "\u001b[6~",
+            )
+            quickKeys.forEach { (label, seq) ->
+                Surface(
+                    shape = CircleShape,
+                    color = Color.White.copy(alpha = 0.11f),
+                    modifier = Modifier.height(32.dp).clip(CircleShape).clickable { session.terminal.key(seq) },
+                ) {
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 12.dp)) {
+                        Text(label, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, fontFamily = FontFamily.Monospace)
+                    }
+                }
+            }
+        }
+
+        Column(
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.heightIn(max = 220.dp).verticalScroll(rememberScrollState()),
+        ) {
+            snippets.forEach { item ->
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color.White.copy(alpha = 0.08f))
+                        .clickable { onRunSnippet(item.command, true) }
+                        .padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(item.title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(item.command, fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = Color.White.copy(alpha = 0.58f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    Surface(
+                        shape = CircleShape,
+                        color = Color.White.copy(alpha = 0.12f),
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .clickable { onRunSnippet(item.command, false) },
+                    ) {
+                        Text(say("填入", "Insert"), fontSize = 11.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp))
+                    }
+                    IconButton(onClick = { onDeleteSnippet(item.id) }, modifier = Modifier.size(32.dp)) {
+                        Icon(Icons.Outlined.Delete, say("删除 ${item.title}", "Delete ${item.title}"), tint = Color.White.copy(alpha = 0.48f), modifier = Modifier.size(16.dp))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SshStatsDetailPanel(
+    stats: SshStats?,
+    showTopStrip: Boolean,
+    modifier: Modifier,
+    onToggleStrip: () -> Unit,
+    onClose: () -> Unit,
+) {
+    Panel(modifier) {
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.weight(1f)) {
+                Text(say("服务器状态", "Server Status"), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                val sys = listOfNotNull(stats?.hostname?.takeIf { it.isNotBlank() }, stats?.system?.takeIf { it.isNotBlank() }).joinToString(" · ")
+                if (sys.isNotEmpty()) {
+                    Text(sys, fontSize = 11.sp, color = Color.White.copy(alpha = 0.6f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            Surface(
+                shape = CircleShape,
+                color = if (showTopStrip) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.12f),
+                modifier = Modifier.clip(CircleShape).clickable(onClick = onToggleStrip),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                ) {
+                    Icon(Icons.Outlined.PushPin, null, modifier = Modifier.size(13.dp))
+                    Text(say("顶部状态条", "Top strip"), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+            Spacer(Modifier.width(4.dp))
+            IconButton(onClick = onClose, modifier = Modifier.size(32.dp)) {
+                Icon(Icons.Filled.Close, say("关闭", "Close"), modifier = Modifier.size(18.dp))
+            }
+        }
+
+        when {
+            stats == null -> Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+                modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
+            ) {
+                CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                Text(say("正在读取服务器状态…", "Sampling server metrics…"), fontSize = 13.sp, color = Color.White.copy(alpha = 0.75f))
+            }
+            !stats.ok -> Text(
+                say("暂时无法读取服务器状态", "Unable to read server metrics") + (if (stats.error.isNotEmpty()) "：${stats.error}" else ""),
+                fontSize = 13.sp,
+                color = Color.White.copy(alpha = 0.78f),
+                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color.White.copy(alpha = 0.07f)).padding(12.dp),
+            )
+            !stats.usage -> Text(
+                say("仅支持显示 Linux 与 macOS 服务器的资源占用", "Resource monitoring is supported on Linux and macOS servers."),
+                fontSize = 13.sp,
+                color = Color.White.copy(alpha = 0.78f),
+                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color.White.copy(alpha = 0.07f)).padding(12.dp),
+            )
+            else -> {
+                val cpuDetail = buildList {
+                    if (stats.cores > 0) add(say("${stats.cores} 核", "${stats.cores} cores"))
+                    if (stats.load1 > 0 || stats.load5 > 0 || stats.load15 > 0) {
+                        add("Load %.2f / %.2f / %.2f".format(stats.load1, stats.load5, stats.load15))
+                    }
+                }.joinToString(" · ")
+                val swapDetail = buildList {
+                    stats.memFraction?.let { add("${(it * 100).toInt()}%") }
+                    if (stats.swap_total > 0) {
+                        add("Swap ${SshStats.formatBytes(stats.swap_used.toDouble())} / ${SshStats.formatBytes(stats.swap_total.toDouble())}")
+                    }
+                }.joinToString(" · ")
+
+                StatsMetricCard(
+                    title = "CPU",
+                    value = stats.cpuFraction?.let { "${(it * 100).toInt()}%" } ?: "—",
+                    detail = cpuDetail,
+                    fraction = stats.cpuFraction,
+                )
+                StatsMetricCard(
+                    title = say("内存", "Memory"),
+                    value = "${SshStats.formatBytes(stats.mem_used.toDouble())} / ${SshStats.formatBytes(stats.mem_total.toDouble())}",
+                    detail = swapDetail,
+                    fraction = stats.memFraction,
+                )
+                StatsMetricCard(
+                    title = say("磁盘 (/)", "Disk (/)"),
+                    value = "${SshStats.formatBytes(stats.disk_used.toDouble())} / ${SshStats.formatBytes(stats.disk_total.toDouble())}",
+                    detail = stats.diskFraction?.let { "${(it * 100).toInt()}%" }.orEmpty(),
+                    fraction = stats.diskFraction,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color.White.copy(alpha = 0.07f))
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                    ) {
+                        Text(say("实时网速", "Throughput"), fontSize = 11.sp, color = Color.White.copy(alpha = 0.56f))
+                        Text(
+                            "↓ ${SshStats.formatRate(stats.rx_rate)}  ↑ ${SshStats.formatRate(stats.tx_rate)}",
+                            fontSize = 12.sp,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Column(
+                        Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color.White.copy(alpha = 0.07f))
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                    ) {
+                        Text(say("运行时间", "Uptime"), fontSize = 11.sp, color = Color.White.copy(alpha = 0.56f))
+                        Text(
+                            SshStats.formatUptime(stats.uptime_s),
+                            fontSize = 12.sp,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StatsMetricCard(title: String, value: String, detail: String, fraction: Float?) {
+    val f = (fraction ?: 0f).coerceIn(0f, 1f)
+    Column(
+        verticalArrangement = Arrangement.spacedBy(5.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(Color.White.copy(alpha = 0.07f))
+            .padding(horizontal = 12.dp, vertical = 9.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(title, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            Text(value, fontSize = 12.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Medium)
+        }
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(6.dp)
+                .clip(CircleShape)
+                .background(Color.White.copy(alpha = 0.12f)),
+        ) {
+            Box(
+                Modifier
+                    .fillMaxWidth(f)
+                    .height(6.dp)
+                    .clip(CircleShape)
+                    .background(sshMeterColor(f)),
+            )
+        }
+        if (detail.isNotEmpty()) {
+            Text(detail, fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = Color.White.copy(alpha = 0.58f), maxLines = 1)
+        }
+    }
+}
+
+@Composable
+private fun SshServersPanel(
+    servers: List<SshHost>,
+    currentId: String,
+    modifier: Modifier,
+    onSelect: (SshHost) -> Unit,
+    onClose: () -> Unit,
+) {
+    Panel(modifier) {
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+            Text(say("切换 SSH 服务器", "Switch SSH Server"), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            IconButton(onClick = onClose, modifier = Modifier.size(32.dp)) {
+                Icon(Icons.Filled.Close, say("关闭", "Close"), modifier = Modifier.size(18.dp))
+            }
+        }
+        Column(
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.heightIn(max = 240.dp).verticalScroll(rememberScrollState()),
+        ) {
+            servers.forEach { srv ->
+                val current = srv.id == currentId
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color.White.copy(alpha = if (current) 0.18f else 0.08f))
+                        .clickable { onSelect(srv) }
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                ) {
+                    Icon(Icons.Outlined.Terminal, null, tint = if (current) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.8f), modifier = Modifier.size(20.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(srv.displayTitle, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(srv.target.ifEmpty { srv.summaryText }, fontSize = 11.sp, color = Color.White.copy(alpha = 0.58f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    if (current) Icon(Icons.Filled.Check, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                }
+            }
+        }
     }
 }
 
@@ -683,32 +1677,38 @@ private fun Fingerprint(fp: String) {
 }
 
 @Composable
-private fun PasswordDialog(message: String, onCancel: () -> Unit, onSubmit: (String, Boolean) -> Unit) {
+private fun RememberPassword(checked: Boolean, change: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(say("记住密码", "Remember password"), modifier = Modifier.weight(1f))
+        androidx.compose.material3.Switch(checked = checked, onCheckedChange = change)
+    }
+}
+
+@Composable
+internal fun PasswordDialog(message: String, initialRemember: Boolean, onCancel: () -> Unit, onSubmit: (String, Boolean) -> Unit) {
+    var persist by remember { mutableStateOf(initialRemember) }
     var pw by remember { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = {},
-        title = { Text("输入密码") },
+        title = { Text(say("输入密码", "Enter password")) },
         text = {
             Column {
                 Text(message)
                 Spacer(Modifier.height(12.dp))
                 OutlinedTextField(
-                    pw, { pw = it }, label = { Text("密码") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                    pw, { pw = it }, label = { Text(say("密码", "Password")) }, singleLine = true, modifier = Modifier.fillMaxWidth(),
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Go),
-                    keyboardActions = KeyboardActions(onGo = { if (pw.isNotEmpty()) onSubmit(pw, false) }),
+                    keyboardActions = KeyboardActions(onGo = { if (pw.isNotEmpty()) onSubmit(pw, persist) }),
                 )
                 Spacer(Modifier.height(6.dp))
-                Text("密码仅保存在本机", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                RememberPassword(persist) { persist = it }
             }
         },
         confirmButton = {
-            Row {
-                TextButton(onClick = { onSubmit(pw, false) }, enabled = pw.isNotEmpty()) { Text("连接") }
-                TextButton(onClick = { onSubmit(pw, true) }, enabled = pw.isNotEmpty()) { Text("连接并记住") }
-            }
+            TextButton(onClick = { onSubmit(pw, persist) }, enabled = pw.isNotEmpty()) { Text(say("连接", "Connect")) }
         },
-        dismissButton = { TextButton(onClick = onCancel) { Text("取消") } },
+        dismissButton = { TextButton(onClick = onCancel) { Text(say("取消", "Cancel")) } },
     )
 }
 

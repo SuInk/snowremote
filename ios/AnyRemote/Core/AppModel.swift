@@ -101,7 +101,7 @@ final class AppModel: ObservableObject {
     /// Screen sharing and SSH found on the local network.
     @Published private(set) var foundServices: [FoundService] = []
     /// A server to open, or to fill in first (ConnectWay).
-    @Published var serverShown: SSHHost?
+    @Published var serverShown: ServerLaunch?
     @Published var serverDraft: SSHHost?
     /// iOS doesn't let the app onto the local network: computers at home go the long way round, or not at all.
     @Published private(set) var localNetworkOff = false
@@ -558,6 +558,7 @@ final class AppModel: ObservableObject {
         var err: NSError?
         let name = Self.savedLocalName
         core = MobilecoreNewCore(dir.path, name.isEmpty ? Self.defaultDeviceName : name, listener, &err)
+        core?.setSSHKeyVault(PhoneSSHKeyVault())
         listener.model = self
         Keychain.set("accountToken", nil) // the old gateway sign-in
         StreamQuality.migrateFullChroma()
@@ -1176,7 +1177,7 @@ final class AppModel: ObservableObject {
         let service = services(of: c).first { $0.way == way }
         let at = Set(eps.map(FoundService.address) + (service.map { [$0.host.lowercased()] + $0.addrs } ?? []))
         if let h = sshHosts.first(where: { $0.kind == way.rawValue && at.contains($0.addr.lowercased()) }) {
-            serverShown = h
+            serverShown = ServerLaunch(host: h)
         } else {
             serverDraft = Self.draft(way, name: c.name, addr: service?.host ?? eps.first.map(FoundService.address) ?? "", port: service?.port)
         }
@@ -1751,14 +1752,14 @@ final class AppModel: ObservableObject {
     }
 
     /// Adds or changes a server; the core's message (in Chinese) when it can't.
-    func saveSSHHost(_ h: SSHHost, saved: (SSHHost) -> Void = { _ in }) -> String? {
+    func saveServer(_ h: SSHHost, privateKey: String = "", passphrase: String = "", saved: (SSHHost) -> Void = { _ in }) -> String? {
         guard let core else { return "核心未启动" }
         let obj: [String: Any] = ["id": h.id, "name": h.name, "addr": h.addr, "port": h.port, "user": h.user, "auth": h.auth, "kind": h.kind]
         guard let data = try? JSONSerialization.data(withJSONObject: obj), let json = String(data: data, encoding: .utf8) else {
             return "保存失败"
         }
         var err: NSError?
-        let kept = core.saveSSHHost(json, error: &err)
+        let kept = core.saveSSHHost(withKey: json, privateKey: privateKey, passphrase: passphrase, error: &err)
         if let err { return err.localizedDescription }
         loadSSHHosts()
         if let k = try? JSONDecoder().decode(SSHHost.self, from: Data(kept.utf8)) { saved(k) }
@@ -3020,4 +3021,16 @@ final class AppModel: ObservableObject {
     }
 
     var deviceID: String { core?.deviceID() ?? "" }
+}
+
+private final class PhoneSSHKeyVault: NSObject, MobilecoreSSHKeyVaultProtocol {
+    func readKey(_ slot: String?) -> String {
+        guard let slot, slot.hasPrefix("ssh.private.") else { return "" }
+        return Keychain.get(slot) ?? ""
+    }
+
+    func writeKey(_ slot: String?, value: String?) -> Bool {
+        guard let slot, slot.hasPrefix("ssh.private.") else { return false }
+        return Keychain.set(slot, value, deviceOnly: true)
+    }
 }
