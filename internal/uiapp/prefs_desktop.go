@@ -171,13 +171,12 @@ func (a *App) renderConnectPrefs(c *ui.Context) {
 		rows = append(rows, a.lanFirewallRow)
 	}
 	rows = append(rows, a.turnedOffRows()...)
-	if isDesktopOS() {
-		rows = append(rows, a.notifyRow)
-	}
 	if a.localHost != nil {
 		rows = append(rows, a.addressRow)
 	}
-	prefsSection(c, tr("本机连接与权限"), func() { prefsRows(c, rows...) })
+	if len(rows) > 0 {
+		prefsSection(c, tr("本机连接与权限"), func() { prefsRows(c, rows...) })
+	}
 	a.renderPrivacyPrefs(c)
 	if mic := a.micRows(); len(mic) > 0 {
 		prefsSection(c, tr("手机麦克风"), func() { prefsRows(c, mic...) })

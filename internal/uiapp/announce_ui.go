@@ -455,6 +455,9 @@ func (a *App) openMessages() {
 
 func (a *App) renderMessages(c *ui.Context) {
 	t := c.Theme()
+	if isDesktopOS() && !a.simulateMobile {
+		prefsRows(c, a.notifyRow)
+	}
 	var list []account.AnnouncementView
 	now := time.Now().Unix()
 	for _, n := range a.announcements {
