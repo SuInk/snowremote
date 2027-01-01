@@ -222,7 +222,8 @@ func (a *App) isDeviceLocked(d sideDevice) bool {
 	if a.sideConnected(d.pc) && a.conn != nil {
 		return a.snapshot.Host.ScreenLocked
 	}
-	return a.peekLocked[d.pc.ep]
+	preview, ok := a.remotePeekAt[d.pc.ep]
+	return ok && preview.host == d.pc.id && time.Since(preview.lockedAt) < remotePeekInterval+5*time.Second
 }
 
 // deviceStatus is a device's line under its name, and its color.
@@ -332,6 +333,13 @@ func deviceSymbol(d sideDevice) (string, *ui.SVG) {
 // chooseDevice shows a device in the main area.
 func (a *App) chooseDevice(d sideDevice) {
 	a.deviceSel = d.key
+	if d.kind == devPC && !d.pc.server {
+		// Even a second click on the same row should request fresh lock state.
+		a.forgetLockPreview(d.pc)
+		if a.sideConnected(d.pc) {
+			_ = a.conn.RefreshState()
+		}
+	}
 	if d.kind == devSSH {
 		a.openSSH(d.ssh.ID)
 		return
@@ -1109,7 +1117,7 @@ func (a *App) renderLockedPreviewOverlay(
 		return
 	}
 	hostID := d.pc.id
-	loginUser := a.peekUser[d.pc.ep]
+	loginUser := a.remotePeekAt[d.pc.ep].loginUser
 	if connected {
 		hostID = firstNonEmpty(a.snapshot.Host.HostID, hostID)
 		loginUser = firstNonEmpty(a.snapshot.Host.LoginUser, loginUser)
