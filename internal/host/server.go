@@ -81,7 +81,8 @@ type Server struct {
 	bonjourStop func()
 	holdMu      sync.Mutex // windows whose size is changing, for arranging.go
 	holds       map[uint32]time.Time
-	arrangeFrom time.Time // since when the screen's windows have been put in place without a break
+	holdWake    chan struct{} // closed and replaced whenever holds changes
+	arrangeFrom time.Time     // since when the screen's windows have been put in place without a break
 
 	stats systemStats
 
@@ -103,6 +104,7 @@ type Server struct {
 
 	clientsMu    sync.Mutex
 	clients      map[*clientConn]struct{}
+	authedWake   chan struct{}        // closed and replaced when a client authenticates (under clientsMu)
 	disconnected map[string]time.Time // under clientsMu: require a fresh manual connection from these devices
 	connLog      *connLog
 
@@ -503,6 +505,8 @@ func NewServer(cfg Config) (*Server, error) {
 			EnableCompression: false, // every post-challenge frame is AEAD-encrypted (incompressible)
 		},
 		clients:     make(map[*clientConn]struct{}),
+		authedWake:  make(chan struct{}),
+		holdWake:    make(chan struct{}),
 		connLog:     newConnLog(cfg.ConfigDir),
 		origWindows: make(map[uint32]savedWindowBounds),
 	}
@@ -1200,6 +1204,13 @@ func (s *Server) watchLockStateLoop(ctx context.Context) {
 	defer tk.Stop()
 	var lastReminder time.Time
 	for {
+		if !s.hasAuthedClient() {
+			tk.Stop()
+			if !s.waitAuthed(ctx) {
+				return
+			}
+			tk.Reset(1200 * time.Millisecond)
+		}
 		attempt := false
 		select {
 		case <-ctx.Done():
@@ -1250,6 +1261,38 @@ func (s *Server) hasAuthedClient() bool {
 	return false
 }
 
+// notifyAuthedLocked wakes background watchers sleeping while no clients were authenticated.
+// Caller must hold s.clientsMu.
+func (s *Server) notifyAuthedLocked() {
+	if s.authedWake != nil {
+		close(s.authedWake)
+		s.authedWake = make(chan struct{})
+	}
+}
+
+// waitAuthed blocks until at least one client is authenticated or ctx is cancelled.
+func (s *Server) waitAuthed(ctx context.Context) bool {
+	for {
+		s.clientsMu.Lock()
+		for c := range s.clients {
+			if c.authed {
+				s.clientsMu.Unlock()
+				return true
+			}
+		}
+		ch := s.authedWake
+		s.clientsMu.Unlock()
+		if ch == nil {
+			return false
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-ch:
+		}
+	}
+}
+
 // statusEvery is how often watchAIStatusLoop looks.
 var statusEvery = 2 * time.Second
 
@@ -1271,6 +1314,13 @@ func (s *Server) watchAIStatusLoop(ctx context.Context) {
 	tk := time.NewTicker(statusEvery)
 	defer tk.Stop()
 	for {
+		if !s.hasAuthedClient() {
+			tk.Stop()
+			if !s.waitAuthed(ctx) {
+				return
+			}
+			tk.Reset(statusEvery)
+		}
 		select {
 		case <-ctx.Done():
 			return
@@ -1444,6 +1494,7 @@ type clientConn struct {
 	// Priority async writer: ctrlOut (JSON/PTY) always preempts frameOut (1-slot overwrite video)
 	ctrlOut       chan []byte
 	frameOut      chan protocol.VideoFrame
+	frameAckWake  chan struct{}          // signaled when inFlightWS drops so a parked frame goes immediately
 	h264Out       chan protocol.VideoFrame // H.264 pictures, every one in order
 	audioOut      chan protocol.VideoFrame // sound packets for the WebSocket, the oldest dropped when full
 	frameSeq      atomic.Uint32
@@ -1508,10 +1559,11 @@ func (s *Server) serveWSConn(ws *websocket.Conn, relayID string) {
 		srv:       s,
 		ws:        ws,
 		closed:    make(chan struct{}),
-		ctrlOut:   make(chan []byte, 256),
-		frameOut:  make(chan protocol.VideoFrame, 1),
-		h264Out:   make(chan protocol.VideoFrame, 64),
-		audioOut:  make(chan protocol.VideoFrame, 24),
+		ctrlOut:      make(chan []byte, 256),
+		frameOut:     make(chan protocol.VideoFrame, 1),
+		frameAckWake: make(chan struct{}, 1),
+		h264Out:      make(chan protocol.VideoFrame, 24),
+		audioOut:     make(chan protocol.VideoFrame, 24),
 		abr:       newAdaptiveController(true),
 		termUnsub: make(map[string]func()),
 		termSize:  make(map[string]func(cols, rows uint16)),
@@ -1856,6 +1908,7 @@ func (c *clientConn) performHandshake() bool {
 	c.connectedAt = time.Now()
 	c.takesFiles, c.peek = authMsg.TakesFiles, hello.Peek
 	c.authed = true
+	c.srv.notifyAuthedLocked()
 	c.srv.clientsMu.Unlock()
 	if !hello.Peek { // a device page's screen still: not a visit worth logging or telling
 		remote := c.ws.RemoteAddr().String()
@@ -1903,11 +1956,68 @@ func (s *Server) fastPublicHostInfo() protocol.HostInfo {
 	}
 }
 
+func (c *clientConn) wakeFrameWriter() {
+	if c.frameAckWake == nil {
+		return
+	}
+	select {
+	case c.frameAckWake <- struct{}{}:
+	default:
+	}
+}
+
 // asyncWriterLoop ensures control/PTY messages ALWAYS jump ahead of large video frames on slow TCP links,
 // and caps unacknowledged WebSocket video frames to maxWSInFlightFrame (zero TCP bufferbloat!).
+// Event-driven: sleeps with zero wakeups when idle, and flushes parked frames immediately on ACK.
 func (c *clientConn) asyncWriterLoop() {
-	retryTick := time.NewTicker(40 * time.Millisecond)
-	defer retryTick.Stop()
+	const stallWindow = 1200 * time.Millisecond
+	var (
+		pendingFrame *protocol.VideoFrame
+		stallTimer   *time.Timer
+		stallCh      <-chan time.Time
+	)
+	stopStall := func() {
+		if stallTimer != nil {
+			if !stallTimer.Stop() {
+				select {
+				case <-stallTimer.C:
+				default:
+				}
+			}
+			stallTimer = nil
+			stallCh = nil
+		}
+	}
+	defer stopStall()
+	armStall := func() {
+		if pendingFrame == nil && c.inFlightWS.Load() <= 0 {
+			stopStall()
+			return
+		}
+		if stallTimer != nil {
+			return
+		}
+		wait := stallWindow
+		if lastAt := c.lastWSFrameAt.Load(); lastAt > 0 {
+			if elapsed := time.Since(time.UnixMilli(lastAt)); elapsed < stallWindow {
+				wait = stallWindow - elapsed
+			} else {
+				wait = time.Millisecond
+			}
+		}
+		stallTimer = time.NewTimer(wait)
+		stallCh = stallTimer.C
+	}
+	sendWSFrame := func(vf protocol.VideoFrame) bool {
+		c.inFlightWS.Add(1)
+		c.lastWSFrameAt.Store(time.Now().UnixMilli())
+		c.noteSent(vf, wayWebSocket)
+		if c.writeRawSync(websocket.BinaryMessage, protocol.EncodeVideoFrame(vf)) != nil {
+			c.close()
+			return false
+		}
+		return true
+	}
 
 	for {
 		// Priority pass: drain control messages first
@@ -1922,6 +2032,16 @@ func (c *clientConn) asyncWriterLoop() {
 			continue
 		default:
 		}
+
+		if pendingFrame != nil && c.canSendWSFrame() {
+			vf := *pendingFrame
+			pendingFrame = nil
+			if !sendWSFrame(vf) {
+				return
+			}
+			continue
+		}
+		armStall()
 
 		select {
 		case <-c.closed:
@@ -1943,11 +2063,7 @@ func (c *clientConn) asyncWriterLoop() {
 				continue
 			}
 			ws.needKey.Store(false)
-			c.inFlightWS.Add(1)
-			c.lastWSFrameAt.Store(time.Now().UnixMilli())
-			c.noteSent(vf, wayWebSocket)
-			if c.writeRawSync(websocket.BinaryMessage, protocol.EncodeVideoFrame(vf)) != nil {
-				c.close()
+			if !sendWSFrame(vf) {
 				return
 			}
 		case vf := <-c.audioOut:
@@ -1957,24 +2073,25 @@ func (c *clientConn) asyncWriterLoop() {
 			}
 		case vf := <-c.frameOut:
 			if !c.canSendWSFrame() {
-				// Re-park latest frame if slot is still empty so retryTick sends it once ACK arrives
-				select {
-				case c.frameOut <- vf:
-				default:
-				}
+				// Keep only the newest frame locally without re-enqueuing into frameOut (avoids busy spin).
+				cp := vf
+				pendingFrame = &cp
 				continue
 			}
-			c.inFlightWS.Add(1)
-			c.lastWSFrameAt.Store(time.Now().UnixMilli())
-			c.noteSent(vf, wayWebSocket)
-			if c.writeRawSync(websocket.BinaryMessage, protocol.EncodeVideoFrame(vf)) != nil {
-				c.close()
+			pendingFrame = nil
+			if !sendWSFrame(vf) {
 				return
 			}
-		case <-retryTick.C:
+		case <-c.frameAckWake:
+			if c.inFlightWS.Load() <= 0 {
+				stopStall()
+			}
+		case <-stallCh:
+			stallTimer = nil
+			stallCh = nil
 			// Unblock stalled inFlight counter if ACKs were lost or delayed > 1.2s on extreme loss
 			lastAt := c.lastWSFrameAt.Load()
-			if c.inFlightWS.Load() > 0 && lastAt > 0 && time.Now().UnixMilli()-lastAt > 1200 {
+			if c.inFlightWS.Load() > 0 && lastAt > 0 && time.Now().UnixMilli()-lastAt >= 1200 {
 				c.inFlightWS.Store(0)
 			}
 		}
@@ -2069,6 +2186,7 @@ func (c *clientConn) dispatch(env protocol.Envelope) {
 			if cur := c.inFlightWS.Add(-1); cur < 0 {
 				c.inFlightWS.Store(0)
 			}
+			c.wakeFrameWriter()
 			if ack.FrameSeq > c.lastAckedSeq.Load() {
 				c.lastAckedSeq.Store(ack.FrameSeq)
 			}
@@ -2515,6 +2633,7 @@ func (c *clientConn) startStream(req protocol.StartWindowStreamRequest, reqID st
 	c.boost.allow(req.Boost, time.Now())
 	if !req.Add {
 		c.inFlightWS.Store(0)
+		c.wakeFrameWriter()
 	}
 
 	initOpts := platform.StreamOptions{
@@ -3026,10 +3145,14 @@ func (c *clientConn) stopOnClose() {
 func (c *clientConn) stopStream(cause error) {
 	c.srv.setPrivacy(c, false, false)
 	c.stopWindowStream(0, cause)
-	// Pictures of the streams that ended must not reach the next one's decoder.
+	// Pictures of the streams that ended must not reach the next one's decoder or stay pinned in queues.
 	for {
 		select {
 		case <-c.h264Out:
+			continue
+		case <-c.frameOut:
+			continue
+		case <-c.audioOut:
 			continue
 		default:
 		}
