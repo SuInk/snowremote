@@ -66,8 +66,15 @@ func TestDirectSignIn(t *testing.T) {
 					}
 					genesis = req.Record
 					w.WriteHeader(http.StatusOK)
+				case "POST /v1/devices/rename":
+					var req map[string]string
+					if json.NewDecoder(r.Body).Decode(&req) != nil || req["device_id"] != "studio" || (req["name"] != "Lab" && req["name"] != "Stale") {
+						t.Error("invalid rename payload")
+					}
+					w.WriteHeader(http.StatusOK)
 				case "GET /v1/me":
 					_ = out.Encode(account.Me{AccountID: "acct", DeviceID: device, DeviceStatus: account.StatusActive,
+						Devices:    []account.AccountDevice{{DeviceID: "studio", Name: "Lab"}},
 						Identities: []account.IdentitySummary{{Provider: "github"}}})
 				case "GET /v1/chain":
 					_ = out.Encode(map[string]any{"records": []devicechain.Record{genesis}})
@@ -78,6 +85,17 @@ func TestDirectSignIn(t *testing.T) {
 			}))
 			defer srv.Close()
 			st, err := s.GitHubSignIn(srv.URL, "code", "verifier")
+			if mode == "direct" {
+				if _, err := s.RenameDevice("acct", "studio", "Lab"); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := s.RenameDevice("acct", "studio", "Stale"); err == nil {
+					t.Fatal("accepted stale readback")
+				}
+				if _, err := s.RenameDevice("other", "studio", "Lab"); err == nil {
+					t.Fatal("accepted a different account")
+				}
+			}
 			mu.Lock()
 			defer mu.Unlock()
 			if exchanges != 1 || creations > 1 || (creations == 1) != (mode == "ticket") {
@@ -93,5 +111,13 @@ func TestDirectSignIn(t *testing.T) {
 				t.Fatalf("first sign-in failed: %v, account %q, provider %q", err, st.AccountID, st.Provider)
 			}
 		})
+	}
+}
+
+func TestDeviceAliases(t *testing.T) {
+	devices := []account.AccountDevice{{DeviceID: "one", Name: "Lab"}, {DeviceID: "two", Name: "Studio"}, {DeviceID: "three", Name: "Lab"}}
+	records := []devicechain.Record{{Op: devicechain.OpGenesis, DeviceID: "one", DeviceName: "Studio"}, {Op: devicechain.OpAdd, DeviceID: "two", DeviceName: "Studio"}}
+	if names := deviceAliases(devices, records); len(names) != 1 || names["one"] != "Lab" {
+		t.Fatal(names)
 	}
 }

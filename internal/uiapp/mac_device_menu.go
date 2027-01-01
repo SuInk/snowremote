@@ -85,7 +85,7 @@ func (a *App) buildDeviceMenu(c *ui.Context, m *ui.Menu, d sideDevice) {
 		a.copyMenuItems(c, m, d.name, tailnet.Current().IPs)
 	}
 	if id := orderID(d); id != "" && m.Item(tr("编辑…")).Chosen() {
-		a.computerEdit = computerNameEdit{open: true, id: id, current: d.name, draft: a.settings.ComputerAliases[id]}
+		a.computerEdit = computerNameEdit{open: true, id: id, current: d.name, draft: d.name}
 	}
 	a.groupMenu(m, orderID(d))
 	if _, ok := a.removalOf(d); ok {

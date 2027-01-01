@@ -276,7 +276,7 @@ func (a *App) sidebarComputers() (online []sideComputer) {
 		}
 	}
 	for i := range online {
-		if name := a.settings.ComputerAliases[online[i].id]; name != "" {
+		if name := a.computerAlias(online[i].id); name != "" {
 			online[i].name = name
 		}
 	}
@@ -306,7 +306,7 @@ func (a *App) sidebarComputers() (online []sideComputer) {
 		if cur > 0 && mode == sortOnline {
 			online = append([]sideComputer{online[cur]}, append(online[:cur:cur], online[cur+1:]...)...)
 		} else if cur < 0 {
-			name := firstNonEmpty(a.settings.ComputerAliases[a.snapshot.Host.HostID], a.snapshot.Host.Hostname)
+			name := firstNonEmpty(a.computerAlias(a.snapshot.Host.HostID), a.snapshot.Host.Hostname)
 			if name == "" {
 				name = a.conn.Endpoint()
 			}

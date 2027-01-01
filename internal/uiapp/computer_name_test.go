@@ -4,6 +4,8 @@ import (
 	"testing"
 	"time"
 
+	"anyremote/internal/account"
+	"anyremote/internal/accountsession"
 	"anyremote/internal/discovery"
 	"anyremote/internal/protocol"
 	"anyremote/internal/terminalmcp"
@@ -27,6 +29,9 @@ func TestEditComputerName(t *testing.T) {
 		}
 		tt.Frame()
 		tt.Advance(time.Second)
+		if a.computerEdit.draft != name {
+			t.Fatalf("draft = %q, want %q", a.computerEdit.draft, name)
+		}
 		if !tt.HasText(title) {
 			t.Fatal(tt.Texts())
 		}
@@ -73,5 +78,38 @@ func TestEditComputerName(t *testing.T) {
 	}
 	if loadUserSettings(a.configDir).ComputerAliases[id] != "" {
 		t.Fatal("alias survived removal")
+	}
+}
+
+func TestEditAccountComputerName(t *testing.T) {
+	a, tt := adminApp(t)
+	const id = "sample"
+	a.settings.AccountService = "http://127.0.0.1:1"
+	if err := a.acct.Restore(accountsession.Saved{AccountID: "acct", RefreshToken: "test", ServiceURL: a.settings.AccountService}); err != nil {
+		t.Fatal(err)
+	}
+	a.acctStatus = accountsession.Status{AccountID: "acct", DeviceStatus: account.StatusActive,
+		Devices:       []account.AccountDevice{{DeviceID: id, Name: "Office", Platform: "mac"}},
+		DeviceAliases: map[string]string{id: "Office"}}
+	a.acctFetchedAt = time.Now()
+	a.authStore.PinAuthenticatedHost(id, "test-key", "Studio")
+	a.discovered = []discovery.DiscoveredHost{{Host: protocol.HostInfo{HostID: id, Hostname: "Studio", HasGUI: true}, Endpoint: "192.0.2.11:7890"}}
+	a.page, a.deviceSel = navDevices, "all"
+	a.computerEdit = computerNameEdit{open: true, id: id, current: "Office", draft: "Office"}
+	tt.Frame()
+	tt.Advance(time.Second)
+	if !tt.HasText(tr("同步到账号")) || a.computerEdit.syncName {
+		t.Fatal(tt.Texts())
+	}
+	for _, name := range []string{"Office", "Local", "Office"} {
+		choices, _ := a.mcpChoices(terminalmcp.Access{})
+		if len(choices) != 1 || choices[0].name != name || choices[0].checked {
+			t.Fatal(choices)
+		}
+		if name == "Office" {
+			a.setComputerAlias(id, "Local")
+		} else {
+			a.setComputerAlias(id, "")
+		}
 	}
 }

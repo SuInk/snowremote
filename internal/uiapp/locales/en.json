@@ -1,4 +1,9 @@
 {
+  "账号未确认设备名称": "Device name not confirmed by the account",
+  "账号未确认新名称。可重试或仅保存到本机。": "Name not confirmed. Retry or save locally.",
+  "同步到账号": "Sync to account",
+  "正在同步设备名称…": "Syncing device name…",
+  "默认仅保存在本机。留空可清除本机名称。": "Saved locally by default. Leave blank to clear the local name.",
   "已开启但仍无效？": "Already on but not working?",
   "检查这台 Mac 的权限": "Check permissions on this Mac",
   "如果刚打开开关，请先重新启动 SnowRemote。重启会断开当前连接。": "If you just turned on access, restart SnowRemote first. This will disconnect active sessions.",

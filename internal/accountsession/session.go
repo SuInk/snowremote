@@ -46,6 +46,8 @@ type Status struct {
 	// Identities are the ways to sign in to the account (password, GitHub, Google, Apple).
 	Identities []account.IdentitySummary `json:"identities"`
 	Devices    []account.AccountDevice   `json:"devices"`
+	// DeviceAliases contains account names that differ from the signed registration.
+	DeviceAliases map[string]string `json:"-"`
 	// Name is the account's nickname (or a name its sign-ins give); NameSet when it is not a fallback.
 	Name    string `json:"name,omitempty"`
 	NameSet bool   `json:"name_set,omitempty"`
@@ -448,8 +450,34 @@ func (s *Session) status(ctx context.Context) (Status, error) {
 		if err := s.syncChain(ctx, cl, access); err != nil {
 			return Status{}, err
 		}
+		acct, recs := s.Store.AccountChain()
+		if acct == out.AccountID {
+			out.DeviceAliases = deviceAliases(out.Devices, recs)
+		}
 	}
 	return out, nil
+}
+
+func deviceAliases(devices []account.AccountDevice, records []devicechain.Record) map[string]string {
+	originals := make(map[string]string)
+	for _, r := range records {
+		switch r.Op {
+		case devicechain.OpGenesis, devicechain.OpAdd:
+			originals[r.DeviceID] = r.DeviceName
+		case devicechain.OpRemove:
+			delete(originals, r.DeviceID)
+		}
+	}
+	var names map[string]string
+	for _, d := range devices {
+		if original, ok := originals[d.DeviceID]; ok && !d.IsSelf && d.Name != "" && d.Name != original {
+			if names == nil {
+				names = make(map[string]string)
+			}
+			names[d.DeviceID] = d.Name
+		}
+	}
+	return names
 }
 
 // signedInWith is the way this device signed in, while the account still has it; not kept by an older
@@ -713,6 +741,27 @@ func (s *Session) Unlink(id string) (Status, error) {
 	return s.withAccount(func(ctx context.Context, cl *account.Client, access string) error {
 		return cl.UnlinkIdentity(ctx, access, id)
 	})
+}
+
+// RenameDevice only confirms a change once the account returns the requested name.
+func (s *Session) RenameDevice(accountID, id, name string) (Status, error) {
+	st, err := s.withAccount(func(ctx context.Context, cl *account.Client, access string) error {
+		if accountID == "" || s.cur.AccountID != accountID || id == "" || id == s.cur.DeviceID || name == "" {
+			return ErrNotSignedIn
+		}
+		return cl.RenameDevice(ctx, access, id, name)
+	})
+	if err != nil {
+		return Status{}, err
+	}
+	if st.AccountID == accountID && st.DeviceStatus == account.StatusActive {
+		for _, d := range st.Devices {
+			if d.DeviceID == id && !d.IsSelf && d.Name == name {
+				return st, nil
+			}
+		}
+	}
+	return Status{}, errors.New("账号未确认设备名称")
 }
 
 // SetName changes the account's nickname ("" clears it).
