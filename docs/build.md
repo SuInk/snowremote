@@ -14,7 +14,7 @@ make check-all    # make check + 编译 iOS 模拟器版 & Android 调试版（�
 
 ## 重试打包
 
-GitHub Actions 的 Package clients 会将各平台上传的临时包保留一天。若某个平台构建失败、排队超时或任务被取消，可在临时包到期前选择 **Re-run failed jobs**，复用同一次运行中已成功上传的包。重试只替换重新构建的平台。若包已过期或缺失，选择 **Re-run all jobs**。全部平台校验通过后才会发布。
+GitHub Actions 的 Package clients 会将各平台上传的临时包保留三天。若某个平台构建失败、排队超时或任务被取消，可在临时包到期前选择 **Re-run failed jobs**，复用同一次运行中已成功上传的包。重试只替换重新构建的平台。若包已过期或缺失，选择 **Re-run all jobs**。全部平台校验通过后才会发布。
 
 ## 正式版自动同步
 
