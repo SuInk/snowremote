@@ -17,12 +17,13 @@ const EventTailnet = "tailnet"
 // ("" while another is being added).
 type TailnetEvent struct {
 	tailnet.Status
+	NodeName string            `json:"nodeName,omitempty"`
 	Accounts []tailnet.Account `json:"accounts"`
 	Active   string            `json:"active"`
 }
 
 func (c *Core) tailnetEvent(st tailnet.Status) TailnetEvent {
-	ev := TailnetEvent{Status: st}
+	ev := TailnetEvent{Status: st, NodeName: st.NodeName()}
 	ev.Accounts, ev.Active = c.tailnets.List()
 	return ev
 }

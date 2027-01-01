@@ -24,6 +24,7 @@ struct TailnetStatus: Codable, Equatable {
     var authURL: String?
     var name: String?
     var dnsName: String?
+    var nodeName: String?
     var ips: [String]?
     var tailnet: String?
     var login: String?

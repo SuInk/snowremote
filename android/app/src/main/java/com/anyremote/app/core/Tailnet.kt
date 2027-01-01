@@ -27,6 +27,7 @@ data class TailnetStatus(
     val authURL: String? = null,
     val name: String? = null,
     val dnsName: String? = null,
+    val nodeName: String? = null,
     val ips: List<String>? = null,
     val tailnet: String? = null,
     val login: String? = null,

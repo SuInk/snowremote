@@ -229,15 +229,37 @@ struct TailnetAccountView: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.dismiss) private var dismiss
     @State private var confirming = false
-    @State private var copiedIP = ""
+    @State private var copiedValue = ""
 
-    private func copyIP(_ ip: String) {
-        guard !ip.isEmpty else { return }
-        UIPasteboard.general.string = ip
-        copiedIP = ip
+    private func copyValue(_ value: String) {
+        guard !value.isEmpty else { return }
+        UIPasteboard.general.string = value
+        copiedValue = value
         Task {
             try? await Task.sleep(for: .seconds(1.5))
-            if copiedIP == ip { copiedIP = "" }
+            if copiedValue == value { copiedValue = "" }
+        }
+    }
+
+    private func nodeRow(_ value: String, action: String) -> some View {
+        Button {
+            copyValue(value)
+        } label: {
+            HStack(spacing: 12) {
+                Text(value).font(.callout.monospaced()).multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                Image(systemName: copiedValue == value ? "checkmark" : "doc.on.doc")
+                    .foregroundStyle(copiedValue == value ? Color.green : Color.accentColor)
+            }
+            .frame(minHeight: 32)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text(action))
+        .accessibilityValue(Text(value))
+        .contextMenu {
+            Button { copyValue(value) } label: { Label(action, systemImage: "doc.on.doc") }
         }
     }
 
@@ -269,26 +291,17 @@ struct TailnetAccountView: View {
             Group {
                 Section {
                     Toggle("启用内置 \(service)", isOn: Binding(get: { model.tailnetOn }, set: { model.setTailnet(on: $0) }))
-                    if st.running, let ip = st.ips?.first {
-                        Button {
-                            copyIP(ip)
-                        } label: {
-                            LabeledContent("这台手机的地址") {
-                                HStack(spacing: 6) {
-                                    Text(ip).font(.callout.monospaced()).foregroundStyle(.secondary)
-                                    if copiedIP == ip {
-                                        Image(systemName: "checkmark").font(.caption.weight(.semibold)).foregroundStyle(.green)
-                                    }
-                                }
-                            }
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .contextMenu {
-                            Button { copyIP(ip) } label: {
-                                Label("复制 \(ip)", systemImage: "doc.on.doc")
-                            }
-                        }
+                }
+                let node = st.nodeName ?? ""
+                let ip = st.ips?.first ?? ""
+                if model.tailnetOn && st.running && (!node.isEmpty || !ip.isEmpty) {
+                    Section {
+                        if !node.isEmpty { nodeRow(node, action: say("复制节点名称", "Copy node name")) }
+                        if !ip.isEmpty { nodeRow(ip, action: say("复制 IP", "Copy IP")) }
+                    } header: {
+                        Text(say("本机节点", "This device"))
+                    } footer: {
+                        Text(say("在 \(service) 管理后台用名称或 IP 查找本机。", "Find this device by name or IP in the \(service) admin console."))
                     }
                 }
                 if st.running, !st.onlinePeers.isEmpty {
@@ -296,7 +309,7 @@ struct TailnetAccountView: View {
                         ForEach(st.onlinePeers) { p in
                             let ip = p.ips.first ?? ""
                             Button {
-                                copyIP(ip)
+                                copyValue(ip)
                             } label: {
                                 LabeledContent {
                                     Text(pathText(p))
@@ -304,7 +317,7 @@ struct TailnetAccountView: View {
                                     Text(p.name)
                                     HStack(spacing: 5) {
                                         Text(ip).font(.footnote.monospaced())
-                                        if !ip.isEmpty && copiedIP == ip {
+                                        if !ip.isEmpty && copiedValue == ip {
                                             Image(systemName: "checkmark").font(.caption2.weight(.semibold)).foregroundStyle(.green)
                                         }
                                     }
@@ -314,7 +327,7 @@ struct TailnetAccountView: View {
                             .buttonStyle(.plain)
                             .contextMenu {
                                 if !ip.isEmpty {
-                                    Button { copyIP(ip) } label: {
+                                    Button { copyValue(ip) } label: {
                                         Label("复制 \(ip)", systemImage: "doc.on.doc")
                                     }
                                 }

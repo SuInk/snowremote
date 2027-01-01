@@ -96,6 +96,18 @@ type Status struct {
 	dir string // whose node said this (Config.Dir)
 }
 
+// NodeName is the control server's machine name, including any rename or
+// conflict suffix. The local hostname is only a fallback without a DNS name.
+func (s Status) NodeName() string {
+	if s.State != StateRunning {
+		return ""
+	}
+	if label, _, _ := strings.Cut(s.DNSName, "."); label != "" {
+		return label
+	}
+	return s.Name
+}
+
 type node struct {
 	mu       sync.Mutex
 	cfg      Config

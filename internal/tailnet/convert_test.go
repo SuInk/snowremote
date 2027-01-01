@@ -24,3 +24,21 @@ func TestConvertLeavesOutPeersWithoutAddress(t *testing.T) {
 		t.Fatalf("null in %s", b)
 	}
 }
+
+func TestNodeName(t *testing.T) {
+	for _, tc := range []struct {
+		state, dns, want string
+	}{
+		{"Running", "neko-2.example.ts.net.", "neko-2"},
+		{"Running", "office", "office"},
+		{"Running", "", "snowremote-neko-a3f821"},
+		{"NeedsLogin", "previous.example.ts.net.", ""},
+	} {
+		st := convert(&ipnstate.Status{BackendState: tc.state, Self: &ipnstate.PeerStatus{
+			HostName: "snowremote-neko-a3f821", DNSName: tc.dns,
+		}})
+		if got := st.NodeName(); got != tc.want {
+			t.Errorf("%s %q: got %q, want %q", tc.state, tc.dns, got, tc.want)
+		}
+	}
+}

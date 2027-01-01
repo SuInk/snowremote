@@ -25,6 +25,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Error
+import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.VpnLock
@@ -245,11 +246,11 @@ internal fun TailnetAccountPage(model: AppModel, close: () -> Unit) {
     val service = a?.service ?: "Tailscale"
     var confirming by remember { mutableStateOf(false) }
     val ctx = LocalContext.current
-    val copyIP: (String) -> Unit = { ip ->
-        if (ip.isNotEmpty()) {
-            val cm = ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-            cm.setPrimaryClip(android.content.ClipData.newPlainText("IP", ip))
-            android.widget.Toast.makeText(ctx, "已复制 $ip", android.widget.Toast.LENGTH_SHORT).show()
+    fun copyValue(value: String, label: String) {
+        val cm = ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+        cm.setPrimaryClip(android.content.ClipData.newPlainText(label, value))
+        if (android.os.Build.VERSION.SDK_INT < 33) {
+            android.widget.Toast.makeText(ctx, say("已复制 $value", "Copied $value"), android.widget.Toast.LENGTH_SHORT).show()
         }
     }
     LaunchedEffect(a == null) { if (a == null) close() } // signed out, here or by the server
@@ -269,11 +270,21 @@ internal fun TailnetAccountPage(model: AppModel, close: () -> Unit) {
             item {
                 Group("") {
                     SwitchRow("使用 $service", null, tn.on) { tn.turn(it) }
-                    st.ips?.firstOrNull()?.takeIf { st.running }?.let { ip ->
-                        Divider()
-                        Row2("这台手机的地址", ip) { copyIP(ip) }
+                }
+            }
+            val node = st.nodeName.orEmpty()
+            val address = st.ips?.firstOrNull().orEmpty()
+            if (tn.on && st.running && (node.isNotEmpty() || address.isNotEmpty())) item {
+                Group(say("本机节点", "This device"), bottom = 6.dp) {
+                    if (node.isNotEmpty()) {
+                        NodeValueRow(node, say("复制节点名称", "Copy node name")) { copyValue(node, service) }
+                    }
+                    if (address.isNotEmpty()) {
+                        if (node.isNotEmpty()) Divider()
+                        NodeValueRow(address, say("复制 IP", "Copy IP")) { copyValue(address, "IP") }
                     }
                 }
+                Note(say("在 $service 管理后台用名称或 IP 查找本机。", "Find this device by name or IP in the $service admin console."))
             }
             if (st.running && st.onlinePeers.isNotEmpty()) item {
                 Group("在线的设备") {
@@ -284,7 +295,7 @@ internal fun TailnetAccountPage(model: AppModel, close: () -> Unit) {
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable(enabled = ip.isNotEmpty()) { copyIP(ip) }
+                                .clickable(enabled = ip.isNotEmpty()) { copyValue(ip, "IP") }
                                 .padding(horizontal = 16.dp, vertical = 10.dp),
                         ) {
                             Column(Modifier.weight(1f)) {
@@ -308,6 +319,19 @@ internal fun TailnetAccountPage(model: AppModel, close: () -> Unit) {
         confirmButton = { TextButton(onClick = { confirming = false; tn.signOut(); close() }) { Text("退出", color = MaterialTheme.colorScheme.error) } },
         dismissButton = { TextButton(onClick = { confirming = false }) { Text("取消") } },
     )
+}
+
+@Composable
+private fun NodeValueRow(value: String, action: String, copy: () -> Unit) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth().clickable(onClickLabel = action, role = Role.Button, onClick = copy)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+    ) {
+        Text(value, modifier = Modifier.weight(1f))
+        Spacer(Modifier.width(12.dp))
+        Icon(Icons.Outlined.ContentCopy, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
+    }
 }
 
 private fun pathText(p: TailnetStatus.Peer): String = when (p.path) {
