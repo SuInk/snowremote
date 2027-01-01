@@ -1584,6 +1584,7 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 			return clientconn.Callbacks{
 				OnSnapshot: func(s protocol.StateSnapshot) {
 					post(func() {
+						a.pruneThumbnails(s, a.stillJPEG)
 						if a.splitParent != nil {
 							wasLocked := a.snapshot.Host.ScreenLocked
 							a.snapshot = s
@@ -1655,7 +1656,7 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 						}
 					}
 				},
-				OnThumbnail: a.onThumbnail,
+				OnThumbnail: func(th protocol.WindowThumbnail) { a.onThumbnail(th, post) },
 				OnAppIcon: func(ic protocol.AppIcon) {
 					post(func() {
 						a.onViewerIcon(ic)
@@ -1745,6 +1746,7 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 							return
 						}
 						a.keepRecordsNow()
+						a.clearSessionThumbnails()
 						a.trail.Lost(a.snapshot.Host.HostID, a.desiredEndpoint, err)
 						if a.win != nil {
 							time.AfterFunc(connectStuck, func() { post(func() {}) })
@@ -1891,10 +1893,22 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 
 			a.syncStreamCodec(cli)
 			a.forgetLockPreview(sideComputer{id: snap.Host.HostID, ep: cli.Endpoint()})
+			a.clearSessionThumbnails()
 			a.conn = cli
 			a.rttMs, a.rttHistory = 0, nil // the last computer's
 			cli.SetPrivacy(a.settings.PrivacyCurtain)
 			a.snapshot = snap
+			if reuse {
+				// The retained connection suppresses unchanged thumbnails.
+				if saved := a.lastWindows[snap.Host.HostID]; saved != nil {
+					a.stillHost = snap.Host.HostID
+					a.stillJPEG = make(map[uint32][]byte, len(saved.Windows))
+					for _, w := range saved.Windows {
+						a.stillJPEG[w.ID] = w.Still
+					}
+					a.pruneThumbnails(snap, a.stillJPEG)
+				}
+			}
 			if a.splitParent != nil {
 				a.reconnecting = false
 				a.reconnectAttempt = 0
@@ -2370,6 +2384,7 @@ func (a *App) endRemote(keep bool) {
 	a.askingCode = ""
 	a.reconnectSeq++
 	a.keepRecordsNow()
+	a.clearSessionThumbnails()
 	a.closeActiveTermWidget()
 	a.releaseDesktopInput()
 	if a.conn != nil {
@@ -2383,7 +2398,7 @@ func (a *App) endRemote(keep bool) {
 	}
 	a.activeWindow = nil
 	a.popupCandidate = nil
-	a.streamBitmap = nil
+	a.streamBitmap, a.streamFrame = nil, nil
 	a.rtcConnected = false
 	a.mode = modeBrowser
 	a.viewerTabs, a.viewerStills, a.viewerTab = nil, nil, 0
@@ -2402,7 +2417,7 @@ func (a *App) openWindowStream(win protocol.WindowInfo) {
 	a.refreshPermissionsUI()
 	cp := win
 	a.activeWindow = &cp
-	a.streamBitmap = nil
+	a.streamBitmap, a.streamFrame = nil, nil
 	a.resetVideoQueue()
 	a.streamPermBlocked = false
 	a.errorBanner = ""
@@ -2454,7 +2469,7 @@ func (a *App) leaveStreamToBrowser() {
 			_ = a.conn.StopWindowStream()
 		}
 		a.activeWindow = nil
-		a.streamBitmap = nil
+		a.streamBitmap, a.streamFrame = nil, nil
 		if !a.viewer { // the next picture opened starts with its own tab
 			a.viewerTabs, a.viewerTab, a.viewerStills = nil, 0, nil
 		}

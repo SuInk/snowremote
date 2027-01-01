@@ -73,12 +73,13 @@ func (a *App) previewOf(pc sideComputer) *ui.Bitmap {
 		// The screen is kept by the address in use, and pc may list another one of the computer's first.
 		ep, host = a.conn.Endpoint(), firstNonEmpty(a.snapshot.Host.HostID, host)
 	}
-	screen := a.screenPeekFor(ep)
-	if connected && !a.snapshot.Host.ScreenLocked && screen != nil {
-		return screen
+	if connected && !a.snapshot.Host.ScreenLocked {
+		if screen := a.screenPeekFor(ep); screen != nil {
+			return screen
+		}
 	}
 	if wall := a.wallpaperOf(host); wall != nil {
 		return wall
 	}
-	return screen
+	return a.screenPeekFor(ep)
 }

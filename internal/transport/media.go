@@ -60,7 +60,7 @@ type mediaPkt struct {
 
 type mediaSent struct {
 	seq  uint32
-	p    *mediaPkt
+	p    *mediaPkt // only while open; the retry queue owns any retransmission
 	at   time.Time
 	open bool // neither reported nor given up
 }
@@ -367,6 +367,7 @@ func (s *mediaSender) overdue(now time.Time) {
 			}
 			e.open = false
 			s.resend(e.p, now)
+			e.p = nil
 		}
 		s.low++
 	}
@@ -448,6 +449,7 @@ func (s *mediaSender) onReport(r []byte) {
 			s.lossN++
 			s.toldN++
 			s.ackBytes += len(e.p.body)
+			e.p = nil
 		} else if back >= 3 || now.Sub(e.at) > s.rtt+15*time.Millisecond {
 			e.open = false
 			s.lossN++
@@ -455,6 +457,7 @@ func (s *mediaSender) onReport(r []byte) {
 			s.toldN++
 			s.toldLost++
 			s.resend(e.p, now)
+			e.p = nil
 		}
 	}
 	for s.low != s.seq+1 && (s.ring[s.low%mediaRing].seq != s.low || !s.ring[s.low%mediaRing].open) {

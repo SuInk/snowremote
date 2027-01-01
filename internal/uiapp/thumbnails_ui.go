@@ -53,28 +53,73 @@ type thumbState struct {
 	thumbSeen    map[uint32]bool // windows the last batch covered
 }
 
+// Window IDs belong to one connection. Keep saved device previews separately.
+func (a *App) clearSessionThumbnails() {
+	a.thumbs, a.thumbSeen, a.stillJPEG = nil, nil, nil
+	a.thumbAt, a.peekAt, a.peekWidth = time.Time{}, time.Time{}, 0
+}
+
+// Drop closed windows even when the windows page isn't being rendered.
+// Removing their request markers also rejects late replies.
+func (t *thumbState) pruneThumbnails(s protocol.StateSnapshot, stills map[uint32][]byte) {
+	if len(t.thumbs)+len(t.thumbSeen)+len(stills) == 0 {
+		return
+	}
+	// A minimized window only needs its compressed still. An unchanged
+	// picture will not be sent twice by a host on the same connection.
+	live := make(map[uint32]bool, len(t.thumbSeen))
+	for _, app := range s.Apps {
+		for _, w := range app.Windows {
+			live[w.WindowID] = !w.Minimized || stills[w.WindowID] == nil
+		}
+	}
+	for _, d := range s.Displays {
+		live[d.DisplayID] = true
+	}
+	for id := range t.thumbs {
+		if !live[id] {
+			delete(t.thumbs, id)
+		}
+	}
+	for id := range t.thumbSeen {
+		if !live[id] {
+			delete(t.thumbSeen, id)
+		}
+	}
+	for id := range stills {
+		if _, present := live[id]; !present {
+			delete(stills, id)
+		}
+	}
+}
+
 // onThumbnail decodes a still off the UI thread and stores it.
-func (a *App) onThumbnail(th protocol.WindowThumbnail) {
+func (a *App) onThumbnail(th protocol.WindowThumbnail, post func(func())) {
 	img, err := jpeg.Decode(bytes.NewReader(th.JPEG))
 	if err != nil {
 		return
 	}
 	bmp := ui.NewBitmap(img)
-	a.runUI(func() {
-		if a.thumbs == nil {
-			a.thumbs = map[uint32]*ui.Bitmap{}
-		}
-		a.thumbs[th.WindowID] = bmp
-		if !protocol.IsDisplayStream(th.WindowID) {
-			a.noteStill(th.WindowID, th.JPEG, bmp, false)
-		}
+	post(func() {
 		if th.WindowID == protocol.WallpaperStillID {
 			if a.conn != nil {
 				a.keepWallpaper(a.snapshot.Host.HostID, th.JPEG, bmp)
 			}
 			return
 		}
-		if protocol.IsDisplayStream(th.WindowID) && a.conn != nil {
+		if !protocol.IsDisplayStream(th.WindowID) {
+			if !a.thumbSeen[th.WindowID] {
+				return
+			}
+			a.noteStill(th.WindowID, th.JPEG, bmp, false)
+		} else if a.conn == nil {
+			return
+		}
+		if a.thumbs == nil {
+			a.thumbs = map[uint32]*ui.Bitmap{}
+		}
+		a.thumbs[th.WindowID] = bmp
+		if protocol.IsDisplayStream(th.WindowID) {
 			if a.screenPeek == nil {
 				a.screenPeek = map[string]*ui.Bitmap{}
 			}
@@ -310,6 +355,27 @@ func (a *App) peekPixels(w, h, aspect float32) int {
 	return min(max(px, peekMinWidth), peekMaxWidth)
 }
 
+// restoreThumbnail decodes a minimized or parked window off the UI thread.
+// A fresh reply always wins, even if it arrives during the decode.
+func (a *App) restoreThumbnail(id uint32, data []byte) {
+	seq := a.reconnectSeq
+	go func() {
+		bmp, err := ui.DecodeBitmap(data)
+		if err != nil {
+			return
+		}
+		a.runUI(func() {
+			if a.reconnectSeq != seq || !a.thumbSeen[id] || a.thumbs[id] != nil {
+				return
+			}
+			if a.thumbs == nil {
+				a.thumbs = map[uint32]*ui.Bitmap{}
+			}
+			a.thumbs[id] = bmp
+		})
+	}()
+}
+
 // maybeRequestThumbnails asks for stills of the open windows when they are due. It is called while the
 // windows page renders, so it costs nothing on other pages.
 func (a *App) maybeRequestThumbnails() {
@@ -336,6 +402,9 @@ func (a *App) maybeRequestThumbnails() {
 	a.thumbSeen = make(map[uint32]bool, len(ids))
 	for _, id := range ids {
 		a.thumbSeen[id] = true
+		if a.thumbs[id] == nil && a.stillJPEG[id] != nil {
+			a.restoreThumbnail(id, a.stillJPEG[id])
+		}
 	}
 	_ = a.conn.GetThumbnails(ids, thumbMaxWidth)
 	// Come back when the next refresh is due, even if nothing else redraws the page.
