@@ -213,7 +213,7 @@ fun SettingsScreen(model: AppModel) {
             item {
                 val up = model.updater
                 Group("") {
-                    Row2("版本", "${appVersion()}（安卓版）")
+                    Row2("版本", appVersion())
                     Divider()
                     Row2(
                         "检查更新",

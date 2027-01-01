@@ -84,6 +84,10 @@ class VoiceController(
     private val scope: CoroutineScope,
 ) {
     sealed interface Target {
+        fun acceptsAudio() = this is Agent && session.voice == "audio"
+
+        fun buttonLabel() = if (acceptsAudio()) say("录音", "Record") else say("听写", "Dictate")
+
         data class Agent(val session: TermSession) : Target
         data object Ssh : Target
         data object Draft : Target // local review only
@@ -124,7 +128,18 @@ class VoiceController(
     fun currentLevel(): Float =
         recorder?.let { r -> runCatching { r.maxAmplitude / 12000f }.getOrDefault(0f).coerceIn(0f, 1f) } ?: level
 
+    internal fun canUseVoice(target: Target) = target.acceptsAudio() || canDictate
+
     val isIdle: Boolean get() = phase is Phase.Idle
+
+    var canDictate by mutableStateOf(false)
+        private set
+
+    // A phone may only offer the full-screen recognizer. Permission is requested on tap.
+    internal fun refreshDictation() {
+        canDictate = SpeechRecognizer.isRecognitionAvailable(context) ||
+            Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).resolveActivity(context.packageManager) != null
+    }
 
     fun hasMicPermission(): Boolean =
         ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
@@ -141,8 +156,7 @@ class VoiceController(
         level = 0f
         waitingFinal = false
 
-        val wantsRawAudio = target is Target.Agent && target.session.voice == "audio"
-        if (wantsRawAudio) {
+        if (target.acceptsAudio()) {
             return startAudioRecorder()
         }
         if (!SpeechRecognizer.isRecognitionAvailable(context)) {
@@ -515,6 +529,7 @@ fun rememberVoiceController(): VoiceController {
     DisposableEffect(vc) {
         onDispose { vc.cancel() }
     }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vc.refreshDictation() }
     // The microphone never stays on behind another app.
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { vc.cancelRecording() }
     return vc
@@ -555,7 +570,7 @@ fun VoiceBar(
     }
 
     val p = voice.phase
-    if (p is VoiceController.Phase.Idle && !showIdleButton) return
+    if (p is VoiceController.Phase.Idle && (!showIdleButton || !voice.canUseVoice(target))) return
 
     val toWindowTypeOnly = target is VoiceController.Target.Window && !target.submit
     val toggleAppId = (target as? VoiceController.Target.Window)?.toggleAppId
@@ -577,7 +592,7 @@ fun VoiceBar(
         when (p) {
             is VoiceController.Phase.Idle -> TextButton({ requestAndStart() }, Modifier.fillMaxWidth()) {
                 Icon(Icons.Filled.Mic, null, Modifier.size(18.dp))
-                Text("听写", Modifier.padding(start = 8.dp))
+                Text(target.buttonLabel(), Modifier.padding(start = 8.dp))
             }
 
             is VoiceController.Phase.Recording -> {

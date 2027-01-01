@@ -425,7 +425,7 @@ fun ComputerList(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f).clickable { model.updater.openDialog() }.padding(16.dp)) {
                                 Text("SnowRemote ${release.version}", fontWeight = FontWeight.SemiBold)
-                                Text(if (model.updater.websiteOnly) "包名不同，请前往官网下载" else "查看更新说明", style = MaterialTheme.typography.bodySmall)
+                                Text(if (model.updater.websiteOnly) say("已全新升级到 SnowRemote，请前往官网下载。", "Get the new SnowRemote from our website.") else say("查看更新说明", "Release notes"), style = MaterialTheme.typography.bodySmall)
                             }
                             TextButton(onClick = { model.updater.skipCurrent() }) { Text("跳过此版本") }
                         }
@@ -1112,7 +1112,7 @@ private fun DownloadLink(target: ConnectFailure.Download) {
     val context = LocalContext.current
     val label = when (target) {
         ConnectFailure.Download.DESKTOP -> say("前往官网下载电脑端", "Download the desktop app")
-        ConnectFailure.Download.ANDROID -> say("前往官网下载安卓版", "Download for Android")
+        ConnectFailure.Download.ANDROID -> say("前往官网下载", "Visit the download page")
     }
     TextButton(onClick = {
         try {

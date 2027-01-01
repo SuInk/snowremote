@@ -143,7 +143,7 @@ fun RemoteTerminalScreen(model: AppModel, t: RemoteTerminal) {
     // 听写, to the agent in it.
     val voice = rememberVoiceController()
     val voiceTarget = VoiceController.Target.Agent(live)
-    val canSpeak = t.phase == RemoteTerminal.Phase.OPEN && live.running && live.voice.isNotEmpty()
+    val canSpeak = t.phase == RemoteTerminal.Phase.OPEN && live.running && live.voice.isNotEmpty() && voice.canUseVoice(voiceTarget)
     DisposableEffect(s.sessionId) { onDispose { voice.cancel() } } // what was said was for that terminal
     val recognizer = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
         val words = if (res.resultCode == Activity.RESULT_OK) {
@@ -227,7 +227,7 @@ fun RemoteTerminalScreen(model: AppModel, t: RemoteTerminal) {
                 } else {
                     TerminalKeyBar(t.terminal) {
                         if (typing) {
-                            if (canSpeak) IconButton(onClick = ::speak) { Icon(Icons.Filled.Mic, "听写") }
+                            if (canSpeak) IconButton(onClick = ::speak) { Icon(Icons.Filled.Mic, voiceTarget.buttonLabel()) }
                             IconButton(onClick = { t.terminal.hideKeyboard() }) { Icon(Icons.Outlined.KeyboardHide, "收起键盘") }
                         }
                     }
@@ -236,7 +236,7 @@ fun RemoteTerminalScreen(model: AppModel, t: RemoteTerminal) {
                         BarButton(Icons.Outlined.GridView, "切换", on = panel == Open.TERMINALS) {
                             panel = if (panel == Open.TERMINALS) null else Open.TERMINALS
                         }
-                        if (canSpeak) BarButton(Icons.Filled.Mic, "听写") { speak() }
+                        if (canSpeak) BarButton(Icons.Filled.Mic, voiceTarget.buttonLabel()) { speak() }
                         BarButton(Icons.Outlined.TouchApp, "操作", on = panel == Open.ACTIONS) {
                             panel = if (panel == Open.ACTIONS) null else Open.ACTIONS
                         }

@@ -343,7 +343,7 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
         StreamBarItem.SKYDIVE -> false
         StreamBarItem.MICROPHONE -> hostInfo.canShareMic(model.connection.connected, voice.isIdle, LiveMicrophone.active)
         // One use of the microphone at a time.
-        StreamBarItem.VOICE -> !LiveMicrophone.active && (model.snapshot?.host?.windowVoice == true || (!isDesktop && activeApp?.effectiveWindowVoice?.isNotEmpty() == true))
+        StreamBarItem.VOICE -> voice.canDictate && !LiveMicrophone.active && (model.snapshot?.host?.windowVoice == true || (!isDesktop && activeApp?.effectiveWindowVoice?.isNotEmpty() == true))
         else -> true
     }
     val shownItems = bar.order.filter { useful(it) && (it !in bar.hidden || (it == StreamBarItem.KEYBOARD && typing)) }

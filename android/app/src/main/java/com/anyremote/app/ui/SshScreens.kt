@@ -537,7 +537,7 @@ fun SshTerminalScreen(model: AppModel, s: SshSession) {
                 Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             if (s.phase == SshSession.Phase.CONNECTED) {
-                IconButton(onClick = {
+                if (voice.canDictate) IconButton(onClick = {
                     if (voice.hasMicPermission()) {
                         if (!voice.start(VoiceController.Target.Ssh)) {
                             runCatching { sshSpeechLauncher.launch(VoiceController.recognizerIntent(context)) }
@@ -546,7 +546,7 @@ fun SshTerminalScreen(model: AppModel, s: SshSession) {
                         sshMicPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
                     }
                 }) {
-                    Icon(Icons.Filled.Mic, "听写")
+                    Icon(Icons.Filled.Mic, say("听写", "Dictate"))
                 }
                 Box(Modifier.size(7.dp).background(Color(0xFF30D158), RoundedCornerShape(50)))
             }
