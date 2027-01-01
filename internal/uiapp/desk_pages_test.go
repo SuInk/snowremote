@@ -360,6 +360,16 @@ func TestSidebarPreviouslyConnectedComputer(t *testing.T) {
 	a.settings.LastUsed = map[string]int64{id: time.Now().Add(-2 * time.Hour).Unix()}
 	tt := ui.NewTester(a.renderSidebarDevices, 265, 600)
 	defer english.Store(english.Load())
+	setShownLanguage("zh")
+	tt.Frame()
+	tt.Frame()
+	if tt.HasText("Studio") || !tt.HasText("离线的电脑（1 台）") {
+		t.Fatal(tt.Texts())
+	}
+	if err := tt.Click("离线的电脑（1 台）"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
 	for lang, status := range map[string]string{"zh": "离线 · 2 小时前", "en": "Offline · 2 hr ago"} {
 		setShownLanguage(lang)
 		tt.Frame()
@@ -393,7 +403,7 @@ func TestSidebarAllKnownComputers(t *testing.T) {
 		{ID: "relay", Name: "Android Lab", Host: true},
 		{ID: "tablet", Name: "Study", Platform: "iPadOS"},
 	}
-	for id, name := range map[string]string{"paired": "Studio", "phone": "Test iPhone", "tablet": "Study"} {
+	for id, name := range map[string]string{"paired": "Studio", "emulator": "sdk_gphone64_arm64", "phone": "Test iPhone", "tablet": "Study"} {
 		if err := a.authStore.TrustApproved(id, name, "test-"+id); err != nil {
 			t.Fatal(err)
 		}
@@ -405,8 +415,8 @@ func TestSidebarAllKnownComputers(t *testing.T) {
 		{Host: protocol.HostInfo{HostID: "server", Hostname: "Build"}, Source: "tailscale", Endpoint: "192.0.2.2:7890"},
 	}
 	want := map[string]deviceKind{
-		"lan": devPC, "server": devPC, "group": devOffline, "relay": devOffline,
-		"paired": devOffline, "history": devOffline, "sleeping": devOffline,
+		"lan": devPC, "server": devPC, "relay": devOffline,
+		"sleeping": devOffline,
 	}
 	for _, section := range a.computerSections() {
 		for _, row := range section.rows {
