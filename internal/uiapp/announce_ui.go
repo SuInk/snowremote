@@ -295,7 +295,13 @@ func (a *App) messageScope() string {
 			identity = "user." + sv.AccountID
 		}
 	}
-	return a.accountService() + "\x00" + identity
+	// The scope is hashed into the filename. Keep the original namespace so
+	// an upgrade can still retrieve replies to feedback sent before migration.
+	service := a.accountService()
+	if service == account.DefaultService {
+		service = account.LegacyService
+	}
+	return service + "\x00" + identity
 }
 
 func (a *App) inboxToken(create bool) (string, error) {

@@ -17,7 +17,7 @@ import (
 
 const maxGroupSize = 64
 const Path = "/v1/group/"
-const DefaultService = "https://anyremote.0oq.net"
+const DefaultService = "https://snowremote.com"
 
 // Group addresses are routing labels. Keep recognizing labels saved before the port change.
 var suffix = ".group.invalid:" + strconv.Itoa(protocol.DefaultPort)

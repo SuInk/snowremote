@@ -7,7 +7,7 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import mobilecore.Core
 
-const val ACCOUNT_SERVICE = "https://anyremote.0oq.net"
+const val ACCOUNT_SERVICE = "https://snowremote.com"
 
 @Serializable
 data class GroupDevice(

@@ -280,3 +280,20 @@ func TestAccountRowOffersSignInOnTailscale(t *testing.T) {
 		t.Fatal("登录… opened nothing")
 	}
 }
+
+func TestAccountServiceMigration(t *testing.T) {
+	a := &App{}
+	for _, service := range []string{"", account.LegacyService, account.DefaultService} {
+		a.settings.AccountService = service
+		if a.accountService() != "https://snowremote.com" || a.legalSite() != a.accountService() {
+			t.Errorf("official service %q did not migrate", service)
+		}
+		if a.messageScope() != "https://anyremote.0oq.net\x00guest" {
+			t.Fatal("lost access to the original feedback inbox")
+		}
+	}
+	a.settings.AccountService = "https://self.example.org"
+	if a.accountService() != a.settings.AccountService || a.messageScope() != a.settings.AccountService+"\x00guest" {
+		t.Fatal("custom service must retain its separate inbox")
+	}
+}

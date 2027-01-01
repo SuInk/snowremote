@@ -72,11 +72,11 @@ SnowRemote 是一款跨平台遠端桌面與終端工具。只看單一應用視
 - **macOS（被控必看）**：開啟 `.dmg` 拖入「應用程式」後，若這台 Mac 需要**被手機或其他電腦控制**，首次開啟請依提示在 **系統設定 › 隱私權與安全性** 開啟 **螢幕錄製** 與 **輔助使用**。
   - 也可在終端一鍵安裝到 `/Applications`：
     ```sh
-    curl -fsSL https://dl.0oq.net/anyremote/latest/install.sh | sh
+    curl -fsSL https://dl.snowremote.com/anyremote/latest/install.sh | sh
     ```
 - **Windows**：雙擊 `setup.exe` 安裝（首次跳出防火牆視窗請勾選允許），或在 PowerShell 一鍵靜默安裝：
   ```powershell
-  irm https://dl.0oq.net/anyremote/latest/install.ps1 | iex
+  irm https://dl.snowremote.com/anyremote/latest/install.ps1 | iex
   ```
 - **Linux 桌面版**：
   ```sh
@@ -87,7 +87,7 @@ SnowRemote 是一款跨平台遠端桌面與終端工具。只看單一應用視
   sudo dnf install ./snowremote-*.x86_64.rpm     # ARM64 用 ./snowremote-*.aarch64.rpm
 
   # 或免 root 一鍵安裝至目前使用者目錄 (~/.local/snowremote.app)
-  curl -fsSL https://dl.0oq.net/anyremote/latest/install.sh | sh
+  curl -fsSL https://dl.snowremote.com/anyremote/latest/install.sh | sh
   ```
   *註：Linux 遠端畫面與鍵鼠擷取目前支援 **X11（Xorg）** 工作階段；Wayland 工作階段下仍可正常使用持久化終端與檔案互傳。*
 - **iPhone / iPad（`.ipa` 側載）**：下載 [`.ipa`](https://snowremote.com/download/ios-ipa) 後，可用 [AltStore](https://altstore.io/)、[SideStore](https://sidestore.io/) 或 [Sideloadly](https://sideloadly.io/)（免費 Apple ID 即可自簽安裝）安裝；若有安裝 Xcode 的 Mac，也可插線在專案根目錄執行 `make install-iphone` 直接編譯安裝。
@@ -100,7 +100,7 @@ SnowRemote 是一款跨平台遠端桌面與終端工具。只看單一應用視
 
 ```sh
 # 1. 一鍵下載並註冊啟動 systemd 使用者服務
-curl -fsSL https://dl.0oq.net/anyremote/latest/install-linux-host.sh | sh
+curl -fsSL https://snowremote.com/install-linux-host.sh | sh
 
 # 2. 讓服務在退出 SSH 後與重新開機時維持背景常駐（建議）
 sudo loginctl enable-linger "$USER"
@@ -110,13 +110,13 @@ journalctl --user -u snowremoted -n 30 -f
 ```
 
 - **首次授權手機接入**：手機點選這台伺服器連線時會顯示核對碼，在伺服器終端執行 `snowremoted allow <核對碼>` 即可放行（之後依裝置金鑰自動信任）。
-- **可選虛擬桌面 / 解除安裝**：無螢幕伺服器如需執行 X11 圖形程式，請先安裝 `xvfb` 再加上 `--xvfb`（`curl -fsSL https://dl.0oq.net/anyremote/latest/install-linux-host.sh | sh -s -- --xvfb`）；解除安裝請執行 `curl -fsSL https://dl.0oq.net/anyremote/latest/install-linux-host.sh | sh -s -- --uninstall`。
+- **可選虛擬桌面 / 解除安裝**：無螢幕伺服器如需執行 X11 圖形程式，請先安裝 `xvfb` 再加上 `--xvfb`（`curl -fsSL https://snowremote.com/install-linux-host.sh | sh -s -- --xvfb`）；解除安裝請執行 `curl -fsSL https://snowremote.com/install-linux-host.sh | sh -s -- --uninstall`。
 
 **Windows 伺服器 / 常駐被控端（PowerShell，`x64` / `ARM64`）**
 
 ```powershell
 # 一鍵下載並註冊登入時啟動的工作排程（系統管理員 PowerShell 下會自動放行防火牆連接埠）
-irm https://dl.0oq.net/anyremote/latest/install-windows-host.ps1 | iex
+irm https://snowremote.com/install-windows-host.ps1 | iex
 ```
 
 ## 支援的平台

@@ -1,0 +1,55 @@
+name: Linux desktop smoke test
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - mygo.json
+      - .github/workflows/linux-smoke.yml
+      - scripts/test-linux-desktop.sh
+
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version-file: go.mod
+      - name: Build native packages without signing keys
+        run: |
+          arch="$(dpkg --print-architecture)"
+          GOFLAGS="-tags=$(cat scripts/go-build-tags.txt)" CGO_ENABLED=0 \
+            go run github.com/egoist/mygo/cmd/mygo@v0.10.0 build \
+              -platform "linux/$arch" -skip-notarize -o ./dist
+      - name: Install 1.0.0 and upgrade on a fresh runner
+        run: |
+          arch="$(dpkg --print-architecture)"
+          case "$arch" in
+            amd64) sha=27bdd4d9e5556e4c0958d8d7292b335f7903b076d712066d2a3bf09eb84e846d ;;
+            arm64) sha=a3c4c9d5b42c0d06dcbb1a290ca20564266182f9a9c98304da2e917a75f0e905 ;;
+            *) exit 1 ;;
+          esac
+          curl --retry 3 -fsSL "https://github.com/SuInk/anyremote-releases/releases/download/v1.0.0/snowremote_1.0.0_${arch}.deb" -o ./previous.deb
+          echo "$sha  previous.deb" | sha256sum -c -
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends xvfb xauth xdotool dbus-x11 rpm2cpio cpio fonts-noto-cjk libgl1-mesa-dri ./previous.deb
+          sudo dpkg -i ./dist/linux-"$arch"/*.deb
+          dpkg -V snowremote
+          test "$(dpkg-query -W -f='${Version}' snowremote)" = "$(python3 -c 'import json;print(json.load(open("mygo.json"))["version"])')"
+          mkdir rpm-check
+          rpm2cpio ./dist/linux-"$arch"/*.rpm | (cd rpm-check && cpio -id --quiet)
+          cmp rpm-check/opt/snowremote/snowremote /opt/snowremote/snowremote
+          sha256sum /opt/snowremote/snowremote
+      - name: Launch desktop under X11
+        run: dbus-run-session -- xvfb-run -a bash scripts/test-linux-desktop.sh

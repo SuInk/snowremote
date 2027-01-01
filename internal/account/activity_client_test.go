@@ -141,3 +141,16 @@ func TestActivityInFlight(t *testing.T) {
 		time.Sleep(time.Millisecond)
 	}
 }
+
+func TestActivityKeepsInstallationOnDomainMigration(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "activity.json")
+	old := activityState{Service: LegacyService, Install: "0123456789abcdef0123456789abcdef", Day: 100, SignedIn: true}
+	if !old.save(path) {
+		t.Fatal("save legacy state")
+	}
+	got, ok := (&Client{BaseURL: DefaultService}).loadActivity(path)
+	old.Service = DefaultService
+	if !ok || got != old {
+		t.Fatal("domain change reset installation or daily throttle")
+	}
+}

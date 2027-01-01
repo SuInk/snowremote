@@ -95,12 +95,12 @@ func TestFeedDir(t *testing.T) {
 		}
 		// The manifest names the published URL; the file comes from the feed.
 		got := read(func() (io.ReadCloser, error) {
-			return src.Open(context.Background(), "https://dl.0oq.net/anyremote/anyremote-9.9.9-darwin-arm64.tar.gz")
+			return src.Open(context.Background(), "https://dl.snowremote.com/anyremote/anyremote-9.9.9-darwin-arm64.tar.gz")
 		})
 		if got != "archive" {
 			t.Errorf("%s: archive = %q", src, got)
 		}
-		if _, err := src.Open(context.Background(), "https://dl.0oq.net/anyremote/missing.delta"); err == nil {
+		if _, err := src.Open(context.Background(), "https://dl.snowremote.com/anyremote/missing.delta"); err == nil {
 			t.Errorf("%s: a missing file opened", src)
 		}
 	}

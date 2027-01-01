@@ -30,7 +30,7 @@ import (
 // sign the device out). It is kept in the Keychain (account_vault.go). The host gets only the chain.
 
 // defaultAccountService is the account service the app signs in to.
-const defaultAccountService = "https://anyremote.0oq.net"
+const defaultAccountService = account.DefaultService
 
 const (
 	accountRefreshAfter = 20 * time.Second // how stale the account may get while it is on screen
@@ -67,18 +67,14 @@ type accountState struct {
 
 func (a *App) accountService() string {
 	if s := strings.TrimSpace(a.settings.AccountService); s != "" {
-		return s
+		return account.MigrateService(s)
 	}
 	return defaultAccountService
 }
 
 // Keep the configured issuer for login and self-hosted policies.
 func (a *App) legalSite() string {
-	base := strings.TrimRight(a.accountService(), "/")
-	if base == defaultAccountService {
-		return "https://snowremote.com"
-	}
-	return base
+	return strings.TrimRight(a.accountService(), "/")
 }
 
 func accountPlatform() string {

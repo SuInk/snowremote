@@ -61,7 +61,7 @@ class AppUpdaterTest {
         val rel = AppUpdater.parseReleasesPayload(json, payload)
         assertNotNull(rel)
         assertEquals("0.2.16", rel!!.version)
-        assertEquals("https://dl.0oq.net/anyremote/download/v0.2.16/anyremote.apk?rev=abc123", rel.apkUrl)
+        assertEquals("https://dl.snowremote.com/anyremote/download/v0.2.16/anyremote.apk?rev=abc123", rel.apkUrl)
         assertEquals("73.9 MB", rel.sizeLabel)
         assertEquals(listOf("协议 3 升级", "自定义分辨率"), rel.notes)
     }
@@ -82,7 +82,7 @@ class AppUpdaterTest {
         val rel = AppUpdater.parseReleasesPayload(json, payload)
         assertNotNull(rel)
         assertEquals("0.2.24", rel!!.version)
-        assertEquals("https://dl.0oq.net/anyremote/download/v0.2.24/snowremote.apk?rev=def456", rel.apkUrl)
+        assertEquals("https://dl.snowremote.com/anyremote/download/v0.2.24/snowremote.apk?rev=def456", rel.apkUrl)
         assertEquals("12.6 MB", rel.sizeLabel)
     }
 

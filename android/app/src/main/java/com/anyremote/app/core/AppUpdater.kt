@@ -302,7 +302,7 @@ class AppUpdater(private val context: Context, private val scope: CoroutineScope
         internal fun requiresWebsite(installed: String, target: String?): Boolean =
             target.isNullOrBlank() || installed != target
         const val FEED_URL = "https://snowremote.com/download/releases.json"
-        const val MIRROR_BASE = "https://dl.0oq.net/anyremote"
+        const val MIRROR_BASE = "https://dl.snowremote.com/anyremote"
         private const val KEY_AVAILABLE = "androidAvailableUpdate"
         private const val KEY_LAST_CHECK = "androidUpdateLastCheckMs"
         private const val KEY_SKIPPED = "androidUpdateSkippedVer"

@@ -38,7 +38,7 @@ func TestShrinkAvatar(t *testing.T) {
 
 func TestAvatarDiskCache(t *testing.T) {
 	dir := t.TempDir()
-	url := "https://anyremote.0oq.net/v1/account/avatar?v=1"
+	url := "https://snowremote.com/v1/account/avatar?v=1"
 	want := []byte("fake-jpeg-bytes")
 
 	if _, ok := ReadAvatarCache(dir, url); ok {
