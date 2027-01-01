@@ -751,12 +751,17 @@ final class StreamSession: ObservableObject {
     }
     private var shape = DesktopShape()
 
-    /// How much the computer's phone-shaped screen has on it.
+    /// How much the computer's phone-shaped screen (or reflowed window) has on it.
     @Published var room: ScreenRoom {
         didSet {
             guard room != oldValue else { return }
             own.room = room.rawValue
-            if running, target.isDesktop, mode == .reflow { pushSettings(restart: false) }
+            guard running, mode == .reflow else { return }
+            if target.isDesktop {
+                pushSettings(restart: false)
+            } else if viewport.width > 0 {
+                shapeWindow()
+            }
         }
     }
     /// The size of the computer's screen with 自定义.
@@ -1094,15 +1099,10 @@ final class StreamSession: ObservableObject {
         if mode != .reflow || viewport.width > 0 { shapeWindow() }
     }
 
-    /// The window's reflow size: 500 points wide (narrow enough for a phone-like column, wide
-    /// enough for most apps' minimum), as tall as the phone's picture area is in proportion.
+    /// The window's reflow size: scaled by ScreenRoom (大字 / 适中 / 更宽) so single-window streams match
+    /// the desktop's text readability, as tall as the phone's picture area is in proportion.
     private var reflowSize: (Double, Double) {
-        guard viewport.width > 0, viewport.height > 0 else { return (500, 820) }
-        if area != viewport { // turned: 600 tall, as wide as that makes it
-            return (min(1400, (600 * area.width / area.height).rounded()), 600)
-        }
-        let h = (500 * viewport.height / viewport.width).rounded()
-        return (500, min(1200, max(600, h)))
+        room.windowReflow(for: area)
     }
 
     /// The size the window is to have while it is watched: the phone's shape. Nil: its own.
@@ -1166,7 +1166,7 @@ final class StreamSession: ObservableObject {
         guard b.width <= max(reflowSize.0 * 2.2, 1100) else { return }
         let want = area.width / area.height
         guard b.width / b.height > want * 1.04 else { return }
-        let height = WideFill.height(width: b.width, screen: area)
+        let height = WideFill.height(width: b.width, screen: area, room: room)
         guard height > b.height * 1.04 else { return }
         model?.resize(target.window, width: b.width.rounded(), height: height.rounded())
         followResize()

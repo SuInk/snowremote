@@ -1420,8 +1420,16 @@ private struct StreamControls<Back: View>: ToolbarStyling {
                 detailRow("分辨率", session.size.title) { over = .size }
                 Divider()
             }
-            if resizable, session.mode == .reflow {
-                settingRow("大小") { segments("大小", ScreenRoom.allCases, $session.room) { $0.title } }
+            if (resizable || !desktop), session.mode == .reflow {
+                settingRow(say("大小", "Size")) {
+                    segments(say("大小", "Size"), ScreenRoom.allCases, $session.room) { room in
+                        switch room {
+                        case .large: return say(room.title, "Large")
+                        case .medium: return say(room.title, "Medium")
+                        case .wide: return say(room.title, "Wide")
+                        }
+                    }
+                }
             }
             let landscapeNow = session.viewport.width > session.viewport.height || (session.viewport == .zero && session.turned)
             settingRow("方向") {

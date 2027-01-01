@@ -339,6 +339,7 @@ class SshSession(
     private var generation = 0
     private var cols = 0
     private var rows = 0
+    private var pendingTrust = ""
     // Only for the questions of one connect (a password asked, then the fingerprint): never kept.
     private var password = initialPassword
     var rememberPw = remember
@@ -351,11 +352,20 @@ class SshSession(
         terminal.emulator.resize(c, r)
         terminal.version++
         if (phase == Phase.CONNECTED || phase == Phase.RECONNECTING) core.sshResize(c.toLong(), r.toLong())
-        if (phase == Phase.WAITING) connect()
+        if (phase == Phase.WAITING) {
+            val t = pendingTrust
+            pendingTrust = ""
+            connect(t)
+        }
     }
 
     fun connect(trust: String = "") {
-        if (cols == 0) return
+        if (cols == 0) {
+            pendingTrust = trust
+            ask = null
+            phase = Phase.WAITING
+            return
+        }
         ask = null
         failure = null
         keyRefused = false

@@ -145,6 +145,47 @@ enum ScreenRoom: String, CaseIterable, Identifiable {
 
     static func of(_ own: ComputerPrefs) -> ScreenRoom { ScreenRoom(rawValue: own.room ?? "") ?? .large }
 
+    /// Single-window logical width in portrait 跟随手机 mode: narrower logical width renders larger text on the phone.
+    var windowWidth: Double {
+        switch self {
+        case .large: return 420
+        case .medium: return 500
+        case .wide: return 600
+        }
+    }
+
+    /// Single-window logical height in landscape 跟随手机 mode.
+    var windowLandscapeHeight: Double {
+        switch self {
+        case .large: return 520
+        case .medium: return 600
+        case .wide: return 720
+        }
+    }
+
+    /// Minimum text scale floor when an app enforces a wider minimum window width (WideFill).
+    var minReadableScale: CGFloat {
+        switch self {
+        case .large: return 0.80
+        case .medium: return 0.65
+        case .wide: return 0.55
+        }
+    }
+
+    /// Target logical window size (points) for single-window 跟随手机 reflow in an oriented viewport.
+    func windowReflow(for area: CGSize) -> (Double, Double) {
+        guard area.width > 0, area.height > 0 else {
+            return (windowWidth, (windowWidth * 1.64).rounded())
+        }
+        if area.width > area.height {
+            let h = windowLandscapeHeight
+            return (min(1680, (h * Double(area.width / area.height)).rounded()), h)
+        }
+        let w = windowWidth
+        let h = (w * Double(area.height / area.width)).rounded()
+        return (w, min(1360, max(windowLandscapeHeight, h)))
+    }
+
     /// The longest side the computer makes such a screen (platform.exactScreenMax).
     private static let longest = 1920.0
 
@@ -183,7 +224,7 @@ enum WideFill {
 
     /// How tall to make a window that stays width points wide, in points: the screen's shape, but no
     /// taller than leaves text readable.
-    static func height(width: CGFloat, screen: CGSize) -> CGFloat {
-        min(width * screen.height / screen.width, screen.height / 0.65)
+    static func height(width: CGFloat, screen: CGSize, room: ScreenRoom = .medium) -> CGFloat {
+        min(width * screen.height / screen.width, screen.height / room.minReadableScale)
     }
 }

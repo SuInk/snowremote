@@ -847,8 +847,16 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
             Segments(if (resizable) PortraitMode.entries else PortraitMode.GENERAL, mode, { it.title }) { showAs(it) }
             Column {
                 if (resizable && mode == PortraitMode.CUSTOM) DetailRow("分辨率", size.title) { over = Over.SIZE }
-                if (resizable && mode == PortraitMode.REFLOW) {
-                    SettingRow("大小") { Segments(ScreenRoom.entries, room, { it.title }) { pick(it) } }
+                if ((resizable || !isDesktop) && mode == PortraitMode.REFLOW) {
+                    SettingRow(say("大小", "Size")) {
+                        Segments(ScreenRoom.entries, room, { r ->
+                            when (r) {
+                                ScreenRoom.LARGE -> say(r.title, "Large")
+                                ScreenRoom.MEDIUM -> say(r.title, "Medium")
+                                ScreenRoom.WIDE -> say(r.title, "Wide")
+                            }
+                        }) { pick(it) }
+                    }
                 }
                 SettingRow("方向") { Segments(listOf(false, true), landscapeSelected, { if (it) "横" else "竖" }) { if (it != landscapeSelected) setLandscape(it) } }
                 SettingRow(say("画质", "Quality")) { Segments(StreamQuality.entries, quality, { it.title }) { pick(it) } }
@@ -1892,10 +1900,10 @@ private fun ColumnScope.StreamPane(
         }
     }
 
-    // Reflow: the window becomes 500 points wide and as tall as the phone's picture area in
+    // Reflow: the window scales by ScreenRoom (大字 / 适中 / 更宽) and matches the phone's picture area in
     // proportion. Apps that won't go that narrow keep their width and get taller instead.
     val reflows = mode == PortraitMode.REFLOW
-    if (!isDesktop) LaunchedEffect(target.windowId, mode, turned, if (reflows) viewport else null, model.connects) {
+    if (!isDesktop) LaunchedEffect(target.windowId, mode, room, turned, if (reflows) viewport else null, model.connects) {
         if (!reflows) {
             if (resized) {
                 model.restoreWindow(target.windowId)
@@ -1904,9 +1912,9 @@ private fun ColumnScope.StreamPane(
             return@LaunchedEffect
         }
         if (viewport.width <= 0 || viewport.height <= 0) return@LaunchedEffect
-        val want = viewport.width.toDouble() / viewport.height
-        val (w, h) = if (turned && want > 1) Math.round((600 * want).coerceAtMost(1400.0)).toDouble() to 600.0 // turned: 600 tall
-            else 500.0 to (500.0 / want).coerceIn(600.0, 1200.0)
+        val (vw, vh) = if (turned && viewport.height > viewport.width) viewport.height to viewport.width else viewport.width to viewport.height
+        val want = vw.toDouble() / vh
+        val (w, h) = room.windowReflow(vw, vh)
         val before = model.liveWindow(target.windowId)?.bounds
         model.resize(target.windowId, w, Math.round(h).toDouble())
         resized = true
@@ -1926,7 +1934,7 @@ private fun ColumnScope.StreamPane(
                 return@repeat
             }
             if (b.width > 0 && b.height > 0 && b.width <= maxOf(w * 2.2, 1100.0) && b.width / b.height > want * 1.04) {
-                val tall = with(density) { WideFill.height(b.width.toFloat(), viewport.width.toDp().value, viewport.height.toDp().value) }
+                val tall = with(density) { WideFill.height(b.width.toFloat(), vw.toDp().value, vh.toDp().value, room) }
                 if (tall > b.height * 1.04) {
                     model.resize(target.windowId, Math.round(b.width).toDouble(), Math.round(tall).toDouble())
                     for (d in listOf(150L, 450L)) { delay(d); update() }

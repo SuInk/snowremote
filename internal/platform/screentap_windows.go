@@ -458,6 +458,9 @@ var taps struct {
 
 // useTap is the pictures of the display that has all of part.
 func useTap(part fitRect) (*screenTap, error) {
+	if unsafe.Sizeof(uintptr(0)) == 4 || windows.RtlGetVersion().BuildNumber < 9200 {
+		return nil, errors.New("use GDI capture")
+	}
 	taps.mu.Lock()
 	defer taps.mu.Unlock()
 	for _, t := range taps.list {
@@ -759,7 +762,20 @@ func screenPart(id uint32) (from, seen fitRect, isDisplay, ok bool) {
 		return from, seen, false, false
 	}
 	from, seen, ok = frameOf(h)
-	if !ok || from.w <= 0 || from.h <= 0 || seen.w <= 0 || seen.h <= 0 || coveredWindow(h, seen) {
+	if !ok || from.w <= 0 || from.h <= 0 || seen.w <= 0 || seen.h <= 0 {
+		return from, seen, false, false
+	}
+	// Clamp minor edge overhangs (up to 24px on HiDPI displays, e.g. maximized or edge-snapped windows)
+	// to the monitor's bounds while keeping `from` unchanged so mouse (rx, ry) stays pixel-exact and DXGI works.
+	for _, m := range rawMonitors() {
+		if clipped, ok := clampMonitorOverhang(seen, toFit(m.rect), 24); ok {
+			seen = clipped
+			break
+		}
+	}
+	var covered bool
+	seen, covered = trimOrCoveredWindow(h, seen)
+	if covered || seen.w <= 0 || seen.h <= 0 {
 		return from, seen, false, false
 	}
 	return from, seen, false, true
@@ -767,6 +783,14 @@ func screenPart(id uint32) (from, seen fitRect, isDisplay, ok bool) {
 
 // coveredWindow says whether something is in front of a part of the window.
 func coveredWindow(h windows.HWND, seen fitRect) bool {
+	_, covered := trimOrCoveredWindow(h, seen)
+	return covered
+}
+
+// trimOrCoveredWindow checks windows above h in Z-order: 1–2px DWM border rounding overlaps are
+// ignored, a docked Windows taskbar overlapping an edge strip trims `seen` cleanly so GPU DXGI
+// capture stays active, and any real covering window reports covered=true (falling back to PrintWindow).
+func trimOrCoveredWindow(h windows.HWND, seen fitRect) (fitRect, bool) {
 	const (
 		previous  = 3 // GW_HWNDPREV: the one in front
 		exStyle   = ^uintptr(19)
@@ -775,7 +799,7 @@ func coveredWindow(h windows.HWND, seen fitRect) bool {
 	w := uintptr(h)
 	for range 2000 { // the order may change under the way through it
 		if w, _, _ = pGetWindow.Call(w, previous); w == 0 {
-			return false
+			return seen, false
 		}
 		if v, _, _ := pIsWindowVisible.Call(w); v == 0 {
 			continue
@@ -784,13 +808,22 @@ func coveredWindow(h windows.HWND, seen fitRect) bool {
 			continue
 		}
 		_, r, ok := frameOf(windows.HWND(w))
-		if o := r.overlap(seen); !ok || o.w <= 0 || o.h <= 0 {
+		o := r.overlap(seen)
+		if !ok || o.w <= 2 || o.h <= 2 {
 			continue
 		}
 		if ex, _, _ := pGetWindowLongW.Call(w, exStyle); ex&clickThru == clickThru || cloaked(windows.HWND(w)) {
 			continue
 		}
-		return true
+		// If only the Windows taskbar overlaps a narrow edge strip of a tall/wide window, trim `seen`
+		// at the taskbar boundary instead of dropping off GPU DXGI onto slow CPU PrintWindow.
+		if classOf(windows.HWND(w)) == "Shell_TrayWnd" || classOf(windows.HWND(w)) == "Shell_SecondaryTrayWnd" {
+			if trimmed, ok := trimTaskbarEdge(seen, o); ok {
+				seen = trimmed
+				continue
+			}
+		}
+		return seen, true
 	}
-	return true
+	return seen, true
 }

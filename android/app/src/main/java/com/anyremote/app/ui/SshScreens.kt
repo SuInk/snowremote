@@ -951,32 +951,54 @@ fun SshTerminalScreen(model: AppModel, s: SshSession) {
                     hold = typing || !voice.isIdle || panel != null,
                 ) { c, r -> s.sized(c, r) }
 
-                when (s.phase) {
-                    SshSession.Phase.WAITING, SshSession.Phase.CONNECTING -> if (s.ask == null) {
-                        CircularProgressIndicator(Modifier.align(Alignment.Center))
-                    }
-                    SshSession.Phase.RECONNECTING -> Notice(
-                        Modifier.align(Alignment.BottomCenter), null, null,
-                    ) {
-                        CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                        Spacer(Modifier.width(16.dp))
-                        Button(onClick = { s.wake() }) { Text(say("立即重连", "Reconnect Now")) }
-                        Spacer(Modifier.width(8.dp))
-                        OutlinedButton(onClick = { s.stopReconnecting() }) { Text(say("停止", "Stop")) }
-                    }
-                    SshSession.Phase.CLOSED -> Notice(
-                        Modifier.align(Alignment.BottomCenter), say("连接已断开", "Disconnected"), s.failure,
-                    ) { Button(onClick = { s.connect() }) { Text(say("重新连接", "Reconnect")) } }
-                    SshSession.Phase.FAILED -> Notice(
-                        Modifier.align(Alignment.Center), say("无法连接 ${h.displayTitle}", "Cannot connect to ${h.displayTitle}"), s.failure,
-                    ) {
-                        Button(onClick = { s.connect() }) { Text(say("重试", "Retry")) }
-                        if (h.usesKey) {
-                            Spacer(Modifier.width(8.dp))
-                            OutlinedButton(onClick = { showKey = true }) { Text(say("查看本机公钥", "Device Public Key")) }
+                when (val a = s.ask) {
+                    is SshSession.Ask.Password -> InScreenPasswordPrompt(
+                        message = a.message,
+                        initialRemember = s.rememberPw,
+                        onCancel = { model.ssh.close() },
+                        onSubmit = { pw, rem -> s.withPassword(pw, rem) },
+                    )
+                    is SshSession.Ask.UnknownHost -> InScreenHostKeyPrompt(
+                        changed = false,
+                        fingerprint = a.fingerprint,
+                        message = a.message,
+                        onConfirm = { s.trust(a.fingerprint) },
+                        onCancel = { model.ssh.close() },
+                    )
+                    is SshSession.Ask.HostChanged -> InScreenHostKeyPrompt(
+                        changed = true,
+                        fingerprint = a.fingerprint,
+                        message = a.message,
+                        onConfirm = { s.forgetKeyAndRetry() },
+                        onCancel = { model.ssh.close() },
+                    )
+                    null -> when (s.phase) {
+                        SshSession.Phase.WAITING, SshSession.Phase.CONNECTING -> {
+                            CircularProgressIndicator(Modifier.align(Alignment.Center))
                         }
+                        SshSession.Phase.RECONNECTING -> Notice(
+                            Modifier.align(Alignment.BottomCenter), null, null,
+                        ) {
+                            CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                            Spacer(Modifier.width(16.dp))
+                            Button(onClick = { s.wake() }) { Text(say("立即重连", "Reconnect Now")) }
+                            Spacer(Modifier.width(8.dp))
+                            OutlinedButton(onClick = { s.stopReconnecting() }) { Text(say("停止", "Stop")) }
+                        }
+                        SshSession.Phase.CLOSED -> Notice(
+                            Modifier.align(Alignment.BottomCenter), say("连接已断开", "Disconnected"), s.failure,
+                        ) { Button(onClick = { s.connect() }) { Text(say("重新连接", "Reconnect")) } }
+                        SshSession.Phase.FAILED -> Notice(
+                            Modifier.align(Alignment.Center), say("无法连接 ${h.displayTitle}", "Cannot connect to ${h.displayTitle}"), s.failure,
+                        ) {
+                            Button(onClick = { s.connect() }) { Text(say("重试", "Retry")) }
+                            if (h.usesKey) {
+                                Spacer(Modifier.width(8.dp))
+                                OutlinedButton(onClick = { showKey = true }) { Text(say("查看本机公钥", "Device Public Key")) }
+                            }
+                        }
+                        SshSession.Phase.CONNECTED -> Unit
                     }
-                    SshSession.Phase.CONNECTED -> Unit
                 }
 
                 if (panel != null) {
@@ -1126,48 +1148,6 @@ fun SshTerminalScreen(model: AppModel, s: SshSession) {
                 }
             }
         }
-    }
-
-    when (val a = s.ask) {
-        is SshSession.Ask.Password -> PasswordDialog(a.message, s.rememberPw, onCancel = { model.ssh.close() }) { pw, rem -> s.withPassword(pw, rem) }
-        is SshSession.Ask.UnknownHost -> AlertDialog(
-            onDismissRequest = {},
-            title = { Text(say("核对服务器指纹", "Verify Server Fingerprint")) },
-            text = {
-                Column {
-                    Text(a.message)
-                    Spacer(Modifier.height(12.dp))
-                    Fingerprint(a.fingerprint)
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        say("可以在服务器上运行 ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub 对照。", "Run ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub on the server to verify."),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            },
-            confirmButton = { TextButton(onClick = { s.trust(a.fingerprint) }) { Text(say("信任并连接", "Trust & Connect")) } },
-            dismissButton = { TextButton(onClick = { model.ssh.close() }) { Text(say("取消", "Cancel")) } },
-        )
-        is SshSession.Ask.HostChanged -> AlertDialog(
-            onDismissRequest = {},
-            icon = { Icon(Icons.Outlined.WarningAmber, null, tint = MaterialTheme.colorScheme.error) },
-            title = { Text(say("服务器指纹已变更", "Host Fingerprint Changed")) },
-            text = {
-                Column {
-                    Text(a.message)
-                    Spacer(Modifier.height(12.dp))
-                    Text(say("当前指纹", "Current fingerprint"), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Spacer(Modifier.height(4.dp))
-                    Fingerprint(a.fingerprint)
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { s.forgetKeyAndRetry() }) { Text(say("忘记旧指纹并重新连接", "Forget Old Key & Reconnect"), color = MaterialTheme.colorScheme.error) }
-            },
-            dismissButton = { TextButton(onClick = { model.ssh.close() }) { Text(say("取消", "Cancel")) } },
-        )
-        null -> Unit
     }
 
     if (addingSnippet) {
@@ -1646,6 +1626,120 @@ private fun SshServersPanel(
                         Text(srv.target.ifEmpty { srv.summaryText }, fontSize = 11.sp, color = Color.White.copy(alpha = 0.58f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     if (current) Icon(Icons.Filled.Check, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun InScreenPasswordPrompt(
+    message: String,
+    initialRemember: Boolean,
+    onCancel: () -> Unit,
+    onSubmit: (String, Boolean) -> Unit,
+) {
+    var persist by remember { mutableStateOf(initialRemember) }
+    var pw by remember { mutableStateOf("") }
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .fillMaxSize()
+            .background(TermBgColor)
+            .padding(horizontal = 24.dp),
+    ) {
+        Surface(
+            shape = RoundedCornerShape(22.dp),
+            color = Color(0xFF1A1D24),
+            modifier = Modifier.widthIn(max = 380.dp).fillMaxWidth(),
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.padding(22.dp),
+            ) {
+                Icon(Icons.Outlined.Key, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(34.dp))
+                Spacer(Modifier.height(10.dp))
+                Text(say("输入密码", "Enter Password"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(6.dp))
+                Text(message, style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.72f), textAlign = TextAlign.Center)
+                Spacer(Modifier.height(14.dp))
+                OutlinedTextField(
+                    pw, { pw = it },
+                    label = { Text(say("密码", "Password")) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Go),
+                    keyboardActions = KeyboardActions(onGo = { if (pw.isNotEmpty()) onSubmit(pw, persist) }),
+                )
+                Spacer(Modifier.height(8.dp))
+                RememberPassword(persist) { persist = it }
+                Spacer(Modifier.height(14.dp))
+                Button(
+                    onClick = { onSubmit(pw, persist) },
+                    enabled = pw.isNotEmpty(),
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text(say("连接", "Connect")) }
+                TextButton(onClick = onCancel, modifier = Modifier.fillMaxWidth()) {
+                    Text(say("取消", "Cancel"), color = Color.White.copy(alpha = 0.7f))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun InScreenHostKeyPrompt(
+    changed: Boolean,
+    fingerprint: String,
+    message: String,
+    onConfirm: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .fillMaxSize()
+            .background(TermBgColor)
+            .padding(horizontal = 24.dp),
+    ) {
+        Surface(
+            shape = RoundedCornerShape(22.dp),
+            color = Color(0xFF1A1D24),
+            modifier = Modifier.widthIn(max = 380.dp).fillMaxWidth(),
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.padding(22.dp),
+            ) {
+                Icon(
+                    Icons.Outlined.WarningAmber,
+                    null,
+                    tint = if (changed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(36.dp),
+                )
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    if (changed) say("服务器指纹已变更", "Host Fingerprint Changed") else say("核对服务器指纹", "Verify Server Fingerprint"),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    textAlign = TextAlign.Center,
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(message, style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.74f), textAlign = TextAlign.Center)
+                Spacer(Modifier.height(14.dp))
+                Fingerprint(fingerprint)
+                Spacer(Modifier.height(16.dp))
+                Button(
+                    onClick = onConfirm,
+                    colors = if (changed) androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                    else androidx.compose.material3.ButtonDefaults.buttonColors(),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(if (changed) say("移除旧指纹并重连", "Forget Old Key & Reconnect") else say("信任并连接", "Trust & Connect"))
+                }
+                TextButton(onClick = onCancel, modifier = Modifier.fillMaxWidth()) {
+                    Text(say("取消", "Cancel"), color = Color.White.copy(alpha = 0.7f))
                 }
             }
         }
