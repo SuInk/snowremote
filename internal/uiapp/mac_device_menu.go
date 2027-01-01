@@ -58,6 +58,18 @@ func (a *App) buildDeviceMenu(c *ui.Context, m *ui.Menu, d sideDevice) {
 		m.Separator()
 		a.copyMenuItems(c, m, d.name, nil)
 		a.clearRecordsItem(m, d)
+		m.Separator()
+		if id := d.offline.DeviceID; id != "" && m.Item(tr("从列表移除")).Chosen() {
+			if a.settings.HiddenOfflineHosts == nil {
+				a.settings.HiddenOfflineHosts = make(map[string]bool)
+			}
+			a.settings.HiddenOfflineHosts[id] = true
+			a.saveSettings()
+			if a.deviceSel == d.key {
+				a.deviceSel, a.page = "all", navDevices
+			}
+			c.Toast(tr("已从列表移除，配对和授权不变。"))
+		}
 	case devPhone:
 		if m.Item(tr("会话")).Chosen() {
 			a.chooseDevice(d)

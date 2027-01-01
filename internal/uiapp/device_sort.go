@@ -37,6 +37,7 @@ func (a *App) noteUsed(host string) {
 	if a.settings.LastUsed == nil {
 		a.settings.LastUsed = map[string]int64{}
 	}
+	delete(a.settings.HiddenOfflineHosts, host)
 	a.settings.LastUsed[host] = time.Now().Unix()
 	a.saveSettings()
 }

@@ -15,6 +15,7 @@ import (
 
 	"anyremote/internal/discovery"
 	"anyremote/internal/protocol"
+	"anyremote/internal/terminalmcp"
 )
 
 // deskWithAway is the desktop app with one computer in the group, away, that was connected to before.
@@ -290,6 +291,30 @@ func TestWokenComputerOpensWhatWasAsked(t *testing.T) {
 		return a.conn != nil
 	}) || a.page != navChat || a.wakeWant.host != "" {
 		t.Fatalf("connected %v on page %v, still wants %+v", a.conn != nil, a.page, a.wakeWant)
+	}
+}
+
+func TestSidebarRemoveOfflineHost(t *testing.T) {
+	a, tt := deskWithAway(t, true)
+	a.authStore.PinHostKey("imac", "test-key")
+	if err := tt.RightClick("客厅 iMac"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.ChooseMenuItem("从列表移除"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	a.settings = loadUserSettings(a.configDir)
+	if rows := a.offlineSidebarComputers(nil); len(rows) != 0 || a.deviceSel != "all" || !a.hasRecords("imac") {
+		t.Fatalf("removed host: %+v, selection %q", rows, a.deviceSel)
+	}
+	devices, _ := a.mcpChoices(terminalmcp.Access{Devices: []string{"imac"}})
+	if len(devices) != 1 || !devices[0].checked {
+		t.Fatal(devices)
+	}
+	a.noteUsed("imac")
+	if rows := a.offlineSidebarComputers(nil); len(rows) != 1 || rows[0].DeviceID != "imac" {
+		t.Fatal(rows)
 	}
 }
 
