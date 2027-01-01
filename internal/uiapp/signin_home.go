@@ -11,11 +11,7 @@ import (
 
 // MARK: - 登录首页
 //
-// The Mac's sign-in sheet opens on a page with no fields, laid out as the iPhone's: Tailscale, the
-// other account a computer takes, as the one large button, the ways into the AnyRemote account
-// (GitHub, Google, Apple, Passkey) as a row of round icons, and 服务条款 and 隐私政策 at the very bottom. No email or password: those ways are off
-// in the apps (the service keeps them; anyremote://auth/email still opens their form).
-//
+// The desktop sheet lists sign-in methods as stacked buttons above the legal links.
 // While the service is asked which ways it takes, the page holds the buttons' places with a spinner;
 // if it can't be asked, a line and 重试. The password and email forms show only when the service,
 // asked, takes no other way (a private or test one), or for anyremote://auth/email (signInMore).
@@ -115,9 +111,7 @@ func (a *App) renderSignInHome(c *ui.Context) {
 	} else {
 		ui.Text(c, tr("同一账号设备自动互信；跨网搭配内置 Tailscale")).FontSize(12.5).LineHeight(1.45).TextColor(t.TextMuted).FillWidth()
 	}
-	ui.Box(c).Height(8)
 	a.renderSignInChoices(c)
-	ui.Box(c).Height(12)
 	if a.oauth.busy != "" && !a.oauth.link {
 		a.renderWaitingFoot(c)
 	} else {
@@ -125,8 +119,6 @@ func (a *App) renderSignInHome(c *ui.Context) {
 	}
 }
 
-// renderSignInChoices is laid out as the phones' sign-in: Tailscale on its own, then the ways into the
-// AnyRemote account in a row of icons.
 func (a *App) renderSignInChoices(c *ui.Context) {
 	t := c.Theme()
 	a.openPendingOAuthPage(c)
@@ -139,7 +131,7 @@ func (a *App) renderSignInChoices(c *ui.Context) {
 			ui.Box(c).Grow(1).Height(0.5).Background(t.Text.Alpha(0.14))
 		})
 	}
-	const rowH = 86
+	const rowH = 190
 	switch {
 	case len(ways) == 0 && a.oauth.providersFailed:
 		ui.Column(c).FillWidth().Height(rowH).Gap(8).Center().Children(func() {
@@ -160,41 +152,45 @@ func (a *App) renderSignInChoices(c *ui.Context) {
 		// While a browser page is out, the buttons stay where they are: the one used turns its icon
 		// into a spinner, the others dim, and the foot says what to do (waitingFoot).
 		waiting := a.oauth.busy != "" && !a.oauth.link
-		ui.Row(c).FillWidth().MinHeight(rowH).AlignItems(ui.Start).Children(func() {
-			for _, w := range ways {
-				label := fmt.Sprintf(tr("使用 %s 登录"), w.name)
-				b := ui.ButtonBase(c.Key(w.key)).Grow(1).Basis(0).MinWidth(0).Padding(4, 0).Label(label).Tooltip(label).FocusRing(false)
-				mine := w.key == "oauth-"+a.oauth.busy
-				if waiting {
-					b.Disabled(true)
-					if !mine {
-						b.Opacity(0.45)
-					}
-				}
-				b.Children(func() {
-					name := w.name
-					if w.key == "oauth-passkey" {
-						name = tr("通行密钥")
-					}
-					ui.Column(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-						ui.Box(c).Size(48, 48).Radius(24).Center().Background(signInCircle(t, b.Hovered())).Shadow(0, 1, 3, 0, ui.RGBA(0, 0, 0, 0.12)).Children(func() {
-							if waiting && mine {
-								ui.Spinner(c).Size(18, 18)
-							} else {
-								w.icon(c, 21)
-							}
-						})
-						ui.Text(c, name).FontSize(11.5).TextColor(t.TextMuted).SingleLine()
-						if w.key == "oauth-"+a.settings.LastSignInWay {
-							ui.Text(c, tr("上次使用")).FontSize(10.5).TextColor(macAccent(t)).SingleLine()
-						}
-					})
-				})
-				if b.Clicked() && !a.acctBusy && !waiting {
-					w.start()
+		labelWidth := float32(138)
+		if english.Load() {
+			labelWidth = 160
+		}
+		for _, w := range ways {
+			label := fmt.Sprintf(tr("使用 %s 登录"), w.name)
+			mine := w.key == "oauth-"+a.oauth.busy
+			b := ui.ButtonBase(c.Key(w.key)).FillWidth().Height(40).Radius(10).Center().Label(label).
+				Border(0.5, t.Text.Alpha(0.16)).FocusRing(false)
+			if waiting {
+				b.Disabled(true)
+				if !mine {
+					b.Opacity(0.45)
 				}
 			}
-		})
+			bg := t.Text.Alpha(0.04)
+			if b.Hovered() && !waiting {
+				bg = t.Text.Alpha(0.09)
+			}
+			b.Background(bg).Children(func() {
+				// Keep the marks aligned even when one button carries the last-used hint.
+				ui.Row(c).Width(labelWidth).Gap(10).AlignItems(ui.Center).Children(func() {
+					ui.Box(c).Size(18, 18).Center().Children(func() {
+						if waiting && mine {
+							ui.Spinner(c).Size(16, 16)
+						} else {
+							w.icon(c, 16)
+						}
+					})
+					ui.Text(c, label).FontSize(13).FontWeight(500).SingleLine()
+				})
+				if w.key == "oauth-"+a.settings.LastSignInWay {
+					ui.Text(c, tr("上次使用")).Absolute().Right(10).Top(13).FontSize(10.5).TextColor(macAccent(t)).SingleLine()
+				}
+			})
+			if b.Clicked() && !a.acctBusy && !waiting {
+				w.start()
+			}
+		}
 	}
 	if a.tailscaleOffered() && len(ways) > 0 {
 		ui.Text(c, tr("仅用于设备自动互信；跨网连接请搭配内置 Tailscale。")).FontSize(11.5).LineHeight(1.4).TextColor(t.TextMuted).TextAlign(ui.Center).FillWidth().Padding(4, 4, 0, 4)
@@ -202,17 +198,6 @@ func (a *App) renderSignInChoices(c *ui.Context) {
 	if a.acctErr != "" {
 		ui.Text(c, a.acctErr).FontSize(12).LineHeight(1.4).TextColor(t.Danger).Padding(0, 2)
 	}
-}
-
-// signInCircle is what a provider's mark sits on: white, as the marks are drawn for, or a dark grey.
-func signInCircle(t *ui.Theme, hovered bool) ui.Color {
-	if t.Dark {
-		return macButtonFill(t, hovered)
-	}
-	if hovered {
-		return ui.Hex("#F0F0F2")
-	}
-	return ui.RGB(255, 255, 255)
 }
 
 // Each sign-in owns its page. Late browser or clipboard callbacks can only update
