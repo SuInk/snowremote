@@ -208,16 +208,20 @@ func (a *App) renderAccountsPrefs(c *ui.Context) {
 			})
 		})
 	}
-	if a.group != nil {
-		a.renderDeviceGroup(c)
-	}
 	a.freshenAccount()
 	prefsSection(c, tr("SnowRemote 账号"), func() {
 		ui.Column(c).FillWidth().Gap(6).Children(func() {
 			groupedCard(c, func() {
 				if !a.signedIn() {
-					macSettingRow(c, tr("登录 SnowRemote"), tr("同一账号设备自动互信；跨网搭配内置 Tailscale"), func() {
-						if macButton(c.Key("tailnet-anyremote"), tr("登录…"), false).Clicked() {
+					ui.Row(c).FillWidth().MinHeight(56).Padding(10, 16).Gap(12).AlignItems(ui.Center).Children(func() {
+						ui.Box(c).Size(32, 32).Radius(16).Shrink(0).Center().Background(t.Text.Alpha(0.08)).Children(func() {
+							sf(c, "person.crop.circle", svgUser, 17).Color(t.Text.Alpha(0.72))
+						})
+						ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+							ui.Text(c, tr("登录 SnowRemote")).FontSize(13).FontWeight(600).SingleLine()
+							ui.Text(c, tr("同一账号设备自动互信；跨网搭配内置 Tailscale")).FontSize(11.5).TextColor(t.TextMuted)
+						})
+						if macButton(c.Key("tailnet-anyremote"), tr("登录…"), true).Clicked() {
 							a.openSignIn()
 						}
 					})
@@ -253,6 +257,9 @@ func (a *App) renderAccountsPrefs(c *ui.Context) {
 				c.OpenURL(u)
 			}
 		})
+	}
+	if a.group != nil {
+		a.renderDeviceGroup(c)
 	}
 	prefsSection(c, tr("其他网络"), func() {
 		prefsRows(c, func(c *ui.Context) {
