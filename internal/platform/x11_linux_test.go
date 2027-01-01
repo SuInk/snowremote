@@ -441,6 +441,59 @@ func TestX11ResizeWindow(t *testing.T) {
 	}
 }
 
+// Only run on a disposable X server with a window manager. Never switch a
+// developer's desktops just because DISPLAY is set during go test.
+func TestX11VirtualDesktops(t *testing.T) {
+	if os.Getenv("SNOWREMOTE_TEST_X11_DESKTOPS") != "1" {
+		t.Skip("requires an isolated X server with multiple desktops")
+	}
+	p := x11Provider(t)
+	x, err := p.session()
+	if err != nil {
+		t.Fatal(err)
+	}
+	await := func(name string, read func() int, want int) {
+		t.Helper()
+		deadline := time.Now().Add(3 * time.Second)
+		for got := read(); got != want; got = read() {
+			if time.Now().After(deadline) {
+				t.Fatalf("%s = %d, want %d", name, got, want)
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+	await("desktop count", p.SpaceCount, 4)
+	await("initial desktop", p.CurrentSpace, 1)
+	for _, index := range []int{0, 5} {
+		if err := p.SwitchSpaceTo(index); err == nil {
+			t.Fatalf("accepted invalid desktop %d", index)
+		}
+	}
+	if err := p.SwitchSpaceTo(3); err != nil {
+		t.Fatal(err)
+	}
+	await("direct switch", p.CurrentSpace, 3)
+	for _, way := range []int{-1, 1} {
+		want := p.CurrentSpace() + way
+		if err := p.SwitchSpace(way); err != nil {
+			t.Fatal(err)
+		}
+		await("relative switch", p.CurrentSpace, want)
+	}
+	showing := func() int {
+		if v := x.prop32(x.root, "_NET_SHOWING_DESKTOP"); len(v) > 0 {
+			return int(v[0])
+		}
+		return -1
+	}
+	for _, want := range []int{1, 0} {
+		if err := p.SwitchSpace(0); err != nil {
+			t.Fatal(err)
+		}
+		await("show desktop", showing, want)
+	}
+}
+
 func TestX11NoDisplay(t *testing.T) {
 	t.Setenv("DISPLAY", "")
 	t.Setenv("WAYLAND_DISPLAY", "wayland-0")
