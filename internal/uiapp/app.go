@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"image/draw"
 	"image/jpeg"
 	"log"
 	"math"
@@ -2044,6 +2045,28 @@ func resolveMatchingWindow(snap protocol.StateSnapshot, prev protocol.WindowInfo
 	return prev
 }
 
+// jpegFrame owns the RGBA pixels passed to the UI. Hardware decode buffers
+// are owned by the decoder and must never be reused for JPEG conversion.
+type jpegFrame struct{ *image.RGBA }
+
+func (a *App) showJPEG(img image.Image) {
+	bounds := img.Bounds()
+	rect := image.Rectangle{Max: bounds.Size()}
+	frame, ok := a.streamFrame.(*jpegFrame)
+	if !ok || frame.Rect != rect {
+		frame = &jpegFrame{image.NewRGBA(rect)}
+	}
+	// Bitmap.Update accepts tightly packed RGBA directly. Repaint only on
+	// the UI thread, at the next update, after the previous draw is done.
+	draw.Draw(frame.RGBA, rect, img, bounds.Min, draw.Src)
+	if a.streamBitmap == nil {
+		a.streamBitmap = ui.NewBitmap(frame.RGBA)
+	} else {
+		a.streamBitmap.Update(frame.RGBA)
+	}
+	a.streamFrame = frame
+}
+
 func (a *App) frameDecodeWorker() {
 	for {
 		select {
@@ -2066,12 +2089,7 @@ func (a *App) frameDecodeWorker() {
 				a.streamPermBlocked = false
 				a.permScreenOK = true
 				a.errorBanner = ""
-				if a.streamBitmap == nil {
-					a.streamBitmap = ui.NewBitmap(img)
-				} else {
-					a.streamBitmap.Update(img)
-				}
-				a.streamFrame = img
+				a.showJPEG(img)
 				a.noteFrame(w, h, frameBytes)
 			})
 		}
