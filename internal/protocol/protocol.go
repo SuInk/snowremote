@@ -753,8 +753,11 @@ type StartWindowStreamRequest struct {
 	Quality     int    `json:"quality"` // 1..100
 	ShowCursor  bool   `json:"show_cursor"`
 	AdaptiveABR bool   `json:"adaptive_abr"`
-	PreferRTC   bool   `json:"prefer_rtc"`
-	Codec       string `json:"codec,omitempty"` // "hevc444", "hevc" or "h264" for video; empty: JPEG pictures
+	// LockResolution keeps MaxWidth and Quality fixed while reducing MaxFPS when frames queue on a
+	// slow network (原画: drop frame rate first instead of blurring text).
+	LockResolution bool   `json:"lock_resolution,omitempty"`
+	PreferRTC      bool   `json:"prefer_rtc"`
+	Codec          string `json:"codec,omitempty"` // "hevc444", "hevc" or "h264" for video; empty: JPEG pictures
 	// Add keeps the device's other window streams going (split screen); otherwise this one
 	// replaces them.
 	Add bool `json:"add,omitempty"`

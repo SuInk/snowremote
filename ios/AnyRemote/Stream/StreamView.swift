@@ -1428,8 +1428,14 @@ private struct StreamControls<Back: View>: ToolbarStyling {
                 segments("方向", [false, true], Binding(get: { landscapeNow }, set: { session.turn($0) })) { $0 ? "横" : "竖" }
             }
             let last = !spaces && displays.count < 2 && (desktop || displays.isEmpty)
-            settingRow("画质", last: session.pip == nil && last) {
-                segments("画质", StreamQuality.allCases, $session.quality) { $0.title }
+            settingRow(say("画质", "Quality")) {
+                segments(say("画质", "Quality"), StreamQuality.allCases, $session.quality) { $0.title }
+            }
+            settingRow(say("编码", "Codec")) {
+                segments(say("编码", "Codec"), StreamCodecPref.allCases, $session.codecPref) { $0.shortTitle }
+            }
+            settingRow(say("帧率", "FPS"), last: session.pip == nil && last) {
+                segments(say("帧率", "FPS"), StreamFPSPref.allCases, $session.fpsPref) { $0.shortTitle }
             }
             if session.pip != nil {
                 Toggle(isOn: $backgroundPip) {
@@ -1558,9 +1564,20 @@ private struct StreamControls<Back: View>: ToolbarStyling {
     }
 
     private var qualityPanel: some View {
-        VStack(spacing: 10) {
-            segments("画质", StreamQuality.allCases, $session.quality) { $0.title }
-            Text(session.quality.detail).font(.footnote).foregroundStyle(Color.white.opacity(0.65))
+        VStack(spacing: 6) {
+            segments(say("画质", "Quality"), StreamQuality.allCases, $session.quality) { $0.title }
+            Text(session.quality.detail)
+                .font(.footnote)
+                .foregroundStyle(Color.white.opacity(0.65))
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.bottom, 4)
+            Divider()
+            settingRow(say("编码", "Codec")) {
+                segments(say("编码", "Codec"), StreamCodecPref.allCases, $session.codecPref) { $0.shortTitle }
+            }
+            settingRow(say("帧率", "FPS"), last: true) {
+                segments(say("帧率", "FPS"), StreamFPSPref.allCases, $session.fpsPref) { $0.shortTitle }
+            }
         }
         .environment(\.colorScheme, .dark)
     }

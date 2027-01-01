@@ -141,6 +141,7 @@ func (a *App) handleUnlockResult(res protocol.UnlockHostResult) {
 			return
 		}
 		if a.mode == modeWindowStream && a.activeWindow != nil {
+			a.syncStreamCodec(a.conn)
 			fps, maxW, qual, adaptive, _, _ := a.presetParams()
 			_ = a.conn.StartWindowStreamEx(a.activeWindow.WindowID, fps, a.effectiveStreamMaxW(maxW), qual, a.effectiveShowCursor(), adaptive)
 		}

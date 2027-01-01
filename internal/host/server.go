@@ -2400,8 +2400,7 @@ func (c *clientConn) updateStream(req protocol.StartWindowStreamRequest) {
 	c.wantFPS.Store(int32(req.MaxFPS))
 	c.boost.allow(req.Boost, time.Now())
 	c.preferRTC.Store(req.PreferRTC)
-	c.abr.SetEnabled(req.AdaptiveABR)
-	c.abr.SetMaxWidthCap(req.MaxWidth)
+	c.abr.Configure(req.AdaptiveABR, req.LockResolution, req.MaxWidth, req.Quality)
 	ws := c.stream(req.WindowID)
 	if ws == nil {
 		ws = c.primaryStream()
@@ -2420,7 +2419,7 @@ func (c *clientConn) updateStream(req protocol.StartWindowStreamRequest) {
 		go f.SetDisplayFit(req.FitWidth, req.FitHeight, req.FitExact)
 	}
 	if ctrl != nil {
-		if req.AdaptiveABR {
+		if c.abr.Active() {
 			c.setOptions(ws, c.abr.CurrentOptions(req.WindowID, req.ShowCursor))
 		} else {
 			c.setOptions(ws, platform.StreamOptions{
@@ -2445,8 +2444,7 @@ func (c *clientConn) startStream(req protocol.StartWindowStreamRequest, reqID st
 		return // disconnected while the previous capture was stopping
 	}
 	c.preferRTC.Store(req.PreferRTC)
-	c.abr.SetEnabled(req.AdaptiveABR)
-	c.abr.SetMaxWidthCap(req.MaxWidth)
+	c.abr.Configure(req.AdaptiveABR, req.LockResolution, req.MaxWidth, req.Quality)
 	c.wantFPS.Store(int32(req.MaxFPS))
 	c.boost.allow(req.Boost, time.Now())
 	if !req.Add {
@@ -2460,7 +2458,7 @@ func (c *clientConn) startStream(req protocol.StartWindowStreamRequest, reqID st
 		Quality:    req.Quality,
 		ShowCursor: req.ShowCursor,
 	}
-	if req.AdaptiveABR {
+	if c.abr.Active() {
 		initOpts = c.abr.CurrentOptions(req.WindowID, req.ShowCursor)
 	}
 	if protocol.IsDisplayStream(req.WindowID) {

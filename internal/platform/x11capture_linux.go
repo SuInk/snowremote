@@ -336,7 +336,7 @@ func (p *linuxProvider) StartWindowStream(ctx context.Context, opts StreamOption
 			lastErr = ""
 			wantKey := ctrl.takeKeyframe()
 			needSend := wantKey || sum != lastSum || time.Since(lastSent) >= 2*time.Second
-			wantH264 := !h264Failed && (o.Codec == protocol.CodecH264 || o.Codec == protocol.CodecHEVC)
+			wantH264 := !h264Failed && (protocol.IsVideo(o.Codec) || o.Codec == protocol.CodecHEVC444)
 			var backend *linuxH264Backend
 			if wantH264 {
 				backend = probeLinuxH264()

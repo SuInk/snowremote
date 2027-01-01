@@ -5,9 +5,10 @@ import (
 	"runtime"
 
 	"github.com/egoist/mygo"
-	"anyremote/internal/permissionflow"
 	"github.com/egoist/mygo/ui"
 
+	"anyremote/internal/permissionflow"
+	"anyremote/internal/platform"
 	"anyremote/internal/protocol"
 )
 
@@ -314,7 +315,7 @@ func (a *App) InstallAppMenuBar() {
 					},
 				},
 				{
-					Label: tr("画质：原画（最清晰）"),
+					Label: tr("画质：原画"),
 					Click: func(_ *mygo.MenuItem, w *mygo.Window) {
 						a := a.shownIn(w)
 						a.runUI(func() { a.SetPreset(qualityRetina) })
@@ -332,6 +333,79 @@ func (a *App) InstallAppMenuBar() {
 					Click: func(_ *mygo.MenuItem, w *mygo.Window) {
 						a := a.shownIn(w)
 						a.runUI(func() { a.SetPreset(qualityDataSaver) })
+					},
+				},
+				{
+					Label: tr("编码方式"),
+					Submenu: func() []*mygo.MenuItem {
+						items := []*mygo.MenuItem{
+							{
+								Label: tr("自动"),
+								Click: func(_ *mygo.MenuItem, w *mygo.Window) {
+									a := a.shownIn(w)
+									a.runUI(func() { a.SetStreamCodecPref("") })
+								},
+							},
+						}
+						if platform.CanDecodeVideoRGBA() {
+							items = append(items, &mygo.MenuItem{
+								Label: "HEVC 4:4:4",
+								Click: func(_ *mygo.MenuItem, w *mygo.Window) {
+									a := a.shownIn(w)
+									a.runUI(func() { a.SetStreamCodecPref("hevc444") })
+								},
+							})
+						}
+						if platform.CanDecodeHEVC() {
+							items = append(items, &mygo.MenuItem{
+								Label: "HEVC (H.265)",
+								Click: func(_ *mygo.MenuItem, w *mygo.Window) {
+									a := a.shownIn(w)
+									a.runUI(func() { a.SetStreamCodecPref("hevc") })
+								},
+							})
+						}
+						items = append(items, &mygo.MenuItem{
+							Label: "H.264",
+							Click: func(_ *mygo.MenuItem, w *mygo.Window) {
+								a := a.shownIn(w)
+								a.runUI(func() { a.SetStreamCodecPref("h264") })
+							},
+						})
+						return items
+					}(),
+				},
+				{
+					Label: tr("帧率上限"),
+					Submenu: []*mygo.MenuItem{
+						{
+							Label: tr("自动"),
+							Click: func(_ *mygo.MenuItem, w *mygo.Window) {
+								a := a.shownIn(w)
+								a.runUI(func() { a.SetStreamFPSPref(0) })
+							},
+						},
+						{
+							Label: tr("30 帧"),
+							Click: func(_ *mygo.MenuItem, w *mygo.Window) {
+								a := a.shownIn(w)
+								a.runUI(func() { a.SetStreamFPSPref(30) })
+							},
+						},
+						{
+							Label: tr("60 帧"),
+							Click: func(_ *mygo.MenuItem, w *mygo.Window) {
+								a := a.shownIn(w)
+								a.runUI(func() { a.SetStreamFPSPref(60) })
+							},
+						},
+						{
+							Label: tr("120 帧"),
+							Click: func(_ *mygo.MenuItem, w *mygo.Window) {
+								a := a.shownIn(w)
+								a.runUI(func() { a.SetStreamFPSPref(120) })
+							},
+						},
 					},
 				},
 				{Type: mygo.MenuItemSeparator},

@@ -340,6 +340,8 @@ final class WindowStreamSession: NSObject, SCStreamOutput, SCStreamDelegate, @un
     private var encoded: [EncodedFrame] = []
     private var encodedSeq: UInt64 = 0
     private var lastPixelBuffer: CVPixelBuffer?
+    private var idleSeq: UInt64 = 0
+    private var idleWork: DispatchWorkItem?
     private var forceKeyframe = false
     private var fps = 60
     private var boost = false
@@ -480,6 +482,10 @@ final class WindowStreamSession: NSObject, SCStreamOutput, SCStreamDelegate, @un
         cfg.pixelFormat = kCVPixelFormatType_32BGRA
         cfg.showsCursor = cursor
         cfg.scalesToFit = true
+        if #available(macOS 14.0, *) {
+            // Always sample from the 2x Retina backing store even when outW < naturalW.
+            cfg.captureResolution = .best
+        }
         screenHz = refreshRate(for: frame)
         cfg.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(effectiveFPS(pixels: outW * outH, asked: fps)))
         cfg.queueDepth = 3
@@ -515,19 +521,29 @@ final class WindowStreamSession: NSObject, SCStreamOutput, SCStreamDelegate, @un
         lock.unlock()
     }
 
-    /// Encodes pb as the next H.264 picture (on encodeQueue).
-    private func encodeH264(_ pb: CVPixelBuffer) {
+    /// Encodes pb as the next H.264/HEVC picture (on encodeQueue). After rapid scrolling/motion
+    /// stops for 180ms, scheduleIdleRefine re-encodes the static frame up to 4 delta passes so
+    /// VideoToolbox spends delta budgets on high-frequency text edges until residual < 512 B.
+    @discardableResult
+    private func encodeH264(_ pb: CVPixelBuffer, fromIdle: Bool = false) -> Int? {
+        if !fromIdle {
+            idleWork?.cancel()
+            idleWork = nil
+            idleSeq &+= 1
+        }
         lock.lock()
-        let force = forceKeyframe
-        forceKeyframe = false
+        let force = fromIdle ? false : forceKeyframe
+        if !fromIdle { forceKeyframe = false }
         let pixels = CVPixelBufferGetWidth(pb) * CVPixelBufferGetHeight(pb)
         let q = Int(quality * 100), f = effectiveFPS(pixels: pixels, asked: fps), more = boost
         lock.unlock()
         encoder.configure(bitrate: H264Encoder.bitrate(width: CVPixelBufferGetWidth(pb), height: CVPixelBufferGetHeight(pb), quality: q, fps: f, boost: more), fps: f)
         lastPixelBuffer = pb
         let began = DispatchTime.now().uptimeNanoseconds
-        guard let frame = encoder.encode(pb, forceKeyframe: force) else { return }
-        noteEncode(ms: Double(DispatchTime.now().uptimeNanoseconds - began) / 1e6, pixels: pixels, fps: f)
+        guard let frame = encoder.encode(pb, forceKeyframe: force) else { return nil }
+        if !fromIdle {
+            noteEncode(ms: Double(DispatchTime.now().uptimeNanoseconds - began) / 1e6, pixels: pixels, fps: f)
+        }
         lock.lock()
         if encoded.count >= 90 {
             // The host stopped taking pictures: start over from a keyframe once it does.
@@ -535,7 +551,28 @@ final class WindowStreamSession: NSObject, SCStreamOutput, SCStreamDelegate, @un
             forceKeyframe = true
         }
         encoded.append(frame)
+        let isStopped = stopped
         lock.unlock()
+        if !fromIdle && !isStopped && !encoder.fullChroma {
+            scheduleIdleRefine(seq: idleSeq, passesLeft: 4, delay: 0.18)
+        }
+        return frame.data.count
+    }
+
+    private func scheduleIdleRefine(seq: UInt64, passesLeft: Int, delay: Double) {
+        guard passesLeft > 0 else { return }
+        let item = DispatchWorkItem { [weak self] in
+            guard let self, self.idleSeq == seq else { return }
+            self.lock.lock()
+            let canRefine = !self.stopped && self.encoded.count < 3
+            self.lock.unlock()
+            guard canRefine, let pb = self.lastPixelBuffer else { return }
+            if let bytes = self.encodeH264(pb, fromIdle: true), bytes >= 512 {
+                self.scheduleIdleRefine(seq: seq, passesLeft: passesLeft - 1, delay: 0.05)
+            }
+        }
+        idleWork = item
+        encodeQueue.asyncAfter(deadline: .now() + delay, execute: item)
     }
 
     /// The next H.264 picture, oldest first.
@@ -723,7 +760,12 @@ final class WindowStreamSession: NSObject, SCStreamOutput, SCStreamDelegate, @un
         lock.unlock()
         s?.stopCapture(completionHandler: nil)
         if phone { PhoneScreen.shared.release(restoreNow: restoreNow) }
-        encodeQueue.async { [encoder] in encoder.invalidate() }
+        encodeQueue.async { [weak self, encoder] in
+            self?.idleWork?.cancel()
+            self?.idleWork = nil
+            self?.idleSeq &+= 1
+            encoder.invalidate()
+        }
     }
 
     func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of outputType: SCStreamOutputType) {

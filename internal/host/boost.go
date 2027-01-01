@@ -113,6 +113,9 @@ func (c *clientConn) tune(opts platform.StreamOptions) platform.StreamOptions {
 	case opts.MaxFPS >= maxFPS && want > maxFPS:
 		opts.MaxFPS = min(want, maxBoostFPS)
 	}
+	if want > 0 && opts.MaxFPS > want {
+		opts.MaxFPS = want
+	}
 	return opts
 }
 

@@ -255,6 +255,8 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
     var size by remember(target.windowId) { mutableStateOf(ScreenSize.of(own.size)) }
     var typingSize by remember { mutableStateOf(false) }
     var quality by remember(target.windowId) { mutableStateOf(StreamQuality.of(own.quality ?: prefs.getString(StreamQuality.KEY, null))) }
+    var codecPref by remember(target.windowId) { mutableStateOf(StreamCodecPref.of(prefs.getString(StreamCodecPref.KEY, null))) }
+    var fpsPref by remember(target.windowId) { mutableStateOf(StreamFpsPref.of(prefs.getInt(StreamFpsPref.KEY, 0))) }
     // 鼠标 / 触摸 / 摇杆: trackpad cursor, direct touch, or floating virtual joystick.
     var controlMode by remember(target.windowId) { mutableStateOf(if (isDesktop) ControlMode.loadDesktop(prefs) else ControlMode.TOUCH) }
     var joystickAction by remember { mutableStateOf(JoystickAction.load(prefs)) }
@@ -433,6 +435,14 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
         quality = q
         model.setPrefs(hostId, model.prefsOf(hostId).copy(quality = q.id)) // as the display mode
     }
+    fun pickCodec(c: StreamCodecPref) {
+        codecPref = c
+        prefs.edit().putString(StreamCodecPref.KEY, c.id).apply()
+    }
+    fun pickFps(f: StreamFpsPref) {
+        fpsPref = f
+        prefs.edit().putInt(StreamFpsPref.KEY, f.fps).apply()
+    }
     fun togglePrivacy() {
         privacy = !privacy
         if (hostInfo.os != "windows") model.setPrefs(hostId, model.prefsOf(hostId).copy(privacy = privacy))
@@ -572,7 +582,8 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
             PictureAndBar(side = sideBar, over = small, Modifier.weight(1f).fillMaxWidth(), picture = {
             Column(Modifier.fillMaxSize().then(if (small || sideBar) Modifier else Modifier.statusBarsPadding())) {
                 StreamPane(
-                    model, target, alongside = false, mode = mode, turned = turned, room = room, size = size, fill = false, quality = quality, privacy = privacy, typing = typing,
+                    model, target, alongside = false, mode = mode, turned = turned, room = room, size = size, fill = false,
+                    quality = quality, codecPref = codecPref, fpsPref = fpsPref, privacy = privacy, typing = typing,
                     active = split != null && !splitActive,
                     cursor = cursor,
                     controlMode = controlMode,
@@ -597,7 +608,7 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                     key2(second to s.windowId) {
                         StreamPane(
                             model, s, alongside = true, mode = PortraitMode.FIT_WIDTH,
-                            quality = quality, privacy = second?.let {
+                            quality = quality, codecPref = codecPref, fpsPref = fpsPref, privacy = second?.let {
                                 val host = it.snapshot.host
                                 host.os.isNotBlank() && host.os != "windows" &&
                                     (model.prefsOf(host.hostId).privacy ?: prefs.getBoolean("desktopPrivacy", true))
@@ -840,7 +851,9 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                     SettingRow("大小") { Segments(ScreenRoom.entries, room, { it.title }) { pick(it) } }
                 }
                 SettingRow("方向") { Segments(listOf(false, true), landscapeSelected, { if (it) "横" else "竖" }) { if (it != landscapeSelected) setLandscape(it) } }
-                SettingRow("画质") { Segments(StreamQuality.entries, quality, { it.title }) { pick(it) } }
+                SettingRow(say("画质", "Quality")) { Segments(StreamQuality.entries, quality, { it.title }) { pick(it) } }
+                SettingRow(say("编码", "Codec")) { Segments(StreamCodecPref.visibleEntries(), codecPref, { it.title }) { pickCodec(it) } }
+                SettingRow(say("帧率", "FPS")) { Segments(StreamFpsPref.entries, fpsPref, { it.title }) { pickFps(it) } }
                 if (pip != null) {
                     SettingRow("画中画") {
                         Segments(PipMode.entries, pipMode, { it.title }) { pickedMode ->
@@ -929,9 +942,11 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
         } }
         if (typingSize) SizeDialog(size, { typingSize = false }) { typingSize = false; pick(it) }
         if (over == Over.QUALITY && quiet) AnyRemoteTheme(dark = true) { Panel(overPanel, panelMax) {
-            PanelTitle("画质", null, "收起", close)
+            PanelTitle(say("画质", "Quality"), null, say("收起", "Done"), close)
             Segments(StreamQuality.entries, quality, { it.title }) { pick(it) }
             PanelHeading(quality.detail)
+            SettingRow(say("编码", "Codec")) { Segments(StreamCodecPref.visibleEntries(), codecPref, { it.title }) { pickCodec(it) } }
+            SettingRow(say("帧率", "FPS")) { Segments(StreamFpsPref.entries, fpsPref, { it.title }) { pickFps(it) } }
         } }
         // Which window goes in the lower half.
         if (over == Over.SPLIT && quiet) Panel(overPanel, panelMax) {
@@ -1613,6 +1628,8 @@ private fun ColumnScope.StreamPane(
     size: ScreenSize = ScreenSize.STANDARD,
     fill: Boolean = false,
     quality: StreamQuality,
+    codecPref: StreamCodecPref = StreamCodecPref.AUTO,
+    fpsPref: StreamFpsPref = StreamFpsPref.AUTO,
     privacy: Boolean,
     typing: Boolean,
     active: Boolean,
@@ -1696,16 +1713,29 @@ private fun ColumnScope.StreamPane(
 
     // Zoomed in past what 2880 pixels show sharply: ask for more. Not on a metered network.
     var wide by remember(target.windowId) { mutableStateOf(false) }
+    val activeCodec = codecPref.resolved()
     fun maxW() = if (pip?.on == true) minOf(PictureInPicture.MAX_WIDTH, q.maxWidth) else if (wide && q == StreamQuality.AUTO) MAX_W_ZOOMED else q.maxWidth
-    // Metered or through a relay: no more than usual. 省流量 never asks for more.
-    fun boost() = q != StreamQuality.SAVER && !model.meteredNetwork && !model.connection.throughRelay
+    // Metered or through a relay: no more than usual. 省流量 and 30fps never ask for more.
+    fun boost() = when (fpsPref) {
+        StreamFpsPref.FPS_30 -> false
+        StreamFpsPref.FPS_120 -> !model.connection.throughRelay
+        else -> q != StreamQuality.SAVER && !model.meteredNetwork && !model.connection.throughRelay
+    }
     fun fps(): Long {
+        if (fpsPref == StreamFpsPref.FPS_30 || fpsPref == StreamFpsPref.FPS_60) return fpsPref.fps.toLong()
+        if (fpsPref == StreamFpsPref.FPS_120) {
+            return if (VideoDecoder.decodes(maxW().toInt(), 120, activeCodec)) 120L else 60L
+        }
         if (!boost()) return q.fps
         @Suppress("DEPRECATION")
         val hz = view.display?.supportedModes?.maxOfOrNull { it.refreshRate } ?: 60f
-        return if (hz >= 119f && VideoDecoder.decodes(maxW().toInt(), 120)) 120L else q.fps
+        return if (hz >= 119f && VideoDecoder.decodes(maxW().toInt(), 120, activeCodec)) 120L else q.fps
     }
-    fun update() { core?.setBoost(boost()); core?.updateStream(target.windowId, fps(), maxW(), q.quality, q.adaptive) }
+    fun update() {
+        core?.setBoost(boost())
+        core?.setLockResolution(q.lockResolution)
+        core?.updateStream(target.windowId, fps(), maxW(), q.quality, q.adaptive)
+    }
 
     /// Hands the settings to the core: the screen asked for (跟随手机 or 自定义 on the whole
     /// desktop, in points), 隐私屏保, then a new stream or the running one's new settings.
@@ -1721,6 +1751,8 @@ private fun ColumnScope.StreamPane(
         core?.setDisplaySize(w.toLong(), h.toLong())
         core?.setPrivacy(isDesktop && currentPrivacy)
         core?.setBoost(boost())
+        core?.setLockResolution(q.lockResolution)
+        core?.setStreamCodec(activeCodec)
         if (!restart) {
             update()
         } else if (alongside) {
@@ -1734,7 +1766,7 @@ private fun ColumnScope.StreamPane(
     DisposableEffect(target.windowId) {
         screen.show(decoder)
         core?.setWindowSink(target.windowId, decoder)
-        core?.setStreamCodec(VideoDecoder.preferredCodec())
+        core?.setStreamCodec(activeCodec)
         // 跟随手机 on the whole desktop: the first measure of the picture area starts the stream (below).
         // Asked for before that, the computer would show the screen as it is, then start all over.
         if (!isDesktop || currentMode != PortraitMode.REFLOW || viewport.width > 0) push(restart = true)
@@ -1768,7 +1800,7 @@ private fun ColumnScope.StreamPane(
     if (!alongside) LaunchedEffect(model.connects) {
         if (model.connects == firstConnect) return@LaunchedEffect
         core?.setWindowSink(target.windowId, decoder)
-        core?.setStreamCodec(VideoDecoder.preferredCodec())
+        core?.setStreamCodec(activeCodec)
         push(restart = true)
     }
     // Unlocked: the picture starts again.
@@ -1788,11 +1820,24 @@ private fun ColumnScope.StreamPane(
         onDispose { if (resized) model.restoreWindow(target.windowId) }
     }
     LaunchedEffect(resized) { onResized(resized) }
-    // 画质 changed: the running stream takes the new settings.
+    // 画质 / 帧率 / 编码 changed: the running stream takes the new settings.
     val firstQuality = remember(target.windowId) { quality }
     var qualityChanged by remember(target.windowId) { mutableStateOf(false) }
     LaunchedEffect(quality) {
         if (quality != firstQuality || qualityChanged) { qualityChanged = true; push(restart = false) }
+    }
+    val firstFpsPref = remember(target.windowId) { fpsPref }
+    var fpsChanged by remember(target.windowId) { mutableStateOf(false) }
+    LaunchedEffect(fpsPref) {
+        if (fpsPref != firstFpsPref || fpsChanged) { fpsChanged = true; push(restart = false) }
+    }
+    var sentCodec by remember(target.windowId) { mutableStateOf(activeCodec) }
+    LaunchedEffect(activeCodec) {
+        if (activeCodec != sentCodec) {
+            sentCodec = activeCodec
+            decoder.reset()
+            push(restart = true)
+        }
     }
     var wasSmall by remember(target.windowId) { mutableStateOf(small) }
     LaunchedEffect(small) {

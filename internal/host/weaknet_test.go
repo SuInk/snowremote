@@ -31,7 +31,7 @@ func TestAdaptiveBitrateLadderTransitions(t *testing.T) {
 
 	// On a good LAN it climbs to full Retina resolution.
 	abrRun(abr, now, 15*time.Second, steady(10))
-	if top := abr.CurrentOptions(42, false); top.MaxWidth != 3840 || top.Quality != 90 {
+	if top := abr.CurrentOptions(42, false); top.MaxWidth != 5120 || top.Quality != 94 {
 		t.Fatalf("expected full Retina top tier on a LAN, got %+v", top)
 	}
 }

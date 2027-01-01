@@ -95,39 +95,41 @@ enum PortraitMode: String, CaseIterable, Identifiable {
 }
 
 enum StreamQuality: String, CaseIterable, Identifiable {
-    case auto, hd, smooth, saver // "hd" is 最清晰: the raw value it had as 高清, so saved choices carry over
+    case auto, hd, smooth, saver // "hd" is 原画: kept as rawValue so saved choices carry over
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
-        case .auto: return "自动"
-        case .hd: return "最清晰"
-        case .smooth: return "流畅"
-        case .saver: return "省流量"
+        case .auto: return say("自动", "Auto")
+        case .hd: return say("原画", "Original")
+        case .smooth: return say("流畅", "Smooth")
+        case .saver: return say("省流量", "Data saver")
         }
     }
 
     var detail: String {
         switch self {
-        case .auto: return "根据当前网络质量自动平衡画质与带宽"
-        case .hd: return "原生高分辨率精细画质，带宽占用最高"
-        case .smooth: return "优先保障高帧率与低延迟响应"
-        case .saver: return "降低分辨率以大幅节省移动数据流量"
+        case .auto: return say("匹配屏幕清晰度，随网络实时调节", "Matches screen clarity and adapts to network")
+        case .hd: return say("锁定原生最高分辨率，弱网优先降帧保清晰", "Locks native resolution; drops frame rate first when slow")
+        case .smooth: return say("1080p 优先高帧率与低延迟响应", "1080p; prioritizes high frame rate and low latency")
+        case .saver: return say("720p 低码率，适合移动热点与计费网络", "720p low bitrate for mobile hotspots")
         }
     }
 
-    /// fps, max width in pixels, JPEG quality, adaptive.
+    /// fps, max width in pixels, JPEG/video quality, adaptive.
     var params: (Int, Int, Int, Bool) {
         switch self {
-        case .auto: return (60, 2880, 84, true)
-        case .hd: return (60, 3840, 90, false)
-        case .smooth: return (60, 1920, 72, true)
+        case .auto: return (60, 2880, 90, true)
+        case .hd: return (60, 3840, 94, false)
+        case .smooth: return (60, 1920, 74, true)
         case .saver: return (15, 1280, 52, false)
         }
     }
 
-    /// Whether to ask for full colour detail (HEVC 4:4:4, sharp coloured text): always at 最清晰;
+    var locksResolution: Bool { self == .hd }
+
+    /// Whether to ask for full colour detail (HEVC 4:4:4, sharp coloured text): always at 原画;
     /// on 自动 when the phone isn't on a metered network and the computer is reached directly.
     func fullColour(direct: Bool) -> Bool {
         switch self {
@@ -137,7 +139,7 @@ enum StreamQuality: String, CaseIterable, Identifiable {
         }
     }
 
-    /// The old 彩色文字更清晰 switch, folded into 画质: if it was on, 最清晰.
+    /// The old 彩色文字更清晰 switch, folded into 画质: if it was on, 原画.
     static func migrateFullChroma() {
         let d = UserDefaults.standard
         guard d.object(forKey: "fullChroma") != nil else { return }
@@ -145,6 +147,44 @@ enum StreamQuality: String, CaseIterable, Identifiable {
             d.set(StreamQuality.hd.rawValue, forKey: "streamQuality")
         }
         d.removeObject(forKey: "fullChroma")
+    }
+}
+
+enum StreamCodecPref: String, CaseIterable, Identifiable {
+    case auto = "auto"
+    case hevc444 = "hevc444"
+    case hevc = "hevc"
+    case h264 = "h264"
+
+    static let key = "streamCodec"
+    var id: String { rawValue }
+
+    var shortTitle: String {
+        switch self {
+        case .auto: return say("自动", "Auto")
+        case .hevc444: return "4:4:4"
+        case .hevc: return "HEVC"
+        case .h264: return "H.264"
+        }
+    }
+}
+
+enum StreamFPSPref: Int, CaseIterable, Identifiable {
+    case auto = 0
+    case fps30 = 30
+    case fps60 = 60
+    case fps120 = 120
+
+    static let key = "streamFPS"
+    var id: Int { rawValue }
+
+    var shortTitle: String {
+        switch self {
+        case .auto: return say("自动", "Auto")
+        case .fps30: return say("30帧", "30")
+        case .fps60: return say("60帧", "60")
+        case .fps120: return say("120帧", "120")
+        }
     }
 }
 
@@ -663,6 +703,21 @@ final class StreamSession: ObservableObject {
             pushSettings(restart: false)
         }
     }
+    @Published var codecPref: StreamCodecPref {
+        didSet {
+            UserDefaults.standard.set(codecPref.rawValue, forKey: StreamCodecPref.key)
+            if codecPref == .hevc444 || codecPref == .auto {
+                cantFullColour = false
+            }
+            pushSettings(restart: false)
+        }
+    }
+    @Published var fpsPref: StreamFPSPref {
+        didSet {
+            UserDefaults.standard.set(fpsPref.rawValue, forKey: StreamFPSPref.key)
+            pushSettings(restart: false)
+        }
+    }
     @Published private(set) var hasPicture = false
     /// What was on this phone's screen when it switched here from another window or screen of the same
     /// computer: shown until the first picture, instead of nothing.
@@ -786,6 +841,8 @@ final class StreamSession: ObservableObject {
         room = ScreenRoom.of(own)
         size = ScreenSize.of(own)
         quality = StreamQuality(rawValue: own.quality ?? d.string(forKey: "streamQuality") ?? "") ?? .auto
+        codecPref = StreamCodecPref(rawValue: d.string(forKey: StreamCodecPref.key) ?? "") ?? .auto
+        fpsPref = StreamFPSPref(rawValue: d.integer(forKey: StreamFPSPref.key)) ?? .auto
         if let p = own.privacy { privacy = p }
         // From Wi-Fi to cellular with the stream going on (Tailscale keeps the connection), or back.
         meteredWatch = NotificationCenter.default.publisher(for: NetworkWatch.changed).sink { [weak self] _ in
@@ -947,10 +1004,19 @@ final class StreamSession: ObservableObject {
     /// The video last asked for.
     private var sentCodec = ""
 
-    /// The video to ask for: full colour detail (sharper coloured text) when 画质 calls for it.
+    /// The video to ask for: respects user's explicit codec choice, or picks HEVC 4:4:4 / HEVC automatically.
     private var codec: String {
-        guard !cantFullColour, let c = model?.connection else { return "hevc" }
-        return quality.fullColour(direct: !c.throughRelay) ? "hevc444" : "hevc"
+        switch codecPref {
+        case .h264:
+            return "h264"
+        case .hevc:
+            return "hevc"
+        case .hevc444:
+            return cantFullColour ? "hevc" : "hevc444"
+        case .auto:
+            guard !cantFullColour, let c = model?.connection else { return "hevc" }
+            return quality.fullColour(direct: !c.throughRelay) ? "hevc444" : "hevc"
+        }
     }
 
     /// The size of the screen the computer makes for this phone (跟随手机, 自定义), in its points; zero: its own.
@@ -970,13 +1036,31 @@ final class StreamSession: ObservableObject {
         if !restart, running, awaitsViewport { return }
         var restart = restart
         var (fps, w, q, adaptive) = quality.params
+        let throughRelay = model?.connection.throughRelay != false
         // Zoomed in, 自动 shows more than 2880 pixels where they cost nothing; the computer still
         // sends them only while the network keeps up.
-        let boost = quality != .saver && !NetworkWatch.shared.metered && model?.connection.throughRelay == false
+        let boost: Bool
+        switch fpsPref {
+        case .fps30:
+            boost = false
+        case .fps120:
+            boost = !throughRelay
+        case .auto, .fps60:
+            boost = quality != .saver && !NetworkWatch.shared.metered && !throughRelay
+        }
         core?.setBoost(boost)
+        core?.setLockResolution(quality.locksResolution)
         if quality == .auto, boost { w = 3840 }
-        // The computer sends more than 60 a second only with boost, and while the network has room.
-        if boost, UIScreen.main.maximumFramesPerSecond >= 120 { fps = 120 }
+        switch fpsPref {
+        case .fps30:
+            fps = 30
+        case .fps60:
+            fps = 60
+        case .fps120:
+            fps = 120
+        case .auto:
+            if boost, UIScreen.main.maximumFramesPerSecond >= 120 { fps = 120 }
+        }
         let (fitW, fitH) = displayFit
         // Its own size, not just the shape: the phone knows how many pixels it has.
         core?.setDisplaySize(fitW, height: fitH)

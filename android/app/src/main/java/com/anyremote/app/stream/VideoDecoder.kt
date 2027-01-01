@@ -139,6 +139,14 @@ class VideoDecoder(
         }
     }
 
+    fun reset() {
+        synchronized(queueLock) {
+            savedKey = null
+            pending.clear()
+            waitingForKeyframe = true
+        }
+    }
+
     fun close() {
         closed = true
         synchronized(queueLock) {
@@ -416,22 +424,24 @@ class VideoDecoder(
         const val CODEC_HEVC = 4
 
         /// Whether the phone decodes pictures this wide (16:10) so many times a second in hardware.
-        fun decodes(width: Int, fps: Int): Boolean = able.getOrPut(width to fps) {
-            val mime = if (preferredCodec() == "hevc") MediaFormat.MIMETYPE_VIDEO_HEVC else MediaFormat.MIMETYPE_VIDEO_AVC
+        fun decodes(width: Int, fps: Int, codec: String = preferredCodec()): Boolean = able.getOrPut(Triple(width, fps, codec)) {
+            val mime = if (codec == "hevc") MediaFormat.MIMETYPE_VIDEO_HEVC else MediaFormat.MIMETYPE_VIDEO_AVC
             MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.any { c ->
                 !c.isEncoder && (android.os.Build.VERSION.SDK_INT < 29 || c.isHardwareAccelerated) &&
                     c.supportedTypes.any { it.equals(mime, true) } &&
                     c.getCapabilitiesForType(mime).videoCapabilities?.areSizeAndRateSupported(width, width * 5 / 8, fps.toDouble()) == true
             }
         }
-        private val able = java.util.concurrent.ConcurrentHashMap<Pair<Int, Int>, Boolean>()
+        private val able = java.util.concurrent.ConcurrentHashMap<Triple<Int, Int, String>, Boolean>()
 
-        /// The video to ask the computer for: HEVC where the phone decodes it in hardware, else H.264.
-        fun preferredCodec(): String {
+        fun supportsHevc(): Boolean {
             val list = MediaCodecList(MediaCodecList.REGULAR_CODECS)
             val hevc = list.codecInfos.any { !it.isEncoder && it.supportedTypes.any { t -> t.equals(MediaFormat.MIMETYPE_VIDEO_HEVC, true) } }
-            return if (hevc && !android.os.Build.HARDWARE.contains("ranchu")) "hevc" else "h264"
+            return hevc && !android.os.Build.HARDWARE.contains("ranchu")
         }
+
+        /// The video to ask the computer for: HEVC where the phone decodes it in hardware, else H.264.
+        fun preferredCodec(): String = if (supportsHevc()) "hevc" else "h264"
     }
 }
 

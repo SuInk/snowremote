@@ -250,6 +250,7 @@ type Core struct {
 	videoWin map[uint32]*videoState // each window's video, for spotting a lost picture
 	codec    string                 // what window streams are asked for: "hevc444", "hevc" or "h264"
 	noBoost  bool                   // on a metered network or a relay (SetBoost)
+	lockRes  bool                   // keep resolution fixed, drop FPS first when slow (SetLockResolution)
 	privacy  bool                   // cover the computer's screens while watching its desktop (SetPrivacy)
 	fitExact bool                   // fitW × fitH is the very size (SetDisplaySize)
 	fitW     int                    // the screen whole displays are shaped like (SetDisplayFit), points
@@ -1357,6 +1358,14 @@ func (c *Core) SetBoost(on bool) {
 	c.videoMu.Unlock()
 }
 
+// SetLockResolution keeps native resolution fixed on slow connections and drops frame rate first so
+// text never blurs (原画). It goes with the next start or update of a stream.
+func (c *Core) SetLockResolution(on bool) {
+	c.videoMu.Lock()
+	c.lockRes = on
+	c.videoMu.Unlock()
+}
+
 // SetPrivacy asks the computer to cover its own screens while the phone watches its whole
 // desktop (隐私屏保). It goes with the next StartStream or UpdateStream.
 func (c *Core) SetPrivacy(on bool) {
@@ -1368,7 +1377,7 @@ func (c *Core) SetPrivacy(on bool) {
 // displayFit hands the shape asked for to the connection, before a stream request.
 func (c *Core) displayFit(cli *clientconn.Client) {
 	c.videoMu.Lock()
-	w, h, exact, priv, boost := c.fitW, c.fitH, c.fitExact, c.privacy, !c.noBoost
+	w, h, exact, priv, boost, lockRes := c.fitW, c.fitH, c.fitExact, c.privacy, !c.noBoost, c.lockRes
 	c.videoMu.Unlock()
 	if exact {
 		cli.SetDisplaySize(w, h)
@@ -1378,6 +1387,7 @@ func (c *Core) displayFit(cli *clientconn.Client) {
 	cli.SetInteractivePrivacy(runtime.GOOS == "android" && priv)
 	cli.SetPrivacy(priv)
 	cli.SetBoost(boost)
+	cli.SetLockResolution(lockRes)
 }
 
 // RequestKeyframe asks the computer for a keyframe of every window shown, after the phone failed

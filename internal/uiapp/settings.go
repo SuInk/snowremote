@@ -28,6 +28,8 @@ type UserSettings struct {
 	DeskTools []string `json:"desk_tools"`
 	// Display & Encoding
 	Preset           qualityPreset `json:"preset"`
+	StreamCodec      string        `json:"stream_codec,omitempty"` // "": auto, "hevc444", "hevc", "h264"
+	StreamFPS        int           `json:"stream_fps,omitempty"`   // 0: auto, 30, 60, 120
 	CustomFPS        int           `json:"custom_fps"`
 	CustomMaxWidth   int           `json:"custom_max_width"`
 	CustomQuality    int           `json:"custom_quality"`
@@ -237,6 +239,16 @@ func loadUserSettings(dir string) UserSettings {
 	cfg.InvertScroll, cfg.ScrollSpeed, cfg.ShowRemoteCursor = d.InvertScroll, d.ScrollSpeed, d.ShowRemoteCursor
 	if cfg.Preset == qualityCustom {
 		cfg.Preset = qualityAuto
+	}
+	switch cfg.StreamCodec {
+	case "", "hevc444", "hevc", "h264":
+	default:
+		cfg.StreamCodec = ""
+	}
+	switch cfg.StreamFPS {
+	case 0, 30, 60, 120:
+	default:
+		cfg.StreamFPS = 0
 	}
 	return cfg
 }

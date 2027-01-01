@@ -14,6 +14,8 @@ import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Visibility
 import com.anyremote.app.stream.NetworkStatus
 import com.anyremote.app.stream.PipMode
+import com.anyremote.app.stream.StreamCodecPref
+import com.anyremote.app.stream.StreamFpsPref
 import com.anyremote.app.stream.StreamQuality
 import java.net.Inet4Address
 import java.net.NetworkInterface
@@ -489,6 +491,8 @@ private fun DisplayPreferencesPage(close: () -> Unit) {
     val pipSupported = remember { ctx.packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE) }
     var pipMode by remember { mutableStateOf(PipMode.read(prefs)) }
     var quality by remember { mutableStateOf(StreamQuality.of(prefs.getString(StreamQuality.KEY, null))) }
+    var codecPref by remember { mutableStateOf(StreamCodecPref.of(prefs.getString(StreamCodecPref.KEY, null))) }
+    var fpsPref by remember { mutableStateOf(StreamFpsPref.of(prefs.getInt(StreamFpsPref.KEY, 0))) }
     var pinned by remember { mutableStateOf(prefs.getBoolean(NetworkStatus.PINNED, false)) }
 
     SubPage(say("画面与操作", "Display and controls"), close) {
@@ -547,6 +551,58 @@ private fun DisplayPreferencesPage(close: () -> Unit) {
                 }
             }
             Note(say("单独设置过画质的电脑会沿用自己的设置。", "Individual computer settings override this default."))
+        }
+        item {
+            Group(say("编码方式", "Video codec")) {
+                StreamCodecPref.visibleEntries().forEachIndexed { i, c ->
+                    if (i > 0) Divider()
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                codecPref = c
+                                prefs.edit().putString(StreamCodecPref.KEY, c.id).apply()
+                            }
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(c.title)
+                            Text(c.detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        if (c == codecPref) {
+                            Spacer(Modifier.width(12.dp))
+                            Icon(Icons.Filled.Check, null, tint = MaterialTheme.colorScheme.primary)
+                        }
+                    }
+                }
+            }
+        }
+        item {
+            Group(say("帧率上限", "Frame rate")) {
+                StreamFpsPref.entries.forEachIndexed { i, f ->
+                    if (i > 0) Divider()
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                fpsPref = f
+                                prefs.edit().putInt(StreamFpsPref.KEY, f.fps).apply()
+                            }
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(f.title)
+                            Text(f.detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        if (f == fpsPref) {
+                            Spacer(Modifier.width(12.dp))
+                            Icon(Icons.Filled.Check, null, tint = MaterialTheme.colorScheme.primary)
+                        }
+                    }
+                }
+            }
         }
         item {
             Group("") {

@@ -138,9 +138,10 @@ type Client struct {
 	recv        received               // the pictures that came, for the numbers
 	shownMu     sync.Mutex
 	shownUs     map[uint32]uint64 // when the newest video picture of each window was sent
-	streamCodec atomic.Value      // string: "h264" or ""
-	noBoost     atomic.Bool       // the computer shouldn't send more than usual (SetBoost)
-	privacy     atomic.Bool       // whole displays: cover the computer's screens (SetPrivacy)
+	streamCodec    atomic.Value      // string: "h264" or ""
+	noBoost        atomic.Bool       // the computer shouldn't send more than usual (SetBoost)
+	lockResolution atomic.Bool       // keep resolution fixed and drop FPS first on congestion (SetLockResolution)
+	privacy        atomic.Bool       // whole displays: cover the computer's screens (SetPrivacy)
 	fitExact    atomic.Bool       // displayFit is the very size, not a shape (SetDisplaySize)
 	displayFit  atomic.Uint64     // the screen whole displays are shaped to: width<<32 | height, points
 
@@ -777,16 +778,17 @@ func (c *Client) StartWindowStream(windowID uint32, maxFPS, maxWidth, quality in
 // StartWindowStreamAlongside starts a window's stream without stopping the others (split screen).
 func (c *Client) StartWindowStreamAlongside(windowID uint32, maxFPS, maxWidth, quality int, adaptiveABR bool) error {
 	return c.sendControl(protocol.MsgStartWindowStream, protocol.StartWindowStreamRequest{
-		WindowID:     windowID,
-		MaxFPS:       maxFPS,
-		MaxWidth:     maxWidth,
-		Quality:      quality,
-		AdaptiveABR:  adaptiveABR,
-		PreferRTC:    !c.forceTCP.Load(),
-		Codec:        c.StreamCodec(),
-		Boost:        !c.noBoost.Load(),
-		PointerShape: c.callbacks().OnPointerShape != nil,
-		Add:          true,
+		WindowID:       windowID,
+		MaxFPS:         maxFPS,
+		MaxWidth:       maxWidth,
+		Quality:        quality,
+		AdaptiveABR:    adaptiveABR,
+		LockResolution: c.lockResolution.Load(),
+		PreferRTC:      !c.forceTCP.Load(),
+		Codec:          c.StreamCodec(),
+		Boost:          !c.noBoost.Load(),
+		PointerShape:   c.callbacks().OnPointerShape != nil,
+		Add:            true,
 	}.WithFit(c.DisplayFit()).WithFitExact(c.fitExact.Load()).WithPrivacy(c.privacy.Load(), c.interactivePrivacy.Load()))
 }
 
@@ -797,16 +799,17 @@ func (c *Client) StopOneWindowStream(windowID uint32) error {
 
 func (c *Client) StartWindowStreamEx(windowID uint32, maxFPS, maxWidth, quality int, showCursor, adaptiveABR bool) error {
 	return c.sendControl(protocol.MsgStartWindowStream, protocol.StartWindowStreamRequest{
-		WindowID:     windowID,
-		MaxFPS:       maxFPS,
-		MaxWidth:     maxWidth,
-		Quality:      quality,
-		ShowCursor:   showCursor,
-		AdaptiveABR:  adaptiveABR,
-		PreferRTC:    !c.forceTCP.Load(),
-		Codec:        c.StreamCodec(),
-		Boost:        !c.noBoost.Load(),
-		PointerShape: c.callbacks().OnPointerShape != nil,
+		WindowID:       windowID,
+		MaxFPS:         maxFPS,
+		MaxWidth:       maxWidth,
+		Quality:        quality,
+		ShowCursor:     showCursor,
+		AdaptiveABR:    adaptiveABR,
+		LockResolution: c.lockResolution.Load(),
+		PreferRTC:      !c.forceTCP.Load(),
+		Codec:          c.StreamCodec(),
+		Boost:          !c.noBoost.Load(),
+		PointerShape:   c.callbacks().OnPointerShape != nil,
 	}.WithFit(c.DisplayFit()).WithFitExact(c.fitExact.Load()).WithPrivacy(c.privacy.Load(), c.interactivePrivacy.Load()))
 }
 
@@ -816,16 +819,17 @@ func (c *Client) UpdateWindowStream(windowID uint32, maxFPS, maxWidth, quality i
 
 func (c *Client) UpdateWindowStreamEx(windowID uint32, maxFPS, maxWidth, quality int, showCursor, adaptiveABR bool) error {
 	return c.sendControl(protocol.MsgUpdateWindowStream, protocol.StartWindowStreamRequest{
-		WindowID:     windowID,
-		MaxFPS:       maxFPS,
-		MaxWidth:     maxWidth,
-		Quality:      quality,
-		ShowCursor:   showCursor,
-		AdaptiveABR:  adaptiveABR,
-		PreferRTC:    !c.forceTCP.Load(),
-		Codec:        c.StreamCodec(),
-		Boost:        !c.noBoost.Load(),
-		PointerShape: c.callbacks().OnPointerShape != nil,
+		WindowID:       windowID,
+		MaxFPS:         maxFPS,
+		MaxWidth:       maxWidth,
+		Quality:        quality,
+		ShowCursor:     showCursor,
+		AdaptiveABR:    adaptiveABR,
+		LockResolution: c.lockResolution.Load(),
+		PreferRTC:      !c.forceTCP.Load(),
+		Codec:          c.StreamCodec(),
+		Boost:          !c.noBoost.Load(),
+		PointerShape:   c.callbacks().OnPointerShape != nil,
 	}.WithFit(c.DisplayFit()).WithFitExact(c.fitExact.Load()).WithPrivacy(c.privacy.Load(), c.interactivePrivacy.Load()))
 }
 
@@ -858,6 +862,10 @@ func (c *Client) storeFit(width, height int) {
 // SetBoost says whether the computer may send far more than usual while the network has room (it
 // may unless told otherwise). It goes with the next start or update of a stream.
 func (c *Client) SetBoost(on bool) { c.noBoost.Store(!on) }
+
+// SetLockResolution keeps native resolution fixed while allowing the host to drop frame rate under
+// congestion so text never blurs. It goes with the next start or update of a stream.
+func (c *Client) SetLockResolution(on bool) { c.lockResolution.Store(on) }
 
 // SetInteractivePrivacy opts into curtains with local dismissal and failure notices.
 func (c *Client) SetInteractivePrivacy(on bool) { c.interactivePrivacy.Store(on) }
