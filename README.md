@@ -39,7 +39,7 @@ Claude Code 或 Codex 等你确认时，拿出手机就能继续。
 - **多设备免确认 / 跨网直连**：可选登录 SnowRemote 账号（同一账号设备自动互信）；跨网直连请搭配内置 Tailscale 或 WireGuard（直连，不含中继）。
 
 > [!TIP]
-> 无界面服务器上用 `snowremoted allow <核对码>` 确认首次接入。更多跨网、分屏与进阶用法见 [进阶使用](./docs/usage.md)。
+> 更多跨网、分屏与进阶用法见 [进阶使用](./docs/usage.md)。
 
 ## 能做什么
 
@@ -93,40 +93,13 @@ Claude Code 或 Codex 等你确认时，拿出手机就能继续。
   *注：Linux 远程画面与键鼠采集目前支持 **X11（Xorg）** 会话；Wayland 会话下可正常使用持久化终端与文件互传。*
 - **iPhone / iPad（`.ipa` 侧载）**：下载 [`.ipa`](https://snowremote.com/download/ios-ipa) 后，可用 [AltStore](https://altstore.io/)、[SideStore](https://sidestore.io/) 或 [Sideloadly](https://sideloadly.io/)（免费 Apple ID 即可自签安装）安装；若手头有装了 Xcode 的 Mac，也可插线在仓库根目录执行 `make install-iphone` 直接编译装机。
 
-### 无界面服务器安装（`snowremoted`）
-
-没有桌面环境的 Linux 或 Windows 服务器只需安装轻量后台被控守护进程 `snowremoted`（首次安装会自动核对 `SHA-256` 并注册用户级自启服务）：
-
-**Linux 服务器（`x86_64` / `arm64`，systemd 用户服务）**
-
-```sh
-# 1. 一键下载并注册启动 systemd 用户服务
-curl -fsSL https://snowremote.com/install-linux-host.sh | sh
-
-# 2. 让服务在退出 SSH 后及重启开机时保持后台常驻（推荐）
-sudo loginctl enable-linger "$USER"
-
-# 3. 查看运行状态与内置 Tailscale 跨网登录链接
-journalctl --user -u snowremoted -n 30 -f
-```
-
-- **首次授权手机接入**：手机点这台服务器连接时会显示核对码，在服务器终端执行 `snowremoted allow <核对码>` 即可放行（之后按设备密钥自动信任）。
-- **可选虚拟桌面 / 卸载**：无显示器服务器如需跑 X11 图形程序，先装 `xvfb` 再传 `--xvfb`（`curl -fsSL https://snowremote.com/install-linux-host.sh | sh -s -- --xvfb`）；卸载执行 `curl -fsSL https://snowremote.com/install-linux-host.sh | sh -s -- --uninstall`。
-
-**Windows 服务器 / 常驻被控端（PowerShell，`x64` / `ARM64`）**
-
-```powershell
-# 一键下载并注册用户登录时启动的计划任务（管理员 PowerShell 下会自动放行防火墙端口）
-irm https://snowremote.com/install-windows-host.ps1 | iex
-```
-
 ## 支持的平台
 
 | 平台 | 角色 | 安装方式 |
 | --- | --- | --- |
 | macOS | 控制端和被控端 | Apple Silicon / Intel，`.dmg` |
-| Windows | 控制端和被控端 | x64 / ARM64，`setup.exe` 或 `snowremoted` |
-| Linux | 控制端和被控端 | x64 / ARM64，`.deb`、`.rpm` 或 `snowremoted`（图形控制需要 X11 或 Xvfb） |
+| Windows | 控制端和被控端 | x64 / ARM64，`setup.exe` |
+| Linux | 控制端和被控端 | x64 / ARM64，`.deb`、`.rpm`（图形控制需要 X11） |
 | iPhone / iPad | 控制端 | [TestFlight](https://snowremote.com/download/ios) · [SwiftUI 源码](./ios/) |
 | Android | 控制端 | [APK](https://snowremote.com/download/android) · [Compose 源码](./android/) |
 

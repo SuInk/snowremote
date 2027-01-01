@@ -38,7 +38,7 @@ When Claude Code or Codex pauses for approval, pick up the same session on your 
 - **Zero-prompt across devices / remote networks**: Optionally sign in to a SnowRemote account (devices on the same account trust each other automatically). For cross-network direct connections, use built-in **Tailscale** or **WireGuard** (direct connections, no official relay).
 
 > [!TIP]
-> On headless servers, run `snowremoted allow <code>` to approve a new device. See [Advanced Usage](./docs/usage.md) for Tailscale, split view, and MCP tips.
+> See [Advanced Usage](./docs/usage.md) for Tailscale, split view, and MCP tips.
 
 ## What You Can Do
 
@@ -92,40 +92,13 @@ Install SnowRemote on both the **host computer** and your **phone / controller c
   *Note: Remote screen and input capture on Linux currently require an **X11 (Xorg)** session. Persistent terminals and file transfer work on Wayland as well.*
 - **iPhone / iPad (`.ipa` sideload)**: Download the [`.ipa`](https://snowremote.com/download/ios-ipa) and install with [AltStore](https://altstore.io/), [SideStore](https://sidestore.io/), or [Sideloadly](https://sideloadly.io/) using a free Apple ID; or plug your iPhone into a Mac with Xcode and run `make install-iphone` from the repo root.
 
-### Headless Server Host (`snowremoted`)
-
-For Linux or Windows servers without a desktop UI, install the lightweight `snowremoted` daemon (verifies `SHA-256` and registers a user-level autostart service automatically):
-
-**Linux Server (`x86_64` / `arm64`, systemd user service)**
-
-```sh
-# 1. Download and start the systemd user service
-curl -fsSL https://snowremote.com/install-linux-host.sh | sh
-
-# 2. Keep the service running after SSH logout and across reboots (recommended)
-sudo loginctl enable-linger "$USER"
-
-# 3. Check status and built-in Tailscale login link
-journalctl --user -u snowremoted -n 30 -f
-```
-
-- **Approve first phone connection**: Run `snowremoted allow <code>` in the server terminal with the 6-digit code shown on your phone.
-- **Optional virtual display / uninstall**: Install `xvfb` and pass `--xvfb` (`curl -fsSL https://snowremote.com/install-linux-host.sh | sh -s -- --xvfb`) to run X11 GUI apps; uninstall with `--uninstall`.
-
-**Windows Server / Unattended Host (PowerShell, `x64` / `ARM64`)**
-
-```powershell
-# Download and register a logon scheduled task (admin PowerShell also opens the firewall port)
-irm https://snowremote.com/install-windows-host.ps1 | iex
-```
-
 ## Supported Platforms
 
 | Platform | Role | Install |
 | --- | --- | --- |
 | macOS | Controller & Host | Apple Silicon / Intel `.dmg` |
-| Windows | Controller & Host | x64 / ARM64 `setup.exe` or `snowremoted` |
-| Linux | Controller & Host | x64 / ARM64 `.deb`, `.rpm`, or `snowremoted` (X11 or Xvfb for GUI) |
+| Windows | Controller & Host | x64 / ARM64 `setup.exe` |
+| Linux | Controller & Host | x64 / ARM64 `.deb`, `.rpm` (X11 required for GUI capture) |
 | iPhone / iPad | Controller | [TestFlight](https://snowremote.com/download/ios) · [SwiftUI source](./ios/) |
 | Android | Controller | [APK](https://snowremote.com/download/android) · [Compose source](./android/) |
 
