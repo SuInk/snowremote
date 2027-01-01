@@ -1,7 +1,9 @@
 package uiapp
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -9,6 +11,8 @@ import (
 	"runtime"
 	"sync"
 	"time"
+
+	"anyremote/internal/updatefeed"
 )
 
 const updateRelease = "https://github.com/SuInk/snowremote/releases/"
@@ -40,7 +44,39 @@ func (s *releaseSource) Manifest(ctx context.Context, pre bool) (io.ReadCloser, 
 			return body, nil
 		}
 	}
-	return s.get(ctx, s.release+"latest/download/"+name)
+	body, err := s.get(ctx, s.release+"latest/download/latest.json")
+	if err != nil {
+		return nil, err
+	}
+	defer body.Close()
+	data, err := io.ReadAll(io.LimitReader(body, updatefeed.MaxManifestSize+1))
+	if err != nil {
+		return nil, err
+	}
+	return desktopManifest(data, runtime.GOOS+"-"+runtime.GOARCH)
+}
+
+// Extract the signed archive descriptor used by MyGo. Installer hashes
+// are for manual downloads and cannot replace the archive signature.
+func desktopManifest(data []byte, platform string) (io.ReadCloser, error) {
+	var feed struct {
+		Schema   int
+		Releases []struct {
+			Tag        string
+			Prerelease *bool
+			Updates    map[string]json.RawMessage
+		}
+	}
+	if len(data) > updatefeed.MaxManifestSize || json.Unmarshal(data, &feed) != nil || feed.Schema != 1 || len(feed.Releases) != 1 {
+		return nil, errors.New("invalid SnowRemote latest.json")
+	}
+	r := feed.Releases[0]
+	raw := r.Updates[platform]
+	var m updatefeed.Manifest
+	if r.Prerelease == nil || *r.Prerelease || json.Unmarshal(raw, &m) != nil || m.Version == "" || r.Tag != "v"+m.Version || m.Size <= 0 || m.Size > updatefeed.MaxArchiveSize || m.Signature == "" || m.URL == "" {
+		return nil, fmt.Errorf("invalid signed update for %s in %s", platform, r.Tag)
+	}
+	return io.NopCloser(bytes.NewReader(raw)), nil
 }
 
 func (s *releaseSource) Open(ctx context.Context, rawURL string) (io.ReadCloser, error) {

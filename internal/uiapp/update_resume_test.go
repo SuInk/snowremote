@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -35,7 +36,12 @@ func TestUpdateResume(t *testing.T) {
 						old := sha256.Sum256([]byte("older archive!"))
 						manifest.Signature = updatefeed.Sign(key, old[:])
 					}
-					json.NewEncoder(w).Encode(manifest)
+					json.NewEncoder(w).Encode(map[string]any{
+						"schema": 1, "releases": []any{map[string]any{
+							"tag": "v" + manifest.Version, "prerelease": false,
+							"updates": map[string]any{runtime.GOOS + "-" + runtime.GOARCH: manifest},
+						}},
+					})
 					return
 				}
 				n := requests.Add(1)

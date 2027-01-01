@@ -45,8 +45,9 @@ class ReleaseManifestTest(unittest.TestCase):
         self.assertEqual(release["tag"], "v1.2.3")
         self.assertEqual(release["checksum_url"], url + "latest.json")
         assets = {asset["name"]: asset for asset in release["assets"]}
-        self.assertEqual(set(assets), set(self.expected.values()) | {"SHA256SUMS"})
+        self.assertEqual(set(assets), set(self.expected.values()))
         for name, asset in assets.items():
+            self.assertEqual(asset["sha256"], hashlib.sha256(name.encode()).hexdigest())
             self.assertEqual(asset["url"], url + name)
             self.assertEqual(asset["size"], (self.directory / name).stat().st_size)
         for package in release["packages"]:

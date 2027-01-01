@@ -259,4 +259,4 @@ jobs:
             --title "$TITLE" \
             --prerelease \
             --latest=false \
-            --notes-file "$RUNNER_TEMP/NOTES.md" packages/latest.json packages/SHA256SUMS packages/snowremote*
+            --notes-file "$RUNNER_TEMP/NOTES.md" packages/latest.json packages/snowremote*

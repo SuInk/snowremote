@@ -43,8 +43,8 @@ def manifest(repository, tag):
     version = tag.removeprefix("v")
     hashes = verified_hashes(version)
     assets = [
-        {"name": name, "url": f"{download}/{name}", "size": Path(name).stat().st_size}
-        for name in [*hashes, "SHA256SUMS"]
+        {"name": name, "url": f"{download}/{name}", "size": Path(name).stat().st_size, "sha256": hashes[name]}
+        for name in hashes
     ]
     packages = [
         {"os": system, "arch": arch, "asset": name, "sha256": hashes[name],
