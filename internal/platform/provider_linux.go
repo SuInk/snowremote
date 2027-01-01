@@ -207,7 +207,7 @@ func (p *linuxProvider) CloseWindow(windowID uint32) error {
 	if !x.supported("_NET_CLOSE_WINDOW") {
 		return errors.New("这台电脑的窗口管理器不支持关闭窗口")
 	}
-	return x.clientMessage(xproto.Window(windowID), "_NET_CLOSE_WINDOW", []uint32{0, 2, 0, 0, 0})
+	return x.clientMessage(xproto.Window(windowID), "_NET_CLOSE_WINDOW", [5]uint32{0, 2})
 }
 
 func (p *linuxProvider) ResizeWindow(windowID uint32, width, height float64) error {
@@ -521,12 +521,13 @@ func (s *x11Session) listWindows() ([]protocol.WindowInfo, error) {
 }
 
 // clientMessage sends an EWMH request about w to the window manager.
-func (s *x11Session) clientMessage(w xproto.Window, name string, data []uint32) error {
+// Format 32 always carries five words. XGB reads all five, even for a one-word request.
+func (s *x11Session) clientMessage(w xproto.Window, name string, data [5]uint32) error {
 	ev := xproto.ClientMessageEvent{
 		Format: 32,
 		Window: w,
 		Type:   s.atom(name),
-		Data:   xproto.ClientMessageDataUnionData32New(data),
+		Data:   xproto.ClientMessageDataUnionData32New(data[:]),
 	}
 	return xproto.SendEventChecked(s.c, false, s.root,
 		xproto.EventMaskSubstructureNotify|xproto.EventMaskSubstructureRedirect, string(ev.Bytes())).Check()

@@ -351,15 +351,15 @@ func intersect(x, y, w, h, sw, sh int) (int, int, int, int) {
 
 // ewmhMoveResizeData is _NET_MOVERESIZE_WINDOW's data for a new size (gravity unchanged, the request
 // from a pager-like tool, width and height set).
-func ewmhMoveResizeData(width, height int) []uint32 {
+func ewmhMoveResizeData(width, height int) [5]uint32 {
 	const flags = 1<<10 | 1<<11 | 2<<12
-	return []uint32{flags, 0, 0, uint32(width), uint32(height)}
+	return [5]uint32{flags, 0, 0, uint32(width), uint32(height)}
 }
 
 // ewmhActiveWindowData is _NET_ACTIVE_WINDOW's data: a request from a pager-like tool (source 2,
 // which window managers obey without focus-stealing checks).
-func ewmhActiveWindowData(current uint32) []uint32 {
-	return []uint32{2, 0, current, 0, 0}
+func ewmhActiveWindowData(current uint32) [5]uint32 {
+	return [5]uint32{2, 0, current, 0, 0}
 }
 
 // splitNulStrings splits a property of NUL-ended strings (WM_CLASS).

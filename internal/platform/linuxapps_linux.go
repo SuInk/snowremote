@@ -95,7 +95,7 @@ func (p *linuxProvider) SwitchSpaceTo(index int) error {
 	if len(nProp) == 0 || index < 1 || index > int(nProp[0]) {
 		return errors.New("目标桌面不存在")
 	}
-	return x.clientMessage(x.root, "_NET_CURRENT_DESKTOP", []uint32{uint32(index - 1), uint32(xproto.TimeCurrentTime)})
+	return x.clientMessage(x.root, "_NET_CURRENT_DESKTOP", [5]uint32{uint32(index - 1), uint32(xproto.TimeCurrentTime)})
 }
 
 // SwitchSpace switches virtual desktops (workspaces) on X11 via EWMH _NET_CURRENT_DESKTOP.
@@ -118,7 +118,7 @@ func (p *linuxProvider) SwitchSpace(way int) error {
 		if cur != 0 {
 			next = 0
 		}
-		return x.clientMessage(x.root, "_NET_SHOWING_DESKTOP", []uint32{next})
+		return x.clientMessage(x.root, "_NET_SHOWING_DESKTOP", [5]uint32{next})
 	}
 	nProp := x.prop32(x.root, "_NET_NUMBER_OF_DESKTOPS")
 	if len(nProp) == 0 || nProp[0] <= 1 {
@@ -136,7 +136,7 @@ func (p *linuxProvider) SwitchSpace(way int) error {
 	if next >= total {
 		return errors.New("已经在最右边的桌面了")
 	}
-	return x.clientMessage(x.root, "_NET_CURRENT_DESKTOP", []uint32{uint32(next), uint32(xproto.TimeCurrentTime)})
+	return x.clientMessage(x.root, "_NET_CURRENT_DESKTOP", [5]uint32{uint32(next), uint32(xproto.TimeCurrentTime)})
 }
 
 // InstalledApps scans standard Freedesktop .desktop directories and returns launchable GUI apps.
