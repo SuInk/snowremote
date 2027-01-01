@@ -482,48 +482,51 @@ func (p *winProvider) ResizeWindow(windowID uint32, width, height float64) error
 	targetW := int(math.Round(width * scale))
 	targetH := int(math.Round(height * scale))
 
+	// Record the original Win32 placement (position, size, and normal/maximized state) before
+	// any resize or work-area clamping so RestoreWindow puts normal and maximized windows alike
+	// back exactly where they were.
+	wp := winPlacement{Length: uint32(unsafe.Sizeof(winPlacement{}))}
+	hasWP := false
+	if ok, _, _ := pGetWindowPlacement.Call(hwnd, uintptr(unsafe.Pointer(&wp))); ok != 0 {
+		hasWP = true
+		p.zoomedMu.Lock()
+		if p.zoomedWas == nil {
+			p.zoomedWas = map[uint32]winPlacement{}
+		}
+		if _, exists := p.zoomedWas[windowID]; !exists {
+			p.zoomedWas[windowID] = wp
+		}
+		p.zoomedMu.Unlock()
+	}
+
 	// Maximized or minimized Win32 windows ignore SetWindowPos sizing unless restored to normal state
-	// first. Record the original placement so leaving the mobile stream re-maximizes the window cleanly,
-	// and clamp the restored position inside the monitor's work area so GPU DXGI capture stays active.
+	// first. Clamp the restored position inside the monitor's work area so GPU DXGI capture stays active.
 	zoomed, _, _ := pIsZoomed.Call(hwnd)
 	iconic, _, _ := pIsIconic.Call(hwnd)
-	if zoomed != 0 || iconic != 0 {
-		wp := winPlacement{Length: uint32(unsafe.Sizeof(winPlacement{}))}
-		if ok, _, _ := pGetWindowPlacement.Call(hwnd, uintptr(unsafe.Pointer(&wp))); ok != 0 {
-			if zoomed != 0 {
-				p.zoomedMu.Lock()
-				if p.zoomedWas == nil {
-					p.zoomedWas = map[uint32]winPlacement{}
-				}
-				if _, exists := p.zoomedWas[windowID]; !exists {
-					p.zoomedWas[windowID] = wp
-				}
-				p.zoomedMu.Unlock()
-			}
-			win, seen, hasFrame := frameOf(h)
-			padW, padH := 0, 0
-			if hasFrame && win.w >= seen.w && win.h >= seen.h {
-				padW, padH = win.w-seen.w, win.h-seen.h
-			}
-			x, y := int(wp.Normal.Left), int(wp.Normal.Top)
-			for _, m := range rawMonitors() {
-				area, work := toFit(m.rect), toFit(m.work)
-				if !hasFrame || seen.overlap(area).w*2 >= seen.w {
-					x = max(work.x, min(x, work.x+max(0, work.w-(targetW+padW))))
-					y = max(work.y, min(y, work.y+max(0, work.h-(targetH+padH))))
-					break
-				}
-			}
-			next := wp
-			next.ShowCmd = 1 // SW_SHOWNORMAL
-			next.Normal = winRect{
-				Left:   int32(x),
-				Top:    int32(y),
-				Right:  int32(x + targetW + padW),
-				Bottom: int32(y + targetH + padH),
-			}
-			_ = setPlacement(hwnd, &next)
+	if (zoomed != 0 || iconic != 0) && hasWP {
+		win, seen, hasFrame := frameOf(h)
+		padW, padH := 0, 0
+		if hasFrame && win.w >= seen.w && win.h >= seen.h {
+			padW, padH = win.w-seen.w, win.h-seen.h
 		}
+		x, y := int(wp.Normal.Left), int(wp.Normal.Top)
+		for _, m := range rawMonitors() {
+			area, work := toFit(m.rect), toFit(m.work)
+			if !hasFrame || seen.overlap(area).w*2 >= seen.w {
+				x = max(work.x, min(x, work.x+max(0, work.w-(targetW+padW))))
+				y = max(work.y, min(y, work.y+max(0, work.h-(targetH+padH))))
+				break
+			}
+		}
+		next := wp
+		next.ShowCmd = 1 // SW_SHOWNORMAL
+		next.Normal = winRect{
+			Left:   int32(x),
+			Top:    int32(y),
+			Right:  int32(x + targetW + padW),
+			Bottom: int32(y + targetH + padH),
+		}
+		_ = setPlacement(hwnd, &next)
 	}
 
 	// Account for Win10/11 invisible DWM resize borders so the visible frame matches the requested points,

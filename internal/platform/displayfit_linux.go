@@ -3,12 +3,18 @@
 package platform
 
 import (
+	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/jezek/xgb/screensaver"
@@ -81,6 +87,100 @@ func (p *linuxProvider) SetPrivacyCurtain(on bool) {
 
 func (p *linuxProvider) SetPrivacyLook(look CurtainLook) {
 	// X11 brightness blanking dims the physical display output directly; look styles are no-ops.
+}
+
+type linuxDisplayFitNote struct {
+	Output    string `json:"output"`
+	OrigMode  string `json:"orig_mode"`
+	AddedMode string `json:"added_mode,omitempty"`
+	PID       int    `json:"pid"`
+}
+
+var activeLinuxProvider atomic.Pointer[linuxProvider]
+
+func linuxDisplayFitNotePath() string {
+	dir, err := os.UserConfigDir()
+	if err != nil || dir == "" {
+		return ""
+	}
+	return filepath.Join(dir, "anyremote", "xrandr_restore.json")
+}
+
+func writeLinuxDisplayFitNote(path string, note linuxDisplayFitNote) {
+	if path == "" || note.Output == "" || note.OrigMode == "" {
+		return
+	}
+	if note.PID == 0 {
+		note.PID = os.Getpid()
+	}
+	data, err := json.Marshal(note)
+	if err != nil {
+		return
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+		return
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+	}
+}
+
+func clearLinuxDisplayFitNote(path string) {
+	if path != "" {
+		_ = os.Remove(path)
+	}
+}
+
+func linuxProcessAlive(pid int) bool {
+	if pid <= 0 {
+		return false
+	}
+	err := syscall.Kill(pid, 0)
+	return err == nil || errors.Is(err, syscall.EPERM)
+}
+
+// undoLeftDisplayFit restores an X11 output left modified by an earlier SnowRemote process that
+// crashed or was killed before restoring its original xrandr mode.
+func (p *linuxProvider) undoLeftDisplayFit() {
+	if p.wl != nil {
+		return
+	}
+	path := linuxDisplayFitNotePath()
+	if path == "" {
+		return
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return
+	}
+	var note linuxDisplayFitNote
+	if err := json.Unmarshal(data, &note); err != nil {
+		clearLinuxDisplayFitNote(path)
+		return
+	}
+	if note.PID > 0 && note.PID != os.Getpid() && linuxProcessAlive(note.PID) {
+		return
+	}
+	if note.Output == "" || note.OrigMode == "" {
+		clearLinuxDisplayFitNote(path)
+		return
+	}
+	bin, err := exec.LookPath("xrandr")
+	if err != nil || bin == "" {
+		return
+	}
+	env := p.guiEnv()
+	_, _ = runWithEnv(bin, env, "--output", note.Output, "--mode", note.OrigMode)
+	if note.AddedMode != "" {
+		_, _ = runWithEnv(bin, env, "--delmode", note.Output, note.AddedMode)
+		_, _ = runWithEnv(bin, env, "--rmmode", note.AddedMode)
+	}
+	clearLinuxDisplayFitNote(path)
+	log.Printf("Linux 图形: 上次退出前未还原 %s 分辨率，已自动恢复为 %s", note.Output, note.OrigMode)
 }
 
 // linuxDisplayFit temporarily applies a phone-shaped or custom resolution on an X11 output via xrandr,
@@ -188,6 +288,11 @@ func (p *linuxProvider) applyFitLocked(displayID uint32, width, height int, exac
 	}
 
 	wantName := fmt.Sprintf("%dx%d", pw, ph)
+	writeLinuxDisplayFitNote(linuxDisplayFitNotePath(), linuxDisplayFitNote{
+		Output:    p.fit.output,
+		OrigMode:  p.fit.origMode,
+		AddedMode: p.fit.addedMode,
+	})
 	if outputHasMode(query, targetOut, wantName) {
 		if _, err := runWithEnv(bin, env, "--output", targetOut, "--mode", wantName); err == nil {
 			p.fit.activeW, p.fit.activeH = pw, ph
@@ -229,6 +334,11 @@ func (p *linuxProvider) applyFitLocked(displayID uint32, width, height int, exac
 	}
 	p.fit.addedMode = modeName
 	p.fit.activeW, p.fit.activeH = pw, ph
+	writeLinuxDisplayFitNote(linuxDisplayFitNotePath(), linuxDisplayFitNote{
+		Output:    p.fit.output,
+		OrigMode:  p.fit.origMode,
+		AddedMode: p.fit.addedMode,
+	})
 }
 
 func (p *linuxProvider) restoreDisplayFit() {
@@ -272,6 +382,7 @@ func (p *linuxProvider) restoreDisplayFitLocked(bin string, env []string) {
 	p.fit.origMode = ""
 	p.fit.addedMode = ""
 	p.fit.activeW, p.fit.activeH = 0, 0
+	clearLinuxDisplayFitNote(linuxDisplayFitNotePath())
 }
 
 func (p *linuxProvider) resolveOutputName(displayID uint32, xrandrBin string, env []string) string {
