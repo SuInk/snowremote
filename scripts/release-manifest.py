@@ -14,6 +14,8 @@ def targets(version):
             yield "linux", arch, f"snowremote-linux-{arch}-{version}.{fmt}"
         # Both ABIs ship in the same debug APK.
         yield "android", arch, f"snowremote-android-debug-{version}.apk"
+    for arch in ("386", "amd64"):
+        yield "windows", arch, f"snowremote-windows-win7-{arch}-{version}.zip"
     yield "ios", "arm64", f"snowremote-ios-arm64-{version}.ipa"
 
 

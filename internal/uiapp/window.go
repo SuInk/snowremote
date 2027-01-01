@@ -7,6 +7,11 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+// portableWindows is set only by the Windows compatibility packager.
+var portableWindows string
+
+func PortableWindows() bool { return runtime.GOOS == "windows" && portableWindows == "1" }
+
 // NewWindow makes the app's window: with a sidebar, or for a viewer the picture and a slim bar.
 // Call it on the main thread, then AttachWindow.
 func (a *App) NewWindow() *mygo.Window {
@@ -24,7 +29,12 @@ func (a *App) NewWindow() *mygo.Window {
 	if f := a.homeStillAt; a.zoomTo.Width > 0 { // it grows from there (desk_zoom.go)
 		w, h, x, y = int(f.W), int(f.H), int(f.X), int(f.Y)
 	}
-	return mygo.NewWindow(mygo.WindowOptions{
+	style := mygo.TitleBarHidden
+	// Windows 7 cannot create the layered child windows used for caption buttons.
+	if PortableWindows() {
+		style = mygo.TitleBarDefault
+	}
+	win := mygo.NewWindow(mygo.WindowOptions{
 		Title:          "SnowRemote",
 		Width:          w,
 		Height:         h,
@@ -32,7 +42,7 @@ func (a *App) NewWindow() *mygo.Window {
 		Y:              y,
 		MinWidth:       360,
 		MinHeight:      360,
-		TitleBarStyle:  mygo.TitleBarHidden,
+		TitleBarStyle:  style,
 		TitleBarHeight: barH,
 		// Inset from the corner, within the sidebar, as macOS 26's apps with a sidebar place them.
 		TrafficLightPosition: lights,
@@ -41,6 +51,43 @@ func (a *App) NewWindow() *mygo.Window {
 		BackgroundColor: "light-dark(#ffffff, #141416)",
 		Content:         ui.View(a.View),
 	})
+	if PortableWindows() {
+		watchPortableDisplay(win)
+	}
+	return win
+}
+
+// Display mode changes can discard the GDI surface without resizing the window.
+// Defer until Windows has finished sending the display and window messages.
+func watchPortableDisplay(win *mygo.Window) {
+	refit := func() {
+		win.Update(func() {
+			if win.IsDestroyed() || win.IsMinimized() || win.IsMaximized() || win.IsFullScreen() {
+				return
+			}
+			r := win.Bounds()
+			area := mygo.Screen.DisplayMatching(r).WorkArea
+			if next := fitAfterDisplayChange(r, area); next != r {
+				win.SetBounds(next)
+			}
+		})
+	}
+	win.OnClosed(mygo.Screen.OnDisplaysChanged(refit))
+	win.OnRestore(refit)
+	win.OnFocus(win.Invalidate)
+	win.OnShow(win.Invalidate)
+}
+
+// Keep an existing window's position and size whenever they still fit.
+func fitAfterDisplayChange(r, area mygo.Rectangle) mygo.Rectangle {
+	if area.Width <= 0 || area.Height <= 0 {
+		return r
+	}
+	r.Width = min(r.Width, area.Width)
+	r.Height = min(r.Height, area.Height)
+	r.X = max(area.X, min(r.X, area.X+area.Width-r.Width))
+	r.Y = max(area.Y, min(r.Y, area.Y+area.Height-r.Height))
+	return r
 }
 
 // fitWindow shrinks a new window that is larger than the work area of the screen, such as a

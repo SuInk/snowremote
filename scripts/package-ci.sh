@@ -34,6 +34,9 @@ case "$platform" in
     for arch in amd64 arm64; do
       cp "dist/windows-$arch/snowremote-setup-$source_version-$arch.exe" "$out/snowremote-windows-$arch-$version.exe"
     done
+    for arch in 386 amd64; do
+      cp "dist/windows-compat/snowremote-windows-win7-$arch-$source_version.zip" "$out/snowremote-windows-win7-$arch-$version.zip"
+    done
     ;;
   macos)
     make build-app-libs

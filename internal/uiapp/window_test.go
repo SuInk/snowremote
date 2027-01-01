@@ -21,3 +21,17 @@ func TestFitWindow(t *testing.T) {
 		}
 	}
 }
+
+func TestFitAfterDisplayChange(t *testing.T) {
+	area := mygo.Rectangle{Width: 800, Height: 560}
+	for _, tc := range []struct{ window, area, want mygo.Rectangle }{
+		{mygo.Rectangle{X: 80, Y: 100, Width: 1120, Height: 760}, area, area},
+		{mygo.Rectangle{X: 150, Y: 120, Width: 720, Height: 460}, area, mygo.Rectangle{X: 80, Y: 100, Width: 720, Height: 460}},
+		{mygo.Rectangle{X: -840, Y: 40, Width: 760, Height: 420}, mygo.Rectangle{X: -800, Width: 800, Height: 560}, mygo.Rectangle{X: -800, Y: 40, Width: 760, Height: 420}},
+		{area, mygo.Rectangle{}, area},
+	} {
+		if got := fitAfterDisplayChange(tc.window, tc.area); got != tc.want {
+			t.Errorf("fit %+v in %+v: got %+v, want %+v", tc.window, tc.area, got, tc.want)
+		}
+	}
+}

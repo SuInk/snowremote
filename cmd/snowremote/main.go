@@ -46,7 +46,7 @@ func main() {
 		return
 	}
 	uiapp.UseAppLanguage()
-	if !*viewer {
+	if !*viewer && !uiapp.PortableWindows() {
 		uiapp.UseUpdater()
 	}
 
@@ -78,7 +78,7 @@ func main() {
 	}
 
 	mygo.App.WhenReady(func() {
-		if *installUp && !*viewer {
+		if *installUp && !*viewer && !uiapp.PortableWindows() {
 			go func() {
 				ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 				defer cancel()

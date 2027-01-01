@@ -102,9 +102,15 @@ build-linux-app:
 ifeq ($(ANYREMOTE_COMPACT),1)
 COMPACT_NSIS = ANYREMOTE_MAKENSIS="$$(command -v makensis)" PATH="$(CURDIR)/scripts/compact-nsis:$$PATH"
 endif
-build-windows-app:
+.PHONY: prepare-windows build-windows-compat
+prepare-windows:
 	CGO_ENABLED=0 $(GO) run ./internal/winmic/cmd/prepare
 	CGO_ENABLED=0 $(GO) run ./internal/winvdd/cmd/prepare
+
+build-windows-compat: prepare-windows
+	GO="$(GO)" python3 scripts/windows-compat/build.py
+
+build-windows-app: build-windows-compat
 	LC_ALL=en_US.UTF-8 $(COMPACT_NSIS) $(MYGO_BUILD) -platform windows/amd64,windows/arm64 -o ./dist
 
 build-desktop-all: build-app build-linux-app build-windows-app

@@ -154,6 +154,9 @@ func hrErr(what string, hr uintptr) error { return fmt.Errorf("%s: %#x", what, u
 
 // mfStart loads Media Foundation. An N edition of Windows without its media pack has none.
 var mfStart = sync.OnceValue(func() error {
+	if unsafe.Sizeof(uintptr(0)) == 4 {
+		return errors.New("use JPEG on 32-bit Windows")
+	}
 	for _, p := range []*windows.LazyProc{pMFStartup, pMFCreateMediaType, pMFCreateSample, pMFCreateMemoryBuffer, pCoInitializeEx, pCoCreateInstance} {
 		if err := p.Find(); err != nil {
 			return err
