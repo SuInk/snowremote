@@ -73,7 +73,7 @@ const (
 // - 1-Tap Portrait Full-Screen Reflow (auto-resizes remote AI/IDE windows to phone screen & restores on exit)
 // - Native iOS 4-Tab Navigation (窗口 · 终端 · 设备 · 设置)
 type App struct {
-	legacyCleanup bool
+	legacyCleanup, legacyCleanupChecked bool
 	multiDevice
 	// shownOrder is the sidebar's computers, by host ID, as last drawn: where a dragged one goes.
 	shownOrder []string
@@ -336,7 +336,7 @@ func New(opts Options) (*App, error) {
 	initPage := navDevices
 
 	a := &App{
-		legacyCleanup:     !opts.Viewer && !isRemoteOnly && showLegacyCleanup(),
+		legacyCleanup:     !opts.Viewer && !isRemoteOnly,
 		pendingUI:         make(chan func(), 256),
 		simulateMobile:    opts.SimulateMobile,
 		authStore:         store,

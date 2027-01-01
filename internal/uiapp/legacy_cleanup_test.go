@@ -3,6 +3,7 @@ package uiapp
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -50,6 +51,10 @@ func TestSeparateLegacyApp(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(old), 0755); err != nil {
 		t.Fatal(err)
 	}
+	plist := []byte(`<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>dev.anyremote.app</string></dict></plist>`)
+	if err := os.WriteFile(filepath.Join(backup, "Contents", "Info.plist"), plist, 0644); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.Symlink(backup, old); err != nil {
 		t.Fatal(err)
 	}
@@ -65,7 +70,40 @@ func TestSeparateLegacyApp(t *testing.T) {
 	if err := os.Rename(backup, old); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.Remove(filepath.Join(old, "Contents", "Info.plist")); err != nil {
+		t.Fatal(err)
+	}
+	if hasSeparateLegacyApp(exe, filepath.Dir(old)) {
+		t.Fatal("prompted for an incomplete bundle")
+	}
+	if runtime.GOOS != "darwin" {
+		return // The macOS bundle check uses plutil.
+	}
+	writeID := func(id string) {
+		t.Helper()
+		data := `<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>` + id + `</string></dict></plist>`
+		if err := os.WriteFile(filepath.Join(old, "Contents", "Info.plist"), []byte(data), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeID("com.snowremote.app")
+	if hasSeparateLegacyApp(exe, filepath.Dir(old)) {
+		t.Fatal("prompted for an upgraded bundle with a leftover executable")
+	}
+	writeID("dev.anyremote.app")
 	if !hasSeparateLegacyApp(exe, filepath.Dir(old)) {
 		t.Fatal("missed independent older app")
+	}
+}
+
+func TestLegacyCleanupSkipsUnlock(t *testing.T) {
+	for _, a := range []*App{
+		{legacyCleanup: true, unlockPreviewHost: "pc:studio"},
+		{legacyCleanup: true, unlockInProgress: true},
+	} {
+		a.renderLegacyCleanup(nil)
+		if a.legacyCleanup {
+			t.Fatal("cleanup reminder interrupted unlock")
+		}
 	}
 }
