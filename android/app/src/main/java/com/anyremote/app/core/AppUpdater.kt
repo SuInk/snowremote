@@ -320,23 +320,50 @@ class AppUpdater(private val context: Context, private val scope: CoroutineScope
             }
         }
 
-        internal fun parseReleasesPayload(json: Json, body: String): AppRelease? {
+        private val STABLE_APK_ASSET = Regex("""snowremote(?:-[a-z0-9]+)*\.apk""")
+
+        internal fun deviceArches(abis: Array<String>? = Build.SUPPORTED_ABIS): List<String> =
+            abis?.mapNotNull {
+                when (it) {
+                    "arm64-v8a" -> "arm64"
+                    "x86_64" -> "amd64"
+                    else -> null
+                }
+            }?.distinct()?.takeIf { it.isNotEmpty() } ?: listOf("arm64")
+
+        internal fun parseReleasesPayload(
+            json: Json,
+            body: String,
+            arches: List<String> = deviceArches(),
+        ): AppRelease? {
             val root = json.parseToJsonElement(body).jsonObject
             require(root["schema"]?.jsonPrimitive?.content == "1")
             val stable = root["releases"]?.jsonArray?.singleOrNull()?.jsonObject ?: error("缺少正式版信息")
             if (stable["prerelease"]?.jsonPrimitive?.content != "false") return null
             val tag = stable["tag"]?.jsonPrimitive?.content ?: error("缺少版本号")
             require(Regex("""v[0-9]+[.][0-9]+[.][0-9]+""").matches(tag))
-            val apk = stable["packages"]?.jsonArray?.map { it.jsonObject }?.firstOrNull {
-                it["os"]?.jsonPrimitive?.content == "android" && it["asset"]?.jsonPrimitive?.content == "snowremote.apk"
-            } ?: return null
+            val androidPackages = stable["packages"]?.jsonArray?.map { it.jsonObject }?.filter { pkg ->
+                val os = pkg["os"]?.jsonPrimitive?.content
+                val format = pkg["format"]?.jsonPrimitive?.content
+                val asset = pkg["asset"]?.jsonPrimitive?.content.orEmpty()
+                os == "android" && (format == null || format == "apk") &&
+                    STABLE_APK_ASSET.matches(asset) && "debug" !in asset
+            }.orEmpty()
+            val apk = arches.firstNotNullOfOrNull { want ->
+                androidPackages.firstOrNull { it["arch"]?.jsonPrimitive?.content == want }
+            } ?: androidPackages.firstOrNull { it["arch"] == null } ?: return null
+            val assetName = apk["asset"]?.jsonPrimitive?.content ?: return null
             val digest = apk["sha256"]?.jsonPrimitive?.content.orEmpty()
             require(Regex("[0-9a-f]{64}").matches(digest))
             val notes = stable["notes"]?.jsonPrimitive?.content.orEmpty().lines().filter { it.isNotBlank() }
-            val bytes = stable["assets"]?.jsonArray?.firstOrNull {
-                it.jsonObject["name"]?.jsonPrimitive?.content == "snowremote.apk"
-            }?.jsonObject?.get("size")?.jsonPrimitive?.content?.toLongOrNull()
-            return AppRelease(tag.removePrefix("v"), "$RELEASES/download/$tag/snowremote.apk", digest,
+            val matchingAsset = stable["assets"]?.jsonArray?.map { it.jsonObject }?.firstOrNull {
+                it["name"]?.jsonPrimitive?.content == assetName
+            }
+            val bytes = matchingAsset?.get("size")?.jsonPrimitive?.content?.toLongOrNull()
+            val expectedUrl = "$RELEASES/download/$tag/$assetName"
+            val declaredUrl = matchingAsset?.get("url")?.jsonPrimitive?.content
+            require(declaredUrl == null || declaredUrl == expectedUrl) { "下载地址不匹配" }
+            return AppRelease(tag.removePrefix("v"), expectedUrl, digest,
                 bytes?.let { "%.1f MB".format(it / 1_000_000.0) }, notes, "com.snowremote.app")
         }
 

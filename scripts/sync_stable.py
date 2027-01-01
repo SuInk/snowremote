@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
+import zipfile
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
@@ -41,8 +42,8 @@ def packages(v):
         yield "linux", arch, f"snowremote_{v}_{arch}.deb", f"snowremote-linux-{arch}.deb"
         rpm = "x86_64" if arch == "amd64" else "aarch64"
         yield "linux", arch, f"snowremote-{v}-1.{rpm}.rpm", f"snowremote-linux-{rpm}.rpm"
-        yield "android", arch, "snowremote.apk", "snowremote.apk"
-    yield "ios", "arm64", "snowremote.ipa", "snowremote.ipa"
+    yield "android", "arm64", "snowremote.apk", "snowremote-android-arm64.apk"
+    yield "ios", "arm64", "snowremote.ipa", "snowremote-ios-arm64.ipa"
 
 
 def expected_assets(v):
@@ -108,6 +109,10 @@ def verify_android(directory, v):
     aapt = tools / ("aapt2" if (tools / "aapt2").is_file() else "aapt")
     badging = subprocess.check_output([aapt, "dump", "badging", apk], text=True)
     check_apk_badging(badging, v)
+    with zipfile.ZipFile(apk) as zf:
+        abis = {n.split("/")[1] for n in zf.namelist() if n.startswith("lib/") and "/" in n[4:]}
+    if abis != {"arm64-v8a"}:
+        raise ValueError(f"Unexpected Android native ABIs: {sorted(abis)!r}")
 
 
 def prepare(directory, release, key):
