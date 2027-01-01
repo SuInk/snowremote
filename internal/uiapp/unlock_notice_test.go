@@ -127,10 +127,12 @@ func TestUnlockLeavesDevicePageAlone(t *testing.T) {
 	saveSnap(t, tt, "unlock_2_working.png")
 	app.unlockInProgress = false
 	tt.Frame()
-	// The way in is at the bottom of the preview, as 进入桌面 is, and the preview keeps its size.
+	// The unlock action / password capsule sits centered in the preview column above the secondary options.
 	at, ok := tt.Find("解锁并进入")
-	if gap := stage.Y + stage.H - at.Y - at.H; !ok || gap < previewDockBottom-1 || gap > previewDockBottom+1 || at.H != previewActionH {
-		t.Fatalf("解锁并进入 is at %v in the preview %v", at, stage)
+	stageMidX := stage.X + stage.W/2
+	atMidX := at.X + at.W/2
+	if !ok || at.H != previewActionH || atMidX < stageMidX-2 || atMidX > stageMidX+2 || at.Y <= stage.Y+40 || at.Y+at.H >= stage.Y+stage.H-40 {
+		t.Fatalf("解锁并进入 is not centered at %v in the preview %v", at, stage)
 	}
 	if got := app.remoteScreenAspect("elsewhere", false, nil); got != 1.6 {
 		t.Fatalf("unknown screen: %v", got)
@@ -155,11 +157,11 @@ func TestUnlockLeavesDevicePageAlone(t *testing.T) {
 		if !ok1 || !ok2 {
 			t.Fatalf("%v: missing something: %v", size, tt.Texts())
 		}
-		if auto.Y+auto.H > goBtn.Y {
-			t.Errorf("%v: the button %v covers the options %v", size, goBtn, auto)
+		if goBtn.Y+goBtn.H > auto.Y {
+			t.Errorf("%v: the button %v overlaps the options %v", size, goBtn, auto)
 		}
-		if goBtn.X+goBtn.W > float32(size[0]) || goBtn.Y+goBtn.H > float32(size[1]) {
-			t.Errorf("%v: the button %v is off the window", size, goBtn)
+		if auto.X+auto.W > float32(size[0]) || auto.Y+auto.H > float32(size[1]) {
+			t.Errorf("%v: the options %v are off the window", size, auto)
 		}
 	}
 	tt.SetSize(1280, 820)
