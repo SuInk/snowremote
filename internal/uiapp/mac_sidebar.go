@@ -309,8 +309,8 @@ func (a *App) renderSidebarSettings(c *ui.Context) {
 			words string // what searching finds it by, besides its name
 		}
 		places := map[string]place{
-			"account":       {"laptopcomputer.and.iphone", svgDevices, tr("账号 登录 设备互联 设备组 控制服务器 在线设备 局域网 连接记录 本机地址 剪贴板") + " Tailscale Headscale WireGuard SnowRemote " + tr("自己的网络")},
-			"general":       {"gearshape", svgGear, tr("被控制 远程控制 权限 保持唤醒 合盖 开机时打开 菜单栏 关闭窗口 语言") + " " + tr("隐私屏保") + " " + tr("手机麦克风") + " " + tr("虚拟显示器") + " " + thisComputerName()},
+			"account":       {"laptopcomputer.and.iphone", svgDevices, tr("账号 登录 设备互联 设备组 控制服务器 在线设备 局域网 连接记录 本机地址 剪贴板 隐私屏保 手机麦克风 虚拟显示器") + " Tailscale Headscale WireGuard SnowRemote " + tr("自己的网络")},
+			"general":       {"gearshape", svgGear, tr("被控制 远程控制 权限 保持唤醒 合盖 开机时打开 菜单栏 关闭窗口 语言") + " " + thisComputerName()},
 			"mcp":           {"apple.terminal", svgTerminal, "Codex Claude Code SSH AI " + tr("终端")},
 			"notifications": {"bell", svgMegaphone, tr("有设备连接时通知") + " " + tr("收到消息时通知") + " " + tr("收到文件时通知") + " " + tr("有新公告时通知") + " " + tr("收到反馈回复时通知")},
 			"about":         {"info.circle", svgInfo, tr("版本 检查更新 自动安装更新 测试版 反馈 意见 建议 问题 官网 官方网站 开源仓库") + " GitHub snowremote.com"},
