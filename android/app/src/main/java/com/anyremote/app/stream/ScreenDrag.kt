@@ -25,7 +25,7 @@ enum class ScreenDrag {
         /// never showing a gap, and not at all when it is no longer than the screen.
         fun held(offset: Float, length: Float, screen: Float): Float {
             val most = maxOf(0f, (length - screen) / 2f)
-            return offset.coerceIn(-most, most)
+            return if (most == 0f) 0f else offset.coerceIn(-most, most)
         }
 
         /// How far to move the picture along one side of the screen, from lo to hi, so a cursor at
@@ -53,7 +53,7 @@ enum class ScreenDrag {
 }
 
 /// What two fingers on the picture do, told from how they move from where they came down: together,
-/// they scroll the remote content at any scale; apart or closer, they zoom. Two fingers never move quite alike,
+/// they pan a magnified picture or scroll at fit size. Apart or closer, they zoom. Two fingers never move quite alike,
 /// so scrolling isn't taken for a pinch, nor a pinch for scrolling. Until it is clear nothing moves,
 /// and they may still be a tap. The iPhone app has the same rules (ScreenDrag.swift).
 internal class TwoFingers {

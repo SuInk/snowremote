@@ -38,9 +38,9 @@ func MatchCable(playback, recording []string) (int, CableStatus) {
 func cableEndpoint(names []string, prefix string) (index int, instance string, duplicate bool) {
 	index = -1
 	for i, name := range names {
-		// WinMM exposes at most 31 UTF-16 units. Only match the exact
-		// ASCII prefix of the vendor name, including any instance number.
-		name = strings.ToLower(name)
+		// WinMM exposes at most 31 UTF-16 units and some Windows locales/tools trim
+		// a trailing space left by truncation (e.g. "CABLE Output (VB-Audio Virtual ").
+		name = strings.TrimSpace(strings.ToLower(name))
 		rest, ok := strings.CutPrefix(name, prefix)
 		if !ok {
 			continue
@@ -52,8 +52,19 @@ func cableEndpoint(names []string, prefix string) (index int, instance string, d
 			}
 			number = digits + "- "
 		}
-		want := prefix + number + "vb-audio virtual cable)"
-		if name != want && name != want[:31] {
+		matched := false
+		for _, suffix := range []string{"vb-audio virtual cable)", "vb-audio point)"} {
+			want := prefix + number + suffix
+			trunc := want
+			if len(trunc) > 31 {
+				trunc = strings.TrimSpace(trunc[:31])
+			}
+			if name == want || name == trunc {
+				matched = true
+				break
+			}
+		}
+		if !matched {
 			continue
 		}
 		if index >= 0 {

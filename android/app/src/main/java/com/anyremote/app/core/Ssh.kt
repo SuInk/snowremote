@@ -63,8 +63,15 @@ data class SshHost(
             return maskIp(rawHost)
         }
 
+    fun matches(query: String) = query.isEmpty() || displayTitle.contains(query, true) ||
+        label.contains(query, true) || addr.contains(query, true) || kind.contains(query, true)
+
     val summaryText: String
-        get() = if (isDesktop) "$kindLabel · 远程桌面" else if (usesKey) "SSH · 本机密钥" else "SSH · 密码登录"
+        get() = when {
+            isDesktop -> say("$kindLabel · 远程桌面", "$kindLabel · Remote desktop")
+            usesKey -> say("SSH · 本机密钥", "SSH · Local key")
+            else -> say("SSH · 密码登录", "SSH · Password")
+        }
 
     companion object {
         private fun maskIp(host: String): String {

@@ -93,6 +93,7 @@ import com.anyremote.app.core.AppModel
 import com.anyremote.app.core.Computer
 import com.anyremote.app.core.ListSort
 import com.anyremote.app.core.lists
+import com.anyremote.app.core.say
 import com.anyremote.app.core.tools
 import kotlin.math.roundToInt
 
@@ -111,7 +112,7 @@ fun rememberPageBar(): PageBarState = remember { PageBarState() }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SearchTopBar(state: PageBarState, hint: String) {
+fun SearchTopBar(state: PageBarState, hint: String, onSelect: (() -> Unit)? = null) {
     BackHandler { state.endSearch() }
     val focus = remember { FocusRequester() }
     val keyboard = LocalFocusManager.current
@@ -122,7 +123,7 @@ fun SearchTopBar(state: PageBarState, hint: String) {
                 value = state.query, onValueChange = { state.query = it }, singleLine = true, shape = RoundedCornerShape(12.dp),
                 placeholder = { Text(hint, maxLines = 1) },
                 leadingIcon = { Icon(Icons.Outlined.Search, null) },
-                trailingIcon = { if (state.query.isNotEmpty()) IconButton(onClick = { state.query = "" }) { Icon(Icons.Outlined.Close, "清除") } },
+                trailingIcon = { if (state.query.isNotEmpty()) IconButton(onClick = { state.query = "" }) { Icon(Icons.Outlined.Close, say("清除", "Clear")) } },
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { keyboard.clearFocus() }),
                 colors = TextFieldDefaults.colors(
@@ -133,7 +134,12 @@ fun SearchTopBar(state: PageBarState, hint: String) {
                 modifier = Modifier.fillMaxWidth().focusRequester(focus),
             )
         },
-        actions = { TextButton(onClick = { state.endSearch() }) { Text("取消") } },
+        actions = {
+            if (onSelect != null) IconButton(onClick = onSelect) {
+                Icon(Icons.Filled.Checklist, say("选择搜索结果", "Select results"))
+            }
+            TextButton(onClick = { state.endSearch() }) { Text(say("取消", "Cancel")) }
+        },
     )
 }
 

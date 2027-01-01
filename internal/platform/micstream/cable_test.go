@@ -19,6 +19,8 @@ func TestMatchCable(t *testing.T) {
 		{"none", nil, nil, -1, CableAbsent},
 		{"physical only", []string{"Speakers (Realtek Audio)"}, []string{"Microphone"}, -1, CableAbsent},
 		{"truncated", []string{"Speakers", p[:31]}, []string{r[:31]}, 1, CableReady},
+		{"trimmed output", []string{p[:31]}, []string{strings.TrimSpace(r[:31])}, 0, CableReady},
+		{"vb-audio point", []string{"CABLE Input (VB-Audio Point)"}, []string{"CABLE Output (VB-Audio Point)"}, 0, CableReady},
 		{"case", []string{strings.ToUpper(p)}, []string{strings.ToLower(r)}, 0, CableReady},
 		{"numbered", []string{"Speakers", p2[:31]}, []string{r2[:31]}, 1, CableReady},
 		{"disabled playback", nil, []string{r}, -1, CableMissingInput},

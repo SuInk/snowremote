@@ -1,0 +1,36 @@
+package com.anyremote.app.stream
+
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.unit.IntSize
+
+/** Translation is measured from the centre of the viewport in screen pixels. */
+internal data class PictureTransform(val scale: Float = 1f, val offset: Offset = Offset.Zero) {
+    fun change(view: IntSize, picture: Size, focus: Offset, pan: Offset, zoom: Float, minimum: Float = 1f): PictureTransform {
+        if (picture.width <= 0 || picture.height <= 0 || !zoom.isFinite() || zoom <= 0f) return this
+        val next = (scale * zoom).coerceIn(minimum, 5f)
+        val anchor = focus - Offset(view.width / 2f, view.height / 2f)
+        // The point under the previous midpoint stays under the new one, even at a zoom limit.
+        val moved = anchor - (anchor - pan - offset) * (next / scale)
+        return PictureTransform(next, Offset(
+            ScreenDrag.held(moved.x, picture.width * next, view.width.toFloat()),
+            ScreenDrag.held(moved.y, picture.height * next, view.height.toFloat()),
+        ))
+    }
+
+    fun relative(view: IntSize, picture: Size, at: Offset, clamp: Boolean = false): Offset? {
+        if (picture.width <= 0 || picture.height <= 0) return null
+        val x = (at.x - view.width / 2f - offset.x) / (picture.width * scale) + 0.5f
+        val y = (at.y - view.height / 2f - offset.y) / (picture.height * scale) + 0.5f
+        if (!clamp && (x !in 0f..1f || y !in 0f..1f)) return null
+        return Offset(x.coerceIn(0f, 1f), y.coerceIn(0f, 1f))
+    }
+
+    companion object {
+        fun fit(view: IntSize, frame: IntSize): Size {
+            if (frame.width <= 0 || frame.height <= 0) return Size.Zero
+            val k = minOf(view.width.toFloat() / frame.width, view.height.toFloat() / frame.height)
+            return Size(frame.width * k, frame.height * k)
+        }
+    }
+}
