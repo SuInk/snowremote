@@ -3,17 +3,15 @@ name: Clean up Actions storage
 on:
   pull_request_target:
     types: [closed]
-  workflow_run:
-    workflows: ["Package clients"]
-    types: [completed]
 
-# Both events run with write access. Never check out or execute PR code here.
+# Package artifacts expire after one day in package.yml. Failed and cancelled
+# runs need their successful uploads for "Re-run failed jobs".
+# Never check out or execute PR code in this privileged workflow.
 permissions:
   actions: write
 
 jobs:
   pr-cache:
-    if: github.event_name == 'pull_request_target'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -24,31 +22,3 @@ jobs:
         run: |
           gh cache delete --repo "$GITHUB_REPOSITORY" --all \
             --ref "refs/pull/$PR_NUMBER/merge" --succeed-on-no-caches
-
-  package-artifacts:
-    if: >-
-      github.event_name == 'workflow_run' &&
-      (github.event.workflow_run.conclusion == 'failure' ||
-       github.event.workflow_run.conclusion == 'cancelled')
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    steps:
-      - name: Delete temporary packages from the failed or cancelled run
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RUN_ID: ${{ github.event.workflow_run.id }}
-          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
-        run: |
-          set -euo pipefail
-          api="repos/$GITHUB_REPOSITORY/actions"
-          # Snapshot IDs before deleting. A rerun shares the original run ID.
-          ids=$(gh api --paginate "$api/runs/$RUN_ID/artifacts?per_page=100" \
-            --jq '.artifacts[] | select(.name | test("^snowremote-(linux|windows|android|macos|ios)-ci$")) | .id')
-          current=$(gh api "$api/runs/$RUN_ID" --jq '.run_attempt')
-          if [[ "$current" != "$ATTEMPT" ]]; then
-            echo "A newer attempt exists. Skipping cleanup."
-            exit 0
-          fi
-          for id in $ids; do
-            gh api --method DELETE "$api/artifacts/$id"
-          done

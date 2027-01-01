@@ -151,6 +151,7 @@ jobs:
           path: ${{ runner.temp }}/packages/
           if-no-files-found: error
           compression-level: 0
+          overwrite: ${{ github.run_attempt > 1 }}
           retention-days: 1
 
   macos:
@@ -211,6 +212,7 @@ jobs:
           path: ${{ runner.temp }}/packages/
           if-no-files-found: error
           compression-level: 0
+          overwrite: ${{ github.run_attempt > 1 }}
           retention-days: 1
 
   release:
@@ -239,6 +241,12 @@ jobs:
         env:
           RELEASE_TAG: ${{ needs.build-version.outputs.value }}
         run: |
+          for platform in android ios linux macos windows; do
+            if [[ ! -s "SHA256SUMS-$platform" ]]; then
+              echo "::error::Missing $platform packages. If artifacts expired, re-run all jobs."
+              exit 1
+            fi
+          done
           cat SHA256SUMS-{android,ios,linux,macos,windows} > SHA256SUMS
           python3 ../scripts/release-manifest.py > latest.json
       - name: Publish without replacing an existing release
