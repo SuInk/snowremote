@@ -248,9 +248,16 @@ func withSnowRemoteBadge(icon []byte) []byte {
 	return buf.Bytes()
 }
 
-// fitViewerWindow sizes the standalone viewer window so its stage (window height minus
-// ViewerBarHeight) matches the remote frame's exact aspect ratio (fw:fh), eliminating top/bottom
-// black letterbox bands between the toolbar and the remote screen.
+func (a *App) viewerBarInset() int {
+	if a.settings.AutoHideStreamBar {
+		return 0
+	}
+	return ViewerBarHeight
+}
+
+// fitViewerWindow sizes the standalone viewer window so its stage (window height minus any
+// visible fixed top bar) matches the remote frame's exact aspect ratio (fw:fh), eliminating
+// top/bottom black letterbox bands around the remote screen.
 func (a *App) fitViewerWindow(fw, fh float64, center bool) {
 	if a.win == nil || fw <= 0 || fh <= 0 || a.win.IsFullScreen() {
 		return
@@ -259,8 +266,9 @@ func (a *App) fitViewerWindow(fw, fh float64, center bool) {
 	if aspect < 0.4 || aspect > 4.0 {
 		return
 	}
+	barH := a.viewerBarInset()
 	wa := mygo.Screen.DisplayMatching(a.win.Bounds()).WorkArea
-	maxW, maxH := viewerRoom(wa)
+	maxW, maxH := viewerRoomWithBar(wa, barH)
 	var stageW, stageH float64
 	if !center {
 		// Snap current user-chosen width to exact frame aspect ratio.
@@ -272,11 +280,11 @@ func (a *App) fitViewerWindow(fw, fh float64, center bool) {
 				stageH = math.Floor(maxH)
 				stageW = math.Round(stageH * aspect)
 			}
-			a.win.SetContentSize(int(stageW), int(stageH)+ViewerBarHeight)
+			a.win.SetContentSize(int(stageW), int(stageH)+barH)
 			return
 		}
 	}
-	w, h, _ := viewerFit(fw, fh, wa)
+	w, h, _ := viewerFitWithBar(fw, fh, wa, barH)
 	a.win.SetContentSize(w, h)
 	if center {
 		a.win.Center()
@@ -285,8 +293,12 @@ func (a *App) fitViewerWindow(fw, fh float64, center bool) {
 
 // viewerRoom is the largest picture a viewer's window has room for on a screen.
 func viewerRoom(wa mygo.Rectangle) (maxW, maxH float64) {
+	return viewerRoomWithBar(wa, ViewerBarHeight)
+}
+
+func viewerRoomWithBar(wa mygo.Rectangle, barH int) (maxW, maxH float64) {
 	if wa.Width > 300 && wa.Height > 300 {
-		return float64(wa.Width) - 40, float64(wa.Height) - float64(ViewerBarHeight) - 28
+		return float64(wa.Width) - 40, float64(wa.Height) - float64(barH) - 28
 	}
 	return 1400, 860
 }
@@ -295,11 +307,15 @@ func viewerRoom(wa mygo.Rectangle) (maxW, maxH float64) {
 // 1:1 remote logical points wherever they fit on the local monitor, so 2x captured pixels downsample
 // by an exact 2:1 integer ratio on 1x external monitors (e.g. 2560×1440) without fractional blur.
 func viewerFit(fw, fh float64, wa mygo.Rectangle) (w, h int, ok bool) {
+	return viewerFitWithBar(fw, fh, wa, ViewerBarHeight)
+}
+
+func viewerFitWithBar(fw, fh float64, wa mygo.Rectangle, barH int) (w, h int, ok bool) {
 	aspect := fw / fh
 	if fw <= 0 || fh <= 0 || aspect < 0.4 || aspect > 4 {
 		return 0, 0, false
 	}
-	maxW, maxH := viewerRoom(wa)
+	maxW, maxH := viewerRoomWithBar(wa, barH)
 	stageW := max(360, math.Round(fw))
 	stageH := math.Round(stageW / aspect)
 	if stageW > maxW {
@@ -310,7 +326,7 @@ func viewerFit(fw, fh float64, wa mygo.Rectangle) (w, h int, ok bool) {
 		stageH = math.Floor(maxH)
 		stageW = math.Round(stageH * aspect)
 	}
-	return int(stageW), int(stageH) + ViewerBarHeight, true
+	return int(stageW), int(stageH) + barH, true
 }
 
 // viewerOpenTarget opens what the viewer was started for once the computer is connected: a window

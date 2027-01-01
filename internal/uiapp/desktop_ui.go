@@ -98,22 +98,26 @@ func (a *App) renderDesktopShell(c *ui.Context, winW, winH, rightInset, bottomSa
 			}
 			if a.mode == modeWindowStream {
 				// A window open: its picture fills the main area, beside the sidebar.
-				// In fullscreen, hide the fixed top bar so the remote screen fills 100% of the monitor 1:1.
-				a.syncStreamFullScreenState()
-				if !a.isStreamFullScreen() {
+				// In fullscreen (or when windowed auto-hide is on), hide the fixed top bar so the
+				// remote screen fills 100% of the window height.
+				a.syncStreamBarOverlayState()
+				if !a.isStreamBarAutoHidden() {
 					a.renderDesktopStreamBar(c, rightInset, false)
 					a.renderBanners(c)
 				}
 				a.renderPanes(c)
-				if a.isStreamFullScreen() {
-					a.renderFullScreenStreamOverlay(c)
+				if a.isStreamBarAutoHidden() {
+					a.renderStreamBarOverlay(c, rightInset)
 				}
+				a.syncWindowButtonsHidden()
 				a.renderInputBlocked(c)
 			} else if still := a.openingStill(); still != nil {
-				a.wasStreamFS = false
+				a.wasStreamBarHidden = false
+				a.syncWindowButtonsHidden()
 				a.renderOpeningStill(c, still)
 			} else {
-				a.wasStreamFS = false
+				a.wasStreamBarHidden = false
+				a.syncWindowButtonsHidden()
 				d, sideW, showSide := a.homeSideState(c)
 				ui.Row(c.Key("home-split")).Grow(1).Basis(0).FillWidth().FillHeight().Children(func() {
 					ui.Column(c).Grow(1).Basis(0).MinWidth(0).FillHeight().Children(func() {

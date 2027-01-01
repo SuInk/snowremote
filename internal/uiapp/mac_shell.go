@@ -194,6 +194,9 @@ func (a *App) renderMacDialogs(c *ui.Context) {
 	if a.computerEdit.open {
 		a.renderComputerNameEdit(c)
 	}
+	if a.customResOpen {
+		a.renderCustomResDialog(c)
+	}
 	if a.groupAsk.open {
 		a.renderGroupAskSheet(c)
 	}

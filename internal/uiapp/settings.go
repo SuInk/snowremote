@@ -33,8 +33,12 @@ type UserSettings struct {
 	CustomFPS        int           `json:"custom_fps"`
 	CustomMaxWidth   int           `json:"custom_max_width"`
 	CustomQuality    int           `json:"custom_quality"`
-	AutoFitRemoteWin bool          `json:"auto_fit_remote_win"`
-	ShowStatsHUD     bool          `json:"show_stats_hud"`
+	AutoFitRemoteWin  bool   `json:"auto_fit_remote_win"`
+	ShowStatsHUD      bool   `json:"show_stats_hud"`
+	AutoHideStreamBar bool   `json:"auto_hide_stream_bar,omitempty"`
+	DesktopFitMode    string `json:"desktop_fit_mode,omitempty"` // "": remote (跟随被控), "local" (跟随本机), "custom" (自定义)
+	DesktopCustomW    int    `json:"desktop_custom_w,omitempty"` // custom logical width (560..1920)
+	DesktopCustomH    int    `json:"desktop_custom_h,omitempty"` // custom logical height (560..1920)
 	// SoundOff: don't play the other computer's sound (远程声音), which is on by default.
 	SoundOff bool `json:"sound_off,omitempty"`
 

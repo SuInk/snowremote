@@ -360,6 +360,8 @@ func (a *App) renderControlPrefs(c *ui.Context) {
 				a.SetStreamFPSPref(fpsVals[i])
 			}
 		})
+		macRowDivider(c)
+		a.autoHideStreamBarRow(c)
 	})
 }
 
