@@ -1399,7 +1399,7 @@ private struct StreamControls<Back: View>: ToolbarStyling {
         let spaces = host?.spaces == true
         let hostOS = host?.os
         let resizable = desktop && (hostOS == "darwin" || hostOS == "windows" || hostOS == "linux")
-        return ScrollView(.vertical, showsIndicators: false) { VStack(spacing: 0) {
+        let content = VStack(spacing: 0) {
             segments("显示方式", resizable ? PortraitMode.allCases : PortraitMode.general, $session.mode) { $0.title }.padding(.vertical, 8)
             if resizable, session.mode == .custom {
                 detailRow("分辨率", session.size.title) { over = .size }
@@ -1489,8 +1489,12 @@ private struct StreamControls<Back: View>: ToolbarStyling {
             } else if !desktop, let d = displays.first {
                 screenRow("整个桌面", here: false) { model.streaming = .desktop(d) }
             }
-        } }
-        .frame(maxHeight: listHeight + 120)
+        }
+        return ViewThatFits(in: .vertical) {
+            content
+            ScrollView(.vertical, showsIndicators: false) { content }
+                .frame(height: listHeight + 120)
+        }
         .environment(\.colorScheme, .dark)
         .onAppear { if spaces { model.refreshState() } }
     }
