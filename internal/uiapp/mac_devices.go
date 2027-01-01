@@ -132,7 +132,7 @@ func (a *App) offlineSidebarComputers(online []sideComputer) []groupDevice {
 	}
 	var out []groupDevice
 	for _, d := range a.knownSidebarDevices() {
-		if d.IsSelf || !d.Host || a.settings.HiddenOfflineHosts[d.DeviceID] {
+		if d.IsSelf || !d.Host {
 			continue
 		}
 		if onlineIDs[d.DeviceID] || (d.DeviceName != "" && onlineNames[norm(d.DeviceName)]) {

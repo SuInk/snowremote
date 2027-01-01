@@ -79,3 +79,29 @@ func TestHostKeys(t *testing.T) {
 		t.Fatal("the account's key doesn't count")
 	}
 }
+
+func TestForgetHost(t *testing.T) {
+	dir := t.TempDir()
+	s, err := LoadOrCreateStore(dir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.PinHostKey("studio", "key1")
+	s.PinHostKey("other", "key2")
+	if err := s.SaveUnlockCredential("studio", "Studio", "example-only", false); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ForgetHost("studio"); err != nil {
+		t.Fatal(err)
+	}
+	s, err = LoadOrCreateStore(dir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := s.KnownHostKey("studio"); ok || len(s.ListSavedUnlockHosts()) != 0 {
+		t.Fatal("forgotten data returned")
+	}
+	if key, ok := s.KnownHostKey("other"); !ok || key != "key2" {
+		t.Fatal("other pin lost")
+	}
+}

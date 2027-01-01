@@ -64,15 +64,45 @@ func (s *Store) PinHostKey(hostID, pubKeyB64 string) {
 		return
 	}
 	s.hostKeys[hostID] = pubKeyB64
-	if s.dir == "" {
-		return
-	}
-	if raw, err := json.Marshal(s.hostKeys); err == nil {
-		path := filepath.Join(s.dir, hostKeysFile)
-		if os.WriteFile(path+".tmp", raw, 0o600) == nil {
-			_ = os.Rename(path+".tmp", path)
+	_ = s.saveHostKeysLocked()
+}
+
+// ForgetHost removes only the local outgoing identity and unlock credential.
+// Account and group membership are managed by their respective services.
+func (s *Store) ForgetHost(id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.loadHostKeysLocked()
+	if item, ok := s.vault[id]; ok {
+		delete(s.vault, id)
+		if err := s.saveUnlockVaultLocked(); err != nil {
+			s.vault[id] = item
+			return err
 		}
 	}
+	if key, ok := s.hostKeys[id]; ok {
+		delete(s.hostKeys, id)
+		if err := s.saveHostKeysLocked(); err != nil {
+			s.hostKeys[id] = key
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Store) saveHostKeysLocked() error {
+	if s.dir == "" {
+		return nil
+	}
+	raw, err := json.Marshal(s.hostKeys)
+	if err != nil {
+		return err
+	}
+	path := filepath.Join(s.dir, hostKeysFile)
+	if err := os.WriteFile(path+".tmp", raw, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(path+".tmp", path)
 }
 
 // PinnedHosts lists previously connected computers by ID, with a name when

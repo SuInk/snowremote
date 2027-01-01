@@ -294,27 +294,55 @@ func TestWokenComputerOpensWhatWasAsked(t *testing.T) {
 	}
 }
 
-func TestSidebarRemoveOfflineHost(t *testing.T) {
+func TestSidebarDeleteComputer(t *testing.T) {
 	a, tt := deskWithAway(t, true)
+	a.members = nil
 	a.authStore.PinHostKey("imac", "test-key")
-	if err := tt.RightClick("客厅 iMac"); err != nil {
+	if err := a.authStore.TrustApproved("imac", "客厅 iMac", "test-key"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.ChooseMenuItem("从列表移除"); err != nil {
+	a.authStore.PinHostKey("other", "other-key")
+	a.settings.LastUsed = map[string]int64{"imac": 1, "other": 2}
+	a.settings.WakeTargets = map[string][]protocol.WakeTarget{"imac": {{}}}
+	access := terminalmcp.Access{Enabled: true, Devices: []string{"imac", "other"}}
+	if err := terminalmcp.SaveAccess(a.configDir, access); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	a.settings = loadUserSettings(a.configDir)
-	if rows := a.offlineSidebarComputers(nil); len(rows) != 0 || a.deviceSel != "all" || !a.hasRecords("imac") {
-		t.Fatalf("removed host: %+v, selection %q", rows, a.deviceSel)
+	for _, action := range []string{"取消", "删除"} {
+		if err := tt.RightClick("客厅 iMac"); err != nil {
+			t.Fatal(err)
+		}
+		if err := tt.ChooseMenuItem("删除设备…"); err != nil {
+			t.Fatal(err)
+		}
+		if !pump(t, tt, time.Second, func() bool { return tt.HasText("删除“客厅 iMac”？") }) {
+			t.Fatal(tt.Texts())
+		}
+		tt.Advance(400 * time.Millisecond)
+		tt.Frame()
+		if !a.hasRecords("imac") || len(a.authStore.PinnedHosts()) != 2 {
+			t.Fatal("deleted before confirmation")
+		}
+		if err := tt.Click(action); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
+		tt.Advance(400 * time.Millisecond)
+		tt.Frame()
 	}
-	devices, _ := a.mcpChoices(terminalmcp.Access{Devices: []string{"imac"}})
-	if len(devices) != 1 || !devices[0].checked {
-		t.Fatal(devices)
+	if rows := a.offlineSidebarComputers(nil); len(rows) != 1 || rows[0].DeviceID != "other" || a.hasRecords("imac") || a.canWake("imac") || a.settings.LastUsed["imac"] != 0 {
+		t.Fatalf("after deletion: %+v", rows)
 	}
-	a.noteUsed("imac")
-	if rows := a.offlineSidebarComputers(nil); len(rows) != 1 || rows[0].DeviceID != "imac" {
-		t.Fatal(rows)
+	got, err := terminalmcp.LoadAccess(a.configDir)
+	if err != nil || !got.Enabled || !slices.Equal(got.Devices, []string{"other"}) {
+		t.Fatal(got, err)
+	}
+	if r, ok := a.removalOf(sideDevice{kind: devPC, pc: sideComputer{id: "other"}}); !ok || r.hostID != "other" {
+		t.Fatal("online computer cannot be deleted")
+	}
+	if _, ok := a.removalOf(sideDevice{kind: devPC, pc: sideComputer{id: a.authStore.Identity().DeviceID}}); ok {
+		t.Fatal("self deletion")
 	}
 }
 
