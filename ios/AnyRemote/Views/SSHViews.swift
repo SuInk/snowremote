@@ -1384,6 +1384,8 @@ struct SSHTerminalScreen: View {
     /// The phone's keyboard is on screen.
     @State private var typing = false
     @State private var showKey = false
+    @State private var installingKey = false
+    @State private var installKeyResult: AppModel.SSHInstallKeyResult?
     @State private var panel: SSHBottomPanel?
     @State private var addingSnippet = false
     @State private var snippetTitle = ""
@@ -1499,13 +1501,61 @@ struct SSHTerminalScreen: View {
             }
             .disabled(snippetCommand.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
-        .sheet(isPresented: $showKey) {
+        .sheet(isPresented: $showKey, onDismiss: {
+            installingKey = false
+            installKeyResult = nil
+        }) {
             NavigationStack {
                 Form {
                     Section {
                         SSHPublicKeyView(key: model.sshPublicKey)
                     } footer: {
-                        Text(say("将以上公钥添加到服务器的 ~/.ssh/authorized_keys", "Add this public key to ~/.ssh/authorized_keys on your server."))
+                        Text(say(
+                            "将以上公钥添加到服务器的 ~/.ssh/authorized_keys（OpenWrt 为 /etc/dropbear/authorized_keys）。",
+                            "Add this public key to ~/.ssh/authorized_keys on your server (/etc/dropbear/authorized_keys on OpenWrt)."
+                        ))
+                    }
+                    if session.phase == .connected {
+                        Section {
+                            Button {
+                                guard !installingKey else { return }
+                                installingKey = true
+                                installKeyResult = nil
+                                Task {
+                                    let res = await model.installSSHPublicKey()
+                                    await MainActor.run {
+                                        installingKey = false
+                                        installKeyResult = res
+                                    }
+                                }
+                            } label: {
+                                HStack(spacing: 8) {
+                                    if installingKey {
+                                        ProgressView()
+                                    } else {
+                                        Image(systemName: installKeyResult?.ok == true ? "checkmark.circle.fill" : "plus.circle.fill")
+                                            .foregroundStyle(installKeyResult?.ok == true ? Color.green : Color.accentColor)
+                                    }
+                                    Text(installingKey
+                                         ? say("正在添加到服务器…", "Adding to server…")
+                                         : say("自动添加到当前服务器", "Auto-add to This Server"))
+                                }
+                            }
+                            .disabled(installingKey || model.sshPublicKey.isEmpty)
+                        } footer: {
+                            if let res = installKeyResult {
+                                if res.ok {
+                                    let path = res.path ?? "~/.ssh/authorized_keys"
+                                    Text(res.alreadyExists == true
+                                         ? say("服务器上已存在本机公钥（\(path)）", "Public key is already installed on the server (\(path)).")
+                                         : say("已添加到 \(path)，下次可改用密钥免密登录。", "Added to \(path). You can sign in with this key next time."))
+                                        .foregroundStyle(.green)
+                                } else {
+                                    Text(res.message ?? say("添加失败", "Failed to add public key"))
+                                        .foregroundStyle(.red)
+                                }
+                            }
+                        }
                     }
                 }
                 .navigationTitle(say("本机公钥", "Device Public Key"))

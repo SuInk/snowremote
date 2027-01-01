@@ -1839,5 +1839,11 @@
   "本机窗口贴合画面比例": "Fit Local Window to Frame Aspect",
   "屏幕：跟随被控": "Screen: Follow Remote",
   "屏幕：跟随本机": "Screen: Follow Local",
-  "屏幕：自定义分辨率…": "Screen: Custom Resolution…"
+  "屏幕：自定义分辨率…": "Screen: Custom Resolution…",
+  "自动添加本机公钥到服务器": "Auto-add Device Public Key to Server",
+  "无法读取本机公钥": "Unable to read this device's public key",
+  "服务器已存在本机公钥（%s）": "Public key already present on server (%s)",
+  "服务器已存在本机公钥": "Public key already present on server",
+  "已自动添加公钥到 %s": "Public key added to %s",
+  "已自动添加本机公钥到服务器": "Public key added to server"
 }
