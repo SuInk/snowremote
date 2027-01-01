@@ -60,3 +60,19 @@ func TestPreviewLockRouteChanges(t *testing.T) {
 		}
 	}
 }
+
+func TestReselectComputerRefreshesLock(t *testing.T) {
+	a := newTestApp(t)
+	pc := sideComputer{id: "studio", ep: "192.0.2.1:7890"}
+	d := sideDevice{kind: devPC, pc: pc, key: pcKey(pc)}
+	a.deviceSel = d.key
+	p := remotePreview{host: pc.id, started: time.Now(), lockedAt: time.Now()}
+	a.remotePeekAt = map[string]remotePreview{pc.ep: p, "other": {host: "office"}}
+	a.chooseDevice(d)
+	if _, ok := a.remotePeekAt[pc.ep]; ok || a.isDeviceLocked(d) {
+		t.Fatal("reselecting a computer kept its lock or refresh delay")
+	}
+	if a.updatePreviewLock(pc.ep, p, true, "tester") || a.remotePeekAt["other"].host != "office" {
+		t.Fatal("late preview restored lock or selection cleared an unrelated device")
+	}
+}

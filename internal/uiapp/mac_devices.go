@@ -333,6 +333,13 @@ func deviceSymbol(d sideDevice) (string, *ui.SVG) {
 // chooseDevice shows a device in the main area.
 func (a *App) chooseDevice(d sideDevice) {
 	a.deviceSel = d.key
+	if d.kind == devPC && !d.pc.server {
+		// Even a second click on the same row should request fresh lock state.
+		a.forgetLockPreview(d.pc)
+		if a.sideConnected(d.pc) {
+			_ = a.conn.RefreshState()
+		}
+	}
 	if d.kind == devSSH {
 		a.openSSH(d.ssh.ID)
 		return
