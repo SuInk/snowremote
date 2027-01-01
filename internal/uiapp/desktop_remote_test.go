@@ -289,6 +289,18 @@ func TestDesktopAppsByComputer(t *testing.T) {
 	tt.Frame()
 	tt.Wheel(cx, cy, 0, 40)
 	tt.Frame()
+	tt.Pinch(cx, cy, 1.2)
+	tt.Frame()
+	tt.Pinch(cx, cy, 0.8)
+	tt.Frame()
+	wantCount := 13
+	if localOS == "darwin" {
+		tt.Key(0, ui.KeyBack)
+		tt.Frame()
+		tt.Key(0, ui.KeyForward)
+		tt.Frame()
+		wantCount += 2
+	}
 	tt.Key(ui.Super, ui.KeyK)
 	tt.Frame()
 	tt.Key(0, ui.KeyEnter)
@@ -324,6 +336,12 @@ func TestDesktopAppsByComputer(t *testing.T) {
 				want["right"] = true
 			case ev.Kind == protocol.InputMouseScroll && ev.DeltaY < 0:
 				want["scroll"] = true
+			case ev.Kind == protocol.InputKeyShortcut && (ev.Key == "left" || ev.Key == "right") && slices.Equal(ev.Modifiers, []string{"alt"}):
+				want[ev.Key] = true
+			case ev.Kind == protocol.InputKeyShortcut && (ev.Key == "bracketleft" || ev.Key == "bracketright") && slices.Equal(ev.Modifiers, []string{"cmd"}):
+				want[ev.Key] = true
+			case ev.Kind == protocol.InputKeyShortcut && (ev.Key == "equal" || ev.Key == "minus") && slices.Equal(ev.Modifiers, []string{"cmd"}):
+				want[ev.Key] = true
 			case ev.Kind == protocol.InputKeyShortcut && ev.Key == "k" && slices.Equal(ev.Modifiers, []string{super}):
 				want["super+k"] = true
 			case ev.Kind == protocol.InputKeyDown && ev.Key == "enter":
@@ -338,7 +356,7 @@ func TestDesktopAppsByComputer(t *testing.T) {
 				want["typed"] = true
 			}
 		}
-		return len(want) == 11
+		return len(want) == wantCount
 	}) {
 		t.Fatalf("input not delivered as expected: got %v; events %+v", want, aPlat.got())
 	}

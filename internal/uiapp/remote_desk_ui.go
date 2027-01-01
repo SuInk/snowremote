@@ -416,6 +416,22 @@ func (a *App) deskInput(d *remoteDesk, ev ui.InputEvent, w, h float32, fw, fh in
 		d.send(protocol.InputEvent{Kind: protocol.InputMouseUp, RX: rx, RY: ry, Button: d.button - 1})
 		d.button = 0
 		return true
+	case ui.InputZoom:
+		if !inside || d.button != 0 || ev.Scale <= 0 || ev.Scale == 1 {
+			return false
+		}
+		old := max(1, d.zoom)
+		d.zoom = min(2, max(1, old*ev.Scale))
+		// Keep the point under the pointer stationary until the picture hits an edge.
+		ratio := d.zoom / old
+		d.panX = d.panX*ratio + (ev.X-w/2)*(1-ratio)
+		d.panY = d.panY*ratio + (ev.Y-h/2)*(1-ratio)
+		if d.zoom == 1 {
+			d.panX, d.panY = 0, 0
+		}
+		d.picture(w, h, fw, fh)
+		d.wheelX, d.wheelY = 0, 0
+		return true
 	case ui.InputScroll:
 		if d.zoom > 1 {
 			dx, dy := ev.DX, ev.DY
@@ -438,6 +454,10 @@ func (a *App) deskInput(d *remoteDesk, ev ui.InputEvent, w, h float32, fw, fh in
 		}
 		return true
 	case ui.InputKeyDown:
+		if localOS == "darwin" && (ev.Key == ui.KeyBack || ev.Key == ui.KeyForward) {
+			d.send(pageShortcut(ev.Key, true))
+			return true
+		}
 		mods := modNames(ev.Mods, a.settings.SwapCtrlCmd)
 		if name, ok := specialKeyName(ev.Key); ok {
 			d.send(protocol.InputEvent{Kind: protocol.InputKeyShortcut, Key: name, Modifiers: mods})
