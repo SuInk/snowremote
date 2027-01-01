@@ -191,8 +191,9 @@ type HostInfo struct {
 	// Spaces: the computer switches between its desktops (SwitchSpaceRequest).
 	Spaces bool `json:"spaces,omitempty"`
 	// Virtual desktops, not displays. Only snapshots include these fields.
-	SpaceCount   int `json:"space_count,omitempty"`
-	CurrentSpace int `json:"current_space,omitempty"`
+	SpaceCount   int      `json:"space_count,omitempty"`
+	CurrentSpace int      `json:"current_space,omitempty"`
+	SpaceNames   []string `json:"space_names,omitempty"`
 	// AppList: the computer lists its installed apps (MsgListApps).
 	AppList bool `json:"app_list,omitempty"`
 	// CloseWindow: the computer closes windows (CloseWindowRequest).

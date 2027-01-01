@@ -3235,6 +3235,47 @@ public func ar_current_space() -> Int32 {
     return Int32(idx + 1)
 }
 
+/// Short per-Space summary (up to 2 frontmost app names on each Space), JSON string array.
+@_cdecl("ar_space_names_json")
+public func ar_space_names_json() -> UnsafeMutablePointer<CChar>? {
+    let per = Spaces.perDisplay()
+    guard let best = per.max(by: { $0.all.count < $1.all.count }), !best.all.isEmpty else {
+        return allocCString("[]")
+    }
+    let spaceSet = Set(best.all)
+    let elsewhereShown = Spaces.shownElsewhere()
+    let apps = Dictionary(uniqueKeysWithValues: NSWorkspace.shared.runningApplications.map { ($0.processIdentifier, $0) })
+    let list = CGWindowListCopyWindowInfo([.excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+    var bySpace: [UInt64: [String]] = [:]
+    for entry in list {
+        guard (entry[kCGWindowLayer as String] as? Int) == 0,
+              ((entry[kCGWindowAlpha as String] as? Double) ?? 1) > 0.05,
+              let wid = entry[kCGWindowNumber as String] as? UInt32,
+              let pid = (entry[kCGWindowOwnerPID as String] as? Int).map({ pid_t($0) }), pid != getpid(),
+              let app = apps[pid], app.activationPolicy == .regular,
+              app.bundleIdentifier != "com.snowremote.app", app.bundleIdentifier != "dev.anyremote.app",
+              let dict = entry[kCGWindowBounds as String] as? NSDictionary else { continue }
+        var rect = CGRect.zero
+        guard CGRectMakeWithDictionaryRepresentation(dict, &rect), rect.width >= 200, rect.height >= 150 else { continue }
+        let on = Spaces.of(wid).intersection(spaceSet)
+        guard !on.isEmpty else { continue }
+        let isOnCurrent = on.contains(best.current)
+        if !isOnCurrent && !elsewhereShown.contains(wid) { continue }
+        let name = (entry[kCGWindowOwnerName as String] as? String) ?? app.localizedName ?? ""
+        guard !name.isEmpty else { continue }
+        for sid in on {
+            var arr = bySpace[sid] ?? []
+            if arr.count < 2 && !arr.contains(name) {
+                arr.append(name)
+                bySpace[sid] = arr
+            }
+        }
+    }
+    let out = best.all.map { (bySpace[$0] ?? []).joined(separator: "、") }
+    let data = (try? JSONSerialization.data(withJSONObject: out)) ?? Data("[]".utf8)
+    return allocCString(String(decoding: data, as: UTF8.self))
+}
+
 /// Jumps directly to a 1-based virtual desktop index.
 /// 0 done, 1 out of range, -1 nothing changed (shortcut disabled).
 @_cdecl("ar_switch_space_to")

@@ -660,6 +660,9 @@ func (s *Server) Snapshot() protocol.StateSnapshot {
 		if si, ok := s.plat.(platform.SpaceIndexer); ok && snap.Host.Spaces {
 			snap.Host.CurrentSpace = si.CurrentSpace()
 		}
+		if sn, ok := s.plat.(platform.SpaceNamer); ok && snap.Host.Spaces {
+			snap.Host.SpaceNames = sn.SpaceNames()
+		}
 	}
 	snap.Host.InputBlockedBy = s.inputBlockedBy() // not in HostInfo, which strangers get too
 	if dl, ok := s.plat.(platform.DisplayLister); ok {

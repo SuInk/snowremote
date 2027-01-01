@@ -394,7 +394,11 @@ func (a *App) buildDesktopStreamMenu(c *ui.Context, m *ui.Menu, win protocol.Win
 		if h.SpaceCount > 1 {
 			if h.CurrentSpace > 0 {
 				for i := 1; i <= h.SpaceCount; i++ {
-					if m.Item(fmt.Sprintf(tr("桌面 %d"), i)).Checked(i == h.CurrentSpace).Chosen() {
+					label := fmt.Sprintf(tr("桌面 %d"), i)
+					if i-1 < len(h.SpaceNames) && h.SpaceNames[i-1] != "" {
+						label += " · " + h.SpaceNames[i-1]
+					}
+					if m.Item(label).Checked(i == h.CurrentSpace).Chosen() {
 						_ = a.conn.SwitchSpaceTo(i)
 					}
 				}

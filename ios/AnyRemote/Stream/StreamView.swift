@@ -1447,17 +1447,29 @@ private struct StreamControls<Back: View>: ToolbarStyling {
                         HStack(spacing: 8) {
                             ForEach(1...host.spaceCount, id: \.self) { i in
                                 let active = i == host.currentSpace
+                                let note = i - 1 < host.spaceNames.count ? host.spaceNames[i - 1] : ""
                                 Button {
                                     if !active { model.switchSpaceTo(i) }
                                 } label: {
-                                    Text("桌面 \(i)")
-                                        .font(.subheadline.weight(active ? .semibold : .regular))
-                                        .foregroundStyle(active ? .white : .white.opacity(0.85))
-                                        .padding(.horizontal, 12)
-                                        .padding(.vertical, 7)
-                                        .background(active ? Color.accentColor : Color.white.opacity(0.12), in: Capsule())
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text("桌面 \(i)")
+                                            .font(.subheadline.weight(active ? .semibold : .regular))
+                                            .foregroundStyle(active ? .white : .white.opacity(0.9))
+                                            .lineLimit(1)
+                                        if !note.isEmpty {
+                                            Text(note)
+                                                .font(.caption2)
+                                                .foregroundStyle(active ? .white.opacity(0.85) : .white.opacity(0.58))
+                                                .lineLimit(1)
+                                        }
+                                    }
+                                    .frame(maxWidth: 132, alignment: .leading)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, note.isEmpty ? 8 : 6)
+                                    .background(active ? Color.accentColor : Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                                 }
                                 .buttonStyle(.plain)
+                                .accessibilityLabel(note.isEmpty ? "桌面 \(i)" : "桌面 \(i)，\(note)")
                                 .accessibilityAddTraits(active ? .isSelected : [])
                             }
                         }

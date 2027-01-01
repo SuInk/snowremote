@@ -43,6 +43,37 @@ func (*winProvider) CurrentSpace() int {
 	return winCurrentSpace(ids, cur)
 }
 
+func (*winProvider) SpaceNames() []string {
+	ids, _ := winDesktopRegistry()
+	n := winSpaceCount(ids)
+	if n <= 0 {
+		return nil
+	}
+	const desktopsRoot = `Software\Microsoft\Windows\CurrentVersion\Explorer\VirtualDesktops\Desktops\`
+	names := make([]string, n)
+	hasAny := false
+	for i := 0; i < n; i++ {
+		guid := formatWinGUID(ids[i*16 : (i+1)*16])
+		if guid == "" {
+			continue
+		}
+		key, err := registry.OpenKey(registry.CURRENT_USER, desktopsRoot+guid, registry.QUERY_VALUE)
+		if err != nil {
+			continue
+		}
+		name, _, err := key.GetStringValue("Name")
+		key.Close()
+		if err == nil && name != "" {
+			names[i] = name
+			hasAny = true
+		}
+	}
+	if !hasAny {
+		return nil
+	}
+	return names
+}
+
 func (p *winProvider) SwitchSpaceTo(index int) error {
 	total := p.SpaceCount()
 	if index < 1 || index > total {

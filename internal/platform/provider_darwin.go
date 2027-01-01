@@ -49,6 +49,7 @@ type darwinProvider struct {
 	closeWindow         func(windowID uint32) int32
 	spaceCount          func() int32
 	currentSpace        func() int32
+	spaceNamesJSON      func() uintptr
 	switchSpace         func(way int32) int32 // nil, like listAppsJSON: an older library
 	switchSpaceTo       func(index int32) int32
 	listAppsJSON        func() uintptr
@@ -170,6 +171,9 @@ func NewProvider() (Provider, error) {
 	}
 	if _, err := purego.Dlsym(cachedLib, "ar_current_space"); err == nil {
 		purego.RegisterLibFunc(&p.currentSpace, cachedLib, "ar_current_space")
+	}
+	if _, err := purego.Dlsym(cachedLib, "ar_space_names_json"); err == nil {
+		purego.RegisterLibFunc(&p.spaceNamesJSON, cachedLib, "ar_space_names_json")
 	}
 	if _, err := purego.Dlsym(cachedLib, "ar_switch_space_to"); err == nil {
 		purego.RegisterLibFunc(&p.switchSpaceTo, cachedLib, "ar_switch_space_to")
@@ -579,6 +583,22 @@ func (p *darwinProvider) CurrentSpace() int {
 		return 0
 	}
 	return max(1, int(p.currentSpace()))
+}
+
+func (p *darwinProvider) SpaceNames() []string {
+	if p.spaceNamesJSON == nil {
+		return nil
+	}
+	ptr := p.spaceNamesJSON()
+	if ptr == 0 {
+		return nil
+	}
+	defer p.freeBuffer(ptr)
+	var names []string
+	if err := json.Unmarshal(cStringBytes(ptr), &names); err != nil {
+		return nil
+	}
+	return names
 }
 
 func (p *darwinProvider) SwitchSpaceTo(index int) error {
