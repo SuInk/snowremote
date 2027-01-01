@@ -551,7 +551,6 @@ struct WireGuardSettingsView: View {
 
 /// 设置 › 关于: the version, this phone's ID, and how the connection is kept private.
 struct AboutView: View {
-    @AppStorage("anonymousActivity") private var anonymousActivity = true
     @EnvironmentObject private var model: AppModel
 
     var body: some View {
@@ -580,13 +579,11 @@ struct AboutView: View {
                 Text("全程端到端加密")
             }
             Section {
-                Toggle("匿名使用统计", isOn: $anonymousActivity)
-            } footer: {
-                Text("用随机安装标识统计活跃量，发送平台、版本和登录状态，不含远程操作内容。")
-            }
-            Section {
                 if let site = URL(string: "https://snowremote.com") {
                     Link("官方网站 (snowremote.com)", destination: site)
+                }
+                if let repo = URL(string: "https://github.com/SuInk/snowremote") {
+                    Link("开源仓库 (GitHub)", destination: repo)
                 }
                 if let terms = URL(string: "https://snowremote.com/terms") {
                     Link("服务条款", destination: terms)
