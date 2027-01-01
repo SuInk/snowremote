@@ -360,16 +360,6 @@ func TestSidebarPreviouslyConnectedComputer(t *testing.T) {
 	a.settings.LastUsed = map[string]int64{id: time.Now().Add(-2 * time.Hour).Unix()}
 	tt := ui.NewTester(a.renderSidebarDevices, 265, 600)
 	defer english.Store(english.Load())
-	setShownLanguage("zh")
-	tt.Frame()
-	tt.Frame()
-	if tt.HasText("Studio") || !tt.HasText("离线的电脑（1 台）") {
-		t.Fatal(tt.Texts())
-	}
-	if err := tt.Click("离线的电脑（1 台）"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
 	for lang, status := range map[string]string{"zh": "离线 · 2 小时前", "en": "Offline · 2 hr ago"} {
 		setShownLanguage(lang)
 		tt.Frame()

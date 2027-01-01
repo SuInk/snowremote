@@ -366,17 +366,6 @@ func (a *App) renderSidebarDevices(c *ui.Context) {
 		}
 	}
 	sections := a.computerSections()
-	offline := 0
-	for i, sec := range sections {
-		for _, d := range sec.rows {
-			if d.kind == devOffline {
-				offline++
-			}
-		}
-		if !a.showOfflineComputers {
-			sections[i].rows = slices.DeleteFunc(sec.rows, func(d sideDevice) bool { return d.kind == devOffline })
-		}
-	}
 	// The computers as shown, for a row dragged onto another (renderDeviceRow).
 	a.shownOrder = a.shownOrder[:0]
 	for _, sec := range sections {
@@ -404,17 +393,8 @@ func (a *App) renderSidebarDevices(c *ui.Context) {
 			for _, h := range hosts {
 				a.renderDeviceRow(c, sideDevice{key: "ssh:" + h.ID, kind: devSSH, name: h.DisplayLabel(), ssh: h}, 0)
 			}
-			if len(sec.rows)+len(hosts)+offline == 0 && len(sections) == 1 {
+			if len(sec.rows)+len(hosts) == 0 && len(sections) == 1 {
 				ui.Text(c, tr("其他电脑离线或尚未添加")).FontSize(12).TextColor(t.TextMuted).Padding(4, 8)
-			}
-		}
-		if offline > 0 {
-			label := fmt.Sprintf(tr("离线的电脑（%d 台）"), offline)
-			if a.showOfflineComputers {
-				label = tr("收起")
-			}
-			if macButton(c.Key("sidebar-offline"), label, false).FillWidth().FontSize(12).Clicked() {
-				a.showOfflineComputers = !a.showOfflineComputers
 			}
 		}
 		a.renderSidebarInProgress(c)
