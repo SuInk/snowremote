@@ -48,8 +48,9 @@ type AccountStatus struct {
 	ApprovalCode string   `json:"approval_code,omitempty"` // pending: the two digits both screens show
 	Usernames    []string `json:"usernames"`
 	// Identities are the ways to sign in to the account: [{"id", "provider", "email", "username"}].
-	Identities []account.IdentitySummary `json:"identities"`
-	Devices    []account.AccountDevice   `json:"devices"`
+	Identities    []account.IdentitySummary `json:"identities"`
+	Devices       []account.AccountDevice   `json:"devices"`
+	DeviceAliases map[string]string         `json:"-"`
 	// Name is the account's nickname, or a name its sign-ins give; name_set when it isn't a fallback.
 	Name    string `json:"name,omitempty"`
 	NameSet bool   `json:"name_set,omitempty"`

@@ -91,6 +91,9 @@ type UserSettings struct {
 
 	// Manually added remote window shortcuts shown on the desktop device dashboard & sidebar.
 	PinnedWindows []PinnedWindow `json:"pinned_windows,omitempty"`
+	// Local display names, keyed by remote computer ID.
+	ComputerAliases map[string]string `json:"computer_aliases,omitempty"`
+
 	// ComputerOrder is the sidebar's computers in the order the user dragged them to, by host ID.
 	// Empty: the connected one first, the rest by name.
 	ComputerOrder []string `json:"computer_order,omitempty"`

@@ -82,7 +82,7 @@ func (a *App) mcpChoices(access terminalmcp.Access) (devices, servers []mcpChoic
 		unverified := false
 		if name == "" || name == id {
 			name = tr("未命名设备")
-		} else if name != saved {
+		} else if name != saved && name != a.settings.ComputerAliases[id] {
 			unverified = true
 			tip += "\n" + fmt.Sprintf(tr("未验证名称：%s"), name)
 		}

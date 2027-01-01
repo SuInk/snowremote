@@ -141,7 +141,9 @@ func (a *App) offlineSidebarComputers(online []sideComputer) []groupDevice {
 		if ep, _ := a.groupDeviceEndpoint(d); ep != "" {
 			continue
 		}
-		if d.DeviceName == "" || d.DeviceName == d.DeviceID {
+		if name := a.computerAlias(d.DeviceID); name != "" {
+			d.DeviceName = name
+		} else if d.DeviceName == "" || d.DeviceName == d.DeviceID {
 			d.DeviceName = tr("未命名设备")
 		}
 		out = append(out, d)

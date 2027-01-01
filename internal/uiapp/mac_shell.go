@@ -189,6 +189,9 @@ func (a *App) renderMacDialogs(c *ui.Context) {
 	if a.removeAskOpen {
 		a.renderRemoveDeviceSheet(c)
 	}
+	if a.computerEdit.open {
+		a.renderComputerNameEdit(c)
+	}
 	if a.groupAsk.open {
 		a.renderGroupAskSheet(c)
 	}
