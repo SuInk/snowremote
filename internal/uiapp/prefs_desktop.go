@@ -161,6 +161,13 @@ func (a *App) renderGeneralPrefs(c *ui.Context) {
 	}
 	prefsRows(c, rows...)
 	a.renderPermsMissing(c)
+	a.renderPrivacyPrefs(c)
+	if mic := a.micRows(); len(mic) > 0 {
+		prefsSection(c, tr("手机麦克风"), func() { prefsRows(c, mic...) })
+	}
+	if vdd := a.windowsVDDRows(); len(vdd) > 0 {
+		prefsSection(c, tr("虚拟显示器"), func() { prefsRows(c, vdd...) })
+	}
 	prefsSection(c, tr("启动和语言"), func() { prefsRows(c, a.loginRow, a.stayRow, a.languageRow) })
 }
 
@@ -176,13 +183,6 @@ func (a *App) renderConnectPrefs(c *ui.Context) {
 	}
 	if len(rows) > 0 {
 		prefsSection(c, tr("本机连接与权限"), func() { prefsRows(c, rows...) })
-	}
-	a.renderPrivacyPrefs(c)
-	if mic := a.micRows(); len(mic) > 0 {
-		prefsSection(c, tr("手机麦克风"), func() { prefsRows(c, mic...) })
-	}
-	if vdd := a.windowsVDDRows(); len(vdd) > 0 {
-		prefsSection(c, tr("虚拟显示器"), func() { prefsRows(c, vdd...) })
 	}
 	prefsSection(c, tr("连接记录"), func() { a.renderConnectionLog(c) })
 }
