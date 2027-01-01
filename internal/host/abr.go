@@ -21,8 +21,8 @@ var abrLadder = []abrTier{
 	{MaxFPS: 12, MaxWidth: 960, Quality: 40},  // Tier 0: severe congestion, pictures queue >320ms
 	{MaxFPS: 20, MaxWidth: 1440, Quality: 58}, // Tier 1: 150..320ms of queue
 	{MaxFPS: 30, MaxWidth: 2048, Quality: 74}, // Tier 2: 70..150ms of queue
-	{MaxFPS: 60, MaxWidth: 2880, Quality: 84}, // Tier 3: 30..70ms of queue, or any distance without one
-	{MaxFPS: 60, MaxWidth: 3840, Quality: 90}, // Tier 4: near by (<30ms in all), full Retina
+	{MaxFPS: 60, MaxWidth: 2880, Quality: 84}, // Tier 3: 30..70ms of queue
+	{MaxFPS: 60, MaxWidth: 5120, Quality: 94}, // Tier 4: clear link (<30ms of queue), full Retina up to 5K
 }
 
 const (
@@ -52,6 +52,9 @@ const abrStartTier = 3
 type adaptiveController struct {
 	mu             sync.Mutex
 	enabled        bool
+	lockRes        bool // keep lockedWidth and lockedQuality fixed; reduce only MaxFPS under congestion
+	lockedWidth    int
+	lockedQuality  int
 	tier           int
 	smoothedRTTMs  float64
 	base           baseDelay
@@ -60,7 +63,8 @@ type adaptiveController struct {
 	upWait         time.Duration // how long to wait before the next one
 	recent         ackWindow     // since the last step
 	goodStreak     int
-	maxWidthCap    int     // the phone shows the picture this many pixels wide at most: no point sending more
+	maxWidthCap    int     // the viewer shows the picture this many pixels wide at most: no point sending more
+	maxQualityCap  int     // optional ceiling for lower-bitrate presets (e.g. Smooth)
 	frameBytes     float64 // a frame's usual size: what is waiting to go is judged in frames, not bytes
 }
 
@@ -112,18 +116,56 @@ func (a *adaptiveController) NoteFrame(n int) {
 	a.mu.Unlock()
 }
 
-// SetMaxWidthCap limits every tier's width to what the phone can show (0: no limit).
+// SetMaxWidthCap limits every tier's width to what the viewer can show (0: no limit).
 func (a *adaptiveController) SetMaxWidthCap(w int) {
 	a.mu.Lock()
 	a.maxWidthCap = w
 	a.mu.Unlock()
 }
 
+// Configure updates adaptive mode, locked-resolution mode (drop FPS first instead of downscaling),
+// and width/quality ceilings from a client's stream request.
+func (a *adaptiveController) Configure(adaptive, lockRes bool, maxWidth, quality int) {
+	a.mu.Lock()
+	a.enabled = adaptive
+	a.lockRes = !adaptive && lockRes
+	a.maxWidthCap = maxWidth
+	if adaptive && quality > 0 && quality < 84 {
+		a.maxQualityCap = quality
+	} else {
+		a.maxQualityCap = 0
+	}
+	if a.lockRes {
+		a.lockedWidth = maxWidth
+		a.lockedQuality = quality
+	}
+	a.mu.Unlock()
+}
+
+func (a *adaptiveController) Active() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.enabled || a.lockRes
+}
+
 func (a *adaptiveController) width(t abrTier) int {
+	if a.lockRes {
+		return a.lockedWidth
+	}
 	if a.maxWidthCap > 0 && a.maxWidthCap < t.MaxWidth {
 		return a.maxWidthCap
 	}
 	return t.MaxWidth
+}
+
+func (a *adaptiveController) quality(t abrTier) int {
+	if a.lockRes {
+		return a.lockedQuality
+	}
+	if a.maxQualityCap > 0 && a.maxQualityCap < t.Quality {
+		return a.maxQualityCap
+	}
+	return t.Quality
 }
 
 func newAdaptiveController(enabled bool) *adaptiveController {
@@ -171,14 +213,15 @@ func (a *adaptiveController) Enabled() bool {
 func (a *adaptiveController) CurrentOptions(windowID uint32, showCursor bool) platform.StreamOptions {
 	a.mu.Lock()
 	t := abrLadder[a.tier]
-	a.mu.Unlock()
-	return platform.StreamOptions{
+	opts := platform.StreamOptions{
 		WindowID:   windowID,
 		MaxFPS:     t.MaxFPS,
 		MaxWidth:   a.width(t),
-		Quality:    t.Quality,
+		Quality:    a.quality(t),
 		ShowCursor: showCursor,
 	}
+	a.mu.Unlock()
+	return opts
 }
 
 // ObserveAck updates EWMA delivery latency and returns (newTierOpts, true) when a tier transition is needed.
@@ -189,7 +232,7 @@ func (a *adaptiveController) ObserveAck(deliveryMs float64, sctpBufferedBytes ui
 func (a *adaptiveController) observe(now time.Time, deliveryMs float64, sctpBufferedBytes uint64, windowID uint32, showCursor bool) (platform.StreamOptions, bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if !a.enabled {
+	if !a.enabled && !a.lockRes {
 		return platform.StreamOptions{}, false
 	}
 
@@ -221,7 +264,7 @@ func (a *adaptiveController) observe(now time.Time, deliveryMs float64, sctpBuff
 		desired = 1
 	case queue > 70 || buf > 128*1024:
 		desired = 2
-	case usualMs > 30 || buf > 64*1024:
+	case queue > 30 || buf > 64*1024:
 		desired = 3
 	}
 
@@ -231,6 +274,9 @@ func (a *adaptiveController) observe(now time.Time, deliveryMs float64, sctpBuff
 		if now.Sub(a.lastTierChange) >= abrDownWait {
 			if !a.lastUp.IsZero() && now.Sub(a.lastUp) < 10*time.Second {
 				a.upWait = min(2*a.upWait, abrMaxUpWait) // more than this network carries: don't keep trying
+				a.lastUp = time.Time{}
+			} else if a.lastUp.IsZero() {
+				// Already penalized this step-up; keep upWait for the recovery step instead of resetting to 2s.
 			} else {
 				a.upWait = abrUpWait
 			}
@@ -242,7 +288,7 @@ func (a *adaptiveController) observe(now time.Time, deliveryMs float64, sctpBuff
 				WindowID:   windowID,
 				MaxFPS:     t.MaxFPS,
 				MaxWidth:   a.width(t),
-				Quality:    t.Quality,
+				Quality:    a.quality(t),
 				ShowCursor: showCursor,
 			}, true
 		}
@@ -269,7 +315,7 @@ func (a *adaptiveController) observe(now time.Time, deliveryMs float64, sctpBuff
 				WindowID:   windowID,
 				MaxFPS:     t.MaxFPS,
 				MaxWidth:   a.width(t),
-				Quality:    t.Quality,
+				Quality:    a.quality(t),
 				ShowCursor: showCursor,
 			}, true
 		}

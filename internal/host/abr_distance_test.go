@@ -22,13 +22,15 @@ func steady(ms float64) func(time.Duration, int) float64 {
 	return func(time.Duration, int) float64 { return ms }
 }
 
-// A computer far away with nothing queued keeps its 60 fps; the same delay as a queue doesn't.
+// A computer far away with nothing queued climbs to the full Retina top tier and keeps 60 fps;
+// the same delay as a queue steps down.
 func TestABRTellsDistanceFromCongestion(t *testing.T) {
+	topTier := len(abrLadder) - 1
 	for _, ms := range []float64{40, 100, 180} {
 		a := newAdaptiveController(true)
 		abrRun(a, time.Now(), 20*time.Second, steady(ms))
-		if a.tier != abrStartTier {
-			t.Errorf("%v ms away: tier %d, want %d", ms, a.tier, abrStartTier)
+		if a.tier != topTier {
+			t.Errorf("%v ms away: tier %d, want %d", ms, a.tier, topTier)
 		}
 	}
 	a := newAdaptiveController(true)
@@ -46,6 +48,7 @@ func TestABRTellsDistanceFromCongestion(t *testing.T) {
 
 // Moving to a network with a longer way: the picture recovers once that is known to be its delay.
 func TestABRLearnsALongerWay(t *testing.T) {
+	topTier := len(abrLadder) - 1
 	a := newAdaptiveController(true)
 	now, _ := abrRun(a, time.Now(), 5*time.Second, steady(35))
 	now, _ = abrRun(a, now, 5*time.Second, steady(145))
@@ -53,8 +56,8 @@ func TestABRLearnsALongerWay(t *testing.T) {
 		t.Fatal("a sudden 110 ms should first count as a queue")
 	}
 	abrRun(a, now, 2*abrBaseWindow+15*time.Second, steady(145))
-	if a.tier != abrStartTier {
-		t.Errorf("tier %d, want %d", a.tier, abrStartTier)
+	if a.tier != topTier {
+		t.Errorf("tier %d, want %d", a.tier, topTier)
 	}
 }
 
@@ -67,8 +70,8 @@ func TestABRSitsOutShortStalls(t *testing.T) {
 		}
 		return 48
 	})
-	if in[abrStartTier] < 59*time.Second {
-		t.Errorf("60 fps for only %v of a minute (by tier: %v)", in[abrStartTier], in)
+	if full60 := in[abrStartTier] + in[len(abrLadder)-1]; full60 < 59*time.Second {
+		t.Errorf("60 fps for only %v of a minute (by tier: %v)", full60, in)
 	}
 }
 
@@ -94,7 +97,25 @@ func TestABRSettlesOnWhatTheNetworkCarries(t *testing.T) {
 		t.Errorf("what the network carries for only %v of 2 minutes (by tier: %v)", low, in)
 	}
 	now, _ = abrRun(a, now, abrMaxUpWait+10*time.Second, steady(48))
-	if a.tier != abrStartTier {
-		t.Errorf("with room again: tier %d, want %d", a.tier, abrStartTier)
+	if a.tier < abrStartTier {
+		t.Errorf("with room again: tier %d, want >= %d", a.tier, abrStartTier)
+	}
+}
+
+// Original quality (LockResolution) keeps full native resolution and quality fixed on slow links,
+// dropping only MaxFPS when frames queue and restoring 60 fps once the queue clears.
+func TestABRLockResolutionDropsFPSOnly(t *testing.T) {
+	a := newAdaptiveController(false)
+	a.Configure(false, true, 5120, 96)
+	now, _ := abrRun(a, time.Now(), 2*time.Second, steady(25))
+	now, _ = abrRun(a, now, 6*time.Second, steady(800))
+	o := a.CurrentOptions(7, true)
+	if o.MaxWidth != 5120 || o.Quality != 96 || o.MaxFPS != 12 {
+		t.Fatalf("expected locked 5120px Q96 at reduced 12fps, got %+v", o)
+	}
+	abrRun(a, now, 15*time.Second, steady(25))
+	o = a.CurrentOptions(7, true)
+	if o.MaxWidth != 5120 || o.Quality != 96 || o.MaxFPS != 60 {
+		t.Fatalf("expected locked 5120px Q96 recovered to 60fps, got %+v", o)
 	}
 }

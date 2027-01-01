@@ -306,7 +306,7 @@ func (a *App) renderControlPrefs(c *ui.Context) {
 			}
 		})
 		macRowDivider(c)
-		macSettingRow(c, tr("画质"), tr("自动模式下局域网与直连自动原画，弱网自动平衡流畅度。"), func() {
+		macSettingRow(c, tr("画质"), tr("自动模式下匹配窗口清晰度，并随网络实时调节。"), func() {
 			presets := []qualityPreset{qualityAuto, qualityRetina, qualityTurbo60, qualityDataSaver}
 			cur := a.settings.Preset
 			if cur == qualityHD60 {
@@ -318,10 +318,46 @@ func (a *App) renderControlPrefs(c *ui.Context) {
 					sel = i
 				}
 			}
-			if i := macSelect(c, "pref-quality", []string{tr("自动"), tr("原画（最清晰）"), tr("流畅"), tr("省流量")}, sel, 148); i >= 0 {
-				a.settings.Preset = presets[i]
-				a.saveSettings()
-				a.pushStreamSettings()
+			if i := macSelect(c, "pref-quality", []string{tr("自动"), tr("原画"), tr("流畅"), tr("省流量")}, sel, 148); i >= 0 {
+				a.SetPreset(presets[i])
+			}
+		})
+		macRowDivider(c)
+		macSettingRow(c, tr("编码方式"), tr("直连高清自动启用 HEVC 4:4:4，其余优先 HEVC、兼容回退 H.264。"), func() {
+			ids := []string{""}
+			labels := []string{tr("自动")}
+			if platform.CanDecodeVideoRGBA() {
+				ids = append(ids, "hevc444")
+				labels = append(labels, "HEVC 4:4:4")
+			}
+			if platform.CanDecodeHEVC() {
+				ids = append(ids, "hevc")
+				labels = append(labels, "HEVC (H.265)")
+			}
+			ids = append(ids, "h264")
+			labels = append(labels, "H.264")
+			sel := 0
+			for i, id := range ids {
+				if a.settings.StreamCodec == id {
+					sel = i
+				}
+			}
+			if i := macSelect(c, "pref-codec", labels, sel, 148); i >= 0 {
+				a.SetStreamCodecPref(ids[i])
+			}
+		})
+		macRowDivider(c)
+		macSettingRow(c, tr("帧率上限"), tr("跟随画质档位与屏幕刷新率，弱网自动降帧。"), func() {
+			fpsVals := []int{0, 30, 60, 120}
+			labels := []string{tr("自动"), tr("30 帧"), tr("60 帧"), tr("120 帧")}
+			sel := 0
+			for i, v := range fpsVals {
+				if a.settings.StreamFPS == v {
+					sel = i
+				}
+			}
+			if i := macSelect(c, "pref-fps", labels, sel, 148); i >= 0 {
+				a.SetStreamFPSPref(fpsVals[i])
 			}
 		})
 	})

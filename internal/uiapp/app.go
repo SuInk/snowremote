@@ -399,8 +399,29 @@ func (a *App) isDesktopClient() bool {
 	return !a.simulateMobile && runtime.GOOS != "ios" && runtime.GOOS != "android"
 }
 
+func (a *App) isRelayRoute() bool {
+	if a.conn == nil || a.conn.Route() != "tailnet" {
+		return false
+	}
+	if a.rtcConnected && !a.settings.ForceTCP {
+		return false
+	}
+	host, _, err := net.SplitHostPort(a.conn.Endpoint())
+	if err != nil {
+		return false
+	}
+	path, _ := tailnet.PeerPath(host)
+	return path == "derp"
+}
+
 func (a *App) wantFullColorVideo() bool {
 	if !a.isDesktopClient() || a.cantFullColor || !platform.CanDecodeVideoRGBA() {
+		return false
+	}
+	switch a.settings.StreamCodec {
+	case "hevc444":
+		return true
+	case "hevc", "h264":
 		return false
 	}
 	switch a.settings.Preset {
@@ -410,14 +431,31 @@ func (a *App) wantFullColorVideo() bool {
 		return true
 	case qualityCustom:
 		return a.settings.CustomQuality >= 85
-	default: // qualityAuto: full 4:4:4 chroma on LAN / low-latency links (<85ms)
-		return a.rttMs <= 85
+	default: // qualityAuto: full 4:4:4 chroma on direct links; 4:2:0 over DERP relays
+		return !a.isRelayRoute()
 	}
 }
 
 func (a *App) desiredStreamCodec() string {
 	if a.cantVideo || !platform.CanDecodeVideo() {
 		return ""
+	}
+	switch a.settings.StreamCodec {
+	case "h264":
+		return "h264"
+	case "hevc":
+		if platform.CanDecodeHEVC() {
+			return "hevc"
+		}
+		return "h264"
+	case "hevc444":
+		if a.wantFullColorVideo() {
+			return "hevc444"
+		}
+		if platform.CanDecodeHEVC() {
+			return "hevc"
+		}
+		return "h264"
 	}
 	if a.wantFullColorVideo() {
 		return "hevc444"
@@ -471,11 +509,28 @@ func (a *App) stageStreamMaxW(presetMaxW int) int {
 		return presetMaxW
 	}
 	switch a.settings.Preset {
-	case qualityRetina, qualityCustom:
+	case qualityHD60, qualityRetina, qualityCustom:
 		return presetMaxW
 	default:
 		return min(presetMaxW, a.stagePictureWidth())
 	}
+}
+
+func (a *App) streamBoostAllowed() bool {
+	if a.settings.StreamFPS == 30 {
+		return false
+	}
+	if a.settings.StreamFPS >= 120 {
+		return !a.isRelayRoute()
+	}
+	if a.settings.Preset == qualityDataSaver {
+		return false
+	}
+	return !a.isRelayRoute()
+}
+
+func (a *App) streamLocksResolution() bool {
+	return a.settings.Preset == qualityHD60 || a.settings.Preset == qualityRetina
 }
 
 func (a *App) syncStreamCodec(cli *clientconn.Client) (codec string, changed bool) {
@@ -485,6 +540,8 @@ func (a *App) syncStreamCodec(cli *clientconn.Client) (codec string, changed boo
 	a.useRGBADecode.Store(codec == "hevc444")
 	if cli != nil {
 		cli.SetStreamCodec(codec)
+		cli.SetBoost(a.streamBoostAllowed())
+		cli.SetLockResolution(a.streamLocksResolution())
 	}
 	return codec, changed
 }
@@ -498,6 +555,20 @@ func (a *App) autoFPS() int {
 	return fastFPS(platform.ScreenHz())
 }
 
+func (a *App) effectiveStreamFPS(presetFPS int) int {
+	switch a.settings.StreamFPS {
+	case 30, 60:
+		return a.settings.StreamFPS
+	case 120:
+		if a.slowDecode || !platform.CanDecodeVideo() {
+			return 60
+		}
+		return max(120, fastFPS(platform.ScreenHz()))
+	default:
+		return presetFPS
+	}
+}
+
 func fastFPS(hz int) int {
 	if hz < 100 {
 		return 60
@@ -508,32 +579,43 @@ func fastFPS(hz int) int {
 func (a *App) presetParams() (fps, maxW, qual int, adaptive bool, shortLabel, detail string) {
 	switch a.settings.Preset {
 	case qualityTurbo60:
-		return 60, 1920, 76, false, tr("流畅"), tr("1080p 60 帧，降低带宽占用，优先低延迟操作")
-	case qualityHD60:
-		return 60, 3840, 92, false, tr("原画"), tr("始终保持原始最高分辨率，代码与文字最清晰")
-	case qualityRetina:
-		return 60, 5120, 96, false, tr("原画"), tr("始终保持原始最高分辨率，代码与文字最清晰")
+		return a.effectiveStreamFPS(60), 1920, 76, true, tr("流畅"), tr("1080p 优先高帧率与低延迟响应")
+	case qualityHD60, qualityRetina:
+		return a.effectiveStreamFPS(a.autoFPS()), 5120, 96, false, tr("原画"), tr("锁定原生最高分辨率，弱网优先降帧保清晰")
 	case qualityDataSaver:
-		return 15, 1280, 52, false, tr("省流量"), tr("720p 15 帧，适合移动热点与计费网络")
+		return a.effectiveStreamFPS(15), 1280, 52, false, tr("省流量"), tr("720p 低码率，适合移动热点与计费网络")
 	case qualityCustom:
-		return a.settings.CustomFPS, a.settings.CustomMaxWidth, a.settings.CustomQuality, false,
+		return a.effectiveStreamFPS(a.settings.CustomFPS), a.settings.CustomMaxWidth, a.settings.CustomQuality, false,
 			fmt.Sprintf(tr("自定义 %dFPS"), a.settings.CustomFPS),
 			fmt.Sprintf(tr("%d FPS · %dpx · Q%d（手动指定参数）"), a.settings.CustomFPS, a.settings.CustomMaxWidth, a.settings.CustomQuality)
 	default:
 		if a.isDesktopClient() {
-			// On LAN / direct links (<= 85ms, matching wantFullColorVideo), disable host-side AdaptiveABR and lock
-			// full native 5K Q96 quality so keyframe/scroll bursts never false-downgrade the stream to 1440px/2048px.
-			if a.rttMs <= 85 {
-				return a.autoFPS(), 5120, 96, false, tr("自动"), tr("局域网与直连自动原画，弱网自动平衡流畅度")
-			}
-			return a.autoFPS(), 3840, 90, true, tr("自动"), tr("局域网与直连自动原画，弱网自动平衡流畅度")
+			return a.effectiveStreamFPS(a.autoFPS()), 5120, 94, true, tr("自动"), tr("匹配窗口清晰度，随网络实时调节")
 		}
-		return 60, 2880, 84, true, tr("自动"), tr("按网络自动调整（局域网下为 Retina 原始分辨率）")
+		return a.effectiveStreamFPS(60), 2880, 84, true, tr("自动"), tr("匹配屏幕清晰度，随网络实时调节")
 	}
 }
 
 func (a *App) SetPreset(p qualityPreset) {
 	a.settings.Preset = p
+	a.saveSettings()
+	a.pushStreamSettings()
+}
+
+func (a *App) SetStreamCodecPref(codec string) {
+	if codec == "auto" {
+		codec = ""
+	}
+	a.settings.StreamCodec = codec
+	if codec == "hevc444" || codec == "" {
+		a.cantFullColor = false
+	}
+	a.saveSettings()
+	a.pushStreamSettings()
+}
+
+func (a *App) SetStreamFPSPref(fps int) {
+	a.settings.StreamFPS = fps
 	a.saveSettings()
 	a.pushStreamSettings()
 }
@@ -824,6 +906,7 @@ func (a *App) refreshPermissionsUI() {
 		a.streamPermBlocked = false
 		a.awaitingScreenGrant = false
 		a.errorBanner = ""
+		a.syncStreamCodec(a.conn)
 		fps, maxW, qual, adaptive, _, _ := a.presetParams()
 		_ = a.conn.StartWindowStreamEx(a.activeWindow.WindowID, fps, a.effectiveStreamMaxW(maxW), qual, a.effectiveShowCursor(), adaptive)
 	}
@@ -1525,6 +1608,7 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 						} else if wasLocked {
 							a.unlockInProgress = false
 							if a.mode == modeWindowStream && a.activeWindow != nil && a.conn != nil {
+								a.syncStreamCodec(a.conn)
 								fps, maxW, qual, adaptive, _, _ := a.presetParams()
 								_ = a.conn.StartWindowStreamEx(a.activeWindow.WindowID, fps, a.effectiveStreamMaxW(maxW), qual, a.effectiveShowCursor(), adaptive)
 							}
@@ -1604,16 +1688,10 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 				},
 				OnRTT: func(rttMs int64) {
 					post(func() {
-						wasDirect := a.rttMs <= 85
 						a.rttMs = rttMs
 						a.rttHistory = append(a.rttHistory, rttMs)
 						if len(a.rttHistory) > 18 {
 							a.rttHistory = a.rttHistory[len(a.rttHistory)-18:]
-						}
-						// Hysteresis around 75ms / 105ms so qualityAuto smoothly toggles full-native vs ABR.
-						nowDirect := rttMs <= 75 || (wasDirect && rttMs <= 105)
-						if nowDirect != wasDirect && a.settings.Preset == qualityAuto && a.mode == modeWindowStream {
-							a.pushStreamSettings()
 						}
 					})
 				},
@@ -1624,7 +1702,11 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 				OnDirect: a.trail.Direct,
 				OnRTCState: func(connected bool) {
 					post(func() {
+						changed := a.rtcConnected != connected
 						a.rtcConnected = connected
+						if changed && a.mode == modeWindowStream {
+							a.pushStreamSettings()
+						}
 					})
 				},
 				OnUnlockResult: func(res protocol.UnlockHostResult) {

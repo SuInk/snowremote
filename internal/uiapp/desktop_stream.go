@@ -5,13 +5,15 @@ import (
 	"math"
 	"runtime"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
-	"anyremote/internal/protocol"
 	"anyremote/internal/permissionflow"
+	"anyremote/internal/platform"
+	"anyremote/internal/protocol"
 )
 
 // MARK: - One window, on the desktop
@@ -121,22 +123,22 @@ func (a *App) computeInitialStagePhysW(win protocol.WindowInfo) int {
 	a.stagePhysH = 0
 	if a.isStreamFullScreen() && ch >= 200 {
 		a.stagePhysH = int(math.Round(float64(ch) * sc))
-	} else if a.viewer && ch >= ViewerBarHeight+200 {
+	} else if ch >= ViewerBarHeight+200 {
 		a.stagePhysH = int(math.Round(float64(ch-ViewerBarHeight) * sc))
 	}
 	a.sentPictureW = a.stagePictureWidth()
 	return a.sentPictureW
 }
 
-func (a *App) windowsDisplay() bool {
-	return a.snapshot.Host.OS == "windows" && a.activeWindow != nil && protocol.IsDisplayStream(a.activeWindow.WindowID)
+func (a *App) displayStream() bool {
+	return a.activeWindow != nil && protocol.IsDisplayStream(a.activeWindow.WindowID)
 }
 
-// A Windows display reports physical pixels. Match the contained picture, excluding
-// the side bars, so Windows scales the desktop once and the viewer can draw it 1:1.
+// Match the contained display picture, excluding any letterbox/pillarbox bars, so the remote host
+// scales the desktop once and the viewer draws it 1:1 without resampling text strokes twice.
 func (a *App) stagePictureWidth() int {
 	w, h := a.stagePhysW, a.stagePhysH
-	if a.windowsDisplay() && h >= 2 {
+	if a.displayStream() && h >= 2 {
 		b := a.activeWindow.Bounds
 		for _, d := range a.snapshot.Displays {
 			if d.DisplayID == a.activeWindow.WindowID {
@@ -145,7 +147,7 @@ func (a *App) stagePictureWidth() int {
 			}
 		}
 		if b.Width > 0 && b.Height > 0 {
-			// Fit the aspect ratio into the even sides H.264 needs.
+			// Fit the aspect ratio into the even sides H.264/HEVC needs.
 			fit := float64(h&^1) * b.Width / b.Height
 			return min(w&^1, max(2, 2*int(math.Round(fit/2))))
 		}
@@ -447,27 +449,69 @@ func (a *App) buildDesktopStreamMenu(c *ui.Context, m *ui.Menu, win protocol.Win
 			lbl  string
 			desc string
 		}{
-			{qualityAuto, tr("自动"), tr("局域网与直连自动原画，弱网自动平衡流畅度")},
-			{qualityRetina, tr("原画（最清晰）"), tr("始终保持原始最高分辨率，代码与文字最清晰")},
-			{qualityTurbo60, tr("流畅"), tr("1080p 60 帧，降低带宽占用，优先低延迟操作")},
-			{qualityDataSaver, tr("省流量"), tr("720p 15 帧，适合移动热点与计费网络")},
+			{qualityAuto, tr("自动"), tr("匹配窗口清晰度，随网络实时调节")},
+			{qualityRetina, tr("原画"), tr("锁定原生最高分辨率，弱网优先降帧保清晰")},
+			{qualityTurbo60, tr("流畅"), tr("1080p 优先高帧率与低延迟响应")},
+			{qualityDataSaver, tr("省流量"), tr("720p 低码率，适合移动热点与计费网络")},
 		}
 		for _, p := range presets {
 			if sub.Item(p.lbl).Subtitle(p.desc).Radio(cur == p.p).Chosen() {
-				a.settings.Preset = p.p
-				a.saveSettings()
-				a.pushStreamSettings()
+				a.SetPreset(p.p)
 			}
 		}
+		sub.Separator()
+		sub.Submenu(tr("编码方式"), func(cm *ui.Menu) {
+			type codecOpt struct{ id, lbl, desc string }
+			opts := []codecOpt{
+				{"", tr("自动"), tr("直连高清自动启用 4:4:4，其余优先 HEVC")},
+			}
+			if platform.CanDecodeVideoRGBA() {
+				opts = append(opts, codecOpt{"hevc444", "HEVC 4:4:4", tr("原彩文字无彩边，不支持时自动回退")})
+			}
+			if platform.CanDecodeHEVC() {
+				opts = append(opts, codecOpt{"hevc", "HEVC (H.265)", tr("同画质更省带宽")})
+			}
+			opts = append(opts, codecOpt{"h264", "H.264", tr("兼容性最好，老设备解码负担最低")})
+			for _, o := range opts {
+				if cm.Item(o.lbl).Subtitle(o.desc).Radio(a.settings.StreamCodec == o.id).Chosen() {
+					a.SetStreamCodecPref(o.id)
+				}
+			}
+		})
+		sub.Submenu(tr("帧率上限"), func(fm *ui.Menu) {
+			fpsOpts := []struct {
+				fps  int
+				lbl  string
+				desc string
+			}{
+				{0, tr("自动"), tr("跟随画质档位与屏幕刷新率")},
+				{30, tr("30 帧"), tr("省电省带宽")},
+				{60, tr("60 帧"), tr("标准流畅帧率")},
+				{120, tr("120 帧"), tr("高刷屏在带宽充裕时启用")},
+			}
+			for _, o := range fpsOpts {
+				if fm.Item(o.lbl).Subtitle(o.desc).Radio(a.settings.StreamFPS == o.fps).Chosen() {
+					a.SetStreamFPSPref(o.fps)
+				}
+			}
+		})
 		if a.streamBitmap != nil {
 			fw, fh := a.streamBitmap.Size()
-			if fw > 0 && fh > 0 && a.stagePhysW > 0 && a.stagePhysH > 0 {
+			if fw > 0 && fh > 0 {
 				sub.Separator()
-				info := fmt.Sprintf(tr("画面像素：%d×%d → 窗口 %d×%d"), fw, fh, a.stagePhysW, a.stagePhysH)
+				var parts []string
 				if codec := codecText(a.streamStats.Codec); codec != "" {
-					info = codec + " · " + info
+					parts = append(parts, codec)
+				} else if codec := codecText(a.activeStreamCodec); codec != "" {
+					parts = append(parts, codec)
 				}
-				sub.Item(info).Disabled(true)
+				if a.stagePhysW > 0 && a.stagePhysH > 0 {
+					parts = append(parts, fmt.Sprintf(tr("画面像素：%d×%d → 窗口 %d×%d"), fw, fh, a.stagePhysW, a.stagePhysH))
+				} else {
+					parts = append(parts, fmt.Sprintf("%d×%d", fw, fh))
+				}
+				parts = append(parts, a.frameRateText())
+				sub.Item(fmt.Sprintf(tr("当前实际：%s"), strings.Join(parts, " · "))).Disabled(true)
 			}
 		}
 	})
@@ -603,7 +647,7 @@ func (a *App) renderDesktopStream(c *ui.Context) {
 		a.stagePhysH = int(math.Round(float64(b.H) * sc))
 		pw := a.stagePictureWidth()
 		threshold := 6
-		if a.windowsDisplay() {
+		if a.displayStream() {
 			threshold = 2
 			if a.streamBitmap != nil {
 				fw, fh := a.streamBitmap.Size()

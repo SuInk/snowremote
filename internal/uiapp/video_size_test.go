@@ -44,7 +44,7 @@ func TestWindowsDesktopStageWidth(t *testing.T) {
 		limit, want int
 	}{
 		{qualityAuto, 5120, 1674},
-		{qualityHD60, 3840, 1674},
+		{qualityHD60, 3840, 3840},
 		{qualityDataSaver, 1280, 1280},
 		{qualityRetina, 5120, 5120},
 		{qualityCustom, 2048, 2048},
@@ -54,6 +54,13 @@ func TestWindowsDesktopStageWidth(t *testing.T) {
 			t.Errorf("preset %v: got %d, want %d", tc.preset, got, tc.want)
 		}
 	}
+	// macOS displays also fit the contained aspect box once instead of resampling text twice.
+	a.snapshot.Host.OS = "darwin"
+	a.settings.Preset = qualityAuto
+	if got := a.stageStreamMaxW(5120); got != 1674 {
+		t.Errorf("darwin display contained width: got %d, want 1674", got)
+	}
+	a.snapshot.Host.OS = "windows"
 	a.settings.Preset = qualityAuto
 	a.decodeMaxW = 1280
 	if got := a.effectiveStreamMaxW(5120); got != 1280 {
@@ -81,5 +88,35 @@ func TestWindowsDesktopNativeFrame(t *testing.T) {
 		if _, ok := nativeFrameBox(1796, 943, frame[0], frame[1], 1); ok {
 			t.Errorf("should still fit %v to the stage", frame)
 		}
+	}
+}
+
+func TestStreamCodecAndFPSOverrides(t *testing.T) {
+	a := &App{settings: defaultUserSettings()}
+	if fps, maxW, qual, adaptive, _, _ := a.presetParams(); !adaptive || maxW != 5120 || qual != 94 || fps < 60 {
+		t.Fatalf("auto preset: fps=%d maxW=%d qual=%d adaptive=%v", fps, maxW, qual, adaptive)
+	}
+	if a.streamLocksResolution() {
+		t.Fatal("auto preset should not lock resolution")
+	}
+	a.settings.Preset = qualityRetina
+	if !a.streamLocksResolution() {
+		t.Fatal("original preset should lock resolution and drop FPS first on congestion")
+	}
+	a.settings.StreamFPS = 30
+	if fps, _, _, _, _, _ := a.presetParams(); fps != 30 {
+		t.Fatalf("expected 30 FPS override, got %d", fps)
+	}
+	if a.streamBoostAllowed() {
+		t.Fatal("30 FPS override should disable >60 FPS boost")
+	}
+	a.settings.StreamFPS = 60
+	a.settings.Preset = qualityDataSaver
+	if fps, maxW, _, adaptive, _, _ := a.presetParams(); fps != 60 || maxW != 1280 || adaptive {
+		t.Fatalf("data saver + 60 FPS override: fps=%d maxW=%d adaptive=%v", fps, maxW, adaptive)
+	}
+	a.settings.StreamCodec = "h264"
+	if a.wantFullColorVideo() {
+		t.Fatal("explicit H.264 must not request 4:4:4 full chroma")
 	}
 }
