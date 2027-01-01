@@ -1,12 +1,16 @@
 package tailnet
 
 import (
+	"bytes"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
+	"tailscale.com/ipn"
+	"tailscale.com/ipn/store"
 	"tailscale.com/tailcfg"
 	"tailscale.com/tstest/integration/testcontrol"
 )
@@ -115,9 +119,103 @@ func TestAccounts(t *testing.T) {
 	check(a.Remove("1"))
 	waitState(t, two, StateRunning)
 	accounts(1, other)
+	machine := testMachineKey(t, a.dir(other))
 	check(a.Remove(other))
 	accounts(0, "")
-	if _, err := os.Stat(a.dir(other)); err == nil {
-		t.Error("its keys are still there")
+	waitState(t, two, StateNeedsLogin)
+	if !bytes.Equal(machine, testMachineKey(t, a.dir(other))) {
+		t.Error("logout replaced the machine identity")
+	}
+	if _, err := os.Stat(a.dir("1")); !os.IsNotExist(err) {
+		t.Error("retired secondary slot still present")
+	}
+}
+
+// A login retry, a client upgrade and an in-place rename all keep one machine.
+func TestNodeIdentityAcrossRename(t *testing.T) {
+	server := controlServer(t)
+	url := server.HTTPTestServer.URL
+	root := filepath.Join(t.TempDir(), "tailnet")
+	defer Stop()
+	a := OpenAccounts(root, "anyremote-iphone")
+	if err := a.Start(url); err != nil {
+		t.Fatal(err)
+	}
+	initial := waitState(t, url, StateNeedsLogin)
+	if err := a.Add(url + "/"); err != nil {
+		t.Fatal(err)
+	}
+	if waitState(t, url, StateNeedsLogin).AuthURL != initial.AuthURL {
+		t.Fatal("retry replaced a pending login")
+	}
+	if !server.CompleteAuth(initial.AuthURL) {
+		t.Fatal("original login no longer works")
+	}
+	before := waitState(t, url, StateRunning)
+	a.Note(before)
+	Stop()
+	a = OpenAccounts(root, Hostname("iPhone", "sample-id"))
+	if err := a.Start(url); err != nil {
+		t.Fatal(err)
+	}
+	waitState(t, url, StateRunning)
+	name := Hostname("Test Phone", "sample-id")
+	if err := a.SetHostname(name); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Start(url); err != nil {
+		t.Fatal(err)
+	}
+	after := waitState(t, url, StateRunning)
+	if server.NumNodes() != 1 || len(before.IPs) == 0 || !slices.Equal(before.IPs, after.IPs) {
+		t.Fatalf("expected one machine with unchanged addresses, got %d nodes, %v → %v", server.NumNodes(), before.IPs, after.IPs)
+	}
+	n.mu.Lock()
+	srv := n.srv
+	n.mu.Unlock()
+	client, err := srv.LocalClient()
+	if err != nil {
+		t.Fatal(err)
+	}
+	prefs, err := client.GetPrefs(t.Context())
+	if err != nil || prefs.Hostname != name {
+		t.Fatalf("rename failed: %v", err)
+	}
+}
+
+func testMachineKey(t *testing.T, dir string) []byte {
+	t.Helper()
+	s, err := store.NewFileStore(t.Logf, filepath.Join(dir, "tailscaled.state"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := s.ReadState(ipn.MachineKeyStateKey)
+	if err != nil || len(b) == 0 {
+		t.Fatal("machine identity missing")
+	}
+	return b
+}
+
+func TestLogoutWhenStopped(t *testing.T) {
+	server := controlServer(t)
+	url := server.HTTPTestServer.URL
+	root := filepath.Join(t.TempDir(), "tailnet")
+	defer Stop()
+	a := OpenAccounts(root, "test-phone")
+	if err := a.Start(url); err != nil {
+		t.Fatal(err)
+	}
+	if !server.CompleteAuth(waitState(t, url, StateNeedsLogin).AuthURL) {
+		t.Fatal("login failed")
+	}
+	a.Note(waitState(t, url, StateRunning))
+	Stop()
+	machine := testMachineKey(t, root)
+	if err := a.Remove(firstAccount); err != nil {
+		t.Fatal(err)
+	}
+	waitState(t, url, StateNeedsLogin)
+	if !bytes.Equal(machine, testMachineKey(t, root)) {
+		t.Fatal("machine identity changed")
 	}
 }

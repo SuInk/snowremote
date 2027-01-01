@@ -3,7 +3,6 @@ package uiapp
 import (
 	"net/url"
 	"slices"
-	"strings"
 
 	"github.com/egoist/mygo/ui"
 
@@ -214,13 +213,12 @@ func (a *App) phoneControlling(p myPhone) bool {
 	return false
 }
 
-// phoneAddrs is the address of a phone listed for being on the tailnet, whose ID it is.
+// The current address can change without changing the peer's node ID.
 func phoneAddrs(p myPhone) []string {
-	id, ok := strings.CutPrefix(p.id, "ts:")
-	if !ok || id == p.name {
+	if p.tailnetIP == "" {
 		return nil
 	}
-	return []string{id}
+	return []string{p.tailnetIP}
 }
 
 // endpointHosts is the hosts of endpoints, each once.

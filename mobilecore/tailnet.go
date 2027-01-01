@@ -27,6 +27,14 @@ func (c *Core) tailnetEvent(st tailnet.Status) TailnetEvent {
 	return ev
 }
 
+// SetLocalDeviceName updates future connection requests and the built-in
+// node without signing out or interrupting existing remote sessions.
+func (c *Core) SetLocalDeviceName(name string) error {
+	c.store.SetDeviceName(name)
+	id := c.store.Identity()
+	return c.tailnets.SetHostname(tailnet.Hostname(id.DeviceName, id.DeviceID))
+}
+
 // TailnetStart runs this app's own Tailscale node (no Tailscale app or VPN needed), with the account
 // used last. controlURL is for the first start of all: a self-hosted control server such as Headscale,
 // "" for Tailscale's own. A node not yet signed in reports an "authURL" (EventTailnet) for the person

@@ -23,7 +23,7 @@ import (
 // whose policy sets cache-network-maps, and removes it as soon as a map without that is in use, the
 // cached one included. So the node keeps a copy of its own (savedDir) and puts it where Tailscale
 // looks (cacheDir) at each start. The control server's map still replaces it as soon as it arrives.
-// Logout removes the directory, both included.
+// Logout removes the profile data directory, both included.
 
 const (
 	savedDir = "anyremote-netmap"

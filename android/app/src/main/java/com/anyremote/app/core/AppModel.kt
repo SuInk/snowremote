@@ -139,6 +139,11 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     private val listeners = mutableMapOf<String, MutableList<(String) -> Unit>>()
 
     private val prefs = app.getSharedPreferences("anyremote", Context.MODE_PRIVATE)
+    internal var localNameOverride by mutableStateOf(prefs.getString("localDeviceName", "").orEmpty())
+        private set
+    internal val defaultDeviceName = runCatching {
+        android.provider.Settings.Global.getString(app.contentResolver, android.provider.Settings.Global.DEVICE_NAME)
+    }.getOrNull()?.trim().orEmpty().ifBlank { modelName() }
     /// 公告, shown atop the computers (Announcements.kt).
     val announcements = AnnouncementsModel(prefs, viewModelScope)
     /// 应用内自动检查更新与 APK 下载安装 (AppUpdater.kt).
@@ -241,7 +246,16 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     val deviceId: String get() = core?.deviceID() ?: ""
 
-    internal fun deviceName(): String {
+    internal fun deviceName() = localNameOverride.ifBlank { defaultDeviceName }
+
+    internal fun setLocalDeviceName(input: String) {
+        localNameOverride = input.trim().take(64)
+        prefs.edit().putString("localDeviceName", localNameOverride).apply()
+        val name = deviceName()
+        viewModelScope.launch(Dispatchers.IO) { runCatching { core?.setLocalDeviceName(name) } }
+    }
+
+    private fun modelName(): String {
         val model = Build.MODEL ?: ""
         val maker = Build.MANUFACTURER ?: ""
         return if (model.startsWith(maker, ignoreCase = true)) model else "$maker $model".trim().ifEmpty { "Android" }
@@ -1389,7 +1403,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     /// What a device on the account is called here: a computer as in 电脑.
     fun title(d: AccountDevice): String =
-        if (d.isPhone || d.isSelf) d.name else computers.let { it.first + it.second }.firstOrNull { it.id == d.deviceId }?.name ?: d.name
+        if (d.isSelf) deviceName() else if (d.isPhone) d.name else computers.let { it.first + it.second }.firstOrNull { it.id == d.deviceId }?.name ?: d.name
 
     private var pendingRemovedAccountIds by mutableStateOf(emptySet<String>())
 
@@ -1451,7 +1465,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun title(d: GroupDevice): String =
-        if (d.isPhone || d.isSelf) d.name else computers.let { it.first + it.second }.firstOrNull { it.id == d.deviceId }?.name ?: d.name
+        if (d.isSelf) deviceName() else if (d.isPhone) d.name else computers.let { it.first + it.second }.firstOrNull { it.id == d.deviceId }?.name ?: d.name
 
     /// Remembered computers and the account's, and apart from them the ones only found nearby; each
     /// in its fixed place.

@@ -264,7 +264,7 @@ func NewCore(configDir, deviceName string, listener Listener) (*Core, error) {
 	}
 	store.SetDeviceName(deviceName)
 	c := &Core{store: store, iconDir: filepath.Join(configDir, "icons"), listener: listener, deviceName: deviceName,
-		sshDir: filepath.Join(configDir, "ssh"), tailnets: tailnet.OpenAccounts(filepath.Join(configDir, "tailnet"), tailnet.Hostname(deviceName)),
+		sshDir: filepath.Join(configDir, "ssh"), tailnets: tailnet.OpenAccounts(filepath.Join(configDir, "tailnet"), tailnet.Hostname(deviceName, store.Identity().DeviceID)),
 		state: StateEvent{Phase: PhaseIdle}, frames: make(chan protocol.VideoFrame, 1), video: make(chan protocol.VideoFrame, 120),
 		audio: make(chan protocol.VideoFrame, 32)}
 	c.initGroup()

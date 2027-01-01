@@ -40,7 +40,7 @@ var tailnetDo = func(accts *tailnet.Accounts, op, arg string) error {
 
 func (a *App) tailnets() *tailnet.Accounts {
 	if a.tn.accounts == nil {
-		a.tn.accounts = tailnet.OpenAccounts(a.tailnetDir(), tailnet.Hostname(devname.Get()))
+		a.tn.accounts = tailnet.OpenAccounts(a.tailnetDir(), tailnet.Hostname(devname.Get(), a.authStore.Identity().DeviceID))
 	}
 	return a.tn.accounts
 }
@@ -84,7 +84,11 @@ func (a *App) changeTailnet(op, arg string) {
 		a.disconnectRemote() // it goes through the node that is about to change
 	}
 	a.tn.err, a.tn.adding, a.tn.wantLogin = "", op == "add", op == "add"
-	a.tn.opened = tailnet.Current().AuthURL // of the sign-in before, not the one to open
+	st := tailnet.Current()
+	a.tn.opened = st.AuthURL
+	if op == "add" && st.ControlURL == tailnet.CleanControlURL(arg) {
+		a.tn.opened = "" // Reopen the pending sign-in without making another node.
+	}
 	a.tn.page = nil
 	a.tn.addSeq++
 	switch seq := a.tn.addSeq; op {

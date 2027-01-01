@@ -101,7 +101,7 @@ func main() {
 	group.SetHost(true, srv.Permissions().HasGUI)
 	go group.Run(ctx)
 	if *tsOn {
-		startTailnet(ctx, filepath.Join(dir, "tailnet"), *tsControl, srv.HostInfo().Hostname)
+		startTailnet(ctx, filepath.Join(dir, "tailnet"), *tsControl, srv.HostInfo().Hostname, srv.HostID())
 	}
 
 	{
@@ -143,8 +143,8 @@ func main() {
 
 // startTailnet runs the built-in Tailscale node and logs where it stands: the page to sign in at,
 // then its tailnet address.
-func startTailnet(ctx context.Context, dir, control, name string) {
-	if err := tailnet.Start(tailnet.Config{Dir: dir, Hostname: tailnet.Hostname(name), ControlURL: control}); err != nil {
+func startTailnet(ctx context.Context, dir, control, name, deviceID string) {
+	if err := tailnet.Start(tailnet.Config{Dir: dir, Hostname: tailnet.Hostname(name, deviceID), ControlURL: control}); err != nil {
 		log.Fatalf("tailnet: %v", err)
 	}
 	var lastAuth string

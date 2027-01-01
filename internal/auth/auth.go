@@ -288,7 +288,7 @@ func createIdentity(idPath string, ks keyStore) (Identity, error) {
 	sum := sha256.Sum256(pub)
 	host := devname.Get()
 	if host == "" {
-		host = "anyremote-device"
+		host = "snowremote-device"
 	}
 	id := Identity{
 		DeviceID:   hex.EncodeToString(sum[:8]),

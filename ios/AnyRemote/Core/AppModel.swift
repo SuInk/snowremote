@@ -532,12 +532,32 @@ final class AppModel: ObservableObject {
         snapshot = computer
     }
 
+    // A device alias elsewhere in the app stays private. Only publish a name
+    // saved explicitly for this phone, or the name iOS makes available.
+    private static var savedLocalName: String { UserDefaults.standard.string(forKey: "localDeviceName") ?? "" }
+    @Published private(set) var localNameOverride = AppModel.savedLocalName
+    static var defaultDeviceName: String {
+        let name = UIDevice.current.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return name.isEmpty ? (UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone") : name
+    }
+    var localDeviceName: String { localNameOverride.isEmpty ? Self.defaultDeviceName : localNameOverride }
+
+    func setLocalDeviceName(_ input: String) {
+        localNameOverride = String(input.trimmingCharacters(in: .whitespacesAndNewlines).prefix(64))
+        UserDefaults.standard.set(localNameOverride, forKey: "localDeviceName")
+        rename(id: deviceID, to: "") // Clear the old, local-only label for this device.
+        guard let core else { return }
+        let name = localDeviceName
+        Task.detached { try? core.setLocalDeviceName(name) }
+    }
+
     init() {
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("anyremote", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         var err: NSError?
-        core = MobilecoreNewCore(dir.path, UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone", listener, &err)
+        let name = Self.savedLocalName
+        core = MobilecoreNewCore(dir.path, name.isEmpty ? Self.defaultDeviceName : name, listener, &err)
         listener.model = self
         Keychain.set("accountToken", nil) // the old gateway sign-in
         StreamQuality.migrateFullChroma()
@@ -2442,12 +2462,14 @@ final class AppModel: ObservableObject {
 
     /// What a device on the account is called here: a computer as in 电脑.
     func title(_ d: AccountDevice) -> String {
+        if d.isSelf { return localDeviceName }
         guard !d.isPhone, !d.isSelf else { return d.deviceName }
         let all = computers
         return (all.mine + all.nearbyOnly).first { $0.id == d.deviceID }?.name ?? d.deviceName
     }
 
     func title(_ d: GroupDevice) -> String {
+        if d.isSelf { return computerNames[d.deviceID] ?? localDeviceName }
         guard !d.isPhone, !d.isSelf else { return computerNames[d.deviceID] ?? d.deviceName }
         let all = computers
         return (all.mine + all.nearbyOnly).first { $0.id == d.deviceID }?.name ?? d.deviceName

@@ -8,6 +8,8 @@ package tailnet
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"hash/fnv"
@@ -27,7 +29,10 @@ import (
 	"tailscale.com/client/local"
 	"tailscale.com/client/tailscale/apitype"
 	"tailscale.com/envknob"
+	"tailscale.com/ipn"
+	"tailscale.com/ipn/ipnlocal"
 	"tailscale.com/ipn/ipnstate"
+	"tailscale.com/ipn/store"
 	"tailscale.com/tailcfg"
 	"tailscale.com/tsnet"
 
@@ -60,6 +65,7 @@ const (
 
 // Peer is another node on the tailnet.
 type Peer struct {
+	NodeID  string   `json:"nodeID,omitempty"`
 	Name    string   `json:"name"`
 	DNSName string   `json:"dnsName,omitempty"`
 	OS      string   `json:"os,omitempty"`
@@ -176,6 +182,32 @@ func isDir(p string) bool {
 	return err == nil && st.IsDir()
 }
 
+func renameRunning(dir, hostname string) error {
+	startMu.Lock()
+	defer startMu.Unlock()
+	n.mu.Lock()
+	srv, cfg := n.srv, n.cfg
+	n.mu.Unlock()
+	if srv == nil || cfg.Dir != dir || cfg.Hostname == hostname {
+		return nil
+	}
+	lc, err := srv.LocalClient()
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	var prefs ipn.MaskedPrefs
+	prefs.Hostname, prefs.HostnameSet = hostname, true
+	if _, err := lc.EditPrefs(ctx, &prefs); err != nil {
+		return err
+	}
+	n.mu.Lock()
+	n.cfg.Hostname = hostname
+	n.mu.Unlock()
+	return nil
+}
+
 // Stop shuts the node down; it keeps its login for the next Start.
 func Stop() {
 	startMu.Lock()
@@ -203,24 +235,66 @@ func stop() {
 	n.set(Status{State: StateOff})
 }
 
-// Logout signs the node out of the tailnet, stops it and forgets its keys.
-func Logout() error {
+// Logout expires the login but keeps this installation's machine identity.
+func Logout() error { return logoutDir("") }
+
+func logoutDir(dir string) error {
+	startMu.Lock()
+	defer startMu.Unlock()
 	n.mu.Lock()
-	srv, dir := n.srv, n.cfg.Dir
+	srv, active := n.srv, n.cfg.Dir
 	n.mu.Unlock()
-	var err error
-	if srv != nil {
-		if lc, e := srv.LocalClient(); e == nil {
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			err = lc.Logout(ctx)
-			cancel()
-		}
+	if dir == "" {
+		dir = active
 	}
-	Stop()
-	if dir != "" {
-		_ = os.RemoveAll(dir)
+	if dir == "" {
+		return nil
+	}
+	var err error
+	if active == dir {
+		if srv != nil {
+			var lc *local.Client
+			if lc, err = srv.LocalClient(); err == nil {
+				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				err = lc.Logout(ctx)
+				cancel()
+			}
+		}
+		stop()
+	}
+	// Even if the node was off or the control server unreachable, never
+	// leave a usable login behind. No credential is copied to another store.
+	if e := clearLogin(dir); e != nil {
+		return errors.Join(err, e, os.RemoveAll(dir))
 	}
 	return err
+}
+
+func clearLogin(dir string) error {
+	if !isDir(dir) {
+		return nil
+	}
+	state, err := store.NewFileStore(func(string, ...any) {}, filepath.Join(dir, "tailscaled.state"))
+	if err != nil {
+		return err
+	}
+	export, ok := state.(store.ExportableStore)
+	if !ok {
+		return errors.New("tailnet: cannot enumerate saved profiles")
+	}
+	// All holds the store mutex, so finish iterating before writing.
+	var remove []ipn.StateKey
+	for k := range export.All() {
+		if k != ipn.MachineKeyStateKey && k != ipn.MachineKeySetStateKey {
+			remove = append(remove, k)
+		}
+	}
+	for _, k := range remove {
+		if err := state.WriteState(k, nil); err != nil {
+			return err
+		}
+	}
+	return os.RemoveAll(filepath.Join(dir, ipnlocal.ProfileDataDir))
 }
 
 // Current is the node's latest status.
@@ -375,7 +449,7 @@ func convert(st *ipnstate.Status) Status {
 		if len(p.TailscaleIPs) == 0 {
 			continue // nothing to reach it at; and its "ips" would be null, which the iPhone app can't read
 		}
-		pe := Peer{Name: p.HostName, DNSName: strings.TrimSuffix(p.DNSName, "."), OS: p.OS, Online: p.Online}
+		pe := Peer{NodeID: string(p.ID), Name: p.HostName, DNSName: strings.TrimSuffix(p.DNSName, "."), OS: p.OS, Online: p.Online}
 		for _, ip := range p.TailscaleIPs {
 			pe.IPs = append(pe.IPs, ip.String())
 		}
@@ -387,9 +461,9 @@ func convert(st *ipnstate.Status) Status {
 		}
 		s.Peers = append(s.Peers, pe)
 	}
-	// SnowRemote's own nodes (anyremote-…) first: those are the ones it connects through.
+	// Keep both generations of built-in nodes first during upgrades.
 	sort.Slice(s.Peers, func(i, j int) bool {
-		ai, aj := strings.HasPrefix(s.Peers[i].Name, "anyremote-"), strings.HasPrefix(s.Peers[j].Name, "anyremote-")
+		ai, aj := builtInName(s.Peers[i].Name), builtInName(s.Peers[j].Name)
 		if ai != aj {
 			return ai
 		}
@@ -602,20 +676,53 @@ var HTTPClient = &http.Client{Transport: &http.Transport{
 }}
 
 // namePrefix starts the names of the nodes SnowRemote runs.
-const namePrefix = "anyremote-"
+const namePrefix = "snowremote-"
+
+func builtInName(name string) bool {
+	return strings.HasPrefix(name, namePrefix) || strings.HasPrefix(name, "anyremote-")
+}
+
+// DeviceTag distinguishes same-named devices without publishing their full ID.
+// It is a display hint only. Never use a hostname to authorize a peer.
+func DeviceTag(deviceID string) string {
+	if deviceID == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte("snowremote-tailnet:" + deviceID))
+	return hex.EncodeToString(sum[:5])
+}
 
 var notHostname = regexp.MustCompile(`[^a-z0-9-]+`)
 
-// Hostname turns a device's name into one fit for the tailnet: "Lei's iPhone" →
-// "anyremote-leis-iphone".
-func Hostname(name string) string {
+// HostnameTag reads only our generated suffix, never a DNS conflict suffix.
+func HostnameTag(host string) string {
+	if !strings.HasPrefix(host, namePrefix) {
+		return ""
+	}
+	i := strings.LastIndexByte(host, '-')
+	if i <= len(namePrefix) || len(host)-i-1 != 10 {
+		return ""
+	}
+	tag := host[i+1:]
+	if _, err := hex.DecodeString(tag); err != nil {
+		return ""
+	}
+	return tag
+}
+
+// Hostname keeps the readable label separate from the stable device tag.
+// A rename does not change the state directory or the Tailscale machine key.
+func Hostname(name, deviceID string) string {
 	name = strings.TrimSuffix(strings.TrimSuffix(name, "."), ".local")
 	h := strings.Trim(notHostname.ReplaceAllString(strings.ToLower(strings.ReplaceAll(name, "'", "")), "-"), "-")
 	if h == "" {
 		h = "device"
 	}
 	if len(h) > 40 {
-		h = h[:40]
+		h = strings.TrimRight(h[:40], "-")
+	}
+	if tag := DeviceTag(deviceID); tag != "" {
+		return namePrefix + h + "-" + tag
 	}
 	return namePrefix + h
 }
@@ -682,8 +789,8 @@ func ownerVia(ctx context.Context, lc whoIser, remoteAddr string) (p Owned, ok b
 // builtIn reports whether a node is one SnowRemote runs itself, by the name it gives (Hostname) or has
 // on the tailnet. Tailscale vouches for the account, not for this name.
 func builtIn(node *tailcfg.Node) bool {
-	return strings.HasPrefix(node.Name, namePrefix) ||
-		node.Hostinfo.Valid() && strings.HasPrefix(node.Hostinfo.Hostname(), namePrefix)
+	return builtInName(node.Name) ||
+		node.Hostinfo.Valid() && builtInName(node.Hostinfo.Hostname())
 }
 
 // systemClient talks to the Tailscale app on this machine (its LocalAPI), as the tailscale CLI does.

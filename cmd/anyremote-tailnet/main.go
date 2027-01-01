@@ -30,15 +30,19 @@ func main() {
 	)
 	flag.Parse()
 
+	store, err := auth.LoadOrCreateStore(*dir, "")
+	if err != nil {
+		log.Fatal(err)
+	}
 	host, _ := os.Hostname()
 	if *noNode {
 		if *connect == "" {
 			log.Fatal("-no-node needs -connect")
 		}
-		connectTo(*dir, *connect)
+		connectTo(store, *connect)
 		return
 	}
-	if err := tailnet.Start(tailnet.Config{Dir: filepath.Join(*dir, "tailnet"), Hostname: tailnet.Hostname(host) + "-check", ControlURL: *control}); err != nil {
+	if err := tailnet.Start(tailnet.Config{Dir: filepath.Join(*dir, "tailnet"), Hostname: tailnet.Hostname("check-"+host, store.Identity().DeviceID), ControlURL: *control}); err != nil {
 		log.Fatal(err)
 	}
 	defer tailnet.Stop()
@@ -64,15 +68,11 @@ func main() {
 		return
 	}
 
-	connectTo(*dir, *connect)
+	connectTo(store, *connect)
 }
 
 // connectTo connects to the computer at endpoint as this check's own device, and reports the way.
-func connectTo(dir, endpoint string) {
-	store, err := auth.LoadOrCreateStore(dir, "")
-	if err != nil {
-		log.Fatal(err)
-	}
+func connectTo(store *auth.Store, endpoint string) {
 	store.SetDeviceName("tailnet-check")
 	start := time.Now()
 	cli, snap, err := clientconn.Connect(clientconn.ConnectOptions{Endpoint: endpoint, Store: store, UserInitiated: true, AskApproval: true, OnApproval: func(code string, _ protocol.HostInfo) {

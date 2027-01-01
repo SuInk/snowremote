@@ -41,6 +41,7 @@ data class TailnetStatus(
 ) {
     @Serializable
     data class Peer(
+        val nodeID: String? = null,
         val name: String = "",
         val dnsName: String? = null,
         val os: String? = null,
