@@ -18,7 +18,7 @@ func TestPrivacyLookSetting(t *testing.T) {
 	app, tt := adminApp(t)
 	app.configDir = t.TempDir()
 	app.OpenPreferences()
-	app.prefsSub = "general"
+	app.prefsSub = "connections"
 	if !pump(t, tt, 3*time.Second, func() bool { return tt.HasText("更新画面") }) {
 		t.Fatalf("not offered: %v", tt.Texts())
 	}

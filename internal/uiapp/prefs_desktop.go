@@ -149,7 +149,6 @@ func (a *App) privacyPolicyRow(c *ui.Context) {
 }
 
 func (a *App) renderGeneralPrefs(c *ui.Context) {
-	a.renderPermsMissing(c)
 	rows := []func(*ui.Context){a.hostControlRow, a.awakeRow}
 	if a.lidRowShows() {
 		rows = append(rows, a.lidRow)
@@ -160,14 +159,8 @@ func (a *App) renderGeneralPrefs(c *ui.Context) {
 	if activeRDP() {
 		rows = append(rows, a.rdpRow)
 	}
-	rows = append(rows, a.privacyRows()...)
-	prefsSection(c, tr("远程控制"), func() { prefsRows(c, rows...) })
-	if mic := a.micRows(); len(mic) > 0 {
-		prefsSection(c, tr("手机麦克风"), func() { prefsRows(c, mic...) })
-	}
-	if vdd := a.windowsVDDRows(); len(vdd) > 0 {
-		prefsSection(c, tr("虚拟显示器"), func() { prefsRows(c, vdd...) })
-	}
+	prefsRows(c, rows...)
+	a.renderPermsMissing(c)
 	prefsSection(c, tr("启动和语言"), func() { prefsRows(c, a.loginRow, a.stayRow, a.languageRow) })
 }
 
@@ -183,6 +176,13 @@ func (a *App) renderConnectPrefs(c *ui.Context) {
 	}
 	if len(rows) > 0 {
 		prefsSection(c, tr("本机连接与权限"), func() { prefsRows(c, rows...) })
+	}
+	a.renderPrivacyPrefs(c)
+	if mic := a.micRows(); len(mic) > 0 {
+		prefsSection(c, tr("手机麦克风"), func() { prefsRows(c, mic...) })
+	}
+	if vdd := a.windowsVDDRows(); len(vdd) > 0 {
+		prefsSection(c, tr("虚拟显示器"), func() { prefsRows(c, vdd...) })
 	}
 	prefsSection(c, tr("连接记录"), func() { a.renderConnectionLog(c) })
 }

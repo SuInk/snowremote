@@ -38,9 +38,10 @@ func (a *App) privacyLookChanged() {
 	}
 }
 
-func (a *App) privacyRows() []func(*ui.Context) {
+// renderPrivacyPrefs is the 隐私屏保 group; only a Mac's screens can be covered.
+func (a *App) renderPrivacyPrefs(c *ui.Context) {
 	if runtime.GOOS != "darwin" {
-		return nil
+		return
 	}
 	style := a.privacyLook().Style
 	rows := []func(*ui.Context){a.privacyStyleRow}
@@ -50,18 +51,11 @@ func (a *App) privacyRows() []func(*ui.Context) {
 	if style != platform.CurtainUpdating {
 		rows = append(rows, a.privacyTextRow)
 	}
-	return rows
-}
-
-// renderPrivacyPrefs is the 隐私屏保 group; only a Mac's screens can be covered.
-func (a *App) renderPrivacyPrefs(c *ui.Context) {
-	if rows := a.privacyRows(); len(rows) > 0 {
-		prefsSection(c, tr("隐私屏保"), func() { prefsRows(c, rows...) })
-	}
+	prefsSection(c, tr("隐私屏保"), func() { prefsRows(c, rows...) })
 }
 
 func (a *App) privacyStyleRow(c *ui.Context) {
-	macSettingRow(c, tr("隐私屏保"), tr("这台 Mac 的屏幕显示"), func() {
+	macSettingRow(c, tr("这台 Mac 的屏幕显示"), "", func() {
 		sel := slices.Index(privacyStyles, a.privacyLook().Style)
 		if i := macSelect(c, "privacy-style", []string{tr("更新画面"), tr("纯黑"), tr("图片")}, sel, 120); i >= 0 {
 			a.settings.PrivacyStyle = privacyStyles[i]

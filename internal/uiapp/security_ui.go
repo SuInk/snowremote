@@ -555,7 +555,12 @@ func (a *App) hostControlRow(c *ui.Context) {
 			ui.Text(c, title).FontSize(13.5)
 			ui.Text(c, sub).FontSize(12).TextColor(col)
 		})
-		if len(missing) == 0 && !a.tailnetSignedIn() && a.localHost != nil && !a.settings.HostOff {
+		switch {
+		case len(missing) > 0:
+			if macButton(c.Key("mac-status-perm"), tr("去开启…"), true).Clicked() {
+				a.triggerMissingPermissionsGuide()
+			}
+		case !a.tailnetSignedIn() && a.localHost != nil && !a.settings.HostOff:
 			if macButton(c.Key("mac-status-signin"), tr("登录 Tailscale"), true).Clicked() {
 				a.tailnetLogin(c)
 			}
