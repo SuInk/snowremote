@@ -60,7 +60,7 @@ Install SnowRemote on both the **host computer** and your **phone / controller c
 | --- | --- | --- |
 | **macOS** | [**Apple Silicon (`.dmg`)**](https://snowremote.com/download/mac) · [**Intel (`.dmg`)**](https://snowremote.com/download/mac-intel) | macOS 13.0+; drag to `Applications` |
 | **Windows** | [**x64 (`setup.exe`)**](https://snowremote.com/download/windows-x64) · [**ARM64 (`setup.exe`)**](https://snowremote.com/download/windows-arm64) | Windows 10 / 11; double-click installer with autostart and firewall prompt |
-| **Linux Desktop** | [**x64 `.deb`**](https://snowremote.com/download/linux-amd64) · [**ARM64 `.deb`**](https://snowremote.com/download/linux-arm64) · [**x64 `.rpm`**](https://snowremote.com/download/linux-amd64-rpm) · [**ARM64 `.rpm`**](https://snowremote.com/download/linux-arm64-rpm) | Ubuntu / Debian / Fedora, etc. (X11 session required for screen & input capture) |
+| **Linux Desktop** | [**x64 `.deb`**](https://snowremote.com/download/linux-amd64) · [**ARM64 `.deb`**](https://snowremote.com/download/linux-arm64) · [**x64 `.rpm`**](https://snowremote.com/download/linux-amd64-rpm) · [**ARM64 `.rpm`**](https://snowremote.com/download/linux-arm64-rpm) | Ubuntu / Debian / Fedora, etc. (X11 or compatible Wayland session) |
 | **Android** | [**Signed `.apk`**](https://snowremote.com/download/android) | Android 8.0+; supports in-place upgrades when package ID & signature match |
 | **iPhone / iPad** | [**TestFlight**](https://snowremote.com/download/ios) · [Sideload `.ipa`](https://snowremote.com/download/ios-ipa) | iOS / iPadOS 18.0+; see sideload notes below |
 
@@ -89,7 +89,7 @@ Install SnowRemote on both the **host computer** and your **phone / controller c
   # Or rootless install to ~/.local/snowremote.app
   curl -fsSL https://dl.snowremote.com/anyremote/latest/install.sh | sh
   ```
-  *Note: Remote screen and input capture on Linux currently require an **X11 (Xorg)** session. Persistent terminals and file transfer work on Wayland as well.*
+  *Linux supports **X11 (Xorg)**. Full-display Wayland control has been tested on Sway. Install `grim` and `wtype` and launch the host inside the session. The compositor must support screen capture, virtual pointers and virtual keyboards. Stock WSLg lacks those protocols. Terminals and file transfers remain available.*
 - **iPhone / iPad (`.ipa` sideload)**: Download the [`.ipa`](https://snowremote.com/download/ios-ipa) and install with [AltStore](https://altstore.io/), [SideStore](https://sidestore.io/), or [Sideloadly](https://sideloadly.io/) using a free Apple ID; or plug your iPhone into a Mac with Xcode and run `make install-iphone` from the repo root.
 
 ## Supported Platforms
@@ -98,7 +98,7 @@ Install SnowRemote on both the **host computer** and your **phone / controller c
 | --- | --- | --- |
 | macOS | Controller & Host | Apple Silicon / Intel `.dmg` |
 | Windows | Controller & Host | x64 / ARM64 `setup.exe` |
-| Linux | Controller & Host | x64 / ARM64 `.deb`, `.rpm` (X11 required for GUI capture) |
+| Linux | Controller & Host | x64 / ARM64 `.deb`, `.rpm` (X11 or compatible Wayland for GUI capture) |
 | iPhone / iPad | Controller | [TestFlight](https://snowremote.com/download/ios) · [SwiftUI source](./ios/) |
 | Android | Controller | [APK](https://snowremote.com/download/android) · [Compose source](./android/) |
 

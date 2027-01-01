@@ -196,7 +196,7 @@ func (p *linuxProvider) WindowThumbnail(windowID uint32, maxWidth int) ([]byte, 
 		return nil, 0, 0, errNoWallpaper // desktops keep it each their own way
 	}
 	if p.wl != nil {
-		data, w, h, _, err := p.wl.captureJPEG(maxWidth, 70)
+		data, w, h, _, err := p.wl.captureJPEG(maxWidth, 70, false)
 		return data, w, h, err
 	}
 	x, err := p.session()
