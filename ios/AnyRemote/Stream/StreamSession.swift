@@ -707,11 +707,11 @@ final class StreamSession: ObservableObject {
     @Published var command = false
     /// The trackpad's cursor, relative to the window (the whole desktop's mouse).
     @Published var cursor = CGPoint(x: 0.5, y: 0.5)
-    /// The whole desktop is worked like a trackpad (鼠标): a finger moves a cursor drawn on the
-    /// picture, a tap clicks where it is. Off: a tap clicks where the finger is.
-    @Published var pointer: Bool {
-        didSet { UserDefaults.standard.set(pointer, forKey: "desktopPointer") }
+    /// How fingers control the whole desktop: trackpad (鼠标), direct touch (触摸), or virtual joystick (摇杆).
+    @Published var controlMode: ControlMode {
+        didSet { if target.isDesktop { controlMode.saveDesktop() } }
     }
+    var pointer: Bool { controlMode == .mouse }
 
     /// 隐私屏保: the computer's own screens go black while this phone watches its whole desktop.
     /// On unless turned off.
@@ -764,8 +764,9 @@ final class StreamSession: ObservableObject {
             d.set(true, forKey: "desktopDefaults2")
             d.removeObject(forKey: "desktopMode")
             d.removeObject(forKey: "desktopPointer")
+            d.removeObject(forKey: ControlMode.desktopKey)
         }
-        pointer = target.isDesktop && (d.object(forKey: "desktopPointer") as? Bool ?? true)
+        controlMode = target.isDesktop ? ControlMode.loadDesktop(from: d) : .touch
         // Half a screen (split) shows the whole window, as it is: no trackpad, not turned.
         mode = alongside ? .fitWidth : target.isDesktop ? PortraitMode.desktop(own) : PortraitMode.window(own)
         turned = !alongside && PortraitMode.turned(own, desktop: target.isDesktop)
@@ -1227,6 +1228,11 @@ final class StreamSession: ObservableObject {
             modifiers = StreamKey.held(modifiers)
         }
         send(["kind": "key_shortcut", "key": name, "modifiers": modifiers])
+    }
+
+    func keyHold(_ name: String, down: Bool, isRepeat: Bool = false) {
+        stopFling()
+        send(["kind": down ? "key_down" : "key_up", "key": name, "repeat": isRepeat])
     }
 
     func type(_ text: String, submit: Bool) {

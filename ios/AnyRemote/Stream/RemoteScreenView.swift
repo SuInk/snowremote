@@ -110,6 +110,7 @@ final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
 
     override init(frame: CGRect) {
         super.init(frame: frame)
+        isMultipleTouchEnabled = true
         backgroundColor = .black
         clipsToBounds = true
         imageLayer.contentsGravity = .resize
@@ -857,6 +858,7 @@ private final class FastTick: NSObject {
 struct RemoteScreen: UIViewRepresentable {
     @ObservedObject var session: StreamSession
     var pointerPicture: PointerPicture?
+    @AppStorage(JoystickAction.key) private var joystickActionRaw = JoystickAction.dual.rawValue
 
     func makeUIView(context: Context) -> RemoteScreenUIView {
         let v = RemoteScreenUIView()
@@ -887,10 +889,12 @@ struct RemoteScreen: UIViewRepresentable {
         v.turned = session.turned
         let w = session.liveWindow.bounds
         if w.width > 0, w.height > 0 { v.windowPoints = CGSize(width: w.width, height: w.height) }
-        let pointer = session.pointer
-        v.pointer = pointer
+        let action = JoystickAction(rawValue: joystickActionRaw) ?? .dual
+        let trackpad = session.pointer || (session.controlMode == .joystick && action.usesTrackpadScreen)
+        let showCursor = session.pointer || session.controlMode == .joystick
+        v.pointer = trackpad
         v.pointerPicture = pointerPicture
-        v.cursor = pointer ? session.cursor : nil
+        v.cursor = showCursor ? session.cursor : nil
         v.keyboardUp = session.keyboardUp
     }
 }

@@ -85,6 +85,7 @@ class StreamBarTest {
     @Test fun moreHasTheSwitchesLast() {
         assertEquals(listOf(MOUSE, PIP, PRIVACY, SOUND, NETWORK), StreamBarItem.more(listOf(SOUND, MOUSE, NETWORK, QUALITY, PRIVACY, PIP)))
         assertEquals(listOf(QUALITY, DISPLAY), StreamBarItem.more(listOf(QUALITY, DISPLAY)))
+        assertEquals(listOf(KEYS, ENTER), StreamBarItem.more(listOf(KEYS, ENTER, RIGHT_CLICK)))
         assertEquals(emptyList<StreamBarItem>(), StreamBarItem.more(emptyList()))
     }
 

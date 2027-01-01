@@ -58,6 +58,8 @@ internal fun DesktopToolbar(
     layout: EditableLayout<DeskTool>, save: (EditableLayout<DeskTool>) -> Unit,
     typing: Boolean, active: DeskTool?, ready: Boolean, scale: Float, fill: Float,
     display: DesktopDisplay, zoom: (Float) -> Unit,
+    mouseIcon: ImageVector = DeskTool.MOUSE.icon,
+    mouseTitle: String = DeskTool.MOUSE.title,
     back: () -> Unit, interact: () -> Unit, perform: (DeskTool) -> Unit,
     passwordMenu: @Composable () -> Unit,
 ) {
@@ -90,8 +92,17 @@ internal fun DesktopToolbar(
                 key(tool) {
                     Box {
                         val hide = tool == DeskTool.KEYBOARD && typing
-                        RowButton(cell, if (hide) Icons.Outlined.KeyboardHide else tool.icon,
-                            if (hide) say("收起", "Hide") else tool.title,
+                        val icon = when {
+                            hide -> Icons.Outlined.KeyboardHide
+                            tool == DeskTool.MOUSE -> mouseIcon
+                            else -> tool.icon
+                        }
+                        val label = when {
+                            hide -> say("收起", "Hide")
+                            tool == DeskTool.MOUSE -> mouseTitle
+                            else -> tool.title
+                        }
+                        RowButton(cell, icon, label,
                             on = hide || tool == active || (tool == DeskTool.SCREEN && screen)) { runTool(tool) }
                         if (tool == DeskTool.PASSWORD) passwordMenu()
                     }
@@ -133,7 +144,11 @@ internal fun DesktopToolbar(
                             PanelRow {
                                 row.forEach { tool ->
                                     if (tool == null) PanelTile(Icons.Outlined.Tune, customize, onClick = customizeBar)
-                                    else PanelTile(tool.icon, tool.title, on = tool == active) { runTool(tool) }
+                                    else {
+                                        val icon = if (tool == DeskTool.MOUSE) mouseIcon else tool.icon
+                                        val label = if (tool == DeskTool.MOUSE) mouseTitle else tool.title
+                                        PanelTile(icon, label, on = tool == active) { runTool(tool) }
+                                    }
                                 }
                                 repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
                             }

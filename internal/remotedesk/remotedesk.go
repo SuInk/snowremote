@@ -90,7 +90,8 @@ type vncDesktop struct {
 	mu      sync.Mutex
 	x, y    int
 	buttons uint8
-	held    []uint32 // modifiers down for a click (⇧-click), until its button is up
+	held    []uint32        // modifiers down for a click (⇧-click), until its button is up
+	down    map[uint32]bool // keys held via InputKeyDown until InputKeyUp or Close
 }
 
 // hold keeps exactly these modifiers down.
@@ -109,7 +110,16 @@ func (d *vncDesktop) hold(mods []string) {
 
 func (d *vncDesktop) Size() (int, int)             { return d.v.Size() }
 func (d *vncDesktop) Snapshot(f func(*image.RGBA)) { d.v.Snapshot(f) }
-func (d *vncDesktop) Close() error                 { return d.v.Close() }
+func (d *vncDesktop) Close() error {
+	d.mu.Lock()
+	for sym := range d.down {
+		_ = d.v.Key(sym, false)
+	}
+	d.down = nil
+	d.hold(nil)
+	d.mu.Unlock()
+	return d.v.Close()
+}
 func (d *vncDesktop) Run(onUpdate func()) error {
 	return d.v.Run(func(image.Rectangle) { onUpdate() })
 }
@@ -171,7 +181,34 @@ func (d *vncDesktop) Input(ev protocol.InputEvent) {
 				_ = d.v.Pointer(d.x, d.y, d.buttons)
 			}
 		}
-	case protocol.InputKeyDown, protocol.InputKeyShortcut:
+	case protocol.InputKeyDown:
+		sym := keysym(ev.Key)
+		if sym == 0 {
+			return
+		}
+		for _, m := range ev.Modifiers {
+			if s := modKeysym(m); s != 0 {
+				_ = d.v.Key(s, true)
+			}
+		}
+		if d.down == nil {
+			d.down = map[uint32]bool{}
+		}
+		d.down[sym] = true
+		_ = d.v.Key(sym, true)
+	case protocol.InputKeyUp:
+		sym := keysym(ev.Key)
+		if sym == 0 {
+			return
+		}
+		delete(d.down, sym)
+		_ = d.v.Key(sym, false)
+		for i := len(ev.Modifiers) - 1; i >= 0; i-- {
+			if s := modKeysym(ev.Modifiers[i]); s != 0 {
+				_ = d.v.Key(s, false)
+			}
+		}
+	case protocol.InputKeyShortcut:
 		sym := keysym(ev.Key)
 		if sym == 0 {
 			return
@@ -247,12 +284,25 @@ type rdpDesktop struct {
 	c    *rdpconn.Conn
 	mu   sync.Mutex
 	x, y int
-	held []string // modifiers down for a click, until its button is up
+	held []string        // modifiers down for a click, until its button is up
+	down map[string]bool // keys held via InputKeyDown until InputKeyUp or Close
 }
 
 func (d *rdpDesktop) Size() (int, int)             { return d.c.Size() }
 func (d *rdpDesktop) Snapshot(f func(*image.RGBA)) { d.c.Snapshot(f) }
-func (d *rdpDesktop) Close() error                 { return d.c.Close() }
+func (d *rdpDesktop) Close() error {
+	d.mu.Lock()
+	for k := range d.down {
+		_, _ = d.c.KeyHold(k, false)
+	}
+	d.down = nil
+	if len(d.held) > 0 {
+		_ = d.c.Modifiers(d.held, false)
+		d.held = nil
+	}
+	d.mu.Unlock()
+	return d.c.Close()
+}
 func (d *rdpDesktop) Run(onUpdate func()) error {
 	return d.c.Run(func(image.Rectangle) { onUpdate() })
 }
@@ -295,7 +345,28 @@ func (d *rdpDesktop) Input(ev protocol.InputEvent) {
 				_ = d.c.Wheel(n, wheel.sideways, d.x, d.y)
 			}
 		}
-	case protocol.InputKeyDown, protocol.InputKeyShortcut:
+	case protocol.InputKeyDown:
+		if len(ev.Modifiers) > 0 {
+			_ = d.c.Modifiers(ev.Modifiers, true)
+		}
+		if ok, _ := d.c.KeyHold(ev.Key, true); ok {
+			if d.down == nil {
+				d.down = map[string]bool{}
+			}
+			d.down[strings.ToLower(ev.Key)] = true
+		} else {
+			_, _ = d.c.Key(ev.Key, ev.Modifiers)
+			if len(ev.Modifiers) > 0 {
+				_ = d.c.Modifiers(ev.Modifiers, false)
+			}
+		}
+	case protocol.InputKeyUp:
+		delete(d.down, strings.ToLower(ev.Key))
+		_, _ = d.c.KeyHold(ev.Key, false)
+		if len(ev.Modifiers) > 0 {
+			_ = d.c.Modifiers(ev.Modifiers, false)
+		}
+	case protocol.InputKeyShortcut:
 		_, _ = d.c.Key(ev.Key, ev.Modifiers)
 	case protocol.InputIMEText:
 		_ = d.c.Text(ev.Text)

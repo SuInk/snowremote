@@ -41,10 +41,16 @@ enum class StreamBarItem(
 
     companion object {
         /// What 更多 lists of the buttons not in the row: those that do something, the switches, then the
-        /// network. 画质 is in 屏幕 as well, so it is listed only where that is missing from the row too.
+        /// network. 画质 is in 屏幕, 右键 is in 鼠标, and 回车 is in 快捷键, so they are hidden in 更多 when
+        /// their parent control is already available (they remain available in 定制工具栏).
         fun more(items: List<StreamBarItem>): List<StreamBarItem> {
             val last = listOf(PRIVACY, SOUND, NETWORK)
-            return items.filter { it !in last && (it != QUALITY || DISPLAY in items) } + last.filter { it in items }
+            return items.filter {
+                it !in last
+                    && (it != QUALITY || DISPLAY in items)
+                    && (it != ENTER || KEYS in items)
+                    && it != RIGHT_CLICK
+            } + last.filter { it in items }
         }
     }
 }

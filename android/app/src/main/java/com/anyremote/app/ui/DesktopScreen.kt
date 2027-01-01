@@ -92,7 +92,18 @@ import androidx.compose.ui.unit.dp
 import com.anyremote.app.core.AppModel
 import com.anyremote.app.core.DesktopSession
 import com.anyremote.app.stream.CaretPad
+import com.anyremote.app.stream.ControlMode
+import com.anyremote.app.stream.JoystickAction
+import com.anyremote.app.stream.JoystickOverlay
+import com.anyremote.app.stream.JoystickSpeed
+import com.anyremote.app.stream.LeftStickKeys
+import com.anyremote.app.stream.ScreenDrag
+import com.anyremote.app.stream.Segments
 import com.anyremote.app.stream.StreamKey
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.translate
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
@@ -133,7 +144,13 @@ private fun DesktopContent(model: AppModel, s: DesktopSession) {
     var bar by remember { mutableStateOf(DeskTool.layout(prefs.getString(DeskTool.KEY, "").orEmpty())) }
     var panel by remember { mutableStateOf<DesktopPanel?>(null) }
     var command by remember { mutableStateOf(false) }
+    var controlMode by remember { mutableStateOf(ControlMode.loadRemoteDesktop(prefs)) }
+    var joystickAction by remember { mutableStateOf(JoystickAction.load(prefs)) }
+    var leftStickKeys by remember { mutableStateOf(LeftStickKeys.load(prefs)) }
+    var joystickSpeed by remember { mutableStateOf(JoystickSpeed.load(prefs)) }
+    var cursor by remember(s) { mutableStateOf(Offset(0.5f, 0.5f)) }
     var lastCursor by remember(s) { mutableStateOf<Offset?>(null) }
+    val scrollWheel = remember(s) { ScrollRest() }
     val blank = remember { TextFieldValue(CaretPad.blank, TextRange(CaretPad.SIDE)) }
     var field by remember { mutableStateOf(blank) }
     val text = remember(field.text) { CaretPad.strip(field.text) }
@@ -198,10 +215,13 @@ private fun DesktopContent(model: AppModel, s: DesktopSession) {
         }
     }
 
-    fun send(kind: String, at: Offset? = null, button: Int = 0, key: String = "", mods: List<String> = emptyList(), txt: String = "", dx: Double = 0.0, dy: Double = 0.0) {
+    fun send(kind: String, at: Offset? = null, button: Int = 0, key: String = "", mods: List<String> = emptyList(), txt: String = "", dx: Double = 0.0, dy: Double = 0.0, repeat: Boolean? = null) {
         if (attempt !== s.attempt) return
         attempt.cancelAutoUnlock()
-        if (at != null && kind != "mouse_scroll") lastCursor = at
+        if (at != null && kind != "mouse_scroll") {
+            lastCursor = at
+            cursor = at
+        }
         val ev = buildJsonObject {
             put("kind", kind)
             if (at != null) {
@@ -211,6 +231,7 @@ private fun DesktopContent(model: AppModel, s: DesktopSession) {
             if (dx != 0.0) put("delta_x", dx)
             if (button != 0) put("button", button)
             if (key.isNotEmpty()) put("key", key)
+            if (repeat != null) put("repeat", repeat)
             if (mods.isNotEmpty()) putJsonArray("modifiers") { mods.forEach { add(kotlinx.serialization.json.JsonPrimitive(it)) } }
             if (txt.isNotEmpty()) put("text", txt)
             if (dy != 0.0) put("delta_y", dy)
@@ -243,102 +264,7 @@ private fun DesktopContent(model: AppModel, s: DesktopSession) {
                     .fillMaxWidth()
                     .testTag("desktop")
                     .clipToBounds()
-                    .onSizeChanged { box = it }
-                    .pointerInput(s, box, dimensions) {
-                        if (picture.width <= 0 || picture.height <= 0) return@pointerInput
-                        fun click(point: Offset, button: Int) {
-                            val at = transform.relative(box, picture, point) ?: return
-                            send("mouse_down", at, button)
-                            send("mouse_up", at, button)
-                        }
-                        awaitEachGesture {
-                            val down = awaitFirstDown()
-                            down.consume()
-                            attempt.cancelAutoUnlock()
-                            if (s.sendingPassword) return@awaitEachGesture
-                            var panFrom: Offset? = null
-                            var drag: Offset? = null
-                            var pair: TwoTouches? = null
-                            var twoTap = true
-                            val wheel = ScrollRest()
-                            try {
-                                while (true) {
-                                    val event = awaitPointerEvent()
-                                    val pressed = event.changes.filter { it.pressed }
-                                    event.changes.forEach { it.consume() }
-                                    if (pressed.isEmpty()) {
-                                        val elapsed = event.changes.first().uptimeMillis - down.uptimeMillis
-                                        val two = pair
-                                        if (two == null && drag == null && panFrom == null) {
-                                            click(down.position, if (elapsed >= viewConfiguration.longPressTimeoutMillis) 1 else 0)
-                                        } else if (two != null && twoTap && elapsed < 500L) {
-                                            click(two.middle, 1)
-                                        }
-                                        break
-                                    }
-                                    if (pressed.size >= 2) {
-                                        // Never leave the remote button held when a drag becomes a pinch.
-                                        drag?.let {
-                                            send("mouse_up", it)
-                                            dragging = false
-                                            twoTap = false
-                                            drag = null
-                                        }
-                                        if (panFrom != null || pressed.size > 2) twoTap = false
-                                        panFrom = null
-                                        val two = pair?.takeIf { it.holds(pressed) }
-                                            ?: TwoTouches(pressed, density).also { pair = it }
-                                        two.feed(pressed)
-                                        if (two.kind == null) continue
-                                        twoTap = false
-                                        if (two.kind == TwoFingers.Kind.PINCH || transform.scale > 1.01f) {
-                                            transform = transform.change(box, picture, two.focus, two.pan, two.zoom)
-                                        } else {
-                                            val at = transform.relative(box, picture, two.middle) ?: continue
-                                            val motion = two.along(two.pan)
-                                            val (x, y) = wheel.take(-motion.x / (48f * density), -motion.y / (48f * density))
-                                            if (x != 0 || y != 0) send("mouse_scroll", at, dx = x.toDouble(), dy = y.toDouble())
-                                        }
-                                    } else if (pair != null) {
-                                        // The remaining finger starts from its own position, never the old midpoint.
-                                        val pos = pressed.first().position
-                                        val previous = panFrom
-                                        if (previous == null) {
-                                            panFrom = pos
-                                        } else if (!twoTap || (pos - previous).getDistance() > viewConfiguration.touchSlop) {
-                                            twoTap = false
-                                            transform = transform.continuePan(box, picture, previous, pos)
-                                            panFrom = pos
-                                        }
-                                    } else {
-                                        val finger = pressed.first()
-                                        val pos = finger.position
-                                        if (drag == null && panFrom == null) {
-                                            if ((pos - down.position).getDistance() <= viewConfiguration.touchSlop) continue
-                                            val held = finger.uptimeMillis - down.uptimeMillis >= viewConfiguration.longPressTimeoutMillis
-                                            if (transform.panOnSwipe(held)) panFrom = down.position
-                                        }
-                                        val previous = panFrom
-                                        if (previous != null) {
-                                            transform = transform.continuePan(box, picture, previous, pos)
-                                            panFrom = pos
-                                            continue
-                                        }
-                                        if (drag == null) {
-                                            val start = transform.relative(box, picture, down.position) ?: continue
-                                            dragging = true
-                                            send("mouse_down", start)
-                                        }
-                                        drag = transform.relative(box, picture, pos, clamp = true)
-                                        send("mouse_drag", drag)
-                                    }
-                                }
-                            } finally {
-                                drag?.let { send("mouse_up", it) }
-                                dragging = false
-                            }
-                        }
-                    },
+                    .onSizeChanged { box = it },
             ) {
                 if (frame != null) {
                     key(s.frameVersion) {
@@ -350,6 +276,204 @@ private fun DesktopContent(model: AppModel, s: DesktopSession) {
                                 translationY = transform.offset.y
                             })
                     }
+                }
+                // Sibling gesture surface under overlays so two-thumb WASD wheel + right-hand trackpad
+                // work simultaneously without pointer cross-talk.
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .pointerInput(s, box, dimensions, controlMode, joystickAction) {
+                            if (picture.width <= 0 || picture.height <= 0) return@pointerInput
+                            val pointerMode = controlMode == ControlMode.MOUSE ||
+                                (controlMode == ControlMode.JOYSTICK && joystickAction.usesTrackpadScreen)
+                            val followMargin = 36.dp.toPx()
+                            fun movePointer(next: Offset, isDragging: Boolean) {
+                                cursor = next
+                                lastCursor = next
+                                send(if (isDragging) "mouse_drag" else "mouse_move", next)
+                                transform = transform.followCursor(box, picture, next, followMargin)
+                            }
+                            fun click(point: Offset, button: Int) {
+                                val at = if (pointerMode) cursor else (transform.relative(box, picture, point) ?: return)
+                                send("mouse_down", at, button)
+                                send("mouse_up", at, button)
+                            }
+                            awaitEachGesture {
+                                val down = awaitFirstDown(requireUnconsumed = false)
+                                if (down.isConsumed) return@awaitEachGesture
+                                down.consume()
+                                attempt.cancelAutoUnlock()
+                                if (s.sendingPassword) return@awaitEachGesture
+                                var panFrom: Offset? = null
+                                var trackFrom: Offset? = if (pointerMode) down.position else null
+                                var trackTime = down.uptimeMillis
+                                var trackMoved = false
+                                var drag: Offset? = null
+                                var pair: TwoTouches? = null
+                                var twoTap = true
+                                val wheel = ScrollRest()
+                                try {
+                                    while (true) {
+                                        val event = awaitPointerEvent()
+                                        val pressed = event.changes.filter { it.pressed }
+                                        event.changes.forEach { it.consume() }
+                                        if (pressed.isEmpty()) {
+                                            val elapsed = event.changes.first().uptimeMillis - down.uptimeMillis
+                                            val two = pair
+                                            if (two == null && drag == null && panFrom == null && !trackMoved) {
+                                                click(down.position, if (elapsed >= viewConfiguration.longPressTimeoutMillis) 1 else 0)
+                                            } else if (two != null && twoTap && elapsed < 500L) {
+                                                click(two.middle, 1)
+                                            }
+                                            break
+                                        }
+                                        if (pressed.size >= 2) {
+                                            drag?.let {
+                                                send("mouse_up", it)
+                                                dragging = false
+                                                twoTap = false
+                                                drag = null
+                                            }
+                                            if (panFrom != null || trackMoved || pressed.size > 2) twoTap = false
+                                            panFrom = null
+                                            trackFrom = null
+                                            val two = pair?.takeIf { it.holds(pressed) }
+                                                ?: TwoTouches(pressed, density).also { pair = it }
+                                            two.feed(pressed)
+                                            if (two.kind == null) continue
+                                            twoTap = false
+                                            if (two.kind == TwoFingers.Kind.PINCH || (!pointerMode && transform.scale > 1.01f)) {
+                                                transform = transform.change(box, picture, two.focus, two.pan, two.zoom)
+                                            } else {
+                                                val at = if (pointerMode) cursor else (transform.relative(box, picture, two.middle) ?: continue)
+                                                val motion = two.along(two.pan)
+                                                val (x, y) = wheel.take(-motion.x / (48f * density), -motion.y / (48f * density))
+                                                if (x != 0 || y != 0) send("mouse_scroll", at, dx = x.toDouble(), dy = y.toDouble())
+                                            }
+                                        } else if (pair != null) {
+                                            val pos = pressed.first().position
+                                            val previous = panFrom
+                                            if (previous == null) {
+                                                panFrom = pos
+                                            } else if (!twoTap || (pos - previous).getDistance() > viewConfiguration.touchSlop) {
+                                                twoTap = false
+                                                transform = transform.continuePan(box, picture, previous, pos)
+                                                panFrom = pos
+                                            }
+                                        } else if (pointerMode) {
+                                            val finger = pressed.first()
+                                            val pos = finger.position
+                                            val prev = trackFrom ?: pos.also { trackFrom = it }
+                                            if (!trackMoved && drag == null) {
+                                                val held = finger.uptimeMillis - down.uptimeMillis >= viewConfiguration.longPressTimeoutMillis
+                                                val dist = (pos - down.position).getDistance()
+                                                if (dist <= viewConfiguration.touchSlop) {
+                                                    if (held) {
+                                                        dragging = true
+                                                        drag = cursor
+                                                        send("mouse_down", cursor)
+                                                    }
+                                                    continue
+                                                }
+                                                trackMoved = true
+                                            }
+                                            val dt = maxOf(1L, finger.uptimeMillis - trackTime) / 1000f
+                                            val delta = pos - prev
+                                            val speedDp = (delta.getDistance() / density) / dt
+                                            trackFrom = pos
+                                            trackTime = finger.uptimeMillis
+                                            val next = Offset(
+                                                ScreenDrag.trackpad(cursor.x, delta.x, picture.width * transform.scale, speedDp, transform.scale),
+                                                ScreenDrag.trackpad(cursor.y, delta.y, picture.height * transform.scale, speedDp, transform.scale),
+                                            )
+                                            if (drag != null) drag = next
+                                            movePointer(next, drag != null)
+                                        } else {
+                                            val finger = pressed.first()
+                                            val pos = finger.position
+                                            if (drag == null && panFrom == null) {
+                                                if ((pos - down.position).getDistance() <= viewConfiguration.touchSlop) continue
+                                                val held = finger.uptimeMillis - down.uptimeMillis >= viewConfiguration.longPressTimeoutMillis
+                                                if (transform.panOnSwipe(held)) panFrom = down.position
+                                            }
+                                            val previous = panFrom
+                                            if (previous != null) {
+                                                transform = transform.continuePan(box, picture, previous, pos)
+                                                panFrom = pos
+                                                continue
+                                            }
+                                            if (drag == null) {
+                                                val start = transform.relative(box, picture, down.position) ?: continue
+                                                dragging = true
+                                                send("mouse_down", start)
+                                            }
+                                            drag = transform.relative(box, picture, pos, clamp = true)
+                                            send("mouse_drag", drag)
+                                        }
+                                    }
+                                } finally {
+                                    drag?.let { send("mouse_up", it) }
+                                    dragging = false
+                                }
+                            }
+                        },
+                )
+                if (frame != null) {
+                    val showCursor = controlMode == ControlMode.MOUSE || controlMode == ControlMode.JOYSTICK
+                    if (showCursor && picture.width > 0f && picture.height > 0f) {
+                        val p = transform.screenPoint(box, picture, cursor)
+                        val densityVal = androidx.compose.ui.platform.LocalDensity.current.density
+                        Canvas(Modifier.fillMaxSize()) {
+                            val u = densityVal
+                            val arrow = Path().apply {
+                                moveTo(0f, 0f); lineTo(0f, 17f * u); lineTo(4.5f * u, 12.5f * u); lineTo(7.5f * u, 19f * u)
+                                lineTo(10f * u, 18f * u); lineTo(7f * u, 11.5f * u); lineTo(13f * u, 11.5f * u); close()
+                            }
+                            translate(p.x, p.y) {
+                                drawPath(arrow, Color.White)
+                                drawPath(arrow, Color.Black, style = Stroke(width = 1.2f * u))
+                            }
+                        }
+                    }
+                }
+                if (s.phase == DesktopSession.Phase.CONNECTED && frame != null && controlMode == ControlMode.JOYSTICK) {
+                    val aspect = if (dimensions.width > 0 && dimensions.height > 0) dimensions.width.toFloat() / dimensions.height else 1f
+                    val followMargin = with(androidx.compose.ui.platform.LocalDensity.current) { 36.dp.toPx() }
+                    JoystickOverlay(
+                        prefs = prefs,
+                        action = joystickAction,
+                        leftStickKeys = leftStickKeys,
+                        onLeftStickKeysChange = {
+                            leftStickKeys = it
+                            it.save(prefs)
+                        },
+                        speed = joystickSpeed,
+                        aspect = aspect,
+                        zoom = transform.scale,
+                        cursor = { cursor },
+                        onCursorMove = { next, isDragging ->
+                            cursor = next
+                            lastCursor = next
+                            send(if (isDragging) "mouse_drag" else "mouse_move", next)
+                            transform = transform.followCursor(box, picture, next, followMargin)
+                        },
+                        onLeftClick = {
+                            send("mouse_down", cursor, button = 0)
+                            send("mouse_up", cursor, button = 0)
+                        },
+                        onRightClick = {
+                            send("mouse_down", cursor, button = 1)
+                            send("mouse_up", cursor, button = 1)
+                        },
+                        onDragBegin = { send("mouse_down", it, button = 0) },
+                        onDragEnd = { send("mouse_up", it, button = 0) },
+                        onScroll = { dyDp ->
+                            val (_, ny) = scrollWheel.take(0f, -dyDp / 32f)
+                            if (ny != 0) send("mouse_scroll", cursor, dy = ny.toDouble())
+                        },
+                        onKeyDown = { k, rep -> send("key_down", key = k, repeat = rep) },
+                        onKeyUp = { k -> send("key_up", key = k) },
+                    )
                 }
                 when (s.phase) {
                     DesktopSession.Phase.CONNECTING -> CircularProgressIndicator(Modifier.align(Alignment.Center))
@@ -459,15 +583,47 @@ private fun DesktopContent(model: AppModel, s: DesktopSession) {
                             color = Color(0xFF1C1C1E),
                             modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
                         ) {
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp, vertical = 8.dp),
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
                             ) {
-                                val clickAt = lastCursor
-                                FilledTonalButton(onClick = { send("mouse_down", clickAt, button = 1); send("mouse_up", clickAt, button = 1) }) { Text("右键") }
-                                FilledTonalButton(onClick = { repeat(2) { send("mouse_down", clickAt); send("mouse_up", clickAt) } }) { Text("双击") }
-                                FilledTonalButton(onClick = { send("mouse_scroll", dy = -3.0) }) { Text("上滚") }
-                                FilledTonalButton(onClick = { send("mouse_scroll", dy = 3.0) }) { Text("下滚") }
+                                Segments(ControlMode.entries, controlMode, { it.title }) {
+                                    controlMode = it
+                                    it.saveRemoteDesktop(prefs)
+                                }
+                                if (controlMode == ControlMode.JOYSTICK) {
+                                    Segments(JoystickAction.entries, joystickAction, { it.title }) {
+                                        joystickAction = it
+                                        it.save(prefs)
+                                    }
+                                    if (joystickAction == JoystickAction.DUAL) {
+                                        Segments(LeftStickKeys.entries, leftStickKeys, { it.title }) {
+                                            leftStickKeys = it
+                                            it.save(prefs)
+                                        }
+                                    }
+                                    if (joystickAction.hasRightStick) {
+                                        Segments(JoystickSpeed.entries, joystickSpeed, { it.title }) {
+                                            joystickSpeed = it
+                                            it.save(prefs)
+                                        }
+                                    }
+                                }
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                ) {
+                                    val clickAt = if (controlMode == ControlMode.TOUCH) lastCursor else cursor
+                                    FilledTonalButton(onClick = { send("mouse_down", clickAt, button = 1); send("mouse_up", clickAt, button = 1) }) { Text(say("右键", "Right click")) }
+                                    FilledTonalButton(onClick = { repeat(2) { send("mouse_down", clickAt); send("mouse_up", clickAt) } }) { Text(say("双击", "Double click")) }
+                                    FilledTonalButton(onClick = { send("mouse_scroll", dy = -3.0) }) { Text(say("上滚", "Scroll up")) }
+                                    FilledTonalButton(onClick = { send("mouse_scroll", dy = 3.0) }) { Text(say("下滚", "Scroll down")) }
+                                }
+                                Text(
+                                    controlMode.hint(joystickAction),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Color.White.copy(alpha = 0.65f),
+                                )
                             }
                         }
                     }
@@ -525,6 +681,8 @@ private fun DesktopContent(model: AppModel, s: DesktopSession) {
                     },
                     ready = frame != null, scale = transform.scale, fill = fill, display = display,
                     zoom = { transform = PictureTransform(it) },
+                    mouseIcon = controlMode.icon,
+                    mouseTitle = controlMode.title,
                     back = { model.ssh.close() }, interact = { attempt.cancelAutoUnlock() },
                     perform = { tool ->
                         when (tool) {
@@ -534,9 +692,10 @@ private fun DesktopContent(model: AppModel, s: DesktopSession) {
                             DeskTool.ENTER -> sendKey("enter")
                             DeskTool.RIGHT, DeskTool.DOUBLE -> {
                                 val button = if (tool == DeskTool.RIGHT) 1 else 0
+                                val clickAt = if (controlMode == ControlMode.TOUCH) lastCursor else cursor
                                 repeat(if (button == 0) 2 else 1) {
-                                    send("mouse_down", lastCursor, button)
-                                    send("mouse_up", lastCursor, button)
+                                    send("mouse_down", clickAt, button)
+                                    send("mouse_up", clickAt, button)
                                 }
                             }
                             DeskTool.PASSWORD -> if (frame != null && !s.sendingPassword && !dragging) {

@@ -238,6 +238,9 @@ struct StreamView: View {
         let gone = windowGone(s)
         ZStack(alignment: .topTrailing) {
             RemoteScreen(session: s, pointerPicture: model.pointerPicture)
+            if isActive, s.controlMode == .joystick, s.hasPicture, !s.inPip, !lockCovers, busy == nil, !gone {
+                sessionJoystick(s)
+            }
             if s === session, s.hasPicture, !lockCovers {
                 NetworkStatusOverlay(session: s, pinned: networkPinned)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -1053,7 +1056,7 @@ private struct StreamControls<Back: View>: ToolbarStyling {
 
     var body: some View {
         StreamToolbar(typing: $typing, panel: $panel, over: $over, command: $active.command,
-                      pointer: $active.pointer, os: active.hostOS, viewport: session.viewport,
+                      controlMode: $active.controlMode, os: active.hostOS, viewport: session.viewport,
                       turned: turned, floating: floating, useful: useful, key: active.key,
                       rightClick: { active.click(at: active.cursor, button: 1) },
                       doubleClick: { active.doubleClick(at: active.cursor) },
@@ -1106,7 +1109,7 @@ private struct StreamControls<Back: View>: ToolbarStyling {
         }
         let desktop = session.target.isDesktop
         switch item {
-        case .mouse, .rightClick, .privacy: return desktop
+        case .privacy: return desktop
         case .home, .share: return !desktop
         case .pip: return false
         case .skydive: return false
@@ -1669,7 +1672,7 @@ struct DesktopControls: ToolbarStyling {
 
     var body: some View {
         StreamToolbar(typing: $typing, panel: $panel, over: $over, command: $session.command,
-                      pointer: $session.pointer, os: session.host.desktopOS, viewport: session.viewport,
+                      controlMode: $session.controlMode, os: session.host.desktopOS, viewport: session.viewport,
                       turned: StreamSession.turns(session.turned, in: session.viewport), floating: false,
                       useful: { $0.availableOnRemoteDesktop }, key: session.key,
                       rightClick: { session.click(at: session.cursor, button: 1) },
@@ -1877,7 +1880,7 @@ private struct StreamToolbar<Back: View, Face: View, ExtraButton: View, ExtraRow
     @Binding var panel: StreamPanel?
     @Binding var over: StreamOverlay?
     @Binding var command: Bool
-    @Binding var pointer: Bool
+    @Binding var controlMode: ControlMode
     let os: String?
     let viewport: CGSize
     let turned: Bool
@@ -1899,6 +1902,9 @@ private struct StreamToolbar<Back: View, Face: View, ExtraButton: View, ExtraRow
     /// The row as edited (StreamBarLayout), and its editor.
     @AppStorage(StreamBarLayout.key) private var savedBar = ""
     @AppStorage("desktopRow") private var savedDesktopBar = ""
+    @AppStorage(JoystickAction.key) private var joystickActionRaw = JoystickAction.dual.rawValue
+    @AppStorage(JoystickAction.leftKeysKey) private var leftKeysRaw = LeftStickKeys.wasd.rawValue
+    @AppStorage(JoystickSpeed.key) private var joystickSpeedRaw = JoystickSpeed.normal.rawValue
     /// 定制工具栏: the button tapped (moved with 左移, 右移), and the one being dragged.
     @State private var picked: StreamBarItem?
     @State private var held: StreamBarItem?
@@ -2132,23 +2138,15 @@ private struct StreamToolbar<Back: View, Face: View, ExtraButton: View, ExtraRow
         case .mouse:
             Button {
                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                pointer.toggle()
+                over = nil
+                panel = .mouse
             } label: {
                 PanelTile(
-                    symbol: pointer ? "cursorarrow" : "hand.point.up.left",
-                    name: pointer ? "鼠标" : "触摸",
-                    on: pointer
+                    symbol: controlMode.symbol,
+                    name: controlMode.title
                 )
             }
-            .modifier(NativeTileButtonStyle(on: pointer))
-            .contextMenu {
-                Button {
-                    over = nil
-                    panel = .mouse
-                } label: {
-                    Label("鼠标操作与手势", systemImage: "cursorarrow.click.2")
-                }
-            }
+            .modifier(NativeTileButtonStyle(on: false))
         case .keys: doRow(item) { panel = .keys }
         case .keyboard: doRow(item) { typing = true }
         case .enter: doRow(item) { key("enter", []) }
@@ -2328,7 +2326,7 @@ private struct StreamToolbar<Back: View, Face: View, ExtraButton: View, ExtraRow
     private func button(_ item: StreamBarItem) -> some View {
         switch item {
         case .display: tab(.display, item.symbol, item.title).named(item.title)
-        case .mouse: tab(.mouse, pointer ? "cursorarrow" : "hand.point.up.left", "鼠标", name: pointer ? "鼠标" : "触摸").named(pointer ? "鼠标" : "触摸")
+        case .mouse: tab(.mouse, controlMode.symbol, controlMode.title, name: controlMode.title).named(controlMode.title)
         case .keys: tab(.keys, item.symbol(os: os), "按键", name: item.title).named(item.title)
         case .keyboard:
             Button {
@@ -2364,22 +2362,46 @@ private struct StreamToolbar<Back: View, Face: View, ExtraButton: View, ExtraRow
         .accessibilityAddTraits(panel == p ? .isSelected : [])
     }
 
-    // 鼠标 (whole desktop): a cursor moved like a trackpad, or taps where the finger is; and the
-    // clicks a single tap can't give.
+    // 鼠标 (whole desktop): a cursor moved like a trackpad, taps where the finger is, or a floating
+    // virtual joystick; and the clicks a single tap can't give.
     private var mousePanel: some View {
-        VStack(spacing: 6) {
-            segments("触控模式", [true, false], $pointer) { $0 ? "鼠标" : "触摸" }
-            panelRow("contextualmenu.and.cursorarrow", "右键") { rightClick() }
+        let action = JoystickAction(rawValue: joystickActionRaw) ?? .dual
+        let leftKeys = LeftStickKeys(rawValue: leftKeysRaw) ?? .wasd
+        let speed = JoystickSpeed(rawValue: joystickSpeedRaw) ?? .normal
+        return VStack(spacing: 6) {
+            segments(say("触控模式", "Touch mode"), ControlMode.allCases, $controlMode) { $0.title }
+            if controlMode == .joystick {
+                segments(
+                    say("摇杆布局", "Layout"),
+                    JoystickAction.allCases,
+                    Binding(get: { action }, set: { joystickActionRaw = $0.rawValue })
+                ) { $0.title }
+                if action == .dual {
+                    segments(
+                        say("左摇杆", "Left stick"),
+                        LeftStickKeys.allCases,
+                        Binding(get: { leftKeys }, set: { leftKeysRaw = $0.rawValue })
+                    ) { $0.title }
+                }
+                if action.hasRightStick {
+                    segments(
+                        say("指针速度", "Pointer speed"),
+                        JoystickSpeed.allCases,
+                        Binding(get: { speed }, set: { joystickSpeedRaw = $0.rawValue })
+                    ) { $0.title }
+                }
+            }
+            panelRow("contextualmenu.and.cursorarrow", say("右键", "Right click")) { rightClick() }
             Divider().padding(.leading, 40)
-            panelRow("cursorarrow.click.2", "双击") { doubleClick() }
+            panelRow("cursorarrow.click.2", say("双击", "Double click")) { doubleClick() }
             if let wheel {
                 Divider().padding(.leading, 40)
                 HStack {
-                    panelRow("arrow.up", "向上滚动") { wheel(-3) }
-                    panelRow("arrow.down", "向下滚动") { wheel(3) }
+                    panelRow("arrow.up", say("向上滚动", "Scroll up")) { wheel(-3) }
+                    panelRow("arrow.down", say("向下滚动", "Scroll down")) { wheel(3) }
                 }
             }
-            Text(pointer ? "单指滑动移动光标 · 轻点点击 · 双指滚动 · 长按拖动" : "直接点击目标位置 · 长按拖动 · 双指轻点触发右键")
+            Text(controlMode.hint(action: action))
                 .font(.footnote).foregroundStyle(Color.white.opacity(0.65)).padding(.top, 4)
         }
     }
@@ -2681,6 +2703,9 @@ private struct ComputerPane: View {
         ZStack(alignment: .topTrailing) {
             RemoteScreen(session: session, pointerPicture: peer.pointerPicture)
                 .allowsHitTesting(live && session.hasPicture)
+            if active, live, session.hasPicture, session.controlMode == .joystick {
+                sessionJoystick(session)
+            }
             if !live || !session.hasPicture {
                 ZStack {
                     Color.black
@@ -2702,4 +2727,26 @@ private struct ComputerPane: View {
         .onChange(of: peer.textBoxClicked.count) { _, _ in if active && live { typing = true } }
         .onChange(of: locked) { was, now in if was && !now { session.resume() } }
     }
+}
+
+@MainActor
+private func sessionJoystick(_ s: StreamSession) -> some View {
+    let b = s.liveWindow.bounds
+    let aspect = b.width > 0 && b.height > 0 ? CGFloat(b.width / b.height) : 1
+    return JoystickOverlay(
+        turned: s.pictureTurned,
+        aspect: aspect,
+        cursor: { s.cursor },
+        onCursorMove: { p, dragging in
+            s.cursor = p
+            if dragging { s.mouseDrag(to: p) } else { s.mouseMove(to: p) }
+        },
+        onLeftClick: { s.click(at: s.cursor, button: 0) },
+        onRightClick: { s.click(at: s.cursor, button: 1) },
+        onDragBegin: { s.mouseDown(at: $0) },
+        onDragEnd: { s.mouseUp(at: $0) },
+        onScroll: { dy in s.scroll(at: s.cursor, dx: 0, dy: dy) },
+        onKeyDown: { k, rep in s.keyHold(k, down: true, isRepeat: rep) },
+        onKeyUp: { k in s.keyHold(k, down: false) }
+    )
 }
