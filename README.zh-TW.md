@@ -53,43 +53,21 @@ SnowRemote 是一款跨平台遠端桌面與終端工具。只看單一應用視
 
 ## 下載與安裝
 
-在**被控電腦**與**手機 / 另一台控制端電腦**分別安裝 SnowRemote 即可（桌面版已內建用戶端與被控服務，支援背景增量自動更新；以下連結自動指向最新正式版）：
+在被控電腦與控制端（手機或另一台電腦）分別安裝 SnowRemote，點擊下方連結直接從 [GitHub Releases](https://github.com/SuInk/snowremote/releases/latest) 下載最新正式版：
 
-| 平台 | 一鍵下載（最新正式版） | 系統需求與說明 |
+| 平台 | 下載 | 系統需求與說明 |
 | --- | --- | --- |
-| **macOS** | [**Apple Silicon (`.dmg`)**](https://snowremote.com/download/mac) · [**Intel (`.dmg`)**](https://snowremote.com/download/mac-intel) | macOS 13.0+；拖入 `Applications` 即可 |
-| **Windows** | [**64 位元 x64 (`setup.exe`)**](https://snowremote.com/download/windows-x64) · [**ARM64 (`setup.exe`)**](https://snowremote.com/download/windows-arm64) | Windows 10 / 11；雙擊安裝，自動設定開機啟動與防火牆提示 |
-| **Linux 桌面版** | [**x64 `.deb`**](https://snowremote.com/download/linux-amd64) · [**ARM64 `.deb`**](https://snowremote.com/download/linux-arm64) · [**x64 `.rpm`**](https://snowremote.com/download/linux-amd64-rpm) · [**ARM64 `.rpm`**](https://snowremote.com/download/linux-arm64-rpm) | Ubuntu / Debian / Fedora 等（X11 或相容的 Wayland 工作階段） |
-| **Android** | [**正式簽章 `.apk`**](https://snowremote.com/download/android) | Android 8.0+；套件名稱與簽章一致時可直接覆蓋升級 |
-| **iPhone / iPad** | [**TestFlight**](https://snowremote.com/download/ios) · [側載版 `.ipa`](https://snowremote.com/download/ios-ipa) | iOS / iPadOS 18.0+；見下方側載說明 |
+| **macOS** | [Apple Silicon](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-macos-arm64.dmg) · [Intel](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-macos-amd64.dmg) | macOS 13.0+；已簽章並公證，拖入 `Applications` 即可 |
+| **Windows** | [x64](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-windows-amd64.exe) · [ARM64](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-windows-arm64.exe) | Windows 10 / 11；執行安裝程式，首次啟動依提示允許防火牆存取 |
+| **Linux** | DEB：[x64](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-linux-amd64.deb) · [ARM64](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-linux-arm64.deb)<br>RPM：[x64](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-linux-x86_64.rpm) · [ARM64](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-linux-aarch64.rpm) | Ubuntu、Debian、Fedora 等（支援 X11 與 Wayland） |
+| **Android** | [APK](https://github.com/SuInk/snowremote/releases/latest/download/snowremote.apk) | Android 8.0+；正式簽章套件，可直接覆蓋升級 |
+| **iPhone / iPad** | [TestFlight](https://snowremote.com/download/ios) · [IPA](https://github.com/SuInk/snowremote/releases/latest/download/snowremote.ipa) | iOS / iPadOS 18.0+；IPA 需自簽安裝 |
 
-> [!TIP]
-> 各安裝包的 SHA-256 校驗值見 [`latest.json`](https://github.com/SuInk/snowremote/releases/latest/download/latest.json)。
+<sub>桌面端內建控制端與被控服務，支援應用程式內自動更新。各安裝包的 SHA-256 校驗值見發布頁的 [`latest.json`](https://github.com/SuInk/snowremote/releases/latest/download/latest.json)。</sub>
 
-### 各平台安裝重點
-
-- **macOS（被控必看）**：開啟 `.dmg` 拖入「應用程式」後，若這台 Mac 需要**被手機或其他電腦控制**，首次開啟請依提示在 **系統設定 › 隱私權與安全性** 開啟 **螢幕錄製** 與 **輔助使用**。
-  - 也可在終端一鍵安裝到 `/Applications`：
-    ```sh
-    curl -fsSL https://dl.snowremote.com/anyremote/latest/install.sh | sh
-    ```
-- **Windows**：雙擊 `setup.exe` 安裝（首次跳出防火牆視窗請勾選允許），或在 PowerShell 一鍵靜默安裝：
-  ```powershell
-  irm https://dl.snowremote.com/anyremote/latest/install.ps1 | iex
-  ```
-- **Linux 桌面版**：
-  ```sh
-  # Debian / Ubuntu（在下載目錄執行）
-  sudo apt install ./snowremote_*_amd64.deb      # ARM64 用 ./snowremote_*_arm64.deb
-
-  # Fedora / RHEL / openSUSE
-  sudo dnf install ./snowremote-*.x86_64.rpm     # ARM64 用 ./snowremote-*.aarch64.rpm
-
-  # 或免 root 一鍵安裝至目前使用者目錄 (~/.local/snowremote.app)
-  curl -fsSL https://dl.snowremote.com/anyremote/latest/install.sh | sh
-  ```
-  Linux 支援 **X11（Xorg）**。使用 Wayland 時，在已登入的桌面工作階段內啟動被控端。Sway 需要 `grim` 和 `wtype`。GNOME 與 KDE Plasma 透過系統入口網站分享畫面，KDE 可將雙螢幕合併為一個桌面分享，請依本機提示允許遠端操作與剪貼簿存取。詳見 [Wayland 設定與測試範圍](docs/wayland.md)。
-- **iPhone / iPad（`.ipa` 側載）**：下載 [`.ipa`](https://snowremote.com/download/ios-ipa) 後，可用 [AltStore](https://altstore.io/)、[SideStore](https://sidestore.io/) 或 [Sideloadly](https://sideloadly.io/)（免費 Apple ID 即可自簽安裝）安裝；若有安裝 Xcode 的 Mac，也可插線在專案根目錄執行 `make install-iphone` 直接編譯安裝。
+- **macOS 權限**：Mac 作為被控端時，首次開啟請依系統提示在 **系統設定 → 隱私權與安全性** 中允許「螢幕錄製」與「輔助使用」。
+- **Linux 安裝與桌面環境**：下載後透過套件管理器安裝（`sudo apt install ./snowremote-linux-*.deb` 或 `sudo dnf install ./snowremote-linux-*.rpm`）。支援 X11；Wayland 下請在已登入的桌面工作階段內啟動被控端，GNOME 與 KDE Plasma 透過系統遠端桌面入口授權分享，Sway 需安裝 `grim` 與 `wtype`，詳見 [Wayland 說明](./docs/wayland.md)。
+- **iOS 側載**：不使用 TestFlight 時，下載 [IPA 安裝包](https://github.com/SuInk/snowremote/releases/latest/download/snowremote.ipa) 後可用 [AltStore](https://altstore.io/)、[SideStore](https://sidestore.io/) 或 [Sideloadly](https://sideloadly.io/) 自簽安裝。
 
 ## 支援的平台
 

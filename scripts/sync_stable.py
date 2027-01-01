@@ -36,13 +36,26 @@ def digest(path):
 
 def packages(v):
     for arch in ARCHES:
-        yield "darwin", arch, f"snowremote-{v}-{arch}.dmg"
-        yield "windows", arch, f"snowremote-setup-{v}-{arch}.exe"
-        yield "linux", arch, f"snowremote_{v}_{arch}.deb"
+        yield "darwin", arch, f"snowremote-{v}-{arch}.dmg", f"snowremote-macos-{arch}.dmg"
+        yield "windows", arch, f"snowremote-setup-{v}-{arch}.exe", f"snowremote-windows-{arch}.exe"
+        yield "linux", arch, f"snowremote_{v}_{arch}.deb", f"snowremote-linux-{arch}.deb"
         rpm = "x86_64" if arch == "amd64" else "aarch64"
-        yield "linux", arch, f"snowremote-{v}-1.{rpm}.rpm"
-        yield "android", arch, "snowremote.apk"
-    yield "ios", "arm64", "snowremote.ipa"
+        yield "linux", arch, f"snowremote-{v}-1.{rpm}.rpm", f"snowremote-linux-{rpm}.rpm"
+        yield "android", arch, "snowremote.apk", "snowremote.apk"
+    yield "ios", "arm64", "snowremote.ipa", "snowremote.ipa"
+
+
+def expected_assets(v):
+    return {dst for _, _, _, dst in packages(v)} | {"latest.json"}
+
+
+def needs_sync(source_tag, dest_release):
+    cmp = version(source_tag)
+    cur = version(dest_release["tag_name"])
+    if cmp != cur:
+        return cmp > cur
+    names = {a["name"] for a in dest_release.get("assets") or []}
+    return names != expected_assets(source_tag[1:])
 
 
 def verify_assets(directory, assets):
@@ -112,13 +125,15 @@ def prepare(directory, release, key):
                 stage_archive(delta, delta["url"].rsplit("/", 1)[-1])
             descriptors[f"{system}-{arch}"] = m
 
+    sources = {dst: src for _, _, src, dst in packages(v)}
     assets = []
-    for n in sorted({n for _, _, n in packages(v)}):
-        os.link(directory / n, stable / n)
-        assets.append({"name": n, "url": f"{download}/{n}", "size": (stable / n).stat().st_size,
-                       "sha256": files[n]})
-    rules = [{"os": system, "arch": arch, "asset": n, "format": n.rsplit(".", 1)[1],
-              "sha256": files[n]} for system, arch, n in packages(v)]
+    for dst in sorted(sources):
+        src = sources[dst]
+        os.link(directory / src, stable / dst)
+        assets.append({"name": dst, "url": f"{download}/{dst}", "size": (stable / dst).stat().st_size,
+                       "sha256": files[src]})
+    rules = [{"os": system, "arch": arch, "asset": dst, "format": dst.rsplit(".", 1)[1],
+              "sha256": files[src]} for system, arch, src, dst in packages(v)]
     item = dict(tag=tag, name=f"SnowRemote {tag}", date=release["published_at"],
                 notes=release["body"] or "", prerelease=False, url=f"{base}/tag/{tag}",
                 checksum_available=True, checksum_url=f"{download}/latest.json",
@@ -170,7 +185,52 @@ def publish_updates(directory):
             raise ValueError("Incomplete desktop update upload")
 
 
+def verify_replaceable(raw_dir, v, assets):
+    allowed = {}
+    for _, _, src, dst in packages(v):
+        h = "sha256:" + digest(raw_dir / src)
+        allowed[src] = h
+        allowed[dst] = h
+    for a in assets:
+        name = a["name"]
+        if name == "latest.json":
+            continue
+        if allowed.get(name) != a.get("digest"):
+            raise ValueError(f"Refusing to modify unexpected asset on published release: {name}")
+
+
+def refresh_current(directory, release, dest):
+    publish_updates(directory / "updates")
+    stable = directory / "stable"
+    tag = release["tag_name"]
+    title = f"SnowRemote {tag}"
+    if dest.get("draft") or dest.get("prerelease") or dest.get("tag_name") != tag or dest.get("name") != title:
+        raise ValueError("Refusing to refresh a non-matching release")
+    endpoint = f"repos/{DEST}/releases/{dest['id']}"
+    current = json.loads(gh("api", endpoint))["assets"]
+    verify_replaceable(directory, tag[1:], current)
+    args = ["--repo", DEST]
+    uploaded = {a["name"]: a["digest"] for a in current}
+    binaries = [str(p) for p in sorted(stable.iterdir()) if p.name != "latest.json" and p.name not in uploaded]
+    if binaries:
+        gh("release", "upload", tag, *args, *binaries)
+    after_bins = {a["name"]: a["digest"] for a in json.loads(gh("api", endpoint))["assets"]}
+    for p in sorted(stable.iterdir()):
+        if p.name != "latest.json" and after_bins.get(p.name) != "sha256:" + digest(p):
+            raise ValueError(f"Failed to verify uploaded asset: {p.name}")
+    gh("release", "upload", tag, *args, "--clobber", str(stable / "latest.json"))
+    keep = {p.name for p in stable.iterdir()}
+    for name in sorted(set(after_bins) - keep):
+        gh("release", "delete-asset", tag, name, "--yes", *args)
+    verify_assets(stable, json.loads(gh("api", endpoint))["assets"])
+    print(dest.get("html_url") or f"https://github.com/{DEST}/releases/tag/{tag}")
+
+
 def publish(directory, release):
+    dest = latest(DEST)
+    if version(release["tag_name"]) == version(dest["tag_name"]):
+        refresh_current(directory, release, dest)
+        return
     publish_updates(directory / "updates")
     directory = directory / "stable"
     tag = release["tag_name"]
@@ -206,7 +266,8 @@ def main():
     args = parser.parse_args()
     release = latest(SOURCE)
     tag = release["tag_name"]
-    if version(tag) <= version(latest(DEST)["tag_name"]):
+    dest = latest(DEST)
+    if not needs_sync(tag, dest):
         print("Already current")
         return
     with tempfile.TemporaryDirectory() as tmp:
