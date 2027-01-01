@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // A computer's ID is the first 64 bits of its key's hash. That is enough to tell computers apart, but
@@ -11,6 +12,7 @@ import (
 // for those on its device chain, so an ID made to match isn't enough to pass for one.
 
 const hostKeysFile = "host_keys.json"
+const pinnedNamesFile = "host_names.json"
 
 func (s *Store) loadHostKeysLocked() {
 	if s.hostKeys != nil {
@@ -24,6 +26,13 @@ func (s *Store) loadHostKeysLocked() {
 		_ = json.Unmarshal(raw, &s.hostKeys)
 		if s.hostKeys == nil {
 			s.hostKeys = map[string]string{}
+		}
+	}
+	// Names are display-only. A cache entry cannot introduce a pin.
+	if raw, err := os.ReadFile(filepath.Join(s.dir, pinnedNamesFile)); err == nil {
+		var names map[string]string
+		if json.Unmarshal(raw, &names) == nil {
+			s.pinnedNames = names
 		}
 	}
 	// The UI store does not own account access. Recover labels only, without
@@ -67,17 +76,35 @@ func (s *Store) KnownHostKey(hostID string) (string, bool) {
 
 // PinHostKey remembers the key of a computer connected to.
 func (s *Store) PinHostKey(hostID, pubKeyB64 string) {
+	s.PinAuthenticatedHost(hostID, pubKeyB64, "")
+}
+
+// PinAuthenticatedHost records the name from a successful handshake, never a
+// discovery packet. An existing pin can acquire a name on its next connection.
+func (s *Store) PinAuthenticatedHost(hostID, pubKeyB64, hostname string) {
 	if hostID == "" || pubKeyB64 == "" {
 		return
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.loadHostKeysLocked()
-	if _, ok := s.hostKeys[hostID]; ok {
+	if key, ok := s.hostKeys[hostID]; ok {
+		if key != pubKeyB64 {
+			return
+		}
+	} else {
+		s.hostKeys[hostID] = pubKeyB64
+		_ = s.saveHostMapLocked(hostKeysFile, s.hostKeys)
+	}
+	name := strings.Join(strings.Fields(hostname), " ")
+	if name == "" || name == hostID || len(name) > 256 || s.pinnedNames[pubKeyB64] == name {
 		return
 	}
-	s.hostKeys[hostID] = pubKeyB64
-	_ = s.saveHostKeysLocked()
+	if s.pinnedNames == nil {
+		s.pinnedNames = make(map[string]string)
+	}
+	s.pinnedNames[pubKeyB64] = name
+	_ = s.saveHostMapLocked(pinnedNamesFile, s.pinnedNames)
 }
 
 // ForgetHost removes only the local outgoing identity and unlock credential.
@@ -95,24 +122,28 @@ func (s *Store) ForgetHost(id string) error {
 	}
 	if key, ok := s.hostKeys[id]; ok {
 		delete(s.hostKeys, id)
-		if err := s.saveHostKeysLocked(); err != nil {
+		if err := s.saveHostMapLocked(hostKeysFile, s.hostKeys); err != nil {
 			s.hostKeys[id] = key
 			return err
+		}
+		if _, ok := s.pinnedNames[key]; ok {
+			delete(s.pinnedNames, key)
+			_ = s.saveHostMapLocked(pinnedNamesFile, s.pinnedNames)
 		}
 	}
 	delete(s.hostNames, id)
 	return nil
 }
 
-func (s *Store) saveHostKeysLocked() error {
+func (s *Store) saveHostMapLocked(file string, values map[string]string) error {
 	if s.dir == "" {
 		return nil
 	}
-	raw, err := json.Marshal(s.hostKeys)
+	raw, err := json.Marshal(values)
 	if err != nil {
 		return err
 	}
-	path := filepath.Join(s.dir, hostKeysFile)
+	path := filepath.Join(s.dir, file)
 	if err := os.WriteFile(path+".tmp", raw, 0o600); err != nil {
 		return err
 	}
@@ -120,7 +151,7 @@ func (s *Store) saveHostKeysLocked() error {
 }
 
 // PinnedHosts lists previously connected computers by ID, with a name when
-// known from pairing or the account. Never use a discovery beacon as a label.
+// known from a connection, pairing or the account. Never use a discovery beacon as a label.
 func (s *Store) PinnedHosts() map[string]string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -132,6 +163,9 @@ func (s *Store) PinnedHosts() map[string]string {
 			continue
 		}
 		out[id] = s.hostNames[id]
+		if out[id] == "" {
+			out[id] = s.pinnedNames[key]
+		}
 		if p := s.peers[id]; p.PublicKey == key && p.DeviceName != "" {
 			out[id] = p.DeviceName
 		}

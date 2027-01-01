@@ -58,52 +58,52 @@ func (a *App) saveMCPAccess(next terminalmcp.Access) {
 
 type mcpChoice struct {
 	id, name, detail, tooltip string
-	checked                   bool
+	checked, unverified       bool
+	device                    sideDevice
 }
 
 func (a *App) mcpChoices(access terminalmcp.Access) (devices, servers []mcpChoice) {
-	// Discovery can describe a host, but cannot make it eligible for MCP.
+	// Use the same rows and order as 设备互联. Discovery alone never grants
+	// eligibility, and a renamed computer keeps its own ID and permissions.
 	pinned := a.authStore.PinnedHosts()
-	online := map[string]sideComputer{}
-	for _, d := range a.sidebarComputers() {
-		online[d.id] = d
-	}
-	for id, name := range pinned {
-		d, found := online[id]
-		status := tr("离线")
-		if found {
-			status = tr("在线")
+	sections := a.computerSections()
+	add := func(row sideDevice) {
+		id := orderID(row)
+		saved, ok := pinned[id]
+		if !ok {
+			return
+		}
+		delete(pinned, id)
+		name := strings.TrimSpace(row.name)
+		if name == "" || name == id || name == tr("未命名设备") {
+			name = saved
 		}
 		tip := tr("设备 ID") + " " + id
-		if name == "" {
+		unverified := false
+		if name == "" || name == id {
 			name = tr("未命名设备")
-			if reported := firstNonEmpty(d.name, a.heardNames[id]); reported != "" && reported != id {
-				tip += "\n" + fmt.Sprintf(tr("未验证名称：%s"), reported)
-			}
+		} else if name != saved {
+			unverified = true
+			tip += "\n" + fmt.Sprintf(tr("未验证名称：%s"), name)
 		}
-		if group := a.groupOf(id); group != "" {
-			name += " · " + group
-		}
-		devices = append(devices, mcpChoice{id: id, name: name, detail: status, tooltip: tip, checked: slices.Contains(access.Devices, id)})
+		devices = append(devices, mcpChoice{
+			id: id, name: name, device: row, tooltip: tip, unverified: unverified,
+			checked: slices.Contains(access.Devices, id),
+		})
 	}
-	slices.SortFunc(devices, func(x, y mcpChoice) int {
-		if x.name != y.name {
-			return strings.Compare(x.name, y.name)
+	// The overview puts the ungrouped section first.
+	last := len(sections) - 1
+	for _, row := range sections[last].rows {
+		add(row)
+	}
+	for _, section := range sections[:last] {
+		for _, row := range section.rows {
+			add(row)
 		}
-		return strings.Compare(x.id, y.id)
-	})
-	// Keep identical names distinguishable without showing a raw ID.
-	for i := 0; i < len(devices); {
-		j := i + 1
-		for j < len(devices) && devices[j].name == devices[i].name {
-			j++
-		}
-		if j-i > 1 {
-			for k := i; k < j; k++ {
-				devices[k].name += fmt.Sprintf(" (%d)", k-i+1)
-			}
-		}
-		i = j
+	}
+	// Keep access revocable even if a saved computer has no current row.
+	for _, id := range slices.Sorted(maps.Keys(pinned)) {
+		add(sideDevice{kind: devOffline, name: pinned[id], offline: groupDevice{DeviceID: id}})
 	}
 	for _, h := range a.sshHosts() {
 		if h.Proto() == sshconn.KindSSH {
@@ -180,6 +180,7 @@ func (a *App) renderMCPPreferences(c *ui.Context) {
 		ui.Text(c, note).FontSize(12).TextColor(c.Theme().TextMuted)
 	})
 	p.renderLog(c, a.configDir, devices, servers)
+	prefsRows(c, a.websiteRow, a.githubRepoRow)
 }
 
 func (a *App) mcpChoiceGroup(c *ui.Context, title, empty string, choices []mcpChoice, ssh bool) {
@@ -190,27 +191,66 @@ func (a *App) mcpChoiceGroup(c *ui.Context, title, empty string, choices []mcpCh
 				return
 			}
 			for i, item := range choices {
+				if !ssh {
+					if i > 0 {
+						ui.Box(c).FillWidth().Padding(0, 0, 0, 56).Children(func() {
+							ui.Box(c).FillWidth().Height(0.5).Background(c.Theme().Text.Alpha(0.08))
+						})
+					}
+					a.mcpComputerRow(c, item)
+					continue
+				}
 				if i > 0 {
 					macRowDivider(c)
 				}
 				ui.Row(c).FillWidth().MinHeight(42).Padding(8, 16).Gap(12).AlignItems(ui.Center).Children(func() {
 					checked := item.checked
-					key := "mcp-device-"
-					if ssh {
-						key = "mcp-ssh-"
-					}
-					box := ui.Checkbox(c.Key(key+item.id), &checked, item.name).Grow(1).MinWidth(0)
-					if !ssh {
-						box.Tooltip(item.tooltip)
-					}
+					box := ui.Checkbox(c.Key("mcp-ssh-"+item.id), &checked, item.name).Grow(1).MinWidth(0)
 					if box.Changed() {
-						a.setMCPChoice(item, ssh, checked)
+						a.setMCPChoice(item, true, checked)
 					}
 					ui.Text(c, item.detail).FontSize(12).TextColor(c.Theme().TextMuted).SingleLine().TruncateMiddle().MinWidth(0)
 				})
 			}
 		})
 	})
+}
+
+func (a *App) mcpComputerRow(c *ui.Context, item mcpChoice) {
+	t := c.Theme()
+	sub, dot := a.deviceRowMeta(c, item.device)
+	label := item.name
+	group := a.groupOf(item.id)
+	if group != "" {
+		label += " · " + group
+	}
+	checked := item.checked
+	row := ui.CheckboxBase(c.Key("mcp-device-"+item.id), &checked).FillWidth().MinHeight(54).
+		Padding(8, 16, 8, 14).Gap(12).AlignItems(ui.Center).Label(label).Tooltip(item.tooltip)
+	if row.Hovered() {
+		row.Background(t.Text.Alpha(0.04))
+	}
+	row.Children(func() {
+		deviceTile(c, item.device, 32)
+		deviceNameLines(c, item.name, sub, dot)
+		if group != "" {
+			ui.Text(c, group).FontSize(12).TextColor(t.TextMuted).SingleLine().MaxWidth(100).MinWidth(0)
+		}
+		if item.unverified {
+			ui.Text(c, tr("名称未验证")).FontSize(11).TextColor(t.Warning).SingleLine().Shrink(0)
+		}
+		box := ui.Box(c).Size(16, 16).Radius(4).Center().Shrink(0)
+		if checked {
+			box.Background(macAccent(t)).Children(func() {
+				sf(c, "checkmark", svgCheck, 11).Color(ui.RGB(255, 255, 255))
+			})
+		} else {
+			box.Border(1, t.Text.Alpha(0.35))
+		}
+	})
+	if row.Changed() {
+		a.setMCPChoice(item, false, checked)
+	}
 }
 
 func (a *App) setMCPChoice(item mcpChoice, ssh, checked bool) {
@@ -273,7 +313,11 @@ func (p *mcpPreferences) renderLog(c *ui.Context, dir string, devices, servers [
 			}
 			names := map[string]string{}
 			for _, d := range devices {
-				names[terminalmcp.TargetTag("host:"+d.id)] = d.name
+				name := d.name
+				if d.unverified {
+					name = fmt.Sprintf(tr("未验证名称：%s"), name)
+				}
+				names[terminalmcp.TargetTag("host:"+d.id)] = name
 			}
 			for _, h := range servers {
 				names[terminalmcp.TargetTag("ssh:"+h.id)] = "SSH · " + h.name

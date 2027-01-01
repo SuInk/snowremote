@@ -57,9 +57,10 @@ type Store struct {
 	accountPeers map[string]string
 	groupHosts   map[string]string
 
-	pqPins    map[string]bool   // see pq_pins.go; loaded on first use
-	hostNames map[string]string // display-only fallback for matching local pins
-	hostKeys  map[string]string // whole keys of computers connected to, by ID (host_keys.go)
+	pqPins      map[string]bool   // see pq_pins.go; loaded on first use
+	hostNames   map[string]string // display-only fallback for matching local pins
+	pinnedNames map[string]string // authenticated hostnames by full pinned key
+	hostKeys    map[string]string // whole keys of computers connected to, by ID (host_keys.go)
 
 	// The account's device chain (account_chain.go), loaded on first use.
 	chainLoaded bool
