@@ -60,7 +60,7 @@ SnowRemote 是一款跨平台遠端桌面與終端工具。只看單一應用視
 | --- | --- | --- |
 | **macOS** | [**Apple Silicon (`.dmg`)**](https://snowremote.com/download/mac) · [**Intel (`.dmg`)**](https://snowremote.com/download/mac-intel) | macOS 13.0+；拖入 `Applications` 即可 |
 | **Windows** | [**64 位元 x64 (`setup.exe`)**](https://snowremote.com/download/windows-x64) · [**ARM64 (`setup.exe`)**](https://snowremote.com/download/windows-arm64) | Windows 10 / 11；雙擊安裝，自動設定開機啟動與防火牆提示 |
-| **Linux 桌面版** | [**x64 `.deb`**](https://snowremote.com/download/linux-amd64) · [**ARM64 `.deb`**](https://snowremote.com/download/linux-arm64) · [**x64 `.rpm`**](https://snowremote.com/download/linux-amd64-rpm) · [**ARM64 `.rpm`**](https://snowremote.com/download/linux-arm64-rpm) | Ubuntu / Debian / Fedora 等（畫面與鍵鼠需 X11 工作階段） |
+| **Linux 桌面版** | [**x64 `.deb`**](https://snowremote.com/download/linux-amd64) · [**ARM64 `.deb`**](https://snowremote.com/download/linux-arm64) · [**x64 `.rpm`**](https://snowremote.com/download/linux-amd64-rpm) · [**ARM64 `.rpm`**](https://snowremote.com/download/linux-arm64-rpm) | Ubuntu / Debian / Fedora 等（X11 或相容的 Wayland 工作階段） |
 | **Android** | [**正式簽章 `.apk`**](https://snowremote.com/download/android) | Android 8.0+；套件名稱與簽章一致時可直接覆蓋升級 |
 | **iPhone / iPad** | [**TestFlight**](https://snowremote.com/download/ios) · [側載版 `.ipa`](https://snowremote.com/download/ios-ipa) | iOS / iPadOS 18.0+；見下方側載說明 |
 
@@ -89,7 +89,7 @@ SnowRemote 是一款跨平台遠端桌面與終端工具。只看單一應用視
   # 或免 root 一鍵安裝至目前使用者目錄 (~/.local/snowremote.app)
   curl -fsSL https://dl.snowremote.com/anyremote/latest/install.sh | sh
   ```
-  *註：Linux 遠端畫面與鍵鼠擷取目前支援 **X11（Xorg）** 工作階段；Wayland 工作階段下仍可正常使用持久化終端與檔案互傳。*
+  *Linux 支援 **X11（Xorg）**。Wayland 全螢幕控制已在 Sway 上驗證，請安裝 `grim` 和 `wtype` 並在桌面工作階段內啟動被控端。合成器須支援螢幕擷取、虛擬指標和虛擬鍵盤。預設 WSLg 缺少這些協定。終端與檔案傳輸仍可使用。*
 - **iPhone / iPad（`.ipa` 側載）**：下載 [`.ipa`](https://snowremote.com/download/ios-ipa) 後，可用 [AltStore](https://altstore.io/)、[SideStore](https://sidestore.io/) 或 [Sideloadly](https://sideloadly.io/)（免費 Apple ID 即可自簽安裝）安裝；若有安裝 Xcode 的 Mac，也可插線在專案根目錄執行 `make install-iphone` 直接編譯安裝。
 
 ## 支援的平台
@@ -98,7 +98,7 @@ SnowRemote 是一款跨平台遠端桌面與終端工具。只看單一應用視
 | --- | --- | --- |
 | macOS | 控制端與被控端 | Apple Silicon / Intel，`.dmg` |
 | Windows | 控制端與被控端 | x64 / ARM64，`setup.exe` |
-| Linux | 控制端與被控端 | x64 / ARM64，`.deb`、`.rpm`（圖形控制需 X11） |
+| Linux | 控制端與被控端 | x64 / ARM64，`.deb`、`.rpm`（圖形控制可用 X11 或相容的 Wayland 工作階段） |
 | iPhone / iPad | 控制端 | [TestFlight](https://snowremote.com/download/ios) · [SwiftUI 原始碼](./ios/) |
 | Android | 控制端 | [APK](https://snowremote.com/download/android) · [Compose 原始碼](./android/) |
 

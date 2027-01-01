@@ -61,7 +61,7 @@ Claude Code 或 Codex 等你确认时，拿出手机就能继续。
 | --- | --- | --- |
 | **macOS** | [**Apple Silicon (`.dmg`)**](https://snowremote.com/download/mac) · [**Intel (`.dmg`)**](https://snowremote.com/download/mac-intel) | macOS 13.0+；拖入 `Applications` 即可 |
 | **Windows** | [**64 位 x64 (`setup.exe`)**](https://snowremote.com/download/windows-x64) · [**ARM64 (`setup.exe`)**](https://snowremote.com/download/windows-arm64) | Windows 10 / 11；双击安装，自动配置自启与防火墙提示 |
-| **Linux 桌面版** | [**x64 `.deb`**](https://snowremote.com/download/linux-amd64) · [**ARM64 `.deb`**](https://snowremote.com/download/linux-arm64) · [**x64 `.rpm`**](https://snowremote.com/download/linux-amd64-rpm) · [**ARM64 `.rpm`**](https://snowremote.com/download/linux-arm64-rpm) | Ubuntu / Debian / Fedora 等（画面与键鼠需 X11 会话） |
+| **Linux 桌面版** | [**x64 `.deb`**](https://snowremote.com/download/linux-amd64) · [**ARM64 `.deb`**](https://snowremote.com/download/linux-arm64) · [**x64 `.rpm`**](https://snowremote.com/download/linux-amd64-rpm) · [**ARM64 `.rpm`**](https://snowremote.com/download/linux-arm64-rpm) | Ubuntu / Debian / Fedora 等（X11 或兼容的 Wayland 会话） |
 | **Android** | [**正式签名 `.apk`**](https://snowremote.com/download/android) | Android 8.0+；包名及签名一致时可覆盖升级 |
 | **iPhone / iPad** | [**TestFlight**](https://snowremote.com/download/ios) · [侧载版 `.ipa`](https://snowremote.com/download/ios-ipa) | iOS / iPadOS 18.0+；见下方侧载说明 |
 
@@ -90,7 +90,7 @@ Claude Code 或 Codex 等你确认时，拿出手机就能继续。
   # 或免 root 一键安装到当前用户目录 (~/.local/snowremote.app)
   curl -fsSL https://dl.snowremote.com/anyremote/latest/install.sh | sh
   ```
-  *注：Linux 远程画面与键鼠采集目前支持 **X11（Xorg）** 会话；Wayland 会话下可正常使用持久化终端与文件互传。*
+  *Linux 支持 **X11（Xorg）**。原生 Wayland 整屏控制已在 Sway 上验证，请安装 `grim` 和 `wtype`，在桌面会话内启动被控端。合成器需支持屏幕采集、虚拟指针和虚拟键盘。WSLg 默认桌面不支持这套协议。终端与文件传输仍可用。*
 - **iPhone / iPad（`.ipa` 侧载）**：下载 [`.ipa`](https://snowremote.com/download/ios-ipa) 后，可用 [AltStore](https://altstore.io/)、[SideStore](https://sidestore.io/) 或 [Sideloadly](https://sideloadly.io/)（免费 Apple ID 即可自签安装）安装；若手头有装了 Xcode 的 Mac，也可插线在仓库根目录执行 `make install-iphone` 直接编译装机。
 
 ## 支持的平台
@@ -99,7 +99,7 @@ Claude Code 或 Codex 等你确认时，拿出手机就能继续。
 | --- | --- | --- |
 | macOS | 控制端和被控端 | Apple Silicon / Intel，`.dmg` |
 | Windows | 控制端和被控端 | x64 / ARM64，`setup.exe` |
-| Linux | 控制端和被控端 | x64 / ARM64，`.deb`、`.rpm`（图形控制需要 X11） |
+| Linux | 控制端和被控端 | x64 / ARM64，`.deb`、`.rpm`（图形控制可用 X11 或兼容的 Wayland 会话） |
 | iPhone / iPad | 控制端 | [TestFlight](https://snowremote.com/download/ios) · [SwiftUI 源码](./ios/) |
 | Android | 控制端 | [APK](https://snowremote.com/download/android) · [Compose 源码](./android/) |
 

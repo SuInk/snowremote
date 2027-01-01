@@ -183,7 +183,7 @@ func TestX11NoGUIReason(t *testing.T) {
 	if r := x11NoGUIReason(":0", "wayland-0"); r != "" {
 		t.Fatalf("XWayland has X11: %q", r)
 	}
-	if r := x11NoGUIReason("", "wayland-0"); !strings.Contains(r, "Wayland 暂不支持") {
+	if r := x11NoGUIReason("", "wayland-0"); !strings.Contains(r, "Wayland 屏幕采集不可用") {
 		t.Fatalf("Wayland: %q", r)
 	}
 	if r := x11NoGUIReason("", ""); !strings.Contains(r, "DISPLAY") {

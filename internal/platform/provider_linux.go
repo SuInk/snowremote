@@ -4,8 +4,8 @@ package platform
 
 // The Linux host's screen: X11, spoken in pure Go (github.com/jezek/xgb), so the host still builds
 // with CGO_ENABLED=0. Windows come from EWMH (_NET_CLIENT_LIST), pictures from MIT-SHM (else
-// GetImage) as JPEG, input from XTEST, the clipboard from CLIPBOARD. A Wayland session (no
-// $DISPLAY) has no screen here yet: the terminal still works, and every screen call says why.
+// GetImage) as JPEG, input from XTEST, the clipboard from CLIPBOARD. Try native Wayland capture
+// first on mixed desktops since XWayland cannot see native windows.
 
 import (
 	"errors"
@@ -72,13 +72,13 @@ func NewProvider() (Provider, error) {
 	p := &linuxProvider{display: os.Getenv("DISPLAY")}
 	wayland := os.Getenv("WAYLAND_DISPLAY")
 	p.reason = x11NoGUIReason(p.display, wayland)
+	if wl := probeWaylandSession(wayland); wl != nil {
+		p.wl = wl
+		p.reason = ""
+		log.Printf("Linux 图形: 已启用原生 Wayland 模式（%s，截图=%s，键鼠=%v）", wayland, wl.captureTool, wl.hasInput())
+		return p, nil
+	}
 	if p.reason != "" {
-		if wl := probeWaylandSession(wayland); wl != nil {
-			p.wl = wl
-			p.reason = ""
-			log.Printf("Linux 图形: 已启用原生 Wayland 模式（%s，截图=%s，键鼠=%v）", wayland, wl.captureTool, wl.hasInput())
-			return p, nil
-		}
 		log.Printf("Linux 图形: %s", p.reason)
 		return p, nil
 	}
@@ -97,6 +97,9 @@ func NewProvider() (Provider, error) {
 // session is the live X connection, made (again) when there is none: the host may start before
 // the X server, and outlive one.
 func (p *linuxProvider) session() (*x11Session, error) {
+	if p.wl != nil {
+		return nil, errors.New("Wayland 整屏模式不支持 X11 窗口操作")
+	}
 	if p.reason != "" {
 		return nil, errors.New(p.reason)
 	}
@@ -152,6 +155,11 @@ func (p *linuxProvider) UnlockScreen(password string, verifyOnly bool) (bool, er
 func (p *linuxProvider) SetPreventSleep(enable bool) error { return p.setInhibitSleep(enable) }
 
 func (p *linuxProvider) Close() error {
+	p.inputMu.Lock()
+	if p.wl != nil && p.wl.pointer != nil {
+		p.wl.pointer.Close()
+	}
+	p.inputMu.Unlock()
 	p.SetPrivacyCurtain(false)
 	p.restoreDisplayFit()
 	p.CloseMicrophone()
@@ -184,10 +192,16 @@ func (p *linuxProvider) ListDisplays() ([]protocol.DisplayInfo, error) {
 	if err != nil {
 		return nil, nil
 	}
+	if x.xwayland {
+		return nil, nil
+	}
 	return x.listDisplays(p.display), nil
 }
 
 func (p *linuxProvider) FocusWindow(windowID uint32) error {
+	if p.wl != nil && windowID == waylandDisplayID {
+		return nil
+	}
 	x, err := p.session()
 	if err != nil {
 		return err
@@ -233,6 +247,7 @@ type x11Session struct {
 	lay    pixelLayout
 
 	hasShm, hasXTest, hasXFixes, hasRandR bool
+	xwayland                              bool
 
 	atomMu sync.Mutex
 	atoms  map[string]xproto.Atom
@@ -286,6 +301,10 @@ func openX11(display string) (*x11Session, error) {
 		atoms:  map[string]xproto.Atom{},
 		minKC:  setup.MinKeycode,
 		maxKC:  setup.MaxKeycode,
+	}
+	// A rootless XWayland root can have real monitor dimensions but blank pixels.
+	if ext, err := xproto.QueryExtension(c, 8, "XWAYLAND").Reply(); err == nil && ext != nil {
+		s.xwayland = ext.Present
 	}
 	if xtest.Init(c) == nil {
 		s.hasXTest = true
@@ -438,6 +457,9 @@ func (s *x11Session) windowRect(w xproto.Window) (x, y, width, height int, err e
 // targetRect is what a window ID stands for on the screen: a window, or the chosen monitor/screen.
 func (s *x11Session) targetRect(id uint32) (x, y, w, h int, err error) {
 	if id == 0 || protocol.IsDisplayStream(id) {
+		if s.xwayland {
+			return 0, 0, 0, 0, errors.New("XWayland 只能控制单个 X11 窗口，当前合成器不支持整屏采集")
+		}
 		dx, dy, dw, dh := s.displayRect(id)
 		return dx, dy, dw, dh, nil
 	}

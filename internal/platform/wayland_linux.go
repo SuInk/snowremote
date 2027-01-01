@@ -14,6 +14,7 @@ import (
 	"math"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -27,9 +28,11 @@ import (
 
 const waylandDisplayID = protocol.DisplayStreamFlag | 1
 
-// waylandSession provides pure-Wayland desktop streaming, clipboard, and input when $DISPLAY is unset
+// waylandSession provides pure-Wayland desktop streaming, clipboard, and input when capture works
 // and standard Wayland desktop tools (grim / spectacle / gnome-screenshot, wl-clipboard, ydotool/wtype) exist.
 type waylandSession struct {
+	pointer     *wlPointer
+	grimPNG     bool
 	name        string
 	captureTool string // "grim", "spectacle", "gnome-screenshot"
 	wlCopy      string
@@ -53,35 +56,37 @@ func probeWaylandSession(waylandDisplay string) *waylandSession {
 	if waylandDisplay == "" {
 		return nil
 	}
-	var capTool string
 	for _, tool := range []string{"grim", "spectacle", "gnome-screenshot"} {
-		if lp, err := exec.LookPath(tool); err == nil && lp != "" {
-			capTool = tool
-			break
+		path, err := exec.LookPath(tool)
+		if err != nil {
+			continue
 		}
+		ws := &waylandSession{name: waylandDisplay, captureTool: path}
+		// Installing grim does not imply compositor support or JPEG support.
+		if _, _, _, _, err = ws.captureJPEG(0, 70, false); err != nil {
+			if tool != "grim" {
+				continue
+			}
+			ws.grimPNG = true
+			if _, _, _, _, err = ws.captureJPEG(0, 70, false); err != nil {
+				continue
+			}
+		}
+		ws.wlCopy, _ = exec.LookPath("wl-copy")
+		ws.wlPaste, _ = exec.LookPath("wl-paste")
+		ws.ydotool, _ = exec.LookPath("ydotool")
+		var keyboard bool
+		ws.pointer, keyboard = openWLPointer(waylandDisplay)
+		if keyboard {
+			ws.wtype, _ = exec.LookPath("wtype")
+		}
+		return ws
 	}
-	if capTool == "" {
-		return nil
-	}
-	ws := &waylandSession{
-		name:        waylandDisplay,
-		captureTool: capTool,
-		width:       1920,
-		height:      1080,
-	}
-	ws.wlCopy, _ = exec.LookPath("wl-copy")
-	ws.wlPaste, _ = exec.LookPath("wl-paste")
-	ws.ydotool, _ = exec.LookPath("ydotool")
-	ws.wtype, _ = exec.LookPath("wtype")
-	// Probe real display dimensions once at startup if possible.
-	if _, w, h, _, err := ws.captureJPEG(1920, 70); err == nil && w > 0 && h > 0 {
-		ws.width, ws.height = w, h
-	}
-	return ws
+	return nil
 }
 
 func (ws *waylandSession) hasInput() bool {
-	return ws.ydotool != "" || ws.wtype != ""
+	return ws.ydotool != "" || (ws.wtype != "" && ws.pointer != nil)
 }
 
 func (ws *waylandSession) dims() (int, int) {
@@ -100,22 +105,32 @@ func (ws *waylandSession) listDisplays() []protocol.DisplayInfo {
 	}}
 }
 
-func (ws *waylandSession) captureJPEG(maxW, quality int) ([]byte, int, int, uint64, error) {
+func (ws *waylandSession) captureJPEG(maxW, quality int, cursor bool) ([]byte, int, int, uint64, error) {
 	if quality <= 0 {
 		quality = 75
 	}
 	quality = min(100, max(1, quality))
 	var raw []byte
 	var isJPEG bool
-	switch ws.captureTool {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	tool := filepath.Base(ws.captureTool)
+	switch tool {
 	case "grim":
-		out, err := exec.Command("grim", "-t", "jpeg", "-q", strconv.Itoa(quality), "-").Output()
+		args := []string{"-t", "jpeg", "-q", strconv.Itoa(quality), "-"}
+		if ws.grimPNG {
+			args = []string{"-t", "png", "-l", "0", "-"}
+		}
+		if cursor {
+			args = append([]string{"-c"}, args...)
+		}
+		out, err := exec.CommandContext(ctx, ws.captureTool, args...).Output()
 		if err != nil {
 			return nil, 0, 0, 0, fmt.Errorf("grim 截图失败: %w", err)
 		}
-		raw, isJPEG = out, true
+		raw, isJPEG = out, !ws.grimPNG
 	default:
-		tmp, err := os.CreateTemp("", "anyremote-wl-*.jpg")
+		tmp, err := os.CreateTemp("", "snowremote-wl-*.jpg")
 		if err != nil {
 			return nil, 0, 0, 0, err
 		}
@@ -123,10 +138,10 @@ func (ws *waylandSession) captureJPEG(maxW, quality int) ([]byte, int, int, uint
 		_ = tmp.Close()
 		defer os.Remove(tmpPath)
 		var cmd *exec.Cmd
-		if ws.captureTool == "spectacle" {
-			cmd = exec.Command("spectacle", "-b", "-n", "-f", "-o", tmpPath)
+		if tool == "spectacle" {
+			cmd = exec.CommandContext(ctx, ws.captureTool, "-b", "-n", "-f", "-o", tmpPath)
 		} else {
-			cmd = exec.Command("gnome-screenshot", "-f", tmpPath)
+			cmd = exec.CommandContext(ctx, ws.captureTool, "-f", tmpPath)
 		}
 		if err := cmd.Run(); err != nil {
 			return nil, 0, 0, 0, fmt.Errorf("%s 截图失败: %w", ws.captureTool, err)
@@ -177,15 +192,23 @@ func (ws *waylandSession) captureJPEG(maxW, quality int) ([]byte, int, int, uint
 }
 
 func (ws *waylandSession) startStream(ctx context.Context, opts StreamOptions, onFrame func(CapturedFrame)) (StreamController, error) {
-	ctrl := &x11StreamCtrl{opts: normalizeX11Stream(opts)}
+	if opts.WindowID != waylandDisplayID {
+		return nil, errors.New("Wayland 只支持整屏串流")
+	}
+	opts = normalizeX11Stream(opts)
+	// Fail the stream request if capture disappeared after the startup probe.
+	data, w, h, sum, err := ws.captureJPEG(opts.MaxWidth, opts.Quality, opts.ShowCursor)
+	if err != nil {
+		return nil, fmt.Errorf("Wayland 无法采集屏幕: %w", err)
+	}
+	ctrl := &x11StreamCtrl{opts: opts}
 	go func() {
 		var seq, lastSum uint64
 		var lastSent time.Time
-		for {
+		start := time.Now()
+		for ctx.Err() == nil {
 			o := ctrl.get()
-			start := time.Now()
-			data, w, h, sum, err := ws.captureJPEG(o.MaxWidth, o.Quality)
-			if err == nil && (sum != lastSum || time.Since(lastSent) >= 2*time.Second) {
+			if err == nil && (ctrl.takeKeyframe() || sum != lastSum || time.Since(lastSent) >= 2*time.Second) {
 				lastSum, lastSent = sum, time.Now()
 				seq++
 				onFrame(CapturedFrame{
@@ -207,6 +230,9 @@ func (ws *waylandSession) startStream(ctx context.Context, opts StreamOptions, o
 				return
 			case <-time.After(max(wait, time.Millisecond)):
 			}
+			start = time.Now()
+			o = ctrl.get()
+			data, w, h, sum, err = ws.captureJPEG(o.MaxWidth, o.Quality, o.ShowCursor)
 		}
 	}()
 	return ctrl, nil
@@ -288,44 +314,38 @@ func (ws *waylandSession) writeClipboardImage(pngData []byte) error {
 }
 
 func (ws *waylandSession) injectInput(ev protocol.InputEvent) error {
-	if !ws.hasInput() {
-		return errors.New("Wayland 键鼠模拟需要安装 ydotool 或 wtype")
-	}
-	w, h := ws.dims()
-	rx, ry := math.Min(1, math.Max(0, ev.RX)), math.Min(1, math.Max(0, ev.RY))
-	px := min(max(0, int(rx*float64(w))), max(0, w-1))
-	py := min(max(0, int(ry*float64(h))), max(0, h-1))
-
 	switch ev.Kind {
-	case protocol.InputMouseMove, protocol.InputMouseDrag:
-		if ws.ydotool != "" {
-			return exec.Command(ws.ydotool, "mousemove", "--absolute", "-x", strconv.Itoa(px), "-y", strconv.Itoa(py)).Run()
+	case protocol.InputMouseMove, protocol.InputMouseDrag, protocol.InputMouseDown, protocol.InputMouseUp, protocol.InputMouseScroll:
+		w, h := ws.dims()
+		px := min(max(0, int(math.Min(1, ev.RX)*float64(w))), w-1)
+		py := min(max(0, int(math.Min(1, ev.RY)*float64(h))), h-1)
+		if ws.pointer != nil {
+			return ws.pointer.send(ev, px, py, w, h)
 		}
-	case protocol.InputMouseDown:
-		if ws.ydotool != "" {
-			_ = exec.Command(ws.ydotool, "mousemove", "--absolute", "-x", strconv.Itoa(px), "-y", strconv.Itoa(py)).Run()
-			btn := "0x40" // left down
-			if ev.Button == 1 {
-				btn = "0x41"
-			} else if ev.Button == 2 {
-				btn = "0x42"
+		if ws.ydotool == "" || ev.Kind == protocol.InputMouseScroll {
+			return errors.New("Wayland 无可用的虚拟指针")
+		}
+		if ev.Kind != protocol.InputMouseUp {
+			if err := exec.Command(ws.ydotool, "mousemove", "--absolute", "-x", strconv.Itoa(px), "-y", strconv.Itoa(py)).Run(); err != nil {
+				return err
 			}
-			return exec.Command(ws.ydotool, "click", btn).Run()
 		}
-	case protocol.InputMouseUp:
-		if ws.ydotool != "" {
-			btn := "0x80" // left up
-			if ev.Button == 1 {
-				btn = "0x81"
-			} else if ev.Button == 2 {
-				btn = "0x82"
+		if ev.Kind == protocol.InputMouseDown || ev.Kind == protocol.InputMouseUp {
+			state := 0x40
+			if ev.Kind == protocol.InputMouseUp {
+				state = 0x80
 			}
-			return exec.Command(ws.ydotool, "click", btn).Run()
+			return exec.Command(ws.ydotool, "click", fmt.Sprintf("0x%x", state+min(2, max(0, ev.Button)))).Run()
 		}
+	case protocol.InputKeyUp:
+		return nil // wtype releases each key itself
 	case protocol.InputIMEText:
+		if ws.wtype == "" && ws.ydotool == "" {
+			return errors.New("Wayland 无可用的虚拟键盘")
+		}
 		if ev.Text != "" {
 			if ws.wtype != "" {
-				if err := exec.Command(ws.wtype, "--", ev.Text).Run(); err != nil {
+				if err := ws.typeKeys("--", ev.Text); err != nil {
 					return err
 				}
 			} else if ws.ydotool != "" {
@@ -334,27 +354,74 @@ func (ws *waylandSession) injectInput(ev protocol.InputEvent) error {
 				}
 			}
 		}
+		if ev.Submit == protocol.SubmitCmdEnter && ws.wtype != "" {
+			return ws.typeKeys("-M", "ctrl", "-k", "Return")
+		}
 		if ev.Submit == protocol.SubmitEnter && ws.wtype != "" {
-			return exec.Command(ws.wtype, "-k", "Return").Run()
+			return ws.typeKeys("-k", "Return")
 		}
 	case protocol.InputKeyShortcut, protocol.InputKeyDown:
-		if ws.wtype != "" && ev.Key != "" {
-			var args []string
-			for _, m := range ev.Modifiers {
-				switch strings.ToLower(m) {
-				case "cmd", "command", "ctrl", "control":
-					args = append(args, "-M", "ctrl")
-				case "shift":
-					args = append(args, "-M", "shift")
-				case "alt", "option":
-					args = append(args, "-M", "alt")
-				case "super", "meta", "win":
-					args = append(args, "-M", "logo")
-				}
-			}
-			args = append(args, "-k", ev.Key)
-			return exec.Command(ws.wtype, args...).Run()
+		if ev.Key == "" {
+			ev.Key = macKeyNames[ev.KeyCode]
 		}
+		if ws.wtype == "" || ev.Key == "" {
+			return errors.New("Wayland 无法发送该按键")
+		}
+
+		var args []string
+		for _, m := range ev.Modifiers {
+			switch strings.ToLower(m) {
+			case "cmd", "command", "ctrl", "control":
+				args = append(args, "-M", "ctrl")
+			case "shift":
+				args = append(args, "-M", "shift")
+			case "alt", "option":
+				args = append(args, "-M", "alt")
+			case "super", "meta", "win":
+				args = append(args, "-M", "logo")
+			}
+		}
+		args = append(args, "-k", waylandKey(ev.Key))
+		return ws.typeKeys(args...)
+	default:
+		return fmt.Errorf("不支持的输入类型 %q", ev.Kind)
 	}
 	return nil
+}
+
+// On a seat without a physical keyboard the GTK client must bind the
+// newly announced keyboard before wtype sends its first key.
+func (ws *waylandSession) typeKeys(args ...string) error {
+	return exec.Command(ws.wtype, append([]string{"-s", "100"}, args...)...).Run()
+}
+func waylandKey(key string) string {
+	switch strings.ToLower(key) {
+	case "enter", "return":
+		return "Return"
+	case "backspace":
+		return "BackSpace"
+	case "escape", "esc":
+		return "Escape"
+	case "tab":
+		return "Tab"
+	case "left", "arrowleft":
+		return "Left"
+	case "right", "arrowright":
+		return "Right"
+	case "up", "arrowup":
+		return "Up"
+	case "down", "arrowdown":
+		return "Down"
+	case "delete", "forwarddelete":
+		return "Delete"
+	case "pageup":
+		return "Page_Up"
+	case "pagedown":
+		return "Page_Down"
+	case "home":
+		return "Home"
+	case "end":
+		return "End"
+	}
+	return key
 }

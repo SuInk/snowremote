@@ -397,7 +397,7 @@ func x11NoGUIReason(display, waylandDisplay string) string {
 		return ""
 	}
 	if waylandDisplay != "" {
-		return "Wayland 暂不支持：这台 Linux 是 Wayland 会话，没有可用的 X11（$DISPLAY 为空），只能用终端。换成 X11 会话（登录界面选 “Xorg”），或设置 DISPLAY 指向一个 X 服务器"
+		return "Wayland 屏幕采集不可用：请确认合成器允许截图且已安装兼容的截图工具（如 Sway 的 grim），或切换至 Xorg。终端和文件传输仍可使用"
 	}
 	return "没有图形界面：$DISPLAY 为空，只能用终端。要看画面，请设置 DISPLAY（和 XAUTHORITY）指向一个 X11 服务器"
 }

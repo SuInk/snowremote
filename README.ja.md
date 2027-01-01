@@ -60,7 +60,7 @@ Claude Code や Codex が承認待ちで止まったときも、スマホから�
 | --- | --- | --- |
 | **macOS** | [**Apple Silicon (`.dmg`)**](https://snowremote.com/download/mac) · [**Intel (`.dmg`)**](https://snowremote.com/download/mac-intel) | macOS 13.0+；`Applications` へドラッグ |
 | **Windows** | [**x64 (`setup.exe`)**](https://snowremote.com/download/windows-x64) · [**ARM64 (`setup.exe`)**](https://snowremote.com/download/windows-arm64) | Windows 10 / 11；自動起動とファイアウォール案内付きインストーラー |
-| **Linux デスクトップ** | [**x64 `.deb`**](https://snowremote.com/download/linux-amd64) · [**ARM64 `.deb`**](https://snowremote.com/download/linux-arm64) · [**x64 `.rpm`**](https://snowremote.com/download/linux-amd64-rpm) · [**ARM64 `.rpm`**](https://snowremote.com/download/linux-arm64-rpm) | Ubuntu / Debian / Fedora など（画面・入力制御は X11 セッションが必要） |
+| **Linux デスクトップ** | [**x64 `.deb`**](https://snowremote.com/download/linux-amd64) · [**ARM64 `.deb`**](https://snowremote.com/download/linux-arm64) · [**x64 `.rpm`**](https://snowremote.com/download/linux-amd64-rpm) · [**ARM64 `.rpm`**](https://snowremote.com/download/linux-arm64-rpm) | Ubuntu / Debian / Fedora など（X11 または対応する Wayland セッション） |
 | **Android** | [**署名済み `.apk`**](https://snowremote.com/download/android) | Android 8.0+；パッケージ名と署名が一致すれば上書き更新可能 |
 | **iPhone / iPad** | [**TestFlight**](https://snowremote.com/download/ios) · [サイドロード `.ipa`](https://snowremote.com/download/ios-ipa) | iOS / iPadOS 18.0+；サイドロード手順は下記参照 |
 
@@ -89,7 +89,7 @@ Claude Code や Codex が承認待ちで止まったときも、スマホから�
   # root 不要で ~/.local/snowremote.app へ導入
   curl -fsSL https://dl.snowremote.com/anyremote/latest/install.sh | sh
   ```
-  *注：Linux のリモート画面・入力制御は現在 **X11（Xorg）** セッション対応です。永続ターミナルとファイル転送は Wayland でも利用できます。*
+  *Linux は **X11（Xorg）** に対応します。Wayland の画面全体の操作は Sway で動作確認済みです。`grim` と `wtype` をインストールし、デスクトップセッション内でホストを起動してください。画面キャプチャ、仮想ポインター、仮想キーボードに対応したコンポジターが必要です。標準の WSLg ではこれらのプロトコルは使えません。端末とファイル転送は利用できます。*
 - **iPhone / iPad（`.ipa` サイドロード）**：[`.ipa`](https://snowremote.com/download/ios-ipa) をダウンロードし、[AltStore](https://altstore.io/)・[SideStore](https://sidestore.io/)・[Sideloadly](https://sideloadly.io/)（無料 Apple ID 対応）でインストールできます。Xcode 入りの Mac があれば、リポジトリ直下で `make install-iphone` でも直接ビルド導入可能です。
 
 ## 対応プラットフォーム
@@ -98,7 +98,7 @@ Claude Code や Codex が承認待ちで止まったときも、スマホから�
 | --- | --- | --- |
 | macOS | 操作側・ホスト側 | Apple Silicon / Intel `.dmg` |
 | Windows | 操作側・ホスト側 | x64 / ARM64 `setup.exe` |
-| Linux | 操作側・ホスト側 | x64 / ARM64 `.deb` / `.rpm`（GUI 操作は X11 が必要） |
+| Linux | 操作側・ホスト側 | x64 / ARM64 `.deb` / `.rpm`（GUI は X11 / 対応する Wayland） |
 | iPhone / iPad | 操作側 | [TestFlight](https://snowremote.com/download/ios) · [SwiftUI ソース](./ios/) |
 | Android | 操作側 | [APK](https://snowremote.com/download/android) · [Compose ソース](./android/) |
 

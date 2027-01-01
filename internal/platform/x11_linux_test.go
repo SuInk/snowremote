@@ -497,6 +497,7 @@ func TestX11VirtualDesktops(t *testing.T) {
 func TestX11NoDisplay(t *testing.T) {
 	t.Setenv("DISPLAY", "")
 	t.Setenv("WAYLAND_DISPLAY", "wayland-0")
+	t.Setenv("PATH", t.TempDir())
 	p, err := NewProvider()
 	if err != nil {
 		t.Fatal(err)
@@ -508,7 +509,7 @@ func TestX11NoDisplay(t *testing.T) {
 		t.Fatal("no windows without X11")
 	}
 	_, err = p.StartWindowStream(context.Background(), StreamOptions{WindowID: 1}, func(CapturedFrame) {})
-	if err == nil || !strings.Contains(err.Error(), "Wayland 暂不支持") {
+	if err == nil || !strings.Contains(err.Error(), "Wayland 屏幕采集不可用") {
 		t.Fatalf("stream error = %v", err)
 	}
 }
