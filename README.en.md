@@ -53,43 +53,21 @@ When Claude Code or Codex pauses for approval, pick up the same session on your 
 
 ## Download & Install
 
-Install SnowRemote on both the **host computer** and your **phone / controller computer** (the desktop app bundles both client and host with background incremental auto-updates; all links below point to the latest official release):
+Install SnowRemote on both the host computer and your controller (phone or another computer). All links below download the latest stable release directly from [GitHub Releases](https://github.com/SuInk/snowremote/releases/latest):
 
-| Platform | Direct Download (Latest) | Requirements & Notes |
+| Platform | Download | Requirements & Notes |
 | --- | --- | --- |
-| **macOS** | [**Apple Silicon (`.dmg`)**](https://snowremote.com/download/mac) · [**Intel (`.dmg`)**](https://snowremote.com/download/mac-intel) | macOS 13.0+; drag to `Applications` |
-| **Windows** | [**x64 (`setup.exe`)**](https://snowremote.com/download/windows-x64) · [**ARM64 (`setup.exe`)**](https://snowremote.com/download/windows-arm64) | Windows 10 / 11; double-click installer with autostart and firewall prompt |
-| **Linux Desktop** | [**x64 `.deb`**](https://snowremote.com/download/linux-amd64) · [**ARM64 `.deb`**](https://snowremote.com/download/linux-arm64) · [**x64 `.rpm`**](https://snowremote.com/download/linux-amd64-rpm) · [**ARM64 `.rpm`**](https://snowremote.com/download/linux-arm64-rpm) | Ubuntu / Debian / Fedora, etc. (X11 or compatible Wayland session) |
-| **Android** | [**Signed `.apk`**](https://snowremote.com/download/android) | Android 8.0+; supports in-place upgrades when package ID & signature match |
-| **iPhone / iPad** | [**TestFlight**](https://snowremote.com/download/ios) · [Sideload `.ipa`](https://snowremote.com/download/ios-ipa) | iOS / iPadOS 18.0+; see sideload notes below |
+| **macOS** | [Apple Silicon](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-macos-arm64.dmg) · [Intel](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-macos-amd64.dmg) | macOS 13.0+; signed and notarized, drag to `Applications` |
+| **Windows** | [x64](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-windows-amd64.exe) · [ARM64](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-windows-arm64.exe) | Windows 10 / 11; run the installer and allow firewall access on first launch |
+| **Linux** | DEB: [x64](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-linux-amd64.deb) · [ARM64](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-linux-arm64.deb)<br>RPM: [x64](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-linux-x86_64.rpm) · [ARM64](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-linux-aarch64.rpm) | Ubuntu, Debian, Fedora, etc. (X11 or Wayland) |
+| **Android** | [APK](https://github.com/SuInk/snowremote/releases/latest/download/snowremote.apk) | Android 8.0+; signed release APK with in-place upgrades |
+| **iPhone / iPad** | [TestFlight](https://snowremote.com/download/ios) · [IPA](https://github.com/SuInk/snowremote/releases/latest/download/snowremote.ipa) | iOS / iPadOS 18.0+; IPA requires sideload signing |
 
-> [!TIP]
-> Find the SHA-256 checksum for each installer in [`latest.json`](https://github.com/SuInk/snowremote/releases/latest/download/latest.json).
+<sub>Desktop builds bundle both controller and host with built-in auto-updates. SHA-256 checksums for all installers are published in [`latest.json`](https://github.com/SuInk/snowremote/releases/latest/download/latest.json).</sub>
 
-### Platform Notes
-
-- **macOS (host setup)**: After dragging to `Applications`, enable **Screen Recording** and **Accessibility** in *System Settings › Privacy & Security* so the Mac can stream its screen and accept remote input.
-  - One-line CLI install to `/Applications`:
-    ```sh
-    curl -fsSL https://dl.snowremote.com/anyremote/latest/install.sh | sh
-    ```
-- **Windows**: Run `setup.exe` (allow firewall access on first launch), or install silently from PowerShell:
-  ```powershell
-  irm https://dl.snowremote.com/anyremote/latest/install.ps1 | iex
-  ```
-- **Linux Desktop**:
-  ```sh
-  # Debian / Ubuntu
-  sudo apt install ./snowremote_*_amd64.deb      # ARM64: ./snowremote_*_arm64.deb
-
-  # Fedora / RHEL / openSUSE
-  sudo dnf install ./snowremote-*.x86_64.rpm     # ARM64: ./snowremote-*.aarch64.rpm
-
-  # Or rootless install to ~/.local/snowremote.app
-  curl -fsSL https://dl.snowremote.com/anyremote/latest/install.sh | sh
-  ```
-  Linux supports **X11 (Xorg)**. On Wayland, start the host inside the logged-in session. Sway needs `grim` and `wtype`. GNOME and KDE Plasma use the desktop portal. KDE can share two displays as one desktop. Allow remote interaction and clipboard access when prompted. See [Wayland requirements and test coverage](docs/wayland.md#english).
-- **iPhone / iPad (`.ipa` sideload)**: Download the [`.ipa`](https://snowremote.com/download/ios-ipa) and install with [AltStore](https://altstore.io/), [SideStore](https://sidestore.io/), or [Sideloadly](https://sideloadly.io/) using a free Apple ID; or plug your iPhone into a Mac with Xcode and run `make install-iphone` from the repo root.
+- **macOS permissions**: To control a Mac remotely, enable **Screen Recording** and **Accessibility** in *System Settings → Privacy & Security* when prompted on first launch.
+- **Linux setup & desktop sessions**: Install the downloaded package via your package manager (`sudo apt install ./snowremote-linux-*.deb` or `sudo dnf install ./snowremote-linux-*.rpm`). Supports X11; on Wayland, start the host inside a logged-in desktop session—GNOME and KDE Plasma share screens via the desktop portal, while Sway requires `grim` and `wtype`. See [Wayland requirements and coverage](./docs/wayland.md#english).
+- **iOS sideloading**: When not using TestFlight, download the [IPA package](https://github.com/SuInk/snowremote/releases/latest/download/snowremote.ipa) and sign it with [AltStore](https://altstore.io/), [SideStore](https://sidestore.io/), or [Sideloadly](https://sideloadly.io/).
 
 ## Supported Platforms
 

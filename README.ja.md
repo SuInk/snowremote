@@ -53,43 +53,21 @@ Claude Code や Codex が承認待ちで止まったときも、スマホから�
 
 ## ダウンロードとインストール
 
-**ホスト PC** と **スマホ / 操作側 PC** に SnowRemote をインストールします（デスクトップ版はクライアント・ホスト一体型でバックグラウンド差分自動更新に対応。以下は最新安定版への直リンクです）：
+ホスト PC と操作側（スマホまたは別の PC）に SnowRemote をインストールします。以下のリンクから [GitHub Releases](https://github.com/SuInk/snowremote/releases/latest) の最新安定版を直接ダウンロードできます：
 
-| プラットフォーム | ダウンロード（最新安定版） | 動作要件・補足 |
+| プラットフォーム | ダウンロード | 動作要件・補足 |
 | --- | --- | --- |
-| **macOS** | [**Apple Silicon (`.dmg`)**](https://snowremote.com/download/mac) · [**Intel (`.dmg`)**](https://snowremote.com/download/mac-intel) | macOS 13.0+；`Applications` へドラッグ |
-| **Windows** | [**x64 (`setup.exe`)**](https://snowremote.com/download/windows-x64) · [**ARM64 (`setup.exe`)**](https://snowremote.com/download/windows-arm64) | Windows 10 / 11；自動起動とファイアウォール案内付きインストーラー |
-| **Linux デスクトップ** | [**x64 `.deb`**](https://snowremote.com/download/linux-amd64) · [**ARM64 `.deb`**](https://snowremote.com/download/linux-arm64) · [**x64 `.rpm`**](https://snowremote.com/download/linux-amd64-rpm) · [**ARM64 `.rpm`**](https://snowremote.com/download/linux-arm64-rpm) | Ubuntu / Debian / Fedora など（X11 または対応する Wayland セッション） |
-| **Android** | [**署名済み `.apk`**](https://snowremote.com/download/android) | Android 8.0+；パッケージ名と署名が一致すれば上書き更新可能 |
-| **iPhone / iPad** | [**TestFlight**](https://snowremote.com/download/ios) · [サイドロード `.ipa`](https://snowremote.com/download/ios-ipa) | iOS / iPadOS 18.0+；サイドロード手順は下記参照 |
+| **macOS** | [Apple Silicon](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-macos-arm64.dmg) · [Intel](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-macos-amd64.dmg) | macOS 13.0+；署名・公証済み、`Applications` へドラッグ |
+| **Windows** | [x64](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-windows-amd64.exe) · [ARM64](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-windows-arm64.exe) | Windows 10 / 11；インストーラーを実行し初回起動時はファイアウォールを許可 |
+| **Linux** | DEB：[x64](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-linux-amd64.deb) · [ARM64](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-linux-arm64.deb)<br>RPM：[x64](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-linux-x86_64.rpm) · [ARM64](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-linux-aarch64.rpm) | Ubuntu・Debian・Fedora など（X11 / Wayland 対応） |
+| **Android** | [APK](https://github.com/SuInk/snowremote/releases/latest/download/snowremote.apk) | Android 8.0+；正式署名版、そのまま上書き更新可能 |
+| **iPhone / iPad** | [TestFlight](https://snowremote.com/download/ios) · [IPA](https://github.com/SuInk/snowremote/releases/latest/download/snowremote.ipa) | iOS / iPadOS 18.0+；IPA はサイドロード署名が必要 |
 
-> [!TIP]
-> 各インストーラーの SHA-256 は次のファイルに記載されています。 [`latest.json`](https://github.com/SuInk/snowremote/releases/latest/download/latest.json)
+<sub>デスクトップ版はクライアント・ホスト一体型でアプリ内自動更新に対応しています。各インストーラーの SHA-256 は [`latest.json`](https://github.com/SuInk/snowremote/releases/latest/download/latest.json) で確認できます。</sub>
 
-### プラットフォーム別のポイント
-
-- **macOS（ホスト設定）**：`.dmg` から「アプリケーション」へコピー後、他の端末から操作する場合は **システム設定 › プライバシーとセキュリティ** で **画面収録** と **アクセシビリティ** を有効にしてください。
-  - ターミナルから `/Applications` へワンライン導入：
-    ```sh
-    curl -fsSL https://dl.snowremote.com/anyremote/latest/install.sh | sh
-    ```
-- **Windows**：`setup.exe` を実行（初回ファイアウォール確認は許可）、または PowerShell からサイレントインストール：
-  ```powershell
-  irm https://dl.snowremote.com/anyremote/latest/install.ps1 | iex
-  ```
-- **Linux デスクトップ**：
-  ```sh
-  # Debian / Ubuntu
-  sudo apt install ./snowremote_*_amd64.deb      # ARM64: ./snowremote_*_arm64.deb
-
-  # Fedora / RHEL / openSUSE
-  sudo dnf install ./snowremote-*.x86_64.rpm     # ARM64: ./snowremote-*.aarch64.rpm
-
-  # root 不要で ~/.local/snowremote.app へ導入
-  curl -fsSL https://dl.snowremote.com/anyremote/latest/install.sh | sh
-  ```
-  Linux は **X11（Xorg）** に対応します。Wayland ではログイン中のデスクトップ内でホストを起動してください。Sway では `grim` と `wtype` が必要です。GNOME と KDE Plasma はデスクトップポータルで画面を共有します。KDE では 2 台の画面を 1 つのデスクトップとして共有できます。画面の指示に従って遠隔操作とクリップボードへのアクセスを許可してください。[Wayland の要件とテスト範囲](docs/wayland.md#english)も参照してください。
-- **iPhone / iPad（`.ipa` サイドロード）**：[`.ipa`](https://snowremote.com/download/ios-ipa) をダウンロードし、[AltStore](https://altstore.io/)・[SideStore](https://sidestore.io/)・[Sideloadly](https://sideloadly.io/)（無料 Apple ID 対応）でインストールできます。Xcode 入りの Mac があれば、リポジトリ直下で `make install-iphone` でも直接ビルド導入可能です。
+- **macOS の権限**：Mac をホストとして遠隔操作する場合は、初回起動時の案内に従って **システム設定 → プライバシーとセキュリティ** で「画面収録」と「アクセシビリティ」を許可してください。
+- **Linux の導入とデスクトップ環境**：ダウンロード後にパッケージマネージャーで導入します（`sudo apt install ./snowremote-linux-*.deb` または `sudo dnf install ./snowremote-linux-*.rpm`）。X11 に対応し、Wayland ではログイン中のデスクトップセッション内でホストを起動します（GNOME / KDE Plasma はデスクトップポータル経由で共有、Sway は `grim` と `wtype` が必要）。詳細は [Wayland の要件とテスト範囲](./docs/wayland.md#english) を参照してください。
+- **iOS サイドロード**：TestFlight を使わない場合は [IPA パッケージ](https://github.com/SuInk/snowremote/releases/latest/download/snowremote.ipa) をダウンロードし、[AltStore](https://altstore.io/)・[SideStore](https://sidestore.io/)・[Sideloadly](https://sideloadly.io/) で署名導入できます。
 
 ## 対応プラットフォーム
 
