@@ -10,6 +10,7 @@ import (
 	"image/jpeg"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"anyremote/internal/protocol"
@@ -69,21 +70,34 @@ func TestPortalOutputSelection(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("PATH", dir)
 	tool := filepath.Join(dir, "kscreen-doctor")
+	left := `{"name":"Virtual-0","enabled":true,"connected":true,"pos":{"x":0,"y":0},"size":{"width":1280,"height":720},"scale":1}`
+	right := `{"name":"Virtual-1","enabled":true,"connected":true,"pos":{"x":1280,"y":0},"size":{"width":1280,"height":720},"scale":1}`
 	for _, tc := range []struct {
-		data string
-		want bool
+		outputs string
+		width   int
+		want    bool
 	}{
-		{`{"outputs":[{"name":"Virtual-0","enabled":true,"connected":true}]}`, true},
-		{`{"outputs":[{"name":"Virtual-0","enabled":true,"connected":true},{"name":"HDMI-1"}]}`, false},
-		{`{"outputs":[{"name":"eDP-1","enabled":true,"connected":true}]}`, false},
-		{`{"outputs":[{"name":"Virtual-0","enabled":false,"connected":true}]}`, false},
-		{"invalid", false},
+		{left, 1280, true},
+		{left + "," + left, 1280, false},
+		{left + "," + right, 2560, true},
+		{left + "," + right, 1280, false},
+		{strings.Replace(left, "Virtual-0", "HDMI-1", 1), 1280, false},
+		{strings.Replace(left, "true", "false", 1), 1280, false},
+		{strings.Replace(left, `"scale":1`, `"scale":2`, 1), 1280, false},
+		{"invalid", 1280, false},
 	} {
-		if err := os.WriteFile(tool, []byte("#!/bin/sh\necho '"+tc.data+"'\n"), 0700); err != nil {
+		if err := os.WriteFile(tool, []byte("#!/bin/sh\necho '{\"outputs\":["+tc.outputs+"]}'\n"), 0700); err != nil {
 			t.Fatal(err)
 		}
-		if singleVirtualOutput(context.Background()) != tc.want {
-			t.Fatal(tc.data)
+		p := portalStream{width: tc.width, height: 720}
+		if p.virtualDesktop(context.Background()) != tc.want {
+			t.Fatal(tc)
+		}
+		if tc.want {
+			p.virtualLayout[0].name = "Virtual-changed"
+			if p.virtualDesktop(context.Background()) {
+				t.Fatal("accepted changed layout")
+			}
 		}
 	}
 }

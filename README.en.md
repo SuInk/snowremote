@@ -89,7 +89,7 @@ Install SnowRemote on both the **host computer** and your **phone / controller c
   # Or rootless install to ~/.local/snowremote.app
   curl -fsSL https://dl.snowremote.com/anyremote/latest/install.sh | sh
   ```
-  Linux supports **X11 (Xorg)**. On Wayland, start the host inside the logged-in session. Sway needs `grim` and `wtype`. GNOME and KDE Plasma share one display through the desktop portal. Allow remote interaction and clipboard access when prompted. See [Wayland requirements and test coverage](docs/wayland.md#english).
+  Linux supports **X11 (Xorg)**. On Wayland, start the host inside the logged-in session. Sway needs `grim` and `wtype`. GNOME and KDE Plasma use the desktop portal. KDE can share two displays as one desktop. Allow remote interaction and clipboard access when prompted. See [Wayland requirements and test coverage](docs/wayland.md#english).
 - **iPhone / iPad (`.ipa` sideload)**: Download the [`.ipa`](https://snowremote.com/download/ios-ipa) and install with [AltStore](https://altstore.io/), [SideStore](https://sidestore.io/), or [Sideloadly](https://sideloadly.io/) using a free Apple ID; or plug your iPhone into a Mac with Xcode and run `make install-iphone` from the repo root.
 
 ## Supported Platforms

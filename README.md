@@ -90,7 +90,7 @@ Claude Code 或 Codex 等你确认时，拿出手机就能继续。
   # 或免 root 一键安装到当前用户目录 (~/.local/snowremote.app)
   curl -fsSL https://dl.snowremote.com/anyremote/latest/install.sh | sh
   ```
-  Linux 支持 **X11（Xorg）**。使用 Wayland 时，在已登录的桌面会话中启动被控端。Sway 需要 `grim` 和 `wtype`。GNOME 和 KDE Plasma 通过系统远程桌面门户共享一块屏幕，按本机提示允许远程交互和剪贴板访问。详见 [Wayland 依赖、授权与验证范围](docs/wayland.md)。
+  Linux 支持 **X11（Xorg）**。使用 Wayland 时，在已登录的桌面会话中启动被控端。Sway 需要 `grim` 和 `wtype`。GNOME 和 KDE Plasma 通过系统远程桌面门户共享画面，KDE 可将双屏作为一个桌面共享，按本机提示允许远程交互和剪贴板访问。详见 [Wayland 依赖、授权与验证范围](docs/wayland.md)。
 - **iPhone / iPad（`.ipa` 侧载）**：下载 [`.ipa`](https://snowremote.com/download/ios-ipa) 后，可用 [AltStore](https://altstore.io/)、[SideStore](https://sidestore.io/) 或 [Sideloadly](https://sideloadly.io/)（免费 Apple ID 即可自签安装）安装；若手头有装了 Xcode 的 Mac，也可插线在仓库根目录执行 `make install-iphone` 直接编译装机。
 
 ## 支持的平台
