@@ -93,8 +93,8 @@ def build(work):
                 if resource.is_file():
                     z.write(resource, resource.relative_to(folder))
             z.write(ROOT / "LICENSE", "LICENSE.txt")
-            z.write(sdk / "LICENSE", "Go-LICENSE.txt")
-            z.write(backend / "LICENSE", "MyGo-LICENSE.txt")
+            z.write(Path(env["GOROOT"]) / "LICENSE", "Go-LICENSE.txt")
+            z.write(Path(module["Dir"]) / "LICENSE", "MyGo-LICENSE.txt")
             z.write(HERE / "README.txt", "README.txt")
     for archive in work.glob("*.zip"):
         shutil.move(str(archive), dest / archive.name)
