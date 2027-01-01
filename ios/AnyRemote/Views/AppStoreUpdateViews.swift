@@ -8,8 +8,8 @@ struct TestFlightMigrationCard: View {
         VStack(alignment: .leading, spacing: 8) {
             Label(say("请前往官网下载 SnowRemote", "Get SnowRemote from the website"), systemImage: "airplane")
                 .font(.subheadline.weight(.semibold))
-            Text(say("新版的应用标识已更换，需单独安装。请从官网下载安装新版，确认能连接电脑后再删除旧版。",
-                     "The new app installs separately. You may need to sign in or approve access again. Keep this app until you can connect with the new one."))
+            Text(say("请从官网安装 SnowRemote。新版会单独安装，不会自动删除旧版。确认新版能连接电脑后，请手动删除旧版 AnyRemote，保留 SnowRemote。",
+                     "SnowRemote installs separately and leaves the old app in place. Once you can connect to your computer with SnowRemote, delete the old AnyRemote app and keep SnowRemote."))
                 .font(.footnote).foregroundStyle(.secondary)
             HStack {
                 Link(say("前往官网下载", "Visit the download page"), destination: AppStoreRelease.downloadURL)
