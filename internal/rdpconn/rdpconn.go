@@ -6,7 +6,7 @@
 // (CredSSP over NTLMv2), or TLS with the password in the logon packet when the server doesn't ask
 // for NLA; 32-bit colour bitmap updates, raw or RDP 6.0 planar compressed, slow- and fast-path; and
 // fast-path keyboard (scan codes and Unicode) and mouse input. No drawing orders, bulk compression,
-// RemoteFX, virtual channels (clipboard, sound, drives) or the old RDP encryption.
+// RemoteFX, clipboard, sound, drives or the old RDP encryption.
 package rdpconn
 
 import (
@@ -59,11 +59,13 @@ type Conn struct {
 	wmu  sync.Mutex
 	Cert *x509.Certificate // the server's TLS certificate
 
-	userID    uint16 // MCS user channel
-	ioChannel uint16
-	shareID   uint32
-	selected  uint32
-	o         Options
+	userID     uint16 // MCS user channel
+	ioChannel  uint16
+	dvcChannel uint16
+	display    displayControl
+	shareID    uint32
+	selected   uint32
+	o          Options
 
 	mu   sync.Mutex
 	fb   *image.RGBA
@@ -318,8 +320,10 @@ func (c *Conn) clientData() []byte {
 		return append(b, body...)
 	}
 	ud := block(0xc001, core)
-	ud = append(ud, block(0xc002, make([]byte, 8))...)          // security: none (TLS)
-	ud = append(ud, block(0xc003, make([]byte, 4))...)          // network: no channels
+	ud = append(ud, block(0xc002, make([]byte, 8))...) // security: none (TLS)
+	// One static channel carries the display-control dynamic virtual channel.
+	network := append(le32(nil, 1), []byte("drdynvc\x00")...)
+	ud = append(ud, block(0xc003, le32(network, 0x80800000))...)
 	ud = append(ud, block(0xc004, le32(le32(nil, 0x0d), 0))...) // cluster
 	return ud
 }
@@ -349,7 +353,8 @@ func (c *Conn) connectMCS() error {
 		return errors.New("rdpconn: no MCS connect response")
 	}
 	c.ioChannel = 1003
-	if io := findServerIOChannel(resp); io != 0 {
+	if io, dvc := serverChannels(resp); io != 0 {
+		c.dvcChannel = dvc
 		c.ioChannel = io
 	}
 	// Erect domain, attach user.
@@ -367,7 +372,13 @@ func (c *Conn) connectMCS() error {
 		return errors.New("rdpconn: the server didn't attach the user")
 	}
 	c.userID = 1001 + binary.BigEndian.Uint16(p[2:])
-	for _, ch := range []uint16{c.userID, c.ioChannel} {
+	channels := []uint16{c.userID, c.ioChannel}
+	if c.dvcChannel != 0 && c.dvcChannel != c.userID && c.dvcChannel != c.ioChannel {
+		channels = append(channels, c.dvcChannel)
+	} else {
+		c.dvcChannel = 0
+	}
+	for _, ch := range channels {
 		req := []byte{0x38}
 		req = binary.BigEndian.AppendUint16(req, c.userID-1001)
 		req = binary.BigEndian.AppendUint16(req, ch)
@@ -379,15 +390,19 @@ func (c *Conn) connectMCS() error {
 			return err
 		}
 		if len(p) < 2 || p[0]>>2 != 15 || p[1] != 0 {
+			if ch == c.dvcChannel && len(p) >= 2 && p[0]>>2 == 15 {
+				c.dvcChannel = 0
+				continue
+			}
 			return fmt.Errorf("rdpconn: the server didn't let us join channel %d", ch)
 		}
 	}
 	return nil
 }
 
-// findServerIOChannel reads the I/O channel from the server network data (0x0C03) in a connect
+// serverChannels reads the I/O and drdynvc channel IDs from the server network data (0x0C03) in a connect
 // response.
-func findServerIOChannel(b []byte) uint16 {
+func serverChannels(b []byte) (uint16, uint16) {
 	for i := 0; i+8 <= len(b); i++ {
 		if binary.LittleEndian.Uint16(b[i:]) != 0x0c01 {
 			continue
@@ -400,12 +415,16 @@ func findServerIOChannel(b []byte) uint16 {
 				break
 			}
 			if typ == 0x0c03 && l >= 8 {
-				return binary.LittleEndian.Uint16(b[j+4:])
+				var dvc uint16
+				if l >= 10 && binary.LittleEndian.Uint16(b[j+6:]) >= 1 {
+					dvc = binary.LittleEndian.Uint16(b[j+8:])
+				}
+				return binary.LittleEndian.Uint16(b[j+4:]), dvc
 			}
 			j += l
 		}
 	}
-	return 0
+	return 0, 0
 }
 
 func (c *Conn) readX224() ([]byte, error) {
@@ -420,10 +439,11 @@ func (c *Conn) readX224() ([]byte, error) {
 }
 
 // sendData is an MCS send data request on the I/O channel.
-func (c *Conn) sendData(payload []byte) error {
+func (c *Conn) sendData(payload []byte) error { return c.sendChannel(c.ioChannel, payload) }
+func (c *Conn) sendChannel(channel uint16, payload []byte) error {
 	b := []byte{0x64}
 	b = binary.BigEndian.AppendUint16(b, c.userID-1001)
-	b = binary.BigEndian.AppendUint16(b, c.ioChannel)
+	b = binary.BigEndian.AppendUint16(b, channel)
 	b = append(b, 0x70)
 	b = append(b, perLen(len(payload))...)
 	return c.write(x224Data(append(b, payload...)))
@@ -453,9 +473,19 @@ func (c *Conn) readPDU(onFast func([]byte) error) ([]byte, error) {
 				}
 				d := p[6:]
 				if d[0]&0x80 != 0 {
+					if len(d) < 2 {
+						return nil, io.ErrUnexpectedEOF
+					}
 					d = d[2:]
 				} else {
 					d = d[1:]
+				}
+				channel := binary.BigEndian.Uint16(p[3:])
+				if c.dvcChannel != 0 && channel == c.dvcChannel {
+					if err := c.handleDVC(d); err != nil {
+						return nil, err
+					}
+					continue
 				}
 				return d, nil
 			case 8:
@@ -694,6 +724,10 @@ func (c *Conn) confirmActive(body []byte) error {
 			caps = caps[l:]
 		}
 	}
+	if w <= 0 || h <= 0 || int64(w)*int64(h) > 64<<20 {
+		return errors.New("rdpconn: invalid desktop size")
+	}
+	c.o.Width, c.o.Height = w, h
 	c.mu.Lock()
 	if c.fb == nil || c.fb.Rect.Dx() != w || c.fb.Rect.Dy() != h {
 		c.fb = image.NewRGBA(image.Rect(0, 0, w, h))

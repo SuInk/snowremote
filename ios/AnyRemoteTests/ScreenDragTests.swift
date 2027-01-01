@@ -9,7 +9,11 @@ final class ScreenDragTests: XCTestCase {
         view.layoutIfNeeded()
         view.panZoomedDesktop = true
         XCTAssertFalse(view.pansBothAxes)
-        view.zoomForTesting(2)
+        view.setDesktopZoom(1.5)
+        XCTAssertTrue(view.pansBothAxes)
+        view.setDesktopZoom(1)
+        XCTAssertFalse(view.pansBothAxes)
+        view.setDesktopZoom(2)
         XCTAssertTrue(view.pansBothAxes)
         view.pointer = true
         XCTAssertFalse(view.pansBothAxes)

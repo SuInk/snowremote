@@ -158,7 +158,7 @@ class SshModel(private val core: Core?, private val scope: CoroutineScope) {
         session = null
         desktop?.close()
         desktop = null
-        if (h.isDesktop) desktop = DesktopSession(h, c, scope).also { it.connect() }
+        if (h.isDesktop) desktop = DesktopSession(h, c, scope)
         else session = SshSession(h, c, scope)
     }
 

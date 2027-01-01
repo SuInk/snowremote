@@ -341,7 +341,10 @@ func (a *App) renderSSHTopBar(c *ui.Context) {
 		statusPill(c, serverKind(h), t.TextMuted)
 	}
 	ui.Text(c, h.DisplayLabel()).FontSize(15).FontWeight(600).SingleLine().Shrink(1).MinWidth(0)
-	more := ui.ButtonBase(c.Key("top-ssh-more")).Size(24, 26).Radius(6).Center().Label(tr("更多")).FocusRing(false)
+	if d := a.desks[h.ID]; d != nil && d.phase == "open" && d.readyForTools() {
+		a.renderDeskTools(c, d)
+	}
+	more := ui.ButtonBase(c.Key("top-ssh-more")).Shrink(0).Size(24, 26).Radius(6).Center().Label(tr("更多")).FocusRing(false)
 	if more.Hovered() {
 		more.Background(t.Text.Alpha(0.07))
 	}

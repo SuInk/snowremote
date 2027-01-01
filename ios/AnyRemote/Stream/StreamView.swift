@@ -1655,13 +1655,17 @@ private struct StreamFilesMenu: View {
     }
 }
 
-/// RDP and VNC have no SnowRemote host. Only local display controls and input are available.
+/// RDP and VNC negotiate desktop sizes directly with their servers.
 struct DesktopControls: ToolbarStyling {
     @ObservedObject var session: RemoteDesktopSession
     @Binding var typing: Bool
     let back: () -> Void
     @State private var panel: StreamPanel?
     @State private var over: StreamOverlay?
+
+    @State private var editingSize = false
+    @State private var width = ""
+    @State private var height = ""
 
     var body: some View {
         StreamToolbar(typing: $typing, panel: $panel, over: $over, command: $session.command,
@@ -1671,6 +1675,7 @@ struct DesktopControls: ToolbarStyling {
                       rightClick: { session.click(at: session.cursor, button: 1) },
                       doubleClick: { for _ in 0..<2 { session.click(at: session.cursor) } },
                       wheel: { session.send(["kind": "mouse_scroll", "delta_y": $0]) },
+                      remoteDesktop: true,
                       enterPassword: {
                           guard !session.sendingPassword else { return }
                           typing = false
@@ -1687,16 +1692,96 @@ struct DesktopControls: ToolbarStyling {
                       extraRow: { _ in EmptyView() }, extraPanel: { what in
                           if what == .choices(.display) { displayPanel }
                       })
+        .alert(say("自定义分辨率", "Custom resolution"), isPresented: $editingSize) {
+            TextField(say("宽", "Width"), text: $width).keyboardType(.numberPad)
+            TextField(say("高", "Height"), text: $height).keyboardType(.numberPad)
+            Button(say("应用", "Apply")) {
+                if let size = ScreenSize(width, height) { session.size = size }
+            }.disabled(ScreenSize(width, height) == nil)
+            Button(say("取消", "Cancel"), role: .cancel) {}
+        } message: {
+            Text(say("宽和高均为 560–1920 像素", "Each side must be 560–1920 pixels"))
+        }
         .onChange(of: panel) { _, now in if now != .keys, !typing { session.command = false } }
         .onChange(of: typing) { _, up in if !up, panel != .keys { session.command = false } }
     }
 
     private var displayPanel: some View {
         VStack(spacing: 0) {
-            settingRow("方向", last: true) {
-                segments("方向", [false, true], $session.turned) { $0 ? "横" : "竖" }
+            segments(say("显示方式", "Display"), PortraitMode.allCases, $session.mode) { mode in
+                switch mode {
+                case .reflow: return say(mode.title, "Phone")
+                case .fitWidth: return say("跟随被控端", "Host")
+                case .custom: return say("自定义", "Custom")
+                }
+            }.padding(.vertical, 6)
+            if session.mode == .reflow {
+                settingRow(say("大小", "Size")) {
+                    segments(say("大小", "Size"), ScreenRoom.allCases, $session.room) { room in
+                        switch room {
+                        case .large: return say(room.title, "Large")
+                        case .medium: return say(room.title, "Medium")
+                        case .wide: return say(room.title, "Wide")
+                        }
+                    }
+                }
+            } else if session.mode == .custom {
+                settingRow(say("分辨率", "Resolution")) {
+                    Menu {
+                        ForEach(ScreenSize.common) { size in
+                            Button(size.title) { session.size = size }
+                        }
+                        Button(say("输入宽高…", "Enter size…")) {
+                            typing = false
+                            width = String(session.size.width)
+                            height = String(session.size.height)
+                            editingSize = true
+                        }
+                    } label: {
+                        Label(session.size.title, systemImage: "chevron.up.chevron.down").frame(minHeight: 42)
+                    }
+                }
+            }
+            displayFeedback
+            settingRow(say("方向", "Orientation")) {
+                segments(say("方向", "Orientation"), [false, true], $session.turned) {
+                    $0 ? say("横", "Landscape") : say("竖", "Portrait")
+                }
+            }
+            settingRow(say("缩放", "Zoom"), last: true) {
+                HStack {
+                    ForEach([100, 150, 200], id: \.self) { percent in
+                        Button(percent == 100 ? say("适应", "Fit") : "\(percent)%") {
+                            session.setZoom?(CGFloat(percent) / 100)
+                            panel = nil
+                        }.frame(maxWidth: .infinity, minHeight: 44)
+                    }
+                }.buttonStyle(.borderless)
             }
         }
+    }
+
+    @ViewBuilder private var displayFeedback: some View {
+        let rdp = session.host.kind == "rdp"
+        VStack(spacing: 4) {
+            switch session.displayStatus {
+            case "ok" where session.mode != .fitWidth:
+                Text(say("已应用", "Applied") + " · \(session.requestedSize.0) × \(session.requestedSize.1)")
+            case "pending": Text(say("正在调整分辨率…", "Adjusting resolution…"))
+            case "unsupported": Text(rdp ? say("此服务器需重连才能调整分辨率", "Reconnect to request the new size")
+                : say("服务器不支持调整此桌面的分辨率", "Server cannot resize this desktop"))
+            case "denied": Text(say("服务器未接受该分辨率", "Resolution request declined"))
+            case "timeout": Text(say("服务器未确认分辨率", "Resolution not confirmed"))
+            case "invalid": Text(say("尺寸超出范围", "Size out of range"))
+            default:
+                if rdp && session.mode == .fitWidth { Text(say("保留当前会话分辨率", "Keep the session resolution")) }
+            }
+            if ["unsupported", "denied", "timeout"].contains(session.displayStatus) {
+                Button(rdp ? say("重新连接并应用", "Reconnect and apply") : say("重试", "Retry")) {
+                    if rdp { session.connect() } else { session.scheduleDisplay() }
+                }.buttonStyle(.bordered)
+            }
+        }.font(.footnote)
     }
 }
 
@@ -1802,6 +1887,7 @@ private struct StreamToolbar<Back: View, Face: View, ExtraButton: View, ExtraRow
     let rightClick: () -> Void
     let doubleClick: () -> Void
     var wheel: ((Int) -> Void)? = nil
+    var remoteDesktop = false
     var enterPassword: (() -> Void)? = nil
     var extraKeys: [StreamKey] = []
     @ViewBuilder let back: () -> Back
@@ -1812,6 +1898,7 @@ private struct StreamToolbar<Back: View, Face: View, ExtraButton: View, ExtraRow
 
     /// The row as edited (StreamBarLayout), and its editor.
     @AppStorage(StreamBarLayout.key) private var savedBar = ""
+    @AppStorage("desktopRow") private var savedDesktopBar = ""
     /// 定制工具栏: the button tapped (moved with 左移, 右移), and the one being dragged.
     @State private var picked: StreamBarItem?
     @State private var held: StreamBarItem?
@@ -1831,7 +1918,7 @@ private struct StreamToolbar<Back: View, Face: View, ExtraButton: View, ExtraRow
     var body: some View {
         VStack(spacing: 0) {
         Group {
-            if typing, open == nil, layout.hidden.contains(.keys) {
+            if !remoteDesktop, typing, open == nil, layout.hidden.contains(.keys) {
                 typingRow
             } else if over == .customize {
                 customRow
@@ -1904,7 +1991,7 @@ private struct StreamToolbar<Back: View, Face: View, ExtraButton: View, ExtraRow
         .frame(maxWidth: .infinity)
     }
 
-    private var layout: StreamBarLayout { StreamBarLayout(saved: savedBar) }
+    private var layout: StreamBarLayout { StreamBarLayout(saved: remoteDesktop ? savedDesktopBar : savedBar) }
 
     /// The row's buttons as edited, less those with nothing to do here. While typing, the button
     /// that puts the keyboard away is there even when hidden.
@@ -1937,14 +2024,15 @@ private struct StreamToolbar<Back: View, Face: View, ExtraButton: View, ExtraRow
             BarIcon(symbol: "square.grid.2x2", on: over == .more)
         }
         .glassButtonStyle()
-        .accessibilityLabel("更多")
+        .accessibilityLabel(say("更多", "More"))
         .accessibilityAddTraits(over == .more ? .isSelected : [])
-        .named("更多")
+        .named(say("更多", "More"))
     }
 
     private func customize() {
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         panel = nil
+        if remoteDesktop { typing = false }
         picked = nil
         over = .customize
     }
@@ -1953,7 +2041,9 @@ private struct StreamToolbar<Back: View, Face: View, ExtraButton: View, ExtraRow
         var l = layout
         f(&l)
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
-        withAnimation(.easeOut(duration: 0.15)) { savedBar = l.saved }
+        withAnimation(.easeOut(duration: 0.15)) {
+            if remoteDesktop { savedDesktopBar = l.saved } else { savedBar = l.saved }
+        }
     }
 
     /// So many places along the row, over those not shown on this screen; how many it went before the row's end.
@@ -2012,13 +2102,13 @@ private struct StreamToolbar<Back: View, Face: View, ExtraButton: View, ExtraRow
 
     /// Everything with no button in the row, as compact icon tiles in a 4-column grid.
     private var morePanel: some View {
-        let items = StreamBarItem.more(otherItems)
+        let items = remoteDesktop ? otherItems : StreamBarItem.more(otherItems)
         let grid = LazyVGrid(columns: columns, spacing: 8) {
             ForEach(items) { item in
                 moreRow(item)
             }
             Button(action: customize) {
-                PanelTile(symbol: "slider.horizontal.3", name: "定制工具栏")
+                PanelTile(symbol: "slider.horizontal.3", name: say("定制工具栏", "Customize"))
             }
             .modifier(NativeTileButtonStyle(on: false))
         }
@@ -2084,11 +2174,11 @@ private struct StreamToolbar<Back: View, Face: View, ExtraButton: View, ExtraRow
         let shown = shownItems
         return VStack(spacing: 6) {
             HStack {
-                Button("恢复默认") { picked = nil; change { $0 = .standard } }.panelButtonStyle()
+                Button(say("恢复默认", "Reset")) { picked = nil; change { $0 = .standard } }.panelButtonStyle()
                 Spacer()
-                Button("完成") { over = nil }.fontWeight(.semibold).panelButtonStyle()
+                Button(say("完成", "Done")) { over = nil }.fontWeight(.semibold).panelButtonStyle()
             }
-            Text(otherItems.isEmpty ? "所有功能都在工具栏上了" : "点一下，加到工具栏")
+            Text(otherItems.isEmpty ? say("所有功能都在工具栏上了", "All tools are on the toolbar") : say("点一下，加到工具栏", "Tap to add to the toolbar"))
                 .font(.footnote).foregroundStyle(Color.white.opacity(0.65)).frame(maxWidth: .infinity, alignment: .leading)
             LazyVGrid(columns: columns, spacing: 8) {
                 ForEach(otherItems) { item in
@@ -2107,12 +2197,12 @@ private struct StreamToolbar<Back: View, Face: View, ExtraButton: View, ExtraRow
             Group {
                 if let p = picked, shown.contains(p) {
                     HStack(spacing: 8) {
-                        customAction("左移") { move(p, -1) }.disabled(p == shown.first)
-                        customAction("右移") { move(p, 1) }.disabled(p == shown.last)
-                        customAction("去掉", tint: Color(red: 1, green: 0.54, blue: 0.5)) { take(p) }
+                        customAction(say("左移", "Left")) { move(p, -1) }.disabled(p == shown.first)
+                        customAction(say("右移", "Right")) { move(p, 1) }.disabled(p == shown.last)
+                        customAction(say("去掉", "Remove"), tint: Color(red: 1, green: 0.54, blue: 0.5)) { take(p) }
                     }
                 } else {
-                    Text("拖动，或点一下选左移、右移")
+                    Text(say("拖动，或点一下选左移、右移", "Drag a tool or tap it to move it"))
                         .font(.footnote).foregroundStyle(Color.white.opacity(0.65)).multilineTextAlignment(.center)
                 }
             }
@@ -2143,7 +2233,7 @@ private struct StreamToolbar<Back: View, Face: View, ExtraButton: View, ExtraRow
             let swiped = w * CGFloat(items.count) > room + 1
             HStack(spacing: 0) {
                 BarIcon(symbol: "chevron.left").named("返回").frame(width: 42).opacity(0.4).accessibilityHidden(true)
-                BarIcon(symbol: "square.grid.2x2").named("更多").frame(width: 42).opacity(0.4).accessibilityHidden(true)
+                BarIcon(symbol: "square.grid.2x2").named(say("更多", "More")).frame(width: 42).opacity(0.4).accessibilityHidden(true)
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 0) {
                         ForEach(Array(items.enumerated()), id: \.element) { i, item in customButton(item, at: i, of: items.count, width: w) }
@@ -2239,7 +2329,7 @@ private struct StreamToolbar<Back: View, Face: View, ExtraButton: View, ExtraRow
         switch item {
         case .display: tab(.display, item.symbol, item.title).named(item.title)
         case .mouse: tab(.mouse, pointer ? "cursorarrow" : "hand.point.up.left", "鼠标", name: pointer ? "鼠标" : "触摸").named(pointer ? "鼠标" : "触摸")
-        case .keys: tab(.keys, item.symbol(os: os), "按键", name: "快捷键").named("快捷键")
+        case .keys: tab(.keys, item.symbol(os: os), "按键", name: item.title).named(item.title)
         case .keyboard:
             Button {
                 typing.toggle()
@@ -2249,9 +2339,9 @@ private struct StreamToolbar<Back: View, Face: View, ExtraButton: View, ExtraRow
             .glassButtonStyle()
             .buttonBorderShape(.circle)
             .accessibilityLabel(typing ? "收起键盘" : "打字")
-            .named(typing ? "收起" : "键盘")
-        case .enter: action("return", "回车") { key("enter", []) }
-        case .rightClick: action("contextualmenu.and.cursorarrow", "右键", rightClick)
+            .named(typing ? say("收起", "Hide") : item.title)
+        case .enter: action("return", item.title) { key("enter", []) }
+        case .rightClick: action("contextualmenu.and.cursorarrow", item.title, rightClick)
         default: extraButton(item)
         }
     }

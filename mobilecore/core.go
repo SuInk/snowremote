@@ -251,6 +251,7 @@ type Core struct {
 	deskMu       sync.Mutex // desktop.go
 	desk         remotedesk.Session
 	deskGen      uint64
+	deskDisplay  *desktopDisplay
 	deskAddr     string // the active VNC/RDP target, for checking the route on resume
 	deskPassword string // the password that opened the active desktop, for one-tap unlock/re-auth fill
 }
