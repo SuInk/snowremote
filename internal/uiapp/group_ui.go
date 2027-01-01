@@ -264,7 +264,7 @@ func (a *App) renderDeviceGroup(c *ui.Context) {
 				if copied {
 					copyLabel = tr("已复制")
 				}
-				if groupQuietLink(c, "group-site-copy", copyLabel, false) {
+				if macButton(c.Key("group-site-copy"), copyLabel, false).Clicked() {
 					c.WriteClipboard("https://snowremote.com")
 					a.groupCopiedAt = c.Now()
 				}
