@@ -1802,6 +1802,7 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 			}
 
 			a.syncStreamCodec(cli)
+			a.forgetLockPreview(sideComputer{id: snap.Host.HostID, ep: cli.Endpoint()})
 			a.conn = cli
 			a.rttMs, a.rttHistory = 0, nil // the last computer's
 			cli.SetPrivacy(a.settings.PrivacyCurtain)

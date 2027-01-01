@@ -32,14 +32,20 @@ const (
 	thumbAspect   = 1.6  // cards show the top of the window in a 16:10 frame
 )
 
+const remotePeekInterval = 45 * time.Second
+
+type remotePreview struct {
+	host              string
+	started, lockedAt time.Time
+}
+
 // thumbState is the app's thumbnail cache; it lives on App.
 type thumbState struct {
 	// screenPeek is each computer's main display as last seen, by endpoint (previewOf).
 	screenPeek   map[string]*ui.Bitmap
 	peekAt       time.Time
 	peekWidth    int // pixels asked for at peekAt
-	remotePeekAt map[string]time.Time
-	peekLocked   map[string]bool
+	remotePeekAt map[string]remotePreview
 	peekUser     map[string]string
 	peekAspect   map[string]float32 // the main screen's width over height, by endpoint
 	thumbs       map[uint32]*ui.Bitmap
@@ -117,6 +123,28 @@ func (a *App) screenPeekFor(key string) *ui.Bitmap {
 	return bmp
 }
 
+// A live session supersedes pending and cached previews on every route to this host.
+func (a *App) forgetLockPreview(pc sideComputer) {
+	for ep, preview := range a.remotePeekAt {
+		if ep == pc.ep || (pc.id != "" && preview.host == pc.id) {
+			delete(a.remotePeekAt, ep)
+		}
+	}
+}
+
+// Ignore delayed results after a newer request or a live connection.
+func (a *App) updatePreviewLock(key string, preview remotePreview, locked bool) bool {
+	if a.remotePeekAt[key] != preview {
+		return false
+	}
+	preview.lockedAt = time.Time{}
+	if locked {
+		preview.lockedAt = time.Now()
+	}
+	a.remotePeekAt[key] = preview
+	return true
+}
+
 // maybeRemotePeek fetches an online computer's desktop picture for its device page without connecting
 // to it: a short connection that asks for it (and for the main screen, while there is no such picture),
 // keeps them, and closes. Every 45 s while the page shows, which also tells whether it is locked.
@@ -125,12 +153,17 @@ func (a *App) maybeRemotePeek(pc sideComputer, width int) {
 		return
 	}
 	if a.remotePeekAt == nil {
-		a.remotePeekAt = map[string]time.Time{}
+		a.remotePeekAt = map[string]remotePreview{}
 	}
-	if time.Since(a.remotePeekAt[pc.ep]) < 45*time.Second {
+	preview := a.remotePeekAt[pc.ep]
+	if preview.host != pc.id {
+		preview = remotePreview{host: pc.id}
+	}
+	if time.Since(preview.started) < remotePeekInterval {
 		return
 	}
-	a.remotePeekAt[pc.ep] = time.Now()
+	preview.started = time.Now()
+	a.remotePeekAt[pc.ep] = preview
 	key, store := pc.ep, a.authStore
 	host, noWallpaper := pc.id, a.wallpaperOf(pc.id) == nil
 	expect := ""
@@ -169,6 +202,9 @@ func (a *App) maybeRemotePeek(pc sideComputer, width int) {
 			}},
 		})
 		if err != nil {
+			a.runUI(func() {
+				a.updatePreviewLock(key, preview, false)
+			})
 			return
 		}
 		defer cli.Close()
@@ -181,13 +217,12 @@ func (a *App) maybeRemotePeek(pc sideComputer, width int) {
 		}
 		user := snap.Host.LoginUser
 		a.runUI(func() {
-			if a.peekLocked == nil {
-				a.peekLocked = map[string]bool{}
+			if a.sideConnected(pc) || !a.updatePreviewLock(key, preview, locked) {
+				return
 			}
 			if a.peekUser == nil {
 				a.peekUser = map[string]string{}
 			}
-			a.peekLocked[key] = locked
 			if aspect > 0 {
 				if a.peekAspect == nil {
 					a.peekAspect = map[string]float32{}

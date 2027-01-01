@@ -18,7 +18,7 @@ func TestLockedPreviewAspect(t *testing.T) {
 	const ep = "192.0.2.1:7890"
 	a.discovered = []discovery.DiscoveredHost{{Host: protocol.HostInfo{HostID: "studio", Hostname: "Studio", HasGUI: true}, Endpoint: ep}}
 	a.page, a.deviceSel = navDevices, "pc:studio"
-	a.peekLocked = map[string]bool{ep: true}
+	a.remotePeekAt = map[string]remotePreview{ep: {host: "studio", started: time.Now(), lockedAt: time.Now()}}
 	a.wallpapers = map[string]*ui.Bitmap{"studio": ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 320, 180)))}
 	a.settings.HomeChatWidth = 240
 	tt := ui.NewTester(a.View, 1292, 760)
@@ -42,11 +42,11 @@ func TestLockedPreviewAspect(t *testing.T) {
 				t.Fatalf("locked preview at width %d: %v, expected display ratio %v", width, r, tc.aspect)
 			}
 		}
-		a.peekLocked[ep] = false
+		delete(a.remotePeekAt, ep)
 		if got := a.homePreviewAspect(a.chosenDevice(), false, a.wallpapers["studio"]); got != tc.aspect {
 			t.Fatalf("unlocked preview aspect %v, want %v", got, tc.aspect)
 		}
-		a.peekLocked[ep] = true
+		a.remotePeekAt[ep] = remotePreview{host: "studio", started: time.Now(), lockedAt: time.Now()}
 	}
 
 	a.peekAspect = nil

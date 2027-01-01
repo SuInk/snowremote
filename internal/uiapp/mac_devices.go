@@ -222,7 +222,8 @@ func (a *App) isDeviceLocked(d sideDevice) bool {
 	if a.sideConnected(d.pc) && a.conn != nil {
 		return a.snapshot.Host.ScreenLocked
 	}
-	return a.peekLocked[d.pc.ep]
+	preview, ok := a.remotePeekAt[d.pc.ep]
+	return ok && preview.host == d.pc.id && time.Since(preview.lockedAt) < remotePeekInterval+5*time.Second
 }
 
 // deviceStatus is a device's line under its name, and its color.
