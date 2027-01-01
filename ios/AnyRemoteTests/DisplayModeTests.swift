@@ -58,6 +58,25 @@ final class DisplayModeTests: XCTestCase {
         XCTAssertEqual(portraitScale, 393.0 / 1920.0, accuracy: 0.0001)
     }
 
+    func testRetinaMacWindowMatchesPortraitPhonePixels() throws {
+        var prefs = ComputerPrefs()
+        XCTAssertEqual(ScreenRoom.of(prefs, macWindowScale: 0), .large)
+        XCTAssertEqual(ScreenRoom.of(prefs, macWindowScale: 2), .large)
+        let room = ScreenRoom.of(prefs, macWindowScale: 3)
+        XCTAssertEqual(room, .wide)
+        for width in [360, 393, 430] {
+            let area = CGSize(width: width, height: 760)
+            let (w, h) = room.windowReflow(for: area, macWindowScale: 3)
+            let pixels = CGSize(width: w * 2, height: h * 2)
+            XCTAssertEqual(Int(pixels.width), StreamSession.widthCap(pixels: area.width * 3))
+            XCTAssertNotNil(PixelFit.rect(picture: pixels, in: CGRect(origin: .zero, size: area), scale: 3))
+        }
+        prefs.room = "large"
+        XCTAssertEqual(ScreenRoom.of(prefs, macWindowScale: 3), .large)
+        XCTAssertEqual(ScreenRoom.large.windowReflow(for: CGSize(width: 393, height: 760), macWindowScale: 3).0, 420)
+        XCTAssertEqual(room.windowReflow(for: CGSize(width: 240, height: 400), macWindowScale: 3).0, 600)
+    }
+
     func testScreenRoomShapesSingleWindowReflowAndWideFill() {
         let portrait = CGSize(width: 393, height: 760)
         let largeP = ScreenRoom.large.windowReflow(for: portrait)

@@ -865,7 +865,8 @@ final class StreamSession: ObservableObject {
         orientationPref = alongside ? nil : PortraitMode.orientationPref(own, desktop: target.isDesktop)
         turned = !alongside && PortraitMode.turned(own, desktop: target.isDesktop)
         before = alongside || PortraitMode.turned(own, desktop: target.isDesktop) || Self.latest?.host != model.connection.host.hostID ? nil : Self.latest?.picture
-        room = ScreenRoom.of(own)
+        let macWindow = !target.isDesktop && model.snapshot?.host.os == "darwin"
+        room = ScreenRoom.of(own, macWindowScale: macWindow ? UIScreen.main.scale : 0)
         size = ScreenSize.of(own)
         quality = StreamQuality(rawValue: own.quality ?? d.string(forKey: "streamQuality") ?? "") ?? .auto
         codecPref = StreamCodecPref(rawValue: d.string(forKey: StreamCodecPref.key) ?? "") ?? .auto
@@ -1125,7 +1126,7 @@ final class StreamSession: ObservableObject {
     /// The window's reflow size: scaled by ScreenRoom (大字 / 适中 / 更宽) so single-window streams match
     /// the desktop's text readability, as tall as the phone's picture area is in proportion.
     private var reflowSize: (Double, Double) {
-        room.windowReflow(for: area)
+        room.windowReflow(for: area, macWindowScale: hostOS == "darwin" ? UIScreen.main.scale : 0)
     }
 
     /// The size the window is to have while it is watched: the phone's shape. Nil: its own.
