@@ -21,9 +21,8 @@ Claude Code 或 Codex 等你确认时，拿出手机就能继续。
 </div>
 
 <p align="center">
-  <img src="https://snowremote.com/img/phone-desktop.webp" width="30%" alt="在手机上操作适配竖屏的电脑桌面" />
-  <img src="https://snowremote.com/img/phone-switcher.webp?v=2" width="30%" alt="切换电脑上的窗口和应用" />
-  <img src="https://snowremote.com/img/phone-terminal.webp" width="30%" alt="在手机上继续使用 Claude Code 终端" />
+  <a href="./docs/assets/mac-devices.webp"><img src="./docs/assets/mac-devices.webp" width="76%" alt="桌面端连接 Mac Studio，查看屏幕预览、系统状态和运行中的终端" /></a>
+  <a href="./docs/assets/phone-terminal.webp"><img src="./docs/assets/phone-terminal.webp" width="22%" alt="在手机上查看 Claude Code 的测试结果并用语音回复" /></a>
 </p>
 
 > [!IMPORTANT]
