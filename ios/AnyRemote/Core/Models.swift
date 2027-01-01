@@ -18,21 +18,41 @@ struct HostInfo: Codable, Equatable {
     /// A successful handshake does not imply that macOS will allow capture or input.
     var desktopPermissionHelp: String? {
         guard os == "darwin", hasGUI else { return nil }
-        var missing: [String] = []
-        if !screenRecordingGranted { missing.append("「屏幕录制」") }
-        if !accessibilityGranted { missing.append("「辅助功能」") }
-        guard !missing.isEmpty else { return nil }
-        return "请在电脑的「系统设置 › 隐私与安全性」中为 SnowRemote 开启" + missing.joined(separator: "和") + "，按提示重新打开应用。"
+        var zh: [String] = []
+        var en: [String] = []
+        if !screenRecordingGranted {
+            zh.append("「屏幕录制」")
+            en.append("Screen Recording")
+        }
+        if !accessibilityGranted {
+            zh.append("「辅助功能」")
+            en.append("Accessibility")
+        }
+        guard !zh.isEmpty else { return nil }
+        return say(
+            "请在电脑的「系统设置 › 隐私与安全性」中为 SnowRemote 开启" + zh.joined(separator: "和") + "，按提示重新打开应用。",
+            "Allow " + en.joined(separator: " and ") + " for SnowRemote in System Settings › Privacy & Security on the Mac, then reopen the app as prompted."
+        )
     }
 
     var desktopUnavailable: String {
-        let name = hostname.isEmpty ? "电脑" : hostname
+        let name = hostname.isEmpty ? say("电脑", "the computer") : hostname
         if let help = desktopPermissionHelp {
-            return "已连接到\(name)，" + (screenLocked ? "电脑已锁屏。" : "暂时无法打开桌面。") + help
+            return say(
+                "已连接到\(name)，" + (screenLocked ? "电脑已锁屏。" : "暂时无法打开桌面。") + help,
+                "Connected to \(name). " + (screenLocked ? "The computer is locked. " : "The desktop isn’t available right now. ") + help
+            )
         }
-        if screenLocked { return "已连接到\(name)，电脑已锁屏。请先解锁，再轻点电脑卡片。" }
-        if !hasGUI { return "已连接到\(name)，这台电脑没有图形桌面，可从工作台打开终端。" }
-        return "已连接到\(name)，暂时没有可用的显示器。请确认电脑的显示器已唤醒，再轻点电脑卡片。"
+        if screenLocked {
+            return say("已连接到\(name)，电脑已锁屏。请先解锁，再轻点电脑卡片。",
+                       "Connected to \(name), which is locked. Unlock it first, then tap the computer card.")
+        }
+        if !hasGUI {
+            return say("已连接到\(name)，这台电脑没有图形桌面，可从工作台打开终端。",
+                       "Connected to \(name). This computer has no graphical desktop — open a terminal from the Workspace tab.")
+        }
+        return say("已连接到\(name)，暂时没有可用的显示器。请确认电脑的显示器已唤醒，再轻点电脑卡片。",
+                   "Connected to \(name), with no active display right now. Make sure its display is awake, then tap the computer card.")
     }
 
     var screenLocked: Bool = false

@@ -37,6 +37,7 @@ func TestUnlockLeavesDevicePageAlone(t *testing.T) {
 	}
 	defer app.cleanup()
 	tt := ui.NewTesterWith(app.View, 1280, 820, ui.TesterOptions{Dark: true})
+	tt.Frame() // warm font & icon caches before wall-clock pump deadlines start
 	trustOn(t, app, ep, "886644")
 	// Listed as found on the network before dialing so onConnected selects Studio reliably.
 	h := protocol.HostInfo{HostID: srv.HostInfo().HostID, Hostname: "Studio", HasGUI: true}
@@ -97,6 +98,27 @@ func TestUnlockLeavesDevicePageAlone(t *testing.T) {
 		t.Fatalf("not locked: %v", tt.Texts())
 	}
 	saveSnap(t, tt, "unlock_1b_initial_locked.png")
+
+	// English locale parity check for the centered password capsule and borderless error copy.
+	func() {
+		setShownLanguage("en")
+		defer setShownLanguage("zh-Hans")
+		tt.Frame()
+		if !tt.HasText("Studio is locked") || !tt.HasText("Enter login password · press Return to unlock and enter desktop") {
+			t.Fatalf("english lock overlay missing expected strings: %v", tt.Texts())
+		}
+		saveSnap(t, tt, "unlock_en_normal.png")
+		app.handleUnlockResult(protocol.UnlockHostResult{ScreenLocked: true, Message: "Mac 登录密码不正确，请核对当前账户密码后重试"})
+		tt.Frame()
+		if !tt.HasText("Incorrect password. Try again.") {
+			t.Fatalf("expected english wrong-password message, got %v", tt.Texts())
+		}
+		saveSnap(t, tt, "unlock_en_wrong_pwd.png")
+		app.unlockBannerIsErr = false
+		app.unlockBannerMsg = ""
+	}()
+	tt.Frame()
+
 	const wrongPwd = "密码错误，请重试"
 	app.handleUnlockResult(protocol.UnlockHostResult{ScreenLocked: true, Message: "Mac 登录密码不正确，请核对当前账户密码后重试"})
 	tt.Frame()

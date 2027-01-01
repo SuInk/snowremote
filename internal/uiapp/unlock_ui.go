@@ -101,7 +101,7 @@ func normalizeUnlockFailureMsg(msg string) string {
 	if msg == "" {
 		return tr("密码错误，请重试")
 	}
-	return msg
+	return tr(msg)
 }
 
 func (a *App) handleUnlockResult(res protocol.UnlockHostResult) {
@@ -131,7 +131,7 @@ func (a *App) handleUnlockResult(res protocol.UnlockHostResult) {
 	// The desktop showing is what says it unlocked; only a saved password has nothing to show for it.
 	a.unlockBannerMsg = ""
 	if a.unlockVerifyOnly {
-		a.pendingToast = res.Message
+		a.pendingToast = tr(res.Message)
 	}
 
 	if !res.ScreenLocked && a.conn != nil {

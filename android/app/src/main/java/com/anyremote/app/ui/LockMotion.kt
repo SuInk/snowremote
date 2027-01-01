@@ -28,6 +28,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
 import com.anyremote.app.core.HostInfo
 import com.anyremote.app.core.UnlockStatus
+import com.anyremote.app.core.say
 import kotlin.math.exp
 import kotlin.math.sin
 
@@ -50,8 +51,15 @@ object LockMotion {
 }
 
 /// Where the computer's lock is.
-enum class LockPhase(val title: String) {
-    LOCKED("电脑已锁屏"), WORKING("正在解锁…"), OPENED("电脑已解锁");
+enum class LockPhase {
+    LOCKED, WORKING, OPENED;
+
+    val title: String
+        get() = when (this) {
+            LOCKED -> say("电脑已锁屏", "Computer is locked")
+            WORKING -> say("正在解锁…", "Unlocking…")
+            OPENED -> say("电脑已解锁", "Computer is unlocked")
+        }
 
     companion object {
         /// Opened as soon as the computer says so, in its answer or (a moment later) its state: a banner

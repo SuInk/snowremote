@@ -1647,5 +1647,12 @@
   "解除互联": "Unlink devices",
   "或者登录 SnowRemote 同步设备": "Or sign in to SnowRemote to sync your devices",
   "密码错误，请重试": "Incorrect password. Try again.",
-  "未能解锁，请重试": "Couldn't unlock. Try again."
+  "未能解锁，请重试": "Couldn't unlock. Try again.",
+  "登录密码已加密保存": "Login password encrypted and saved",
+  "密码校验通过，已开启自动解锁": "Password verified; auto-unlock enabled",
+  "Mac 密码校验通过，已开启自动解锁": "Mac password verified; auto-unlock enabled",
+  "已解锁": "Unlocked",
+  "请输入登录密码": "Enter login password",
+  "远端 Mac 已点亮屏幕，但尚未开启「辅助功能」权限，无法自动输入锁屏密码": "The remote Mac woke up, but Accessibility access isn't enabled yet to enter the lock-screen password",
+  "请在远程画面中的 Windows 登录界面解锁": "Unlock directly on the Windows sign-in screen in the remote view"
 }

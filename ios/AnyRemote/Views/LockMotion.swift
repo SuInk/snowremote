@@ -40,9 +40,9 @@ enum LockPhase: Equatable {
 
     var title: String {
         switch self {
-        case .locked: "电脑已锁屏"
-        case .working: "正在解锁…"
-        case .opened: "电脑已解锁"
+        case .locked: say("电脑已锁屏", "Computer is locked")
+        case .working: say("正在解锁…", "Unlocking…")
+        case .opened: say("电脑已解锁", "Computer is unlocked")
         }
     }
 }
