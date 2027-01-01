@@ -23,7 +23,7 @@ func deskWithAway(t *testing.T, dark bool) (*App, *ui.Tester) {
 	a := newTestApp(t)
 	a.simulateMobile = false
 	self := a.authStore.Identity().DeviceID
-	a.members = []devicegroup.Device{{ID: self, Name: "This Mac", Platform: "mac", Self: true}, {ID: "imac", Name: "客厅 iMac", Platform: "mac"}}
+	a.members = []devicegroup.Device{{ID: self, Name: "This Mac", Platform: "mac", Self: true}, {ID: "imac", Name: "客厅 iMac", Platform: "mac", Host: true}}
 	a.records = newRecordStore(a.configDir)
 	pic := newFakeComputer(color.RGBA{120, 90, 60, 255}).frame
 	a.writeRecord("imac", recScreen, savedScreen{time.Now().Add(-2 * time.Hour), pic})
@@ -111,7 +111,7 @@ func TestAwayComputerPages(t *testing.T) {
 // 全部设备: search in place, and the order chosen from 排序.
 func TestAllDevicesSearchAndSort(t *testing.T) {
 	a, tt := deskWithAway(t, true)
-	a.members = append(a.members, devicegroup.Device{ID: "air", Name: "Air", Platform: "mac"})
+	a.members = append(a.members, devicegroup.Device{ID: "air", Name: "Air", Platform: "mac", Host: true})
 	a.settings.LastUsed = map[string]int64{"imac": 20, "air": 10}
 	a.deviceSel = "all"
 	ids := func() (out []string) {
