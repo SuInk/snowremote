@@ -2317,9 +2317,13 @@ func (c *clientConn) dispatch(env protocol.Envelope) {
 			// One pane of a split screen closed: restore its original size/position if resized.
 			c.queueStreamOp(streamOp{run: func() { c.stopWindowStream(req.WindowID, platform.ErrViewerStopped) }})
 			c.restoring(req.WindowID, func() { c.srv.restoreWindowOwnedBy(c, req.WindowID) })
+		} else if req.Away {
+			// App moved to the background: stop encoding immediately, but keep the fitted display
+			// for the away grace period (or until local input) so switching back is seamless.
+			c.queueStreamOp(streamOp{replaces: true, run: func() { c.stopStream(platform.ErrViewerAway) }})
+			c.restoring(0, func() { c.srv.restoreWindowsOwnedBy(c) })
 		} else {
-			// Leaving the desktop (including backgrounding the app) releases it.
-			// Only an interrupted connection or internal capture restart needs a grace period.
+			// Deliberately leaving the desktop restores the physical display immediately.
 			c.restoreOnClose.Store(true)
 			c.queueStreamOp(streamOp{replaces: true, run: func() { c.stopStream(platform.ErrViewerStopped) }})
 			c.restoring(0, func() { c.srv.restoreWindowsOwnedBy(c) })

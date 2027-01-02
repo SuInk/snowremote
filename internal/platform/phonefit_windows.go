@@ -95,7 +95,9 @@ func (f *phoneFit) begin(owner *winStreamCtrl, display uint32, width, height int
 }
 
 // Wait for a reconnect only when the stream ended unexpectedly or is restarting.
-func (f *phoneFit) end(owner *winStreamCtrl, explicit bool) {
+// end marks the stream done; deliberate exits restore now, background pauses wait 5 minutes,
+// and transport drops wait briefly for a reconnect or local input.
+func (f *phoneFit) end(owner *winStreamCtrl, cause error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.owner != owner {
@@ -103,11 +105,12 @@ func (f *phoneFit) end(owner *winStreamCtrl, explicit bool) {
 	}
 	f.owner = nil
 	fitShown.Store(nil)
+	grace, explicit := displayGraceFor(cause)
 	if explicit || f.restoreOnEnd {
 		f.putBack()
 		return
 	}
-	f.wait()
+	f.wait(grace)
 }
 
 // asIs is the start of a stream that shows a display as it is: one still turned for a phone goes back.
@@ -130,9 +133,9 @@ func (f *phoneFit) holds() bool {
 	return f.turned != nil || f.vdd != nil
 }
 
-func (f *phoneFit) wait() {
+func (f *phoneFit) wait(grace time.Duration) {
 	// Take the baseline now so input before the first tick is not lost.
-	until, used := time.Now().Add(displayReconnectGrace), lastInput()
+	until, used := time.Now().Add(grace), lastInput()
 	var again *time.Timer
 	again = time.AfterFunc(stayCheck, func() {
 		f.mu.Lock()

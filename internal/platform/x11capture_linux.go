@@ -299,7 +299,7 @@ func (p *linuxProvider) StartWindowStream(ctx context.Context, opts StreamOption
 	go func() {
 		defer g.close()
 		if isDisplay {
-			defer func() { p.endDisplayFit(ctrl, x, context.Cause(ctx) == ErrViewerStopped) }()
+			defer func() { p.endDisplayFit(ctrl, x, context.Cause(ctx)) }()
 		}
 		var seq atomic.Uint64
 		var lastSum uint64

@@ -1540,7 +1540,7 @@ func (c *Core) StopStream() {
 	}
 }
 
-// StopStreamAway stops the picture in the background. Older hosts may keep the display longer.
+// StopStreamAway stops the picture in the background while keeping the fitted display for a 5-minute grace period.
 func (c *Core) StopStreamAway() {
 	if cli := c.watchPictures(false); cli != nil {
 		_ = cli.StopStreamsAway()

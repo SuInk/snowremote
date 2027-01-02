@@ -12,6 +12,9 @@ import (
 // ErrViewerStopped marks a deliberate end of capture, as opposed to a lost connection or restart.
 var ErrViewerStopped = errors.New("viewer stopped capture")
 
+// ErrViewerAway marks capture paused because the viewer app moved to the background.
+var ErrViewerAway = errors.New("viewer went to background")
+
 // SkydiveController targets the dedicated Skydive composer, independent of desktop focus.
 type SkydiveController interface {
 	HasSkydive() bool
@@ -97,8 +100,23 @@ type PhoneScreenReadier interface {
 	PhoneScreenReady(windowID uint32) bool
 }
 
-// Keep a fitted display briefly across transport loss or capture replacement.
-const displayReconnectGrace = 10 * time.Second
+// Keep a fitted display briefly across transport loss or capture replacement,
+// and longer while a mobile viewer is temporarily in the background.
+const (
+	displayReconnectGrace = 10 * time.Second
+	displayAwayGrace      = 5 * time.Minute
+)
+
+func displayGraceFor(cause error) (time.Duration, bool) {
+	switch cause {
+	case ErrViewerStopped:
+		return 0, true
+	case ErrViewerAway:
+		return displayAwayGrace, false
+	default:
+		return displayReconnectGrace, false
+	}
+}
 
 type DisplayFitter interface {
 	SetDisplayFit(width, height int, exact bool)
