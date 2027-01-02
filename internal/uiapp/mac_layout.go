@@ -180,13 +180,6 @@ func (a *App) phonesWithPeers(peers []tailnet.Peer) []myPhone {
 			add(d.DeviceID, firstNonEmpty(d.DeviceName, tr("手机")), sub, false)
 		}
 	}
-	isDesktopPlatform := func(p string) bool {
-		switch strings.ToLower(strings.TrimSpace(p)) {
-		case "darwin", "windows", "linux":
-			return true
-		}
-		return false
-	}
 	if a.localHost != nil {
 		for _, p := range a.localHost.TrustedPeers() {
 			if isDesktopPlatform(p.Platform) {
@@ -342,4 +335,12 @@ func (a *App) renderMacRestoreBanner(c *ui.Context) {
 			c.Toast(tr("已还原全部电脑窗口尺寸"))
 		}
 	})
+}
+
+func isDesktopPlatform(p string) bool {
+	switch strings.ToLower(strings.TrimSpace(p)) {
+	case "darwin", "windows", "linux":
+		return true
+	}
+	return false
 }
