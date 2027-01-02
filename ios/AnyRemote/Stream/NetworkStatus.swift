@@ -111,15 +111,11 @@ struct NetworkStatus {
     static let pinnedKey = "networkStatusPinned"
 }
 
-/// When the slow numbers come over the picture by themselves: not for a moment's hitch, and not gone
-/// again with the first good one. They are said for a moment, again when it gets worse, and are only a
-/// dot in between: a corner of the picture is not to be covered for as long as the network is slow.
+/// Show a brief warning for sustained slowness, then only if it gets worse.
 struct SlowNotice: Equatable {
     private(set) var shown = false
-    /// The numbers, not only the dot.
     private(set) var told = false
-    /// The worst it was since it is shown: the dot's color.
-    private(set) var level = NetworkStatus.Level.fine
+    private var level = NetworkStatus.Level.fine
     private var since: Date?
     private var toldAt = Date.distantPast
 
@@ -173,20 +169,6 @@ struct NetworkStatusCorner: View {
     }
 }
 
-/// What is left of the slow numbers after a moment.
-struct NetworkStatusDot: View {
-    let level: NetworkStatus.Level
-
-    var body: some View {
-        Circle().fill(level.color(.white))
-            .frame(width: 7, height: 7)
-            .overlay { Circle().stroke(Color.black.opacity(0.35), lineWidth: 1) }
-            .padding(6)
-            .allowsHitTesting(false)
-            .accessibilityLabel(level == .bad ? "网络很慢" : "网络偏慢")
-    }
-}
-
 /// Save a fraction of the available travel so rotation and split view keep the panel on screen.
 struct NetworkPanelPosition {
     let travel: CGSize
@@ -200,8 +182,7 @@ struct NetworkPanelPosition {
     }
 }
 
-/// The corner: all the short numbers when they are to stay, else the slow ones for a moment, then a dot
-/// while it is slow.
+/// Pinned statistics or a brief warning.
 struct NetworkStatusOverlay: View {
     @EnvironmentObject private var model: AppModel
     @ObservedObject var session: StreamSession
@@ -236,15 +217,10 @@ struct NetworkStatusOverlay: View {
                     .accessibilityHint("轻点查看网络状态，拖动可移位置")
                     .offset(position.offset(x: x, y: y, drag: drag))
                     .transition(.opacity)
-            } else if notice.shown, !pinned {
-                NetworkStatusDot(level: notice.level)
-                    .offset(position.offset(x: x, y: y, drag: .zero))
-                    .transition(.opacity)
             }
         }
         .sheet(isPresented: $details) { NetworkStatusSheet(session: session) }
         .animation(.easeOut(duration: 0.2), value: rows.isEmpty)
-        .animation(.easeOut(duration: 0.2), value: notice.shown)
         .onReceive(tick) { notice.see(NetworkStatus(model: model, session: session).worst, at: $0) }
     }
 }

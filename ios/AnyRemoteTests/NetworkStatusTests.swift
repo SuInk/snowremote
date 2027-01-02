@@ -85,22 +85,22 @@ final class NetworkStatusTests: XCTestCase {
         XCTAssertFalse(see(false, 12))
     }
 
-    func testSlowNumbersAreSaidForAMomentThenADot() {
+    func testSlowNumbersDisappearUntilWorse() {
         var n = SlowNotice()
         let t = Date()
         func see(_ l: NetworkStatus.Level, _ s: Double) -> String {
             n.see(l, at: t.addingTimeInterval(s))
-            return n.told ? "numbers" : n.shown ? "dot" : ""
+            return n.told ? "numbers" : ""
         }
         XCTAssertEqual(see(.slow, 0), "")
         XCTAssertEqual(see(.slow, 2), "numbers")
         XCTAssertEqual(see(.slow, 4), "numbers")
-        XCTAssertEqual(see(.slow, 5), "dot")
+        XCTAssertEqual(see(.slow, 5), "")
         XCTAssertEqual(see(.bad, 6), "numbers") // worse: said again
-        XCTAssertEqual(see(.bad, 9), "dot")
-        XCTAssertEqual(see(.slow, 10), "dot")
-        XCTAssertEqual(see(.bad, 11), "dot") // as bad as it was: not again
-        XCTAssertEqual(see(.fine, 12), "dot")
+        XCTAssertEqual(see(.bad, 9), "")
+        XCTAssertEqual(see(.slow, 10), "")
+        XCTAssertEqual(see(.bad, 11), "") // as bad as it was: not again
+        XCTAssertEqual(see(.fine, 12), "")
         XCTAssertEqual(see(.fine, 16), "")
         XCTAssertEqual(see(.slow, 17), "")
         XCTAssertEqual(see(.slow, 19), "numbers") // slow anew

@@ -16,18 +16,14 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -49,8 +45,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
@@ -159,28 +153,22 @@ data class NetworkStatus(
     }
 }
 
-/// When the slow numbers come over the picture by themselves: not for a moment's hitch, and not gone
-/// again with the first good one. They are said for a moment, again when it gets worse, and are only a
-/// dot in between: a corner of the picture is not to be covered for as long as the network is slow.
+/// Show a brief warning for sustained slowness, then only if it gets worse.
 class SlowNotice {
-    enum class Show { NOTHING, DOT, NUMBERS }
-
     private var shown = false
     private var since: Long? = null
     private var toldAt = 0L
 
-    /// The worst it was since it is shown: the dot's color.
-    var level = NetworkStatus.Level.FINE
-        private set
+    private var level = NetworkStatus.Level.FINE
 
-    fun see(now: NetworkStatus.Level, ms: Long): Show {
+    fun see(now: NetworkStatus.Level, ms: Long): Boolean {
         val slow = now != NetworkStatus.Level.FINE
         if (slow == shown) since = null else {
             val from = since ?: ms.also { since = it }
             if (ms - from >= (if (slow) 2000 else 4000)) { shown = slow; since = null; level = NetworkStatus.Level.FINE }
         }
         if (shown && now > level) { level = now; toldAt = ms }
-        return if (!shown) Show.NOTHING else if (ms - toldAt < 3000) Show.NUMBERS else Show.DOT
+        return shown && ms - toldAt < 3000
     }
 }
 
@@ -190,66 +178,51 @@ internal fun networkPanelOffset(at: Offset, drag: Offset, travel: IntSize) = Int
     (at.y * travel.height + drag.y).roundToInt().coerceIn(0, travel.height),
 )
 
-/// The corner: all the short numbers when they are to stay, else the slow ones for a moment, then a dot
-/// while it is slow.
+/// Pinned statistics or a brief warning.
 @Composable
 fun NetworkStatusOverlay(status: NetworkStatus, pinned: Boolean, modifier: Modifier = Modifier, onDetails: () -> Unit) {
     val now by rememberUpdatedState(status)
     val notice = remember { SlowNotice() }
-    var show by remember { mutableStateOf(SlowNotice.Show.NOTHING) }
+    var show by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         while (true) {
             show = notice.see(now.worst, SystemClock.elapsedRealtime())
             delay(1000)
         }
     }
-    val rows = if (pinned) status.short else if (show == SlowNotice.Show.NUMBERS) status.slow else emptyList()
+    val rows = if (pinned) status.short else if (show) status.slow else emptyList()
     val context = LocalContext.current
     val prefs = remember(context) { context.getSharedPreferences("anyremote", Context.MODE_PRIVATE) }
     var at by remember { mutableStateOf(Offset(prefs.getFloat("networkPanelX", 0f), prefs.getFloat("networkPanelY", 0f))) }
     var panel by remember { mutableStateOf(IntSize.Zero) }
-    if (rows.isEmpty() && (pinned || show == SlowNotice.Show.NOTHING)) return
+    if (rows.isEmpty()) return
     BoxWithConstraints(modifier.fillMaxSize()) {
         val travel = IntSize((constraints.maxWidth - panel.width).coerceAtLeast(0), (constraints.maxHeight - panel.height).coerceAtLeast(0))
-        if (rows.isEmpty()) {
-            NetworkStatusDot(notice.level, Modifier.offset { networkPanelOffset(at, Offset.Zero, travel) })
-        } else {
-            var drag by remember { mutableStateOf(Offset.Zero) }
-            val space by rememberUpdatedState(travel)
-            NetworkStatusCorner(rows, Modifier
-                .offset { networkPanelOffset(at, drag, travel) }
-                .onSizeChanged { panel = it }
-                .alpha(if (drag == Offset.Zero) 0.82f else 1f)
-                .pointerInput(Unit) {
-                    detectDragGestures(
-                        onDragCancel = { drag = Offset.Zero },
-                        onDragEnd = {
-                            val end = networkPanelOffset(at, drag, space)
-                            at = Offset(
-                                if (space.width > 0) end.x.toFloat() / space.width else at.x,
-                                if (space.height > 0) end.y.toFloat() / space.height else at.y,
-                            )
-                            prefs.edit().putFloat("networkPanelX", at.x).putFloat("networkPanelY", at.y).apply()
-                            drag = Offset.Zero
-                        },
-                    ) { change, delta ->
-                        change.consume()
-                        drag += delta
-                    }
+        var drag by remember { mutableStateOf(Offset.Zero) }
+        val space by rememberUpdatedState(travel)
+        NetworkStatusCorner(rows, Modifier
+            .offset { networkPanelOffset(at, drag, travel) }
+            .onSizeChanged { panel = it }
+            .alpha(if (drag == Offset.Zero) 0.82f else 1f)
+            .pointerInput(Unit) {
+                detectDragGestures(
+                    onDragCancel = { drag = Offset.Zero },
+                    onDragEnd = {
+                        val end = networkPanelOffset(at, drag, space)
+                        at = Offset(
+                            if (space.width > 0) end.x.toFloat() / space.width else at.x,
+                            if (space.height > 0) end.y.toFloat() / space.height else at.y,
+                        )
+                        prefs.edit().putFloat("networkPanelX", at.x).putFloat("networkPanelY", at.y).apply()
+                        drag = Offset.Zero
+                    },
+                ) { change, delta ->
+                    change.consume()
+                    drag += delta
                 }
-                .clickable(onClickLabel = "查看网络状态", onClick = onDetails))
-        }
+            }
+            .clickable(onClickLabel = "查看网络状态", onClick = onDetails))
     }
-}
-
-/// What is left of the slow numbers after a moment.
-@Composable
-fun NetworkStatusDot(level: NetworkStatus.Level, modifier: Modifier = Modifier) {
-    val says = if (level == NetworkStatus.Level.BAD) "网络很慢" else "网络偏慢"
-    Box(
-        modifier.padding(6.dp).size(7.dp).background(level.color(Color.White), CircleShape)
-            .border(1.dp, Color.Black.copy(alpha = 0.35f), CircleShape).semantics { contentDescription = says },
-    )
 }
 
 /// A light panel with a text shadow to keep numbers readable over bright desktops.

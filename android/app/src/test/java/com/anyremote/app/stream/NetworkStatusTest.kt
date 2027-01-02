@@ -75,19 +75,18 @@ class NetworkStatusTest {
     @Test fun slowNumbersComeAndGoByThemselves() {
         val n = SlowNotice()
         val seen = listOf(true to 0L, false to 1L, true to 2L, true to 3L, true to 4L, false to 5L, true to 7L, false to 8L, false to 12L)
-            .map { n.see(if (it.first) NetworkStatus.Level.SLOW else NetworkStatus.Level.FINE, it.second * 1000) != SlowNotice.Show.NOTHING }
-        assertEquals(listOf(false, false, false, false, true, true, true, true, false), seen)
+            .map { n.see(if (it.first) NetworkStatus.Level.SLOW else NetworkStatus.Level.FINE, it.second * 1000) }
+        assertEquals(listOf(false, false, false, false, true, true, false, false, false), seen)
     }
 
-    @Test fun slowNumbersAreSaidForAMomentThenADot() {
+    @Test fun slowNumbersDisappearUntilWorse() {
         val (fine, slow, bad) = NetworkStatus.Level.entries
-        val (nothing, dot, numbers) = SlowNotice.Show.entries
         val n = SlowNotice()
         val seen = listOf(
             slow to 0L, slow to 2L, slow to 4L, slow to 5L,
             bad to 6L, bad to 9L, slow to 10L, bad to 11L, // worse: said again, once
             fine to 12L, fine to 16L, slow to 17L, slow to 19L,
         ).map { n.see(it.first, it.second * 1000) }
-        assertEquals(listOf(nothing, numbers, numbers, dot, numbers, dot, dot, dot, dot, nothing, nothing, numbers), seen)
+        assertEquals(listOf(false, true, true, false, true, false, false, false, false, false, false, true), seen)
     }
 }
