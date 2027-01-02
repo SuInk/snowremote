@@ -29,6 +29,7 @@ type mediaAsk struct {
 
 // Look is how a way did lately.
 type Look struct {
+	MediaRTT  time.Duration // smoothed packet feedback, including when only one path exists
 	N         int           // probes answered
 	Lost      int           // and not
 	Missed    int           // the newest ones, in a row, without an answer yet
@@ -84,6 +85,9 @@ func (s *mediaSender) answered(r []byte, now time.Time) (yes bool) {
 func (s *mediaSender) look(now time.Time) (l Look) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if !s.closed && s.rttKnown && now.Sub(s.heard) <= 3*time.Second {
+		l.MediaRTT = s.rtt
+	}
 	var took []time.Duration
 	for _, a := range s.asks {
 		if now.Sub(a.at) > (askKept+4)*AskEvery {

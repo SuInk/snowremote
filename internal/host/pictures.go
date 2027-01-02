@@ -179,6 +179,9 @@ func (c *clientConn) describeStream(st *protocol.StreamStats, way int32) {
 		path = udp
 	}
 	if path != nil {
+		if rtt := path.Look().MediaRTT; rtt > 0 {
+			st.MediaRTTMs = max(1, rtt.Round(time.Millisecond).Milliseconds())
+		}
 		// Over two seconds: one alone has too few packets to tell a share steadily.
 		lost, of := path.TakeLoss()
 		was := c.lossWas

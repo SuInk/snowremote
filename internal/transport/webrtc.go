@@ -541,6 +541,21 @@ func (p *Peer) TakeLoss() (lost, of int) {
 	return media.takeLoss()
 }
 
+// SelectedRTTMillis is a fallback for peers without media packet feedback.
+// ICE reports seconds for the selected pair, including data-channel video.
+func (p *Peer) SelectedRTTMillis() int64 {
+	sctp := p.pc.SCTP()
+	if !p.IsConnected() || sctp == nil || sctp.Transport() == nil {
+		return 0
+	}
+	if ice := sctp.Transport().ICETransport(); ice != nil {
+		if pair, ok := ice.GetSelectedCandidatePairStats(); ok && pair.CurrentRoundTripTime > 0 {
+			return max(1, int64(pair.CurrentRoundTripTime*1000+0.5))
+		}
+	}
+	return 0
+}
+
 // RemoteIP is the other side's address on the path in use; "" while there is none.
 func (p *Peer) RemoteIP() string {
 	sctp := p.pc.SCTP()

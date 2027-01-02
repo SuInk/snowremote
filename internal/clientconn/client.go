@@ -95,6 +95,7 @@ type Client struct {
 	latest         atomic.Pointer[protocol.StateSnapshot]
 	iceServers     []protocol.ICEServer // the host's gateway's first (with TURN credentials), then ours
 	rttMs          atomic.Int64
+	latency        latencyStats
 	rttOnAsk       bool         // ConnectOptions.RTTOnAsk
 	pictureAt      atomic.Int64 // when the computer last told the numbers of a picture being watched
 	measuring      atomic.Bool
@@ -798,6 +799,7 @@ func (c *Client) StopOneWindowStream(windowID uint32) error {
 }
 
 func (c *Client) StartWindowStreamEx(windowID uint32, maxFPS, maxWidth, quality int, showCursor, adaptiveABR bool) error {
+	c.latency.reset()
 	return c.sendControl(protocol.MsgStartWindowStream, protocol.StartWindowStreamRequest{
 		WindowID:       windowID,
 		MaxFPS:         maxFPS,
@@ -1189,6 +1191,7 @@ func (c *Client) SendInput(ev protocol.InputEvent) error {
 		return errors.New("not connected")
 	}
 
+	ev.QueuedAt = time.Now()
 	if c.typist != nil && ev.Typed() {
 		ev = c.typist.add(ev, c)
 	}
@@ -1283,6 +1286,7 @@ func localControlLink(remote net.Addr, overlay bool) bool {
 }
 
 func (c *Client) deliverSingleInput(ev protocol.InputEvent) {
+	ev.Probe = c.latency.sample(ev, time.Now())
 	if !c.lanInput && !c.forceTCP.Load() {
 		c.rtcMu.Lock()
 		peer := c.rtc
@@ -1385,6 +1389,7 @@ func (c *Client) acknowledgeAndDeliverFrame(vf protocol.VideoFrame) {
 		// control-socket write contention never stalls WebRTC/UDP frame rendering.
 		c.shownMu.Lock()
 		if c.inTime(vf) {
+			c.latency.picture(vf, time.Now())
 			cb.OnVideoFrame(vf)
 		}
 		c.shownMu.Unlock()
@@ -1585,7 +1590,7 @@ func (c *Client) readLoop() {
 				}
 				c.rttMs.Store(rtt)
 				if cb.OnRTT != nil && c.timesPings() {
-					cb.OnRTT(rtt)
+					cb.OnRTT(c.latency.network(rtt, time.Now()))
 				}
 			}
 		case protocol.MsgClipboardSync:

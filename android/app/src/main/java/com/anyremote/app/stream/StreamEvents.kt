@@ -28,7 +28,9 @@ data class StreamStats(
     val direct: Boolean = false,
     // Older computers send fewer of these.
     val via: String = "",
+    @SerialName("media_rtt_ms") val mediaRttMs: Int? = null,
     /// From a picture taken to here, not yet decoded; and what came a second.
+    @SerialName("response_ms") val responseMs: Double? = null,
     @SerialName("frame_ms") val frameMs: Double = 0.0,
     @SerialName("recv_fps") val recvFps: Double = 0.0,
     @SerialName("recv_kbps") val recvKBps: Double = 0.0,
@@ -70,8 +72,11 @@ class StreamEvents private constructor(private val model: AppModel) {
         model.onEvent(Mobilecore.EventStreamStats) { payload ->
             // A still picture sends nothing: keep showing the last second that had frames.
             val st = runCatching { lenient.decodeFromString(StreamStats.serializer(), payload) }.getOrNull()
-            if (st != null && st.fps > 0) stats = st
-            if (st != null) still = st.fps <= 0
+            if (st != null) {
+                still = st.fps <= 0
+                if (!still) stats = st
+                else stats = stats?.copy(responseMs = st.responseMs, mediaRttMs = st.mediaRttMs.takeIf { stats?.via == st.via })
+            }
         }
         model.onEvent(Mobilecore.EventTextFocus) { payload ->
             val o = runCatching { lenient.parseToJsonElement(payload).jsonObject }.getOrNull() ?: return@onEvent

@@ -1184,8 +1184,13 @@ func (s *Server) broadcastEnvelope(msgType protocol.MessageType, payload any) {
 
 // Do not replay a rejected press or text. Wake the normal snapshot publisher
 // immediately and coalesce a held key, scroll, or batch of text.
-func (s *Server) applyInput(ev protocol.InputEvent) {
-	if !errors.Is(s.plat.InjectInput(ev), platform.ErrInputBlocked) {
+func (c *clientConn) applyInput(ev protocol.InputEvent) {
+	s := c.srv
+	err := s.plat.InjectInput(ev)
+	if err == nil && ev.Probe != 0 {
+		c.feedback.input(ev, uint64(time.Now().UnixMicro()))
+	}
+	if !errors.Is(err, platform.ErrInputBlocked) {
 		return
 	}
 	now, last := time.Now().UnixMilli(), s.lastBlockedInput.Load()
@@ -1504,6 +1509,7 @@ type clientConn struct {
 	// What the picture did since the last StreamStats: frames and bytes sent, and how long frames
 	// took to arrive (sum and count, in microseconds).
 	statFrames, statBytes, statDeliveryUs, statAcks, statWay atomic.Int64
+	feedback                                                 inputFeedback
 	statMadeUs, statMade                                     atomic.Int64 // from taking a picture to having it encoded: sum and count
 	sentMs                                                   atomic.Int64 // when a picture last went
 	ways                                                     wayPicker
@@ -2707,6 +2713,7 @@ func (c *clientConn) startStream(req protocol.StartWindowStreamRequest, reqID st
 			Data:        cf.Data,
 		}
 
+		c.feedback.picture(cf.TimestampUs, vf)
 		c.statW.Store(vf.Width)
 		c.statH.Store(vf.Height)
 		if way, path := c.picturePath(); path != nil {
@@ -2856,6 +2863,7 @@ func (c *clientConn) sendVideoVia(ws *winStream, cf platform.CapturedFrame, way 
 		FrameSeq:    ws.seq.Add(1),
 		Data:        cf.Data,
 	}
+	c.feedback.picture(cf.TimestampUs, vf)
 	c.statW.Store(vf.Width)
 	c.statH.Store(vf.Height)
 	if path != nil {
@@ -2943,6 +2951,7 @@ func (c *clientConn) sendStreamStats(ctx context.Context) {
 			if us, n := c.statMadeUs.Swap(0), c.statMade.Swap(0); n > 0 {
 				st.HostMs = float64(us) / float64(n) / 1000
 			}
+			st.InputFrames = c.feedback.take()
 			c.describeStream(&st, way)
 			out, _ := protocol.NewEnvelope(protocol.MsgStreamStats, "", st)
 			_ = c.sendEnvelope(out)
@@ -3022,7 +3031,7 @@ func (c *clientConn) injectInput(ev protocol.InputEvent) {
 		c.typeInput(ev)
 		return
 	}
-	c.srv.applyInput(ev)
+	c.applyInput(ev)
 	if ev.Kind == protocol.InputMouseUp && ev.Button == 0 && ev.WindowID != 0 {
 		go c.reportTextFocus(ev.WindowID, ev.RX, ev.RY)
 	}

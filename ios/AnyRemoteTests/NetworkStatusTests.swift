@@ -46,11 +46,11 @@ final class NetworkStatusTests: XCTestCase {
     }
 
     func testAllTheNumbers() throws {
-        let st = try stats(#"{"fps":17,"kb_per_frame":9.8,"delivery_ms":30,"frame_ms":22,"recv_fps":17.2,"recv_kbps":166,"width":1920,"height":1080,"direct":false,"via":"tailnet-udp","loss_pct":6.24,"codec":"hevc","encoder":"hardware","encoder_is":"VideoToolbox","capture":"ScreenCaptureKit","app_version":"0.2.6","system":"macOS 15.1 (arm64)","client_ip":"100.64.0.8","host_ip":"100.64.0.9","route":"tailnet-relay","sealed":true}"#)
-        let n = NetworkStatus(stats: st, rttMs: 23, decodeMs: 4, hardwareDecoding: true, clientVersion: "0.2.6", clientSystem: "iOS 26")
+        let st = try stats(#"{"fps":17,"kb_per_frame":9.8,"delivery_ms":30,"frame_ms":22,"recv_fps":17.2,"recv_kbps":166,"width":1920,"height":1080,"direct":false,"via":"tailnet-udp","media_rtt_ms":23,"loss_pct":6.24,"codec":"hevc","encoder":"hardware","encoder_is":"VideoToolbox","capture":"ScreenCaptureKit","app_version":"0.2.6","system":"macOS 15.1 (arm64)","client_ip":"100.64.0.8","host_ip":"100.64.0.9","route":"tailnet-relay","sealed":true}"#)
+        let n = NetworkStatus(stats: st, rttMs: 349, decodeMs: 4, hardwareDecoding: true, clientVersion: "0.2.6", clientSystem: "iOS 26")
         let rows = n.groups.flatMap { $0 }
         XCTAssertEqual(rows.map { "\($0.name)=\($0.value)" }, [
-            "网络延时=23 ms", "帧延时=26 ms", "帧率=17 fps", "带宽占用=1.3 Mbps", "丢包率=6.2%",
+            "网络延时=23 ms", "WebSocket 延时=349 ms", "帧延时=26 ms", "帧率=17 fps", "带宽占用=1.3 Mbps", "丢包率=6.2%",
             "加密通道=UDP Tailscale 中继", "被控端 IP=100.64.0.9", "控制端 IP=100.64.0.8", "被控端版本=0.2.6", "被控端系统=macOS 15.1 (arm64)",
             "客户端版本=0.2.6", "客户端系统=iOS 26", "编解码器=硬编/硬解", "编码器=VideoToolbox", "编码模式=H265", "采集方式=ScreenCaptureKit", "分辨率=1920×1080",
         ])
@@ -67,11 +67,33 @@ final class NetworkStatusTests: XCTestCase {
                        ["帧率=静止", "带宽占用=0.0 Mbps", "丢包率=TCP 不统计", "加密通道=TCP 直连（未加密）"])
     }
 
-    func testYellowThenRed() {
-        func level(_ ms: Int) -> NetworkStatus.Level? { NetworkStatus(rttMs: ms, clientVersion: "", clientSystem: "").short.first?.level }
-        XCTAssertEqual(level(100), .fine)
-        XCTAssertEqual(level(101), .slow)
-        XCTAssertEqual(level(409), .bad)
+    func testInputToFrameIncludesDecode() throws {
+        let st = try stats(#"{"fps":30,"kb_per_frame":1,"delivery_ms":45,"frame_ms":25,"response_ms":68,"width":640,"height":480,"direct":true}"#)
+        let n = NetworkStatus(stats: st, decodeMs: 4, clientVersion: "", clientSystem: "")
+        XCTAssertTrue(n.short.contains { $0.value == "操作约 72 ms" })
+        XCTAssertFalse(n.short.contains { $0.name == "帧延时" })
+        XCTAssertTrue(n.groups.flatMap { $0 }.contains { $0.value == "29 ms" })
+    }
+
+    func testControlIsOnlyInDetailsOnDirectVideo() throws {
+        var st = try stats(#"{"fps":10,"kb_per_frame":1,"delivery_ms":30,"width":0,"height":0,"direct":true,"via":"webrtc"}"#)
+        func status() -> NetworkStatus { NetworkStatus(stats: st, rttMs: 349, clientVersion: "", clientSystem: "") }
+        XCTAssertFalse(status().short.contains { $0.name == "网络延时" })
+        XCTAssertTrue(status().groups.flatMap { $0 }.contains { $0.name == "WebSocket 延时" && $0.value == "349 ms" })
+        st.mediaRTTMs = 28
+        XCTAssertEqual(status().worst, .fine)
+        XCTAssertTrue(status().short.contains { $0.value == "网络 28 ms" })
+        st.via = "websocket"
+        XCTAssertEqual(status().slow.map(\.value), ["网络 349 ms"])
+    }
+
+    func testYellowThenRed() throws {
+        let st = try stats(#"{"fps":5,"kb_per_frame":1,"delivery_ms":0,"width":0,"height":0,"direct":false,"via":"websocket"}"#)
+        func level(_ ms: Int) -> NetworkStatus.Level? { NetworkStatus(stats: st, rttMs: ms, clientVersion: "", clientSystem: "").short.last?.level }
+        XCTAssertEqual(level(150), .fine)
+        XCTAssertEqual(level(151), .slow)
+        XCTAssertEqual(level(300), .slow)
+        XCTAssertEqual(level(301), .bad)
     }
 
     func testSlowNumbersComeAndGoByThemselves() {
@@ -89,22 +111,22 @@ final class NetworkStatusTests: XCTestCase {
         XCTAssertFalse(see(false, 12))
     }
 
-    func testSlowNumbersAreSaidForAMomentThenADot() {
+    func testSlowNumbersDisappearUntilWorse() {
         var n = SlowNotice()
         let t = Date()
         func see(_ l: NetworkStatus.Level, _ s: Double) -> String {
             n.see(l, at: t.addingTimeInterval(s))
-            return n.told ? "numbers" : n.shown ? "dot" : ""
+            return n.told ? "numbers" : ""
         }
         XCTAssertEqual(see(.slow, 0), "")
         XCTAssertEqual(see(.slow, 2), "numbers")
         XCTAssertEqual(see(.slow, 4), "numbers")
-        XCTAssertEqual(see(.slow, 5), "dot")
+        XCTAssertEqual(see(.slow, 5), "")
         XCTAssertEqual(see(.bad, 6), "numbers") // worse: said again
-        XCTAssertEqual(see(.bad, 9), "dot")
-        XCTAssertEqual(see(.slow, 10), "dot")
-        XCTAssertEqual(see(.bad, 11), "dot") // as bad as it was: not again
-        XCTAssertEqual(see(.fine, 12), "dot")
+        XCTAssertEqual(see(.bad, 9), "")
+        XCTAssertEqual(see(.slow, 10), "")
+        XCTAssertEqual(see(.bad, 11), "") // as bad as it was: not again
+        XCTAssertEqual(see(.fine, 12), "")
         XCTAssertEqual(see(.fine, 16), "")
         XCTAssertEqual(see(.slow, 17), "")
         XCTAssertEqual(see(.slow, 19), "numbers") // slow anew

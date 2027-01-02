@@ -71,7 +71,7 @@ func (h *typistHere) take(ev protocol.InputEvent, put func(protocol.InputEvent))
 
 func (c *clientConn) typeInput(ev protocol.InputEvent) {
 	h := c.srv.typing.of(c.deviceID + "/" + ev.Typist)
-	done := h.take(ev, c.srv.applyInput)
+	done := h.take(ev, c.applyInput)
 	out, _ := protocol.NewEnvelope(protocol.MsgInputAck, "", protocol.InputAck{Typist: ev.Typist, Seq: done})
 	_ = c.sendEnvelope(out)
 }

@@ -163,8 +163,11 @@ func (c *Client) measure(st *protocol.StreamStats, now time.Time) {
 		}
 		r.lastFPS, r.lastKBps = st.RecvFPS, st.RecvKBps
 	}
+	st.ResponseMs = c.latency.response(st.InputFrames, now)
+	st.InputFrames = nil
 	if st.DeliveryMs > 0 {
-		st.FrameMs = st.HostMs + max(st.DeliveryMs-float64(c.rttMs.Load())/2, 0.1) // round trips are told in whole ms
+		// FrameAck still returns over the control socket, even for direct video.
+		st.FrameMs = st.HostMs + st.DeliveryMs - min(st.DeliveryMs, float64(c.latency.rtt(c.rttMs.Load(), now)))/2
 	}
 }
 
@@ -178,6 +181,9 @@ func (c *Client) describeRoute(st *protocol.StreamStats) {
 		st.Route = "direct"
 		if peer != nil {
 			st.HostIP = peer.RemoteIP()
+			if st.MediaRTTMs <= 0 {
+				st.MediaRTTMs = peer.SelectedRTTMillis()
+			}
 		}
 		return
 	}

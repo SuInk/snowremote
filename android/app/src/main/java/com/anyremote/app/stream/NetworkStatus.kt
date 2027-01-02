@@ -19,7 +19,6 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -83,11 +82,14 @@ data class NetworkStatus(
 
     data class Row(val name: String, val value: String, val level: Level = Level.FINE)
 
+    private val responseMs = stats?.responseMs?.roundToInt()
+    private val response = Level.of(responseMs?.toDouble(), 150.0, 300.0)
     private val frameMs = stats?.frameMs?.takeIf { it > 0 }?.roundToInt()
     private val mbps = one(if (still || stats == null) 0.0 else stats.recvKBps * 8 / 1024) + " Mbps"
     private val fps = if (still) "静止" else "${(if (decodedFps > 0) decodedFps else (stats?.recvFps ?: 0.0)).roundToInt()} fps"
 
-    private val network = Level.of(rttMs?.toDouble(), 100.0, 200.0)
+    private val networkMs = stats?.networkMs(rttMs)
+    private val network = Level.of(networkMs?.toDouble(), 150.0, 300.0)
     private val frames = Level.of(frameMs?.toDouble(), 150.0, 300.0)
     private val lossy = Level.of(stats?.lossPct, 2.0, 5.0)
 
@@ -118,7 +120,10 @@ data class NetworkStatus(
         val codec = when (stats?.codec) { "hevc" -> "H265"; "hevc444" -> "H265 4:4:4"; "h264" -> "H264"; "jpeg" -> "JPEG"; else -> stats?.codec }
         listOf(
             listOfNotNull(
-                row("网络延时", rttMs?.let { "$it ms" }, network), row("帧延时", frameMs?.let { "$it ms" }, frames),
+                row("操作延时（估算）", responseMs?.let { "$it ms" }, response),
+                row("网络延时", networkMs?.let { "$it ms" }, network),
+                row("WebSocket 延时", rttMs?.takeIf { stats?.via != "websocket" }?.let { "$it ms" }),
+                row("帧延时", frameMs?.let { "$it ms" }, frames),
                 row("帧率", stats?.let { fps }), row("带宽占用", stats?.let { mbps }),
                 // TCP sends lost packets again by itself and tells no one.
                 row("丢包率", stats?.lossPct?.let { one(it) + "%" } ?: if (stats?.via == "websocket") "TCP 不统计" else null, lossy),
@@ -140,8 +145,9 @@ data class NetworkStatus(
         channel?.let { Row("通道", it) },
         stats?.let { Row("帧率", fps) },
         stats?.let { Row("带宽", mbps) },
-        rttMs?.let { Row("网络延时", "网络 $it ms", network) },
-        frameMs?.let { Row("帧延时", "画面 $it ms", frames) },
+        responseMs?.let { Row("操作延时（估算）", "操作约 $it ms", response) },
+        networkMs?.let { Row("网络延时", "网络 $it ms", network) },
+        frameMs?.takeIf { responseMs == null }?.let { Row("帧延时", "画面 $it ms", frames) },
         stats?.lossPct?.let { Row("丢包率", "丢包 ${one(it)}%", lossy) },
     )
 
@@ -155,28 +161,22 @@ data class NetworkStatus(
     }
 }
 
-/// When the slow numbers come over the picture by themselves: not for a moment's hitch, and not gone
-/// again with the first good one. They are said for a moment, again when it gets worse, and are only a
-/// dot in between: a corner of the picture is not to be covered for as long as the network is slow.
+/// Show a brief warning for sustained slowness, then only if it gets worse.
 class SlowNotice {
-    enum class Show { NOTHING, DOT, NUMBERS }
-
     private var shown = false
     private var since: Long? = null
     private var toldAt = 0L
 
-    /// The worst it was since it is shown: the dot's color.
-    var level = NetworkStatus.Level.FINE
-        private set
+    private var level = NetworkStatus.Level.FINE
 
-    fun see(now: NetworkStatus.Level, ms: Long): Show {
+    fun see(now: NetworkStatus.Level, ms: Long): Boolean {
         val slow = now != NetworkStatus.Level.FINE
         if (slow == shown) since = null else {
             val from = since ?: ms.also { since = it }
             if (ms - from >= (if (slow) 2000 else 4000)) { shown = slow; since = null; level = NetworkStatus.Level.FINE }
         }
         if (shown && now > level) { level = now; toldAt = ms }
-        return if (!shown) Show.NOTHING else if (ms - toldAt < 3000) Show.NUMBERS else Show.DOT
+        return shown && ms - toldAt < 3000
     }
 }
 
@@ -217,20 +217,19 @@ private fun NetworkPanelHandle(edge: NetworkPanelEdge, level: NetworkStatus.Leve
     }
 }
 
-/// The corner: all the short numbers when they are to stay, else the slow ones for a moment, then a dot
-/// while it is slow.
+/// Pinned statistics or a brief warning.
 @Composable
 fun NetworkStatusOverlay(status: NetworkStatus, pinned: Boolean, modifier: Modifier = Modifier, onDetails: () -> Unit) {
     val now by rememberUpdatedState(status)
     val notice = remember { SlowNotice() }
-    var show by remember { mutableStateOf(SlowNotice.Show.NOTHING) }
+    var show by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         while (true) {
             show = notice.see(now.worst, SystemClock.elapsedRealtime())
             delay(1000)
         }
     }
-    val rows = if (pinned) status.short else if (show == SlowNotice.Show.NUMBERS) status.slow else emptyList()
+    val rows = if (pinned) status.short else if (show) status.slow else emptyList()
     val context = LocalContext.current
     val prefs = remember(context) { context.getSharedPreferences("anyremote", Context.MODE_PRIVATE) }
     var at by remember { mutableStateOf(Offset(prefs.getFloat("networkPanelX", 0f), prefs.getFloat("networkPanelY", 0f))) }
@@ -239,7 +238,7 @@ fun NetworkStatusOverlay(status: NetworkStatus, pinned: Boolean, modifier: Modif
     }
     var panel by remember { mutableStateOf(IntSize.Zero) }
     val dock = edge.takeIf { pinned }
-    if (dock == null && rows.isEmpty() && (pinned || show == SlowNotice.Show.NOTHING)) return
+    if (dock == null && rows.isEmpty()) return
     BoxWithConstraints(modifier.fillMaxSize()) {
         val travel = IntSize((constraints.maxWidth - panel.width).coerceAtLeast(0), (constraints.maxHeight - panel.height).coerceAtLeast(0))
         if (dock != null) {
@@ -253,8 +252,6 @@ fun NetworkStatusOverlay(status: NetworkStatus, pinned: Boolean, modifier: Modif
                 edge = null
                 prefs.edit().remove("networkPanelEdge").apply()
             }
-        } else if (rows.isEmpty()) {
-            NetworkStatusDot(notice.level, Modifier.offset { networkPanelOffset(at, Offset.Zero, travel) })
         } else {
             var drag by remember { mutableStateOf(Offset.Zero) }
             val space by rememberUpdatedState(travel)
@@ -291,16 +288,6 @@ fun NetworkStatusOverlay(status: NetworkStatus, pinned: Boolean, modifier: Modif
                 .clickable(onClickLabel = say("查看网络状态", "View network stats"), onClick = onDetails))
         }
     }
-}
-
-/// What is left of the slow numbers after a moment.
-@Composable
-fun NetworkStatusDot(level: NetworkStatus.Level, modifier: Modifier = Modifier) {
-    val says = if (level == NetworkStatus.Level.BAD) "网络很慢" else "网络偏慢"
-    Box(
-        modifier.padding(6.dp).size(7.dp).background(level.color(Color.White), CircleShape)
-            .border(1.dp, Color.Black.copy(alpha = 0.35f), CircleShape).semantics { contentDescription = says },
-    )
 }
 
 /// A light panel with a text shadow to keep numbers readable over bright desktops.
@@ -341,4 +328,10 @@ fun NetworkStatusSheet(status: NetworkStatus, pinned: Boolean, onPinned: (Boolea
             }
         }
     }
+}
+
+internal fun StreamStats.networkMs(control: Int?): Int? = when (via) {
+    "websocket" -> control
+    "webrtc", "tailnet-udp" -> mediaRttMs?.takeIf { it > 0 }
+    else -> null
 }

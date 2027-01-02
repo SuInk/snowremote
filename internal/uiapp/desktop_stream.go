@@ -543,7 +543,10 @@ func (a *App) renderDesktopStreamBar(c *ui.Context, rightInset float32, floating
 			}
 			ui.Spacer(c)
 			label := a.connectedRoute()
-			shown := fmt.Sprintf("%d ms", a.rttMs)
+			shown := "—"
+			if ms, known := a.streamRTT(); known {
+				shown = fmt.Sprintf("%d ms", ms)
+			}
 			if a.streamBitmap != nil {
 				label += " · " + a.frameRateText()
 				if !compact {

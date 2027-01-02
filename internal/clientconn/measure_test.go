@@ -36,7 +36,7 @@ func TestMeasureTellsWhatCame(t *testing.T) {
 	near("their bandwidth", st.RecvKBps, 60)
 	near("after a pause only the new pictures", second(50, 50<<10, time.Minute).RecvFPS, 50)
 	c.rttMs.Store(500)
-	near("never less than the encoding", second(1, 1, time.Second).FrameMs, 5.1)
+	near("concurrent control spike cannot erase frame transit", second(1, 1, time.Second).FrameMs, 20.5)
 }
 
 func TestMeasureDoesNotSpikeOnBurst(t *testing.T) {

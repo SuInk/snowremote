@@ -470,11 +470,15 @@ struct StreamView: View {
             if let st = model.streamStats, st.fps > 0 {
                 // The picture: how long a frame takes to arrive (and decode here), how many come,
                 // and how big each is — enough to tell what makes it lag.
-                parts.append("画面 \(Int(((st.frameMs ?? st.deliveryMs) + session.decodeMs).rounded())) ms")
+                if let ms = st.responseMs {
+                    parts.append("操作约 \(Int((ms + session.decodeMs).rounded())) ms")
+                } else if let ms = st.frameMs {
+                    parts.append("画面 \(Int((ms + session.decodeMs).rounded())) ms")
+                }
                 let shownFPS = session.decodedFPS > 0 ? session.decodedFPS : (st.recvFPS ?? st.fps)
                 parts.append("\(Int(shownFPS.rounded())) fps")
                 parts.append(st.kbPerFrame < 10 ? String(format: "%.1f KB", st.kbPerFrame) : "\(Int(st.kbPerFrame)) KB")
-            } else if let ms = model.rttMs {
+            } else if let ms = model.streamStats?.networkMs(control: model.rttMs) {
                 parts.append("\(ms) ms")
             }
             return parts.joined(separator: " · ")

@@ -111,6 +111,8 @@ type movie struct {
 	want atomic.Bool
 }
 
+func (*movie) InjectInput(protocol.InputEvent) error { return nil }
+
 type movieCtrl struct {
 	platform.StreamController
 	m *movie
@@ -142,7 +144,7 @@ func (m *movie) StartWindowStream(ctx context.Context, opts platform.StreamOptio
 			if key {
 				d[4] = 0x65
 			}
-			f(platform.CapturedFrame{Codec: protocol.CodecH264, WindowID: opts.WindowID, Width: 100, Height: 100, Keyframe: key, Data: d})
+			f(platform.CapturedFrame{TimestampUs: uint64(time.Now().UnixMicro()), Codec: protocol.CodecH264, WindowID: opts.WindowID, Width: 100, Height: 100, Keyframe: key, Data: d})
 		}
 	}()
 	return movieCtrl{ctrl, m}, nil
@@ -340,6 +342,22 @@ func TestPicturesStayQuickOverALossyTailnet(t *testing.T) {
 	})
 }
 
+func TestInputToPictureOverUDP(t *testing.T) {
+	w := goAway(t, newLink(t, 8*time.Millisecond, "192.168.1.10:7890", "192.168.1.20"), true)
+	awaitAway(t, 5*time.Second, "UDP video", w.viaIs("tailnet-udp"))
+	for range 3 {
+		if err := w.cli.SendInput(protocol.InputEvent{WindowID: fakeDisplay, Kind: protocol.InputMouseMove, RX: 0.5, RY: 0.5}); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
+	awaitAway(t, 4*time.Second, "input and return frame", func() bool {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		return w.stats.MediaRTTMs >= 15 && w.stats.ResponseMs >= 16 && len(w.stats.InputFrames) == 0
+	})
+}
+
 // On the local network too, when WebRTC finds no way though the connection has one.
 func TestPicturesGoOverUDPOnTheLocalNetworkWithoutWebRTC(t *testing.T) {
 	l := newLink(t, 3*time.Millisecond, "192.168.1.10:7890", "192.168.1.20")
@@ -367,7 +385,11 @@ func TestPicturesUpgradeFromWebSocketToWebRTC(t *testing.T) {
 			t.Skip("WebRTC finds no direct path on this machine")
 		}
 	}
-	awaitAway(t, 5*time.Second, "direct video", w.viaIs("webrtc"))
+	awaitAway(t, 5*time.Second, "direct video with WebRTC RTT", func() bool {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		return w.stats.Via == "webrtc" && w.stats.MediaRTTMs > 0
+	})
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	t.Logf("WebSocket to WebRTC: %d pictures, %d sequence gaps, longest interval %s", len(w.late), w.gaps, w.longestGap)
