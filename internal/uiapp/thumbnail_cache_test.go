@@ -119,3 +119,52 @@ func TestPeekPreservesOnlyCopyUntilWindowCloses(t *testing.T) {
 		t.Fatal("closed window retained in secondary preview")
 	}
 }
+
+func TestHiddenWindowReleasesRecordBitmaps(t *testing.T) {
+	a := &App{}
+	a.records = newRecordStore(t.TempDir())
+	defer a.records.flush()
+	const host = "studio"
+	data := paperJPEG()
+	at := time.Now().Truncate(time.Second)
+	a.writeRecord(host, recScreen, savedScreen{at, data})
+	a.writeRecord(host, recWindows, savedWindows{Windows: []savedWindow{{ID: 42, Still: data}}})
+	a.records.flush()
+	screen := a.screenOf(host)
+	saved := a.windowsOf(host)
+	if screen == nil || saved == nil || saved.Windows[0].still() == nil {
+		t.Fatal("missing preview fixture")
+	}
+	a.screenPeek = map[string]*ui.Bitmap{"studio.local": screen.bmp}
+	a.lastWindows["missing"] = nil
+	a.releaseHiddenBitmaps()
+	if a.lastScreens[host] != nil || a.screenPeek["studio.local"] != nil || saved.Windows[0].bmp != nil {
+		t.Fatal("decoded record previews survived hide")
+	}
+	if a.lastWindows[host] != saved || len(saved.Windows[0].Still) == 0 || saved.Windows[0].still() == nil {
+		t.Fatal("cannot restore unchanged window from its compressed still")
+	}
+	if got := a.screenOf(host); got == nil || got.bmp == nil || !got.at.Equal(at) {
+		t.Fatal("cannot reload saved screen after showing the window")
+	}
+}
+
+func TestHiddenWindowKeepsLateJPEGWithoutPixels(t *testing.T) {
+	a := &App{}
+	a.records = newRecordStore(t.TempDir())
+	defer a.records.flush()
+	a.snapshot.Host.HostID = "studio"
+	a.thumbSeen = map[uint32]bool{42: true}
+	var apply func()
+	a.onThumbnail(protocol.WindowThumbnail{WindowID: 42, JPEG: paperJPEG()}, func(f func()) { apply = f })
+	if apply == nil {
+		t.Fatal("no decoded thumbnail")
+	}
+	defer windowHidden.Store(windowHidden.Load())
+	windowHidden.Store(true)
+	a.releaseHiddenBitmaps()
+	apply()
+	if a.thumbs[42] != nil || len(a.stillJPEG[42]) == 0 {
+		t.Fatal("late reply must retain only the compressed still")
+	}
+}
