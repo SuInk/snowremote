@@ -46,10 +46,16 @@ func (a *App) stayInMenuBar(win *mygo.Window) {
 		}
 		a.hideWindow()
 	})
-	win.OnShow(func() {
-		windowHidden.Store(false)
-		besides.quitAfter = false
-	})
+	win.OnShow(a.mainWindowShown)
+	if runtime.GOOS == "darwin" {
+		// Other windows (including remote desktops) share the Dock icon.
+		// Closing the last of them can leave just the menu bar item.
+		win.OnClosed(mygo.App.OnWindowCreated(func(other *mygo.Window) {
+			other.OnShow(a.syncMenuBarDock)
+			other.OnHide(a.syncMenuBarDock)
+			other.OnClosed(a.syncMenuBarDock)
+		}))
+	}
 	// Opened again on Windows and Linux (main.go lets one instance run).
 	mygo.App.OnSecondInstance(func([]string, string) { a.runUI(a.bringForward) })
 	mygo.App.OnActivate(func(visible bool) {
@@ -81,6 +87,35 @@ func (a *App) hideWindow() {
 	windowHidden.Store(true)
 	if a.win != nil {
 		a.win.Hide()
+		a.syncMenuBarDock()
+	}
+}
+
+func (a *App) mainWindowShown() {
+	windowHidden.Store(false)
+	besides.quitAfter = false
+	a.syncMenuBarDock()
+}
+
+// syncMenuBarDock runs on the UI thread. Never take away the Dock entry
+// without a working menu bar item to bring the window back.
+func (a *App) syncMenuBarDock() {
+	if runtime.GOOS != "darwin" || a.tray == nil || a.win == nil || a.win.IsDestroyed() {
+		return
+	}
+	policy := mygo.ActivationPolicyRegular
+	if windowHidden.Load() && !a.settings.QuitOnClose {
+		policy = mygo.ActivationPolicyAccessory
+		for _, w := range mygo.Windows() {
+			// A minimized window still has a Dock entry to restore it from.
+			if w != a.win && w.IsVisible() {
+				policy = mygo.ActivationPolicyRegular
+				break
+			}
+		}
+	}
+	if mygo.App.ActivationPolicy() != policy {
+		mygo.App.SetActivationPolicy(policy)
 	}
 }
 

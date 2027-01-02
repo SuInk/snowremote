@@ -97,7 +97,7 @@ func (a *App) bringForward() {
 	if a.win == nil {
 		return // a test
 	}
-	windowHidden.Store(false)
+	a.mainWindowShown() // restore the Dock before showing and focusing the window
 	if a.win.IsMinimized() {
 		a.win.Restore()
 	}
@@ -121,6 +121,7 @@ func (a *App) syncTray() {
 			return
 		}
 		a.tray, a.trayIcon = t, icon
+		a.syncMenuBarDock()            // StartHidden can run before the tray is ready
 		if runtime.GOOS == "windows" { // there the menu is the right button's; on a Mac a click opens it
 			t.OnClick(func() { a.runUI(a.bringForward) })
 		}
