@@ -2417,6 +2417,7 @@ func (a *App) endRemote(keep bool) {
 	a.activeWindow = nil
 	a.popupCandidate = nil
 	a.streamBitmap, a.streamFrame = nil, nil
+	a.releaseVideoDecoder()
 	a.rtcConnected = false
 	a.mode = modeBrowser
 	a.viewerTabs, a.viewerStills, a.viewerTab = nil, nil, 0
@@ -2488,12 +2489,23 @@ func (a *App) leaveStreamToBrowser() {
 		}
 		a.activeWindow = nil
 		a.streamBitmap, a.streamFrame = nil, nil
+		a.releaseVideoDecoder()
 		if !a.viewer { // the next picture opened starts with its own tab
 			a.viewerTabs, a.viewerTab, a.viewerStills = nil, 0, nil
 		}
 	}
 	a.mode = modeBrowser
 	a.letSoundGo()
+}
+
+// releaseVideoDecoder frees the native hardware/software video decoder and its DPB frame buffers
+// when leaving a stream; the decoder recreates itself automatically on the next stream.
+func (a *App) releaseVideoDecoder() {
+	if a.vdec == nil {
+		return
+	}
+	a.vdec.Reset()
+	a.vdec.Close()
 }
 
 func (a *App) createAndOpenTerm(presetID, name string) {

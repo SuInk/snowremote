@@ -77,10 +77,20 @@ func (a *App) hideWindow() {
 	a.leaveStreamIfOpen()
 	a.syncAudio()
 	a.stopAllPeeks()
+	a.releaseHiddenBitmaps()
 	windowHidden.Store(true)
 	if a.win != nil {
 		a.win.Hide()
 	}
+}
+
+// releaseHiddenBitmaps drops decoded in-memory preview/wallpaper/thumbnail bitmaps while the main
+// window is hidden in the tray; they reload on demand from disk or the host when shown again.
+func (a *App) releaseHiddenBitmaps() {
+	a.screenPeek = nil
+	a.wallpapers = nil
+	a.thumbs = nil
+	a.viewerStills = nil
 }
 
 // StartHidden starts the app put away. Call it right after AttachWindow.
