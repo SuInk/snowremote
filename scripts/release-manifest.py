@@ -15,7 +15,7 @@ def targets(version):
         # Both ABIs ship in the same debug APK.
         yield "android", arch, f"snowremote-android-debug-{version}.apk"
     for arch in ("386", "amd64"):
-        yield "win7", arch, f"snowremote-windows-win7-{arch}-{version}.exe"
+        yield "win7", arch, f"snowremote-windows-win7-{arch}.exe"
     yield "ios", "arm64", f"snowremote-ios-arm64-{version}.ipa"
 
 

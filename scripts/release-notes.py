@@ -44,7 +44,7 @@ def download_table(url, tag, ver, is_canary):
         "| --- | --- |",
         f"| macOS | [Apple 芯片]({dl}/snowremote-macos-arm64-{ver}.dmg) · [Intel]({dl}/snowremote-macos-amd64-{ver}.dmg){mac_note} |",
         f"| Windows | [x64]({dl}/snowremote-windows-amd64-{ver}.exe) · [ARM64]({dl}/snowremote-windows-arm64-{ver}.exe) |",
-        f"| Windows 7 SP1 安装测试版 | [32 位]({dl}/snowremote-windows-win7-386-{ver}.exe) · [64 位]({dl}/snowremote-windows-win7-amd64-{ver}.exe) |",
+        f"| Windows 7 SP1 安装测试版 | [32 位]({dl}/snowremote-windows-win7-386.exe) · [64 位]({dl}/snowremote-windows-win7-amd64.exe) |",
         f"| Linux | DEB：[x64]({dl}/snowremote-linux-amd64-{ver}.deb) · [ARM64]({dl}/snowremote-linux-arm64-{ver}.deb) / RPM：[x64]({dl}/snowremote-linux-amd64-{ver}.rpm) · [ARM64]({dl}/snowremote-linux-arm64-{ver}.rpm) |",
         f"| Android | [APK]({dl}/snowremote-android-debug-{ver}.apk) |",
         f"| iPhone / iPad | [TestFlight](https://snowremote.com/download/ios) · [IPA]({dl}/snowremote-ios-arm64-{ver}.ipa) |",
