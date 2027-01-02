@@ -13,6 +13,7 @@ type VideoPicture struct {
 
 func SetVideoFrameHint(w, h int)                                   {}
 func CanDecodeVideo() bool                                         { return false }
+func CanDecodeH264() bool                                          { return false }
 func CanDecodeVideoRGBA() bool                                     { return false }
 func CanDecodeHEVC() bool                                          { return false }
 func MaxVideoSize() (w, h int)                                     { return 0, 0 }

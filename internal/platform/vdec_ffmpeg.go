@@ -82,6 +82,14 @@ func VideoDecoderKind() string {
 	return "software"
 }
 
+func CanDecodeH264() bool {
+	if nativeVideo() {
+		return true
+	}
+	h264, _ := ffmpegCaps()
+	return h264
+}
+
 func CanDecodeVideo() bool {
 	if nativeVideo() {
 		return true

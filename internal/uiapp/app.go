@@ -445,34 +445,19 @@ func (a *App) wantFullColorVideo() bool {
 }
 
 func (a *App) desiredStreamCodec() string {
-	if a.cantVideo || !platform.CanDecodeVideo() {
+	if a.cantVideo {
 		return ""
 	}
-	canHEVC := !a.cantHEVC && platform.CanDecodeHEVC()
-	switch a.settings.StreamCodec {
-	case "h264":
-		return "h264"
-	case "hevc":
-		if canHEVC {
-			return "hevc"
-		}
-		return "h264"
-	case "hevc444":
+	if a.settings.StreamCodec != "h264" && !a.cantHEVC && platform.CanDecodeHEVC() {
 		if a.wantFullColorVideo() {
 			return "hevc444"
 		}
-		if canHEVC {
-			return "hevc"
-		}
+		return "hevc"
+	}
+	if platform.CanDecodeH264() {
 		return "h264"
 	}
-	if a.wantFullColorVideo() {
-		return "hevc444"
-	}
-	if !canHEVC {
-		return "h264"
-	}
-	return "hevc"
+	return ""
 }
 
 // effectiveStreamMaxW applies the viewer's size and decoder limits to the selected preset.
@@ -2306,9 +2291,9 @@ func (a *App) noteDecode(stream *videoDecodeStream, began time.Time) {
 	})
 }
 
-// videoFailed downgrades HEVC to H.264 first, and falls back to JPEG only if H.264 also fails.
+// videoFailed downgrades HEVC to H.264 if available, then to JPEG.
 func (a *App) videoFailed() {
-	if !a.cantHEVC && (a.activeStreamCodec == "hevc" || a.activeStreamCodec == "hevc444") {
+	if !a.cantHEVC && platform.CanDecodeH264() && (a.activeStreamCodec == "hevc" || a.activeStreamCodec == "hevc444") {
 		a.cantHEVC = true
 		a.cantFullColor = true
 		log.Printf("video: HEVC decoder failed, falling back to H.264")
