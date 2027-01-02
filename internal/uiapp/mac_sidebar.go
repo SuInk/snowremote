@@ -535,7 +535,7 @@ func (a *App) localMacFootStatus(c *ui.Context) (string, ui.Color) {
 func (a *App) renderSidebarFoot(c *ui.Context) {
 	t := c.Theme()
 	running := a.tailnetSignedIn()
-	signed := a.signedIn()
+	signed := a.signedIn() || running
 	name := tr("登录…")
 	switch {
 	case a.signedIn():
@@ -543,7 +543,10 @@ func (a *App) renderSidebarFoot(c *ui.Context) {
 	case a.acctEnded.Load():
 		name = tr("SnowRemote 已退出")
 	case running:
-		name = tr("登录 SnowRemote")
+		name = "Tailscale"
+		if login := a.tailnetName(); login != "" {
+			name += " · " + login
+		}
 	}
 	sub, dot := a.localMacFootStatus(c)
 	selfSelected := a.page == navDevices && a.mode != modeWindowStream && !a.showingAllDevices() && a.chosenDevice().kind == devSelf
