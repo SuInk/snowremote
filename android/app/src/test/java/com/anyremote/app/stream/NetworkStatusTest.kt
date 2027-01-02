@@ -23,6 +23,24 @@ class NetworkStatusTest {
         assertEquals(true, "帧延时=25 ms" in n.texts())
     }
 
+    @Test fun dockOnlyWhenDraggedTowardAnEdge() {
+        val travel = IntSize(400, 800)
+        fun dock(dx: Float, dy: Float): NetworkPanelEdge? {
+            val drag = Offset(dx, dy)
+            val end = networkPanelOffset(Offset(0.5f, 0.5f), drag, travel)
+            return networkPanelEdge(end, drag, travel, density = 2f)
+        }
+        assertEquals(NetworkPanelEdge.LEFT, dock(-184f, 0f))
+        assertEquals(NetworkPanelEdge.RIGHT, dock(240f, 0f))
+        assertEquals(NetworkPanelEdge.TOP, dock(0f, -400f))
+        assertEquals(NetworkPanelEdge.BOTTOM, dock(0f, 384f))
+        assertEquals(null, dock(-182f, 0f))
+        assertEquals(NetworkPanelEdge.TOP, dock(220f, -420f))
+        assertEquals(NetworkPanelEdge.LEFT, dock(-600f, 420f))
+        assertEquals(null, networkPanelEdge(IntOffset(0, 300), Offset(0f, 100f), travel, 2f))
+        assertEquals(null, networkPanelEdge(IntOffset.Zero, Offset(100f, 100f), IntSize.Zero, 2f))
+    }
+
     @Test fun webRTCChannel() {
         val n = NetworkStatus(StreamStats(via = "webrtc", route = "direct"))
         assertEquals("UDP P2P 直连", n.short.first().value)

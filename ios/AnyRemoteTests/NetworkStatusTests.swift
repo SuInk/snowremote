@@ -14,6 +14,31 @@ final class NetworkStatusTests: XCTestCase {
         XCTAssertEqual(NetworkPanelPosition(pane: .zero, panel: panel).offset(x: 1, y: 1, drag: panel), .zero)
     }
 
+    func testDockOnlyWhenDraggedTowardAnEdge() {
+        let position = NetworkPanelPosition(pane: CGSize(width: 280, height: 480), panel: CGSize(width: 80, height: 80))
+        func dock(_ dx: CGFloat, _ dy: CGFloat) -> NetworkPanelEdge {
+            let drag = CGSize(width: dx, height: dy)
+            return position.edge(end: position.offset(x: 0.5, y: 0.5, drag: drag), drag: drag)
+        }
+        XCTAssertEqual(dock(-92, 0), .left)
+        XCTAssertEqual(dock(120, 0), .right)
+        XCTAssertEqual(dock(0, -200), .top)
+        XCTAssertEqual(dock(0, 192), .bottom)
+        XCTAssertEqual(dock(-91, 0), .none)
+        XCTAssertEqual(dock(110, -210), .top)
+        XCTAssertEqual(dock(-300, 210), .left)
+        XCTAssertEqual(position.edge(end: CGSize(width: 0, height: 150), drag: CGSize(width: 0, height: 50)), .none)
+        XCTAssertEqual(NetworkPanelPosition(pane: .zero, panel: .zero).edge(end: .zero, drag: position.travel), .none)
+    }
+
+    func testEdgeHandleFitsAfterRotation() {
+        let pane = CGSize(width: 480, height: 280)
+        let right = NetworkPanelPosition(pane: pane, panel: NetworkPanelEdge.right.handleSize)
+        XCTAssertEqual(right.offset(x: 1, y: 0.5, drag: .zero), CGSize(width: 448, height: 116))
+        let bottom = NetworkPanelPosition(pane: pane, panel: NetworkPanelEdge.bottom.handleSize)
+        XCTAssertEqual(bottom.offset(x: 0.5, y: 1, drag: .zero), CGSize(width: 216, height: 248))
+    }
+
     func testWebRTCChannel() throws {
         let st = try stats(#"{"fps":5,"kb_per_frame":1,"delivery_ms":0,"width":0,"height":0,"direct":true,"via":"webrtc","route":"direct"}"#)
         let n = NetworkStatus(stats: st, clientVersion: "", clientSystem: "")

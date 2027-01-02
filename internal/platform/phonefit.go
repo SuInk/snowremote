@@ -1,5 +1,7 @@
 package platform
 
+import "time"
+
 // Where the phone-shaped part of a screen is (跟随手机 on a computer that can't make a screen of its
 // own for it): the middle of the display, with the window in front put into it.
 
@@ -88,4 +90,30 @@ func trimTaskbarEdge(seen, overlap fitRect) (fitRect, bool) {
 		}
 	}
 	return seen, false
+}
+
+// Windows sizes the foreground window asynchronously. An app can restore its
+// old height after that request even though the taskbar work area hasn't changed.
+type fitRetry struct {
+	start, next time.Time
+	attempts    int
+}
+
+func (r *fitRetry) begin(now time.Time) {
+	*r = fitRetry{start: now, next: now.Add(400 * time.Millisecond)}
+}
+
+// Only fill a bottom gap while the app is settling. Leave moved and narrower
+// windows alone, and never keep fighting an app that limits its own height.
+func (r *fitRetry) bottomGap(now time.Time, area, seen fitRect) bool {
+	if r.start.IsZero() || now.Before(r.next) || now.Sub(r.start) > 5*time.Second || r.attempts >= 3 {
+		return false
+	}
+	near := func(a, b int) bool { return a-b <= 2 && b-a <= 2 }
+	if !near(seen.x, area.x) || !near(seen.y, area.y) || !near(seen.right(), area.right()) || seen.bottom() >= area.bottom()-2 {
+		return false
+	}
+	r.attempts++
+	r.next = now.Add(time.Second << (r.attempts - 1))
+	return true
 }
