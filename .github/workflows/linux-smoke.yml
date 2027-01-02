@@ -50,7 +50,7 @@ jobs:
           echo "$sha  previous.deb" | sha256sum -c -
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends xvfb xauth xfonts-base xdotool openbox dbus-x11 rpm2cpio cpio fonts-noto-cjk libgl1-mesa-dri ./previous.deb
-          sudo dpkg -i ./dist/linux-"$arch"/*.deb
+          sudo apt-get install -y --no-install-recommends ./dist/linux-"$arch"/*.deb
           dpkg -V snowremote
           test "$(dpkg-query -W -f='${Version}' snowremote)" = "$(python3 -c 'import json;print(json.load(open("mygo.json"))["version"])')"
           mkdir rpm-check
