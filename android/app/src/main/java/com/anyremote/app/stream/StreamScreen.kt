@@ -1,6 +1,7 @@
 package com.anyremote.app.stream
 
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.heightIn
@@ -592,33 +593,44 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
     val ime = WindowInsets.ime
     val screenDensity = LocalDensity.current
     val imeUp by remember(ime, screenDensity) { derivedStateOf { ime.getBottom(screenDensity) > 0 } }
-    val heldModifiers = remember { mutableSetOf<String>() }
-    DisposableEffect(Unit) {
-        onDispose {
-            heldModifiers.forEach { input.keyHold(it, down = false) }
-            heldModifiers.clear()
+    val physicalKeys = remember { PhysicalKeyState() }
+    val screenFocus = remember { FocusRequester() }
+    mainInput.activeModifiers = physicalKeys::activeModifiers
+    splitInput?.activeModifiers = physicalKeys::activeModifiers
+    DisposableEffect(input) {
+        onDispose { physicalKeys.releaseAll(input::keyHold) }
+    }
+    LaunchedEffect(model.active, model.connection.connected, small) {
+        if (!model.active || !model.connection.connected || small) {
+            physicalKeys.releaseAll(input::keyHold)
         }
     }
-    fun handlePhysicalKey(e: androidx.compose.ui.input.key.KeyEvent): Boolean {
-        val mod = modifierKeyName(e.key) ?: return false
-        when (e.type) {
-            KeyEventType.KeyDown -> {
-                val rep = !heldModifiers.add(mod)
-                input.keyHold(mod, down = true, isRepeat = rep)
-            }
-            KeyEventType.KeyUp -> {
-                if (heldModifiers.remove(mod)) input.keyHold(mod, down = false)
-            }
-            else -> return false
-        }
-        return true
+    LaunchedEffect(typing, small, over) {
+        if (!typing && !small && over == null) runCatching { screenFocus.requestFocus() }
     }
+    fun handlePhysicalKey(e: androidx.compose.ui.input.key.KeyEvent): Boolean =
+        physicalKeys.handle(
+            key = e.key,
+            type = e.type,
+            typing = typing,
+            hasComposingText = text.isNotEmpty(),
+            onKeyHold = input::keyHold,
+            onShortcut = input::key,
+        )
 
     val sideBar = isLandscape && !small && split == null && !imeUp && !skydive && voice.isIdle && over != Over.CUSTOMIZE
     val hideStatusBar = isLandscape && !small && !inMultiWindow
     SyncStreamSystemBars(hideStatusBar)
 
-    Box(Modifier.fillMaxSize().background(Color.Black).landscapeSafeArea(isLandscape && !small, includeStatusBars = inMultiWindow).onPreviewKeyEvent(::handlePhysicalKey)) {
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Color.Black)
+            .landscapeSafeArea(isLandscape && !small, includeStatusBars = inMultiWindow)
+            .focusRequester(screenFocus)
+            .focusable()
+            .onPreviewKeyEvent(::handlePhysicalKey),
+    ) {
         if (typing && !small) {
             // Direct typing matching iOS (DirectTyping / KeyCatcher): decoupled from bottom bar so
             // external physical keyboards keep the landscape sideBar without losing text input.
@@ -665,12 +677,7 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                         .size(1.dp)
                         .alpha(0f)
                         .focusRequester(focus)
-                        .onPreviewKeyEvent { e ->
-                            if (handlePhysicalKey(e)) return@onPreviewKeyEvent true
-                            val arrow = if (text.isEmpty()) arrowName(e.key) else null
-                            if (arrow != null && e.type == KeyEventType.KeyDown) input.key(arrow, emptyList())
-                            arrow != null
-                        },
+                        .onPreviewKeyEvent(::handlePhysicalKey),
                 )
             }
         }
@@ -2861,24 +2868,6 @@ private suspend fun PointerInputScope.detectCaretSlide(onKey: (String) -> Unit) 
     }
 }
 
-/// The computer's name for an arrow key; null for any other key.
-internal fun arrowName(k: Key): String? = when (k) {
-    Key.DirectionLeft -> "left"
-    Key.DirectionRight -> "right"
-    Key.DirectionUp -> "up"
-    Key.DirectionDown -> "down"
-    else -> null
-}
-
-/// The computer's name for a physical modifier key; null for any other key.
-internal fun modifierKeyName(k: Key): String? = when (k) {
-    Key.CtrlLeft, Key.CtrlRight -> "ctrl"
-    Key.ShiftLeft, Key.ShiftRight -> "shift"
-    Key.AltLeft, Key.AltRight -> "alt"
-    Key.MetaLeft, Key.MetaRight -> "cmd"
-    else -> null
-}
-
 /// How fast a scroll goes, in the window's points a second, for when the finger lets go.
 private class ScrollSpeed {
     private val tracker = VelocityTracker()
@@ -3114,6 +3103,7 @@ private fun rememberKeyboardPan(
 }
 
 private class InputSender(private val model: AppModel, private val windowId: Long, private val peer: SplitComputer? = null) {
+    var activeModifiers: () -> List<String> = { emptyList() }
     private val hostId = peer?.snapshot?.host?.hostId ?: model.connection.host.hostId
     private val arranging get() = peer?.arranging ?: model.arranging
     private var lastClick = 0L
@@ -3227,23 +3217,33 @@ private class InputSender(private val model: AppModel, private val windowId: Lon
         lastClick = now
         lastPoint = p
         if (button == 0) lastLeftClickY = p.y.coerceIn(0f, 1f)
+        val mods = activeModifiers()
         for (kind in listOf("mouse_down", "mouse_up")) {
             send(buildJsonObject {
                 put("kind", kind); put("rx", p.x); put("ry", p.y); put("button", button); put("click_count", clicks)
+                if (kind == "mouse_down" && mods.isNotEmpty()) putJsonArray("modifiers") { mods.forEach { add(JsonPrimitive(it)) } }
             })
         }
     }
 
     fun doubleClick(p: Offset) {
         flush()
+        val mods = activeModifiers()
         for (n in 1..2) for (kind in listOf("mouse_down", "mouse_up")) {
-            send(buildJsonObject { put("kind", kind); put("rx", p.x); put("ry", p.y); put("button", 0); put("click_count", n) })
+            send(buildJsonObject {
+                put("kind", kind); put("rx", p.x); put("ry", p.y); put("button", 0); put("click_count", n)
+                if (kind == "mouse_down" && mods.isNotEmpty()) putJsonArray("modifiers") { mods.forEach { add(JsonPrimitive(it)) } }
+            })
         }
     }
 
     fun mouseDown(p: Offset) {
         flush()
-        send(buildJsonObject { put("kind", "mouse_down"); put("rx", p.x); put("ry", p.y); put("button", 0); put("click_count", 1) })
+        val mods = activeModifiers()
+        send(buildJsonObject {
+            put("kind", "mouse_down"); put("rx", p.x); put("ry", p.y); put("button", 0); put("click_count", 1)
+            if (mods.isNotEmpty()) putJsonArray("modifiers") { mods.forEach { add(JsonPrimitive(it)) } }
+        })
     }
 
     fun mouseUp(p: Offset) {
@@ -3286,9 +3286,11 @@ private class InputSender(private val model: AppModel, private val windowId: Lon
     fun scroll(p: Offset, dx: Float, dy: Float) {
         val (sx, sy) = rest.take(dx, dy)
         if (sx == 0 && sy == 0) return
+        val mods = activeModifiers()
         send(buildJsonObject {
             put("kind", "mouse_scroll"); put("rx", p.x); put("ry", p.y)
             put("delta_x", sx.toDouble()); put("delta_y", sy.toDouble())
+            if (mods.isNotEmpty()) putJsonArray("modifiers") { mods.forEach { add(JsonPrimitive(it)) } }
         })
     }
 

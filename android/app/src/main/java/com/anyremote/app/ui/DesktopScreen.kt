@@ -7,6 +7,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.draw.clipToBounds
@@ -25,6 +26,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -59,7 +62,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.key
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -73,14 +78,19 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import kotlinx.coroutines.delay
 import com.anyremote.app.stream.NoExtractIme
+import com.anyremote.app.stream.PhysicalKeyState
 import com.anyremote.app.stream.PictureAndBar
 import com.anyremote.app.stream.SyncStreamSystemBars
 import com.anyremote.app.stream.findActivity
@@ -162,13 +172,18 @@ private fun DesktopContent(model: AppModel, s: DesktopSession) {
     var field by remember { mutableStateOf(blank) }
     val text = remember(field.text) { CaretPad.strip(field.text) }
     val focus = remember { FocusRequester() }
+    val screenFocus = remember { FocusRequester() }
+    val physicalKeys = remember { PhysicalKeyState() }
+    val ime = WindowInsets.ime
+    val screenDensity = LocalDensity.current
+    val imeUp by remember(ime, screenDensity) { derivedStateOf { ime.getBottom(screenDensity) > 0 } }
     var box by remember { mutableStateOf(IntSize.Zero) }
-    val display = rememberDisplay(s, prefs, box, typing || panel != null)
+    val display = rememberDisplay(s, prefs, box, imeUp || panel != null)
     SyncStreamOrientation(display.orientationPref)
     val isLandscape = LocalConfiguration.current.run { screenWidthDp > screenHeightDp }
     val inMultiWindow = ctx.findActivity()?.isInMultiWindowMode == true
     SyncStreamSystemBars(isLandscape && !inMultiWindow)
-    val sideBar = isLandscape && s.phase == DesktopSession.Phase.CONNECTED && !typing && panel == null
+    val sideBar = isLandscape && s.phase == DesktopSession.Phase.CONNECTED && !imeUp && panel == null
     val frame = s.frame
     val dimensions = frame?.let { IntSize(it.width, it.height) } ?: IntSize.Zero
     val picture = PictureTransform.fit(box, dimensions)
@@ -234,6 +249,7 @@ private fun DesktopContent(model: AppModel, s: DesktopSession) {
             lastCursor = at
             cursor = at
         }
+        val effectiveMods = if (mods.isNotEmpty()) mods else if (kind == "mouse_down" || kind == "mouse_scroll") physicalKeys.activeModifiers() else emptyList()
         val ev = buildJsonObject {
             put("kind", kind)
             if (at != null) {
@@ -244,25 +260,106 @@ private fun DesktopContent(model: AppModel, s: DesktopSession) {
             if (button != 0) put("button", button)
             if (key.isNotEmpty()) put("key", key)
             if (repeat != null) put("repeat", repeat)
-            if (mods.isNotEmpty()) putJsonArray("modifiers") { mods.forEach { add(kotlinx.serialization.json.JsonPrimitive(it)) } }
+            if (effectiveMods.isNotEmpty()) putJsonArray("modifiers") { effectiveMods.forEach { add(kotlinx.serialization.json.JsonPrimitive(it)) } }
             if (txt.isNotEmpty()) put("text", txt)
             if (dy != 0.0) put("delta_y", dy)
         }
         s.input(ev.toString())
     }
 
-    LaunchedEffect(typing) { if (typing) runCatching { focus.requestFocus() } }
+    fun sendDesktopKey(name: String, mods: List<String> = emptyList()) {
+        val m = if (command) StreamKey.held(mods) else mods
+        if (command) command = false
+        send("key_shortcut", key = name, mods = mapMods(m))
+    }
+
+    fun sendDesktopKeyHold(name: String, down: Boolean, isRepeat: Boolean = false) {
+        send(if (down) "key_down" else "key_up", key = name, repeat = if (down) isRepeat else null)
+    }
+
+    DisposableEffect(s) {
+        onDispose { physicalKeys.releaseAll(::sendDesktopKeyHold) }
+    }
+    LaunchedEffect(model.active, s.phase) {
+        if (!model.active || s.phase != DesktopSession.Phase.CONNECTED) {
+            physicalKeys.releaseAll(::sendDesktopKeyHold)
+        }
+    }
+    LaunchedEffect(typing, panel, s.phase) {
+        if (typing && s.phase == DesktopSession.Phase.CONNECTED) runCatching { focus.requestFocus() }
+        else if (!typing && panel == null && s.phase == DesktopSession.Phase.CONNECTED) runCatching { screenFocus.requestFocus() }
+    }
+    fun handlePhysicalKey(e: androidx.compose.ui.input.key.KeyEvent): Boolean {
+        if (s.phase != DesktopSession.Phase.CONNECTED) return false
+        return physicalKeys.handle(
+            key = e.key,
+            type = e.type,
+            typing = typing,
+            hasComposingText = text.isNotEmpty(),
+            onKeyHold = ::sendDesktopKeyHold,
+            onShortcut = ::sendDesktopKey,
+        )
+    }
 
     CompositionLocalProvider(LocalContentColor provides Color.White) {
-        Column(
+        Box(
             Modifier
                 .fillMaxSize()
                 .background(Color.Black)
                 .landscapeSafeArea(isLandscape, includeStatusBars = inMultiWindow)
                 .then(if (isLandscape) Modifier else Modifier.statusBarsPadding())
                 .navigationBarsPadding()
-                .imePadding(),
+                .imePadding()
+                .focusRequester(screenFocus)
+                .focusable()
+                .onPreviewKeyEvent(::handlePhysicalKey),
         ) {
+            if (typing && s.phase == DesktopSession.Phase.CONNECTED) {
+                // Direct typing matching iOS DesktopControls + DirectTyping: decoupled from the
+                // bottom bar so external physical keyboards keep the landscape sideBar.
+                NoExtractIme {
+                    BasicTextField(
+                        value = field,
+                        onValueChange = { v ->
+                            val now = CaretPad.strip(v.text)
+                            val held = if (command && text.isEmpty()) StreamKey.typed(now) else null
+                            when {
+                                held != null -> {
+                                    sendDesktopKey(held.name, held.modifiers)
+                                    field = blank
+                                }
+                                now.isNotEmpty() && v.composition != null -> field = v
+                                now.isNotEmpty() -> {
+                                    val submit = now.endsWith("\n")
+                                    val body = now.trimEnd('\n')
+                                    if (body.isNotEmpty()) send("ime_text", txt = body)
+                                    if (submit) sendDesktopKey("enter")
+                                    field = blank
+                                }
+                                text.isNotEmpty() -> field = blank
+                                else -> {
+                                    if (v.selection.collapsed) CaretPad.keys(field.text.length, field.selection.start, v.text.length, v.selection.start)
+                                        .forEach { sendDesktopKey(it) }
+                                    field = if (v.text.length != blank.text.length) blank else v
+                                }
+                            }
+                        },
+                        keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Send),
+                        keyboardActions = KeyboardActions(onSend = {
+                            if (text.isNotEmpty()) send("ime_text", txt = text)
+                            sendDesktopKey("enter")
+                            field = blank
+                        }),
+                        singleLine = true,
+                        modifier = Modifier
+                            .size(1.dp)
+                            .alpha(0f)
+                            .focusRequester(focus)
+                            .onPreviewKeyEvent(::handlePhysicalKey),
+                    )
+                }
+            }
+            Column(Modifier.fillMaxSize()) {
             if (s.phase != DesktopSession.Phase.CONNECTED) {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(end = 12.dp, top = 2.dp, bottom = 2.dp)) {
                     IconButton(onClick = { model.ssh.close() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") }
@@ -550,52 +647,7 @@ private fun DesktopContent(model: AppModel, s: DesktopSession) {
             }
             }) {
             if (s.phase == DesktopSession.Phase.CONNECTED) Column {
-                fun sendKey(name: String, mods: List<String> = emptyList()) {
-                    val m = if (command) StreamKey.held(mods) else mods
-                    if (command) command = false
-                    send("key_shortcut", key = name, mods = mapMods(m))
-                }
-                if (typing) {
-                    // Direct typing matching iOS DesktopControls + DirectTyping: invisible 1dp field
-                    // sending committed IME text, Backspace, Enter and spacebar-slide arrows straight to VNC/RDP.
-                    NoExtractIme {
-                        BasicTextField(
-                            value = field,
-                            onValueChange = { v ->
-                                val now = CaretPad.strip(v.text)
-                                val held = if (command && text.isEmpty()) StreamKey.typed(now) else null
-                                when {
-                                    held != null -> {
-                                        sendKey(held.name, held.modifiers)
-                                        field = blank
-                                    }
-                                    now.isNotEmpty() && v.composition != null -> field = v
-                                    now.isNotEmpty() -> {
-                                        val submit = now.endsWith("\n")
-                                        val body = now.trimEnd('\n')
-                                        if (body.isNotEmpty()) send("ime_text", txt = body)
-                                        if (submit) sendKey("enter")
-                                        field = blank
-                                    }
-                                    text.isNotEmpty() -> field = blank
-                                    else -> {
-                                        if (v.selection.collapsed) CaretPad.keys(field.text.length, field.selection.start, v.text.length, v.selection.start)
-                                            .forEach { sendKey(it) }
-                                        field = if (v.text.length != blank.text.length) blank else v
-                                    }
-                                }
-                            },
-                            keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Send),
-                            keyboardActions = KeyboardActions(onSend = {
-                                if (text.isNotEmpty()) send("ime_text", txt = text)
-                                sendKey("enter")
-                                field = blank
-                            }),
-                            singleLine = true,
-                            modifier = Modifier.size(1.dp).alpha(0f).focusRequester(focus),
-                        )
-                    }
-                }
+                fun sendKey(name: String, mods: List<String> = emptyList()) = sendDesktopKey(name, mods)
 
                 // Expandable panel above the bottom bar (matching iOS DesktopControls / StreamToolbar).
                 when (panel) {
@@ -759,6 +811,7 @@ private fun DesktopContent(model: AppModel, s: DesktopSession) {
                         }
                     }
                 }
+            }
             }
             }
         }

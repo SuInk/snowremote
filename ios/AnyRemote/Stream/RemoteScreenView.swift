@@ -22,6 +22,9 @@ final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
     var onFling: ((CGPoint, Double, Double) -> Void)?
     /// A finger came down: stops a scroll that runs on, and says whether there was one.
     var onTouchDown: (() -> Bool)?
+    /// Hardware keyboard press handler while the hidden text field is not active.
+    var onHardwareKey: ((UIKeyboardHIDUsage, Bool) -> Bool)?
+    var onReleaseHardwareKeys: (() -> Void)?
     private var stoppedFling = false
     /// The space the picture has, while the keyboard is down: reflow shapes the window like it.
     var onViewport: ((CGSize) -> Void)?
@@ -136,6 +139,7 @@ final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
         backgroundColor = .black
         clipsToBounds = true
         imageLayer.contentsGravity = .resize
+        NotificationCenter.default.addObserver(self, selector: #selector(appWillResignActive), name: UIApplication.willResignActiveNotification, object: nil)
         imageLayer.magnificationFilter = .linear
         imageLayer.minificationFilter = .trilinear
         layer.addSublayer(imageLayer)
@@ -193,8 +197,58 @@ final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
     }
 
     deinit {
+        NotificationCenter.default.removeObserver(self)
         fastLink?.invalidate()
         glideLink?.invalidate()
+    }
+
+    override var canBecomeFirstResponder: Bool {
+        onHardwareKey != nil && !keyboardUp
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window == nil {
+            onReleaseHardwareKeys?()
+        } else {
+            syncHardwareKeyFocus()
+        }
+    }
+
+    func syncHardwareKeyFocus() {
+        guard onHardwareKey != nil, !keyboardUp, window != nil, !isFirstResponder else { return }
+        becomeFirstResponder()
+    }
+
+    @objc private func appWillResignActive() {
+        onReleaseHardwareKeys?()
+    }
+
+    override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        var unhandled = Set<UIPress>()
+        for press in presses {
+            if let usage = press.key?.keyCode, onHardwareKey?(usage, true) == true { continue }
+            unhandled.insert(press)
+        }
+        if !unhandled.isEmpty { super.pressesBegan(unhandled, with: event) }
+    }
+
+    override func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        var unhandled = Set<UIPress>()
+        for press in presses {
+            if let usage = press.key?.keyCode, onHardwareKey?(usage, false) == true { continue }
+            unhandled.insert(press)
+        }
+        if !unhandled.isEmpty { super.pressesEnded(unhandled, with: event) }
+    }
+
+    override func pressesCancelled(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        var unhandled = Set<UIPress>()
+        for press in presses {
+            if let usage = press.key?.keyCode, onHardwareKey?(usage, false) == true { continue }
+            unhandled.insert(press)
+        }
+        if !unhandled.isEmpty { super.pressesCancelled(unhandled, with: event) }
     }
 
     func show(_ picture: Picture) {
@@ -947,6 +1001,8 @@ struct RemoteScreen: UIViewRepresentable {
             if dragging { s.mouseDrag(to: c) } else { s.mouseMove(to: c) }
         }
         v.onPointerTap = { button in s.click(at: s.cursor, button: button) }
+        v.onHardwareKey = { usage, down in s.handleHardwareKey(usage: usage, isDown: down, typing: false, hasComposingText: false) }
+        v.onReleaseHardwareKeys = { s.releasePhysicalModifiers() }
         return v
     }
 
@@ -964,5 +1020,6 @@ struct RemoteScreen: UIViewRepresentable {
         v.cursor = showCursor ? session.cursor : nil
         v.keyboardUp = session.keyboardUp
         v.focusTick = session.textFocusTick
+        v.syncHardwareKeyFocus()
     }
 }

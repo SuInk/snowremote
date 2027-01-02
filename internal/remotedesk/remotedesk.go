@@ -404,6 +404,9 @@ func keysym(name string) uint32 {
 	if s, ok := keysyms[n]; ok {
 		return s
 	}
+	if s := modKeysym(n); s != 0 {
+		return s
+	}
 	if len(n) >= 2 && n[0] == 'f' {
 		var f int
 		for _, ch := range n[1:] {

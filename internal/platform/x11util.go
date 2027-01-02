@@ -66,6 +66,14 @@ func x11KeysymForRune(r rune) uint32 {
 func x11KeysymForName(name string) (uint32, bool) {
 	n := strings.ToLower(name)
 	switch n {
+	case "shift":
+		return xkShiftL, true
+	case "ctrl", "control", "cmd", "command":
+		return xkControlL, true
+	case "alt", "option", "opt":
+		return xkAltL, true
+	case "meta", "super", "win":
+		return xkSuperL, true
 	case "return", "enter":
 		return xkReturn, true
 	case "tab":

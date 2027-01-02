@@ -3,7 +3,10 @@ package platform
 import "testing"
 
 func TestWinVKForName(t *testing.T) {
-	cases := map[string]uint16{"shift": vkShift, "enter": vkReturn, "a": 'A', "Z": 'Z', "7": '7', "f5": vkF1 + 4, "pagedown": vkNext, ";": 0xBA, "slash": 0xBF}
+	cases := map[string]uint16{
+		"shift": vkShift, "ctrl": vkControl, "alt": vkMenu, "meta": vkLWin, "win": vkLWin, "cmd": vkControl,
+		"enter": vkReturn, "a": 'A', "Z": 'Z', "7": '7', "f5": vkF1 + 4, "pagedown": vkNext, ";": 0xBA, "slash": 0xBF,
+	}
 	for name, want := range cases {
 		if got, ok := winVKForName(name); !ok || got != want {
 			t.Errorf("%q = %#x %v, want %#x", name, got, ok, want)

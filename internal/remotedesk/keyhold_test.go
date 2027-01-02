@@ -30,18 +30,20 @@ func TestVNCKeyHoldAndReleaseOnClose(t *testing.T) {
 		close(done)
 	}()
 
+	sess.Input(protocol.InputEvent{Kind: protocol.InputKeyDown, Key: "ctrl"})
 	sess.Input(protocol.InputEvent{Kind: protocol.InputKeyDown, Key: "w"})
 	sess.Input(protocol.InputEvent{Kind: protocol.InputKeyDown, Key: "right"})
 	sess.Input(protocol.InputEvent{Kind: protocol.InputKeyUp, Key: "w"})
+	sess.Input(protocol.InputEvent{Kind: protocol.InputKeyUp, Key: "ctrl"})
 	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) && len(srv.Keys()) < 2 {
+	for time.Now().Before(deadline) && len(srv.Keys()) < 3 {
 		time.Sleep(10 * time.Millisecond)
 	}
 	_ = sess.Close()
 	<-done
 
 	keys := srv.Keys()
-	if len(keys) < 2 || keys[0] != 'w' || keys[1] != 0xff53 {
+	if len(keys) < 3 || keys[0] != 0xffe3 || keys[1] != 'w' || keys[2] != 0xff53 {
 		t.Fatalf("unexpected VNC keys: %x", keys)
 	}
 }

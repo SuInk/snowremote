@@ -106,6 +106,12 @@ func winVKForName(name string) (uint16, bool) {
 	switch n {
 	case "shift":
 		return vkShift, true
+	case "ctrl", "control", "cmd", "command":
+		return vkControl, true
+	case "alt", "option", "opt":
+		return vkMenu, true
+	case "meta", "super", "win":
+		return vkLWin, true
 	case "return", "enter":
 		return vkReturn, true
 	case "tab":

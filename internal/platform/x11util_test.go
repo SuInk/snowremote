@@ -29,6 +29,7 @@ func TestX11KeysymForName(t *testing.T) {
 		want uint32
 	}{
 		{"enter", xkReturn}, {"Return", xkReturn}, {"escape", xkEscape}, {"esc", xkEscape},
+		{"shift", xkShiftL}, {"ctrl", xkControlL}, {"alt", xkAltL}, {"meta", xkSuperL}, {"cmd", xkControlL},
 		{"up", xkUp}, {"arrowleft", xkLeft}, {"pagedown", xkPageDown},
 		{"f1", xkF1}, {"F12", xkF1 + 11}, {"k", 'k'}, {"K", 'k'}, {"?", '?'}, {"slash", '/'},
 		{"space", ' '}, {"backspace", xkBackSpace}, {"delete", xkDelete},
