@@ -2338,7 +2338,8 @@ private func findWindowBoundsAndPID(windowID: UInt32, needPID: Bool = true) -> (
         if !needPID {
             return (b, 0)
         }
-        return (b, NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0)
+        let pid = autoreleasepool { NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0 }
+        return (b, pid)
     }
     let now = CFAbsoluteTimeGetCurrent()
     if !needPID {
@@ -2456,8 +2457,10 @@ private func unminimizeAndFocusWindow(windowID: UInt32, pid: pid_t, activate: Bo
     if activate && !wasFront { bringForward() }
     raise()
     guard activate, !wasFront else { return }
-    if !away, let nsApp = NSRunningApplication(processIdentifier: targetPID) {
-        nsApp.activate(options: [.activateAllWindows]) // older macOS, and a second try
+    if !away {
+        autoreleasepool {
+            _ = NSRunningApplication(processIdentifier: targetPID)?.activate(options: [.activateAllWindows])
+        }
     }
     // Activation is asynchronous: wait (briefly) until the window is really on top, so the click
     // or key that follows lands in it and not in whatever was in front.
@@ -2908,8 +2911,14 @@ private func allocCString(_ str: String) -> UnsafeMutablePointer<CChar>? {
     return strdup(str)
 }
 
+// Clipboard polling and image conversion run on Go workers. Keep pasteboard
+// objects local to the call; returned text and PNG bytes are independent copies.
 @_cdecl("ar_read_clipboard")
 public func ar_read_clipboard(_ lastChange: Int64, _ outChange: UnsafeMutablePointer<Int64>?) -> UnsafeMutablePointer<CChar>? {
+    autoreleasepool { readClipboard(lastChange, outChange) }
+}
+
+private func readClipboard(_ lastChange: Int64, _ outChange: UnsafeMutablePointer<Int64>?) -> UnsafeMutablePointer<CChar>? {
     let pb = NSPasteboard.general
     let cur = Int64(pb.changeCount)
     outChange?.pointee = cur
@@ -2924,6 +2933,10 @@ public func ar_read_clipboard(_ lastChange: Int64, _ outChange: UnsafeMutablePoi
 
 @_cdecl("ar_write_clipboard")
 public func ar_write_clipboard(_ cText: UnsafePointer<CChar>?) -> Int64 {
+    autoreleasepool { writeClipboard(cText) }
+}
+
+private func writeClipboard(_ cText: UnsafePointer<CChar>?) -> Int64 {
     guard let cText = cText else { return 0 }
     let str = String(cString: cText)
     let pb = NSPasteboard.general
@@ -2934,6 +2947,14 @@ public func ar_write_clipboard(_ cText: UnsafePointer<CChar>?) -> Int64 {
 
 @_cdecl("ar_read_clipboard_image")
 public func ar_read_clipboard_image(
+    _ lastChange: Int64,
+    _ outChange: UnsafeMutablePointer<Int64>?,
+    _ outLen: UnsafeMutablePointer<Int64>?
+) -> UnsafeMutableRawPointer? {
+    autoreleasepool { readClipboardImage(lastChange, outChange, outLen) }
+}
+
+private func readClipboardImage(
     _ lastChange: Int64,
     _ outChange: UnsafeMutablePointer<Int64>?,
     _ outLen: UnsafeMutablePointer<Int64>?
@@ -2963,6 +2984,10 @@ public func ar_read_clipboard_image(
 
 @_cdecl("ar_write_clipboard_image")
 public func ar_write_clipboard_image(_ raw: UnsafeRawPointer?, _ len: Int64) -> Int64 {
+    autoreleasepool { writeClipboardImage(raw, len) }
+}
+
+private func writeClipboardImage(_ raw: UnsafeRawPointer?, _ len: Int64) -> Int64 {
     guard let raw, len > 0 else { return 0 }
     let data = Data(bytes: raw, count: Int(len))
     let pb = NSPasteboard.general
@@ -2981,6 +3006,10 @@ public func ar_write_clipboard_image(_ raw: UnsafeRawPointer?, _ len: Int64) -> 
 /// get the picture. Returns the pasteboard's change count.
 @_cdecl("ar_write_clipboard_files")
 public func ar_write_clipboard_files(_ cPaths: UnsafePointer<CChar>?) -> Int64 {
+    autoreleasepool { writeClipboardFiles(cPaths) }
+}
+
+private func writeClipboardFiles(_ cPaths: UnsafePointer<CChar>?) -> Int64 {
     guard let cPaths else { return 0 }
     let paths = String(cString: cPaths).split(separator: "\n").map(String.init).filter { !$0.isEmpty }
     guard !paths.isEmpty else { return 0 }
@@ -3558,6 +3587,10 @@ private func displayBounds(containing rect: CGRect) -> CGRect? {
 
 @_cdecl("ar_inject_input_json")
 public func ar_inject_input_json(_ cJson: UnsafePointer<CChar>?) -> Int32 {
+    autoreleasepool { injectInputJSON(cJson) }
+}
+
+private func injectInputJSON(_ cJson: UnsafePointer<CChar>?) -> Int32 {
     guard let cJson = cJson else { return -1 }
     let str = String(cString: cJson)
     guard let data = str.data(using: .utf8),
@@ -4032,6 +4065,10 @@ private func textBox(around f: AXUIElement) -> AXUIElement? {
 /// now: 1 yes, 0 no, 2 it's a password box, -1 can't tell.
 @_cdecl("ar_typing_target")
 public func ar_typing_target(_ windowID: UInt32) -> Int32 {
+    autoreleasepool { typingTarget(windowID) }
+}
+
+private func typingTarget(_ windowID: UInt32) -> Int32 {
     guard AXIsProcessTrusted() else { return -1 }
     let pid: pid_t
     var bounds: CGRect?
@@ -4071,6 +4108,10 @@ public func ar_typing_target(_ windowID: UInt32) -> Int32 {
 /// pointer, which the click left there.
 @_cdecl("ar_focused_text_input")
 public func ar_focused_text_input(_ windowID: UInt32, _ rx: Double, _ ry: Double) -> Int32 {
+    autoreleasepool { focusedTextInput(windowID, rx, ry) }
+}
+
+private func focusedTextInput(_ windowID: UInt32, _ rx: Double, _ ry: Double) -> Int32 {
     guard AXIsProcessTrusted(), let info = findWindowBoundsAndPID(windowID: windowID), info.pid > 0 else { return -1 }
     let app = AXUIElementCreateApplication(info.pid)
     AXUIElementSetMessagingTimeout(app, 0.3)
@@ -4220,6 +4261,12 @@ private func normalizedLabel(_ s: String) -> String {
 /// approval, 1 idle (waiting for a message), -1 can't tell.
 @_cdecl("ar_ai_status")
 public func ar_ai_status(_ windowID: UInt32) -> Int32 {
+    // Host polling calls this repeatedly on Go threads. Drain both the
+    // NSRunningApplication lookup and temporary objects from the AX tree.
+    autoreleasepool { aiStatus(windowID) }
+}
+
+private func aiStatus(_ windowID: UInt32) -> Int32 {
     guard AXIsProcessTrusted(), let info = findWindowBoundsAndPID(windowID: windowID), info.pid > 0 else { return -1 }
     let app = AXUIElementCreateApplication(info.pid)
     AXUIElementSetMessagingTimeout(app, 0.4)
