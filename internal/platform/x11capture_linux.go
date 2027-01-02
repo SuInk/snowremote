@@ -264,9 +264,13 @@ func normalizeX11Stream(o StreamOptions) StreamOptions {
 func (c *x11StreamCtrl) Update(opts StreamOptions) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	id := c.opts.WindowID
+	// Rate and quality updates omit the codec. A codec switch normally
+	// starts a new stream, but also honor an explicit codec here.
+	if opts.Codec == 0 {
+		opts.Codec = c.opts.Codec
+	}
+	opts.WindowID = c.opts.WindowID
 	c.opts = normalizeX11Stream(opts)
-	c.opts.WindowID = id
 }
 
 func (c *x11StreamCtrl) get() StreamOptions {
