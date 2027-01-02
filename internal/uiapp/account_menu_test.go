@@ -116,8 +116,12 @@ func TestAdminConsoleEntry(t *testing.T) {
 	}
 	a.acctStatus.AdminPath = "/admin/login/github"
 	tt.Frame()
+	tt.Scroll(700, 500, 0, 360) // The admin row can be below the fold at 1200×760.
+	tt.Frame()
 	saveSnap(t, tt, "admin_entry_prefs.png")
-	tt.Click("管理后台")
+	if err := tt.Click("管理后台"); err != nil {
+		t.Fatal(err)
+	}
 	want := []string{"http://127.0.0.1:1/admin/login/github"}
 	if got := tt.OpenedURLs(); !slices.Equal(got, want) {
 		t.Fatalf("opened %v; texts: %v", got, tt.Texts())
@@ -132,7 +136,9 @@ func TestAdminConsoleEntry(t *testing.T) {
 	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
 	tt.Frame()
 	saveSnap(t, tt, "admin_entry_menu.png")
-	tt.Click("管理后台")
+	if err := tt.Click("管理后台"); err != nil {
+		t.Fatal(err)
+	}
 	tt.Frame()
 	if got := tt.OpenedURLs(); !slices.Equal(got, append(want, want...)) {
 		t.Fatalf("from the menu: opened %v; texts: %v", got, tt.Texts())
