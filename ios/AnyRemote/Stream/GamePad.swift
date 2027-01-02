@@ -67,16 +67,15 @@ struct GameKey: Codable, Identifiable, Equatable {
 }
 
 struct GamePad<Stick: View>: View {
-    let session: StreamSession
+    @ObservedObject var session: StreamSession
     let pointerVisible: Bool
     @AppStorage("gameAutoMenu") private var autoMenu = false
     let stick: (Bool, Bool) -> Stick
-    @AppStorage(JoystickAction.key) private var layout = JoystickAction.dual.rawValue
     @State private var enabled = false
     @Environment(\.scenePhase) private var phase
 
     var body: some View {
-        if layout == JoystickAction.wasd.rawValue && session.supportsGameInput {
+        if session.joystickAction == .wasd && session.supportsGameInput {
             ZStack(alignment: .top) {
                 if enabled && autoMenu && pointerVisible {
                     Button(say("恢复游戏视角", "Resume camera")) { autoMenu = false }

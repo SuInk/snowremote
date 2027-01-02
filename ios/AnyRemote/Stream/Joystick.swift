@@ -420,6 +420,9 @@ struct JoystickOverlay: View {
 
     let turned: Bool
     let aspect: CGFloat
+    let overrideAction: JoystickAction?
+    let overrideLeftKeys: Binding<LeftStickKeys>?
+    let overrideSpeed: JoystickSpeed?
     let cursor: () -> CGPoint
     let onCursorMove: (CGPoint, _ dragging: Bool) -> Void
     let onLeftClick: () -> Void
@@ -431,7 +434,11 @@ struct JoystickOverlay: View {
     let onKeyUp: (String) -> Void
 
     init(
-        turned: Bool, aspect: CGFloat, cursor: @escaping () -> CGPoint,
+        turned: Bool, aspect: CGFloat,
+        action: JoystickAction? = nil,
+        leftKeys: Binding<LeftStickKeys>? = nil,
+        speed: JoystickSpeed? = nil,
+        cursor: @escaping () -> CGPoint,
         onCursorMove: @escaping (CGPoint, Bool) -> Void,
         onLeftClick: @escaping () -> Void, onRightClick: @escaping () -> Void,
         onDragBegin: @escaping (CGPoint) -> Void, onDragEnd: @escaping (CGPoint) -> Void,
@@ -440,6 +447,9 @@ struct JoystickOverlay: View {
     ) {
         self.turned = turned
         self.aspect = aspect
+        self.overrideAction = action
+        self.overrideLeftKeys = leftKeys
+        self.overrideSpeed = speed
         self.cursor = cursor
         self.onCursorMove = onCursorMove
         self.onLeftClick = onLeftClick
@@ -451,9 +461,9 @@ struct JoystickOverlay: View {
         self.onKeyUp = onKeyUp
     }
 
-    private var action: JoystickAction { JoystickAction(rawValue: actionRaw) ?? .dual }
-    private var leftKeysMode: LeftStickKeys { LeftStickKeys(rawValue: leftKeysRaw) ?? .wasd }
-    private var speed: JoystickSpeed { JoystickSpeed(rawValue: speedRaw) ?? .normal }
+    private var action: JoystickAction { overrideAction ?? JoystickAction(rawValue: actionRaw) ?? .dual }
+    private var leftKeysMode: LeftStickKeys { overrideLeftKeys?.wrappedValue ?? LeftStickKeys(rawValue: leftKeysRaw) ?? .wasd }
+    private var speed: JoystickSpeed { overrideSpeed ?? JoystickSpeed(rawValue: speedRaw) ?? .normal }
 
     private var effectiveLeftAction: JoystickAction {
         switch action {
@@ -478,7 +488,10 @@ struct JoystickOverlay: View {
                         turned: turned,
                         keyAction: effectiveLeftAction,
                         canToggleKeysOnHandle: action == .dual,
-                        onToggleKeys: { leftKeysRaw = leftKeysMode.next.rawValue },
+                        onToggleKeys: {
+                            let next = leftKeysMode.next
+                            if let overrideLeftKeys { overrideLeftKeys.wrappedValue = next } else { leftKeysRaw = next.rawValue }
+                        },
                         sizeFactor: dual ? left.size : 1,
                         posX: dual ? left.$x : $keyPosX,
                         posY: dual ? left.$y : $keyPosY,

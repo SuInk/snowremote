@@ -877,9 +877,18 @@ final class StreamSession: ObservableObject {
     /// The trackpad's cursor, relative to the window (the whole desktop's mouse).
     @Published var gameCamera = false
     @Published var cursor = CGPoint(x: 0.5, y: 0.5)
-    /// How fingers control the whole desktop: trackpad (鼠标), direct touch (触摸), or virtual joystick (摇杆).
+    /// How fingers control the whole desktop: trackpad (鼠标), direct touch (触摸), or virtual joystick (摇杆), per computer.
     @Published var controlMode: ControlMode {
-        didSet { if target.isDesktop { controlMode.saveDesktop() } }
+        didSet { if target.isDesktop { own.controlMode = controlMode.rawValue } }
+    }
+    @Published var joystickAction: JoystickAction {
+        didSet { own.joystickAction = joystickAction.rawValue }
+    }
+    @Published var leftStickKeys: LeftStickKeys {
+        didSet { own.leftStickKeys = leftStickKeys.rawValue }
+    }
+    @Published var joystickSpeed: JoystickSpeed {
+        didSet { own.joystickSpeed = joystickSpeed.rawValue }
     }
     var pointer: Bool { controlMode == .mouse }
 
@@ -938,7 +947,10 @@ final class StreamSession: ObservableObject {
             d.removeObject(forKey: "desktopPointer")
             d.removeObject(forKey: ControlMode.desktopKey)
         }
-        controlMode = target.isDesktop ? ControlMode.loadDesktop(from: d) : .touch
+        controlMode = target.isDesktop ? (own.controlMode.flatMap(ControlMode.init(rawValue:)) ?? ControlMode.loadDesktop(from: d)) : .touch
+        joystickAction = own.joystickAction.flatMap(JoystickAction.init(rawValue:)) ?? JoystickAction(rawValue: d.string(forKey: JoystickAction.key) ?? "") ?? .dual
+        leftStickKeys = own.leftStickKeys.flatMap(LeftStickKeys.init(rawValue:)) ?? LeftStickKeys(rawValue: d.string(forKey: JoystickAction.leftKeysKey) ?? "") ?? .wasd
+        joystickSpeed = own.joystickSpeed.flatMap(JoystickSpeed.init(rawValue:)) ?? JoystickSpeed(rawValue: d.string(forKey: JoystickSpeed.key) ?? "") ?? .normal
         // Half a screen (split) shows the whole window, as it is: no trackpad, not turned.
         mode = alongside ? .fitWidth : target.isDesktop ? PortraitMode.desktop(own) : PortraitMode.window(own)
         orientationPref = alongside ? nil : PortraitMode.orientationPref(own, desktop: target.isDesktop)
