@@ -140,6 +140,10 @@ import com.anyremote.app.core.PowerAction
 import com.anyremote.app.core.cardsPlaced
 import com.anyremote.app.core.chat
 import com.anyremote.app.core.tools
+import com.anyremote.app.stream.ControlMode
+import com.anyremote.app.stream.JoystickAction
+import com.anyremote.app.stream.JoystickSpeed
+import com.anyremote.app.stream.LeftStickKeys
 import com.anyremote.app.stream.PortraitMode
 import com.anyremote.app.stream.ScreenSize
 import com.anyremote.app.stream.SizeDialog
@@ -1219,25 +1223,43 @@ internal fun FailureSheet(model: AppModel, name: String, f: ConnectFailure, clos
     }
 }
 
-/// 编辑: a computer's name on this phone, and how it is watched from here. Only what was changed becomes
-/// the computer's own; the rest follows what the app starts with.
+/// 编辑: a computer's name on this phone, its own display settings, and per-item Follow / Custom overrides.
 @Composable
 internal fun ComputerEditPage(model: AppModel, c: Computer, close: () -> Unit) {
     val prefs = LocalContext.current.getSharedPreferences("anyremote", android.content.Context.MODE_PRIVATE)
     val own = remember { model.prefsOf(c.id) }
+    val gControl = remember { ControlMode.loadDesktop(prefs) }
+    val gJoystickAction = remember { JoystickAction.load(prefs) }
+    val gLeftStickKeys = remember { LeftStickKeys.load(prefs) }
+    val gJoystickSpeed = remember { JoystickSpeed.load(prefs) }
+    val gQuality = remember { StreamQuality.of(prefs.getString(StreamQuality.KEY, null)) }
+    val gSound = remember { prefs.getBoolean("remoteSound", true) }
+    val gPrivacy = remember { prefs.getBoolean("desktopPrivacy", true) }
+    val gClipboard = remember { prefs.getBoolean("clipboardSync", true) }
+
     val was = remember {
         ComputerEdit(
-            name = c.name, mode = PortraitMode.desktop(own.mode), size = ScreenSize.of(own.size),
-            quality = StreamQuality.of(own.quality ?: prefs.getString(StreamQuality.KEY, null)),
-            sound = model.sound.of(c.id), privacy = own.privacy ?: prefs.getBoolean("desktopPrivacy", true), turned = own.turned == true,
-            way = ConnectWay.of(own.way), clipboard = model.clipboard.syncOf(c.id),
+            name = c.name,
+            mode = PortraitMode.desktop(own.mode),
+            size = ScreenSize.of(own.size),
+            turned = own.turned == true,
+            way = ConnectWay.of(own.way),
+            controlMode = ControlMode.of(own.controlMode),
+            joystickAction = own.joystickAction?.let { JoystickAction.of(it) },
+            leftStickKeys = own.leftStickKeys?.let { LeftStickKeys.of(it) },
+            joystickSpeed = own.joystickSpeed?.let { JoystickSpeed.of(it) },
+            quality = own.quality?.let { StreamQuality.of(it) },
+            sound = own.sound,
+            privacy = own.privacy,
+            clipboard = own.clipboard,
         )
     }
     var e by remember { mutableStateOf(was) }
     var showing by remember { mutableStateOf(false) }
-    var qualities by remember { mutableStateOf(false) }
     var ways by remember { mutableStateOf(false) }
     var password by remember { mutableStateOf(false) }
+    val effControl = e.controlMode ?: gControl
+    val effAction = e.joystickAction ?: gJoystickAction
     // From the latest: the connection may have changed something of this computer's meanwhile.
     val save = {
         model.setPrefs(c.id, e.applied(model.prefsOf(c.id), was))
@@ -1273,26 +1295,115 @@ internal fun ComputerEditPage(model: AppModel, c: Computer, close: () -> Unit) {
                         }
                     }
                 }
-            }
-            Note("自动：优先通过 SnowRemote 连接，不可用时尝试系统远程服务。")
-        }
-        item {
-            Group("远程画面与音频") {
+                Divider(56.dp)
                 val modeSummary = if (e.mode == PortraitMode.CUSTOM) "${e.mode.title} · ${e.size.title}" else e.mode.title
                 IconRow(Icons.Outlined.StayCurrentPortrait, "显示方式", value = modeSummary) { showing = true }
-                Divider(56.dp)
-                Box {
-                    IconRow(Icons.Outlined.HighQuality, "画质", value = e.quality.title) { qualities = true }
-                    QualityMenu(qualities, e.quality, { qualities = false }) { e = e.copy(quality = it); qualities = false }
-                }
-                Divider(56.dp)
-                SwitchRow("播放电脑音频", null, e.sound, Icons.AutoMirrored.Outlined.VolumeUp) { e = e.copy(sound = it) }
-                Divider(56.dp)
-                SwitchRow("隐私屏保", say("Windows 请在远程桌面的「更多」中单独开启", "On Windows, enable this from More in each desktop session."), e.privacy, Icons.Outlined.VisibilityOff) { e = e.copy(privacy = it) }
             }
+            Note("名称、连接方式与显示方式仅属于这台电脑，不跟随全局设置。")
         }
         item {
-            Group("") { SwitchRow("剪贴板同步", null, e.clipboard, Icons.Outlined.ContentCopy) { e = e.copy(clipboard = it) } }
+            val count = e.overrideCount
+            val header = if (count > 0) say("操作与画面（已自定义 $count 项）", "Controls & display ($count custom)")
+            else say("操作与画面（全部跟随全局）", "Controls & display (following global)")
+            Group(header) {
+                OverrideRow(
+                    label = say("操作方式", "Control mode"),
+                    isCustom = e.controlMode != null,
+                    globalSummary = gControl.title,
+                    onModeChange = { custom -> e = e.copy(controlMode = if (custom) gControl else null) },
+                ) {
+                    OverrideOptionChips(ControlMode.entries, e.controlMode ?: gControl, { it.title }) {
+                        e = e.copy(controlMode = it)
+                    }
+                }
+                if (effControl == ControlMode.JOYSTICK) {
+                    Divider()
+                    OverrideRow(
+                        label = say("摇杆布局", "Joystick layout"),
+                        isCustom = e.joystickAction != null,
+                        globalSummary = gJoystickAction.title,
+                        onModeChange = { custom -> e = e.copy(joystickAction = if (custom) gJoystickAction else null) },
+                    ) {
+                        OverrideOptionChips(JoystickAction.entries, e.joystickAction ?: gJoystickAction, { it.title }) {
+                            e = e.copy(joystickAction = it)
+                        }
+                    }
+                    if (effAction == JoystickAction.DUAL) {
+                        Divider()
+                        OverrideRow(
+                            label = say("左摇杆按键", "Left stick keys"),
+                            isCustom = e.leftStickKeys != null,
+                            globalSummary = gLeftStickKeys.title,
+                            onModeChange = { custom -> e = e.copy(leftStickKeys = if (custom) gLeftStickKeys else null) },
+                        ) {
+                            OverrideOptionChips(LeftStickKeys.entries, e.leftStickKeys ?: gLeftStickKeys, { it.title }) {
+                                e = e.copy(leftStickKeys = it)
+                            }
+                        }
+                    }
+                    if (effAction.hasRightStick) {
+                        Divider()
+                        OverrideRow(
+                            label = say("指针速度", "Pointer speed"),
+                            isCustom = e.joystickSpeed != null,
+                            globalSummary = gJoystickSpeed.title,
+                            onModeChange = { custom -> e = e.copy(joystickSpeed = if (custom) gJoystickSpeed else null) },
+                        ) {
+                            OverrideOptionChips(JoystickSpeed.entries, e.joystickSpeed ?: gJoystickSpeed, { it.title }) {
+                                e = e.copy(joystickSpeed = it)
+                            }
+                        }
+                    }
+                }
+                Divider()
+                OverrideRow(
+                    label = say("画质", "Quality"),
+                    isCustom = e.quality != null,
+                    globalSummary = gQuality.title,
+                    onModeChange = { custom -> e = e.copy(quality = if (custom) gQuality else null) },
+                ) {
+                    OverrideOptionChips(StreamQuality.entries, e.quality ?: gQuality, { it.title }) {
+                        e = e.copy(quality = it)
+                    }
+                }
+                Divider()
+                OverrideRow(
+                    label = say("播放电脑音频", "Play computer audio"),
+                    isCustom = e.sound != null,
+                    globalSummary = if (gSound) say("开启", "On") else say("关闭", "Off"),
+                    onModeChange = { custom -> e = e.copy(sound = if (custom) gSound else null) },
+                ) {
+                    OverrideBoolSwitch(e.sound ?: gSound) { e = e.copy(sound = it) }
+                }
+                Divider()
+                OverrideRow(
+                    label = say("隐私屏保", "Privacy screen"),
+                    detail = say("Windows 请在远程桌面的「更多」中单独开启", "On Windows, enable this from More in each desktop session."),
+                    isCustom = e.privacy != null,
+                    globalSummary = if (gPrivacy) say("开启", "On") else say("关闭", "Off"),
+                    onModeChange = { custom -> e = e.copy(privacy = if (custom) gPrivacy else null) },
+                ) {
+                    OverrideBoolSwitch(e.privacy ?: gPrivacy) { e = e.copy(privacy = it) }
+                }
+                Divider()
+                OverrideRow(
+                    label = say("剪贴板同步", "Clipboard sync"),
+                    isCustom = e.clipboard != null,
+                    globalSummary = if (gClipboard) say("开启", "On") else say("关闭", "Off"),
+                    onModeChange = { custom -> e = e.copy(clipboard = if (custom) gClipboard else null) },
+                ) {
+                    OverrideBoolSwitch(e.clipboard ?: gClipboard) { e = e.copy(clipboard = it) }
+                }
+                if (count > 0) {
+                    Divider()
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth().clickable { e = e.clearOverrides() }.padding(horizontal = 16.dp, vertical = 14.dp),
+                    ) {
+                        Text(say("全部恢复跟随全局", "Reset all to follow global"), color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Medium)
+                    }
+                }
+            }
         }
         if (c.saved != null) item {
             val saved = remember(password, model.unlock.settings) { model.unlock.entries().any { it.hostId == c.id && it.saved } }
@@ -1303,13 +1414,127 @@ internal fun ComputerEditPage(model: AppModel, c: Computer, close: () -> Unit) {
     if (password) UnlockPasswordDialog(model, c.id, save) { password = false }
 }
 
-/// What 编辑 shows of a computer.
-internal data class ComputerEdit(
-    val name: String, val mode: PortraitMode,
-    val quality: StreamQuality, val sound: Boolean, val privacy: Boolean, val turned: Boolean = false,
-    val way: ConnectWay = ConnectWay.AUTO, val clipboard: Boolean = true,
-    val size: ScreenSize = ScreenSize.STANDARD,
+@Composable
+private fun OverrideRow(
+    label: String,
+    detail: String? = null,
+    isCustom: Boolean,
+    globalSummary: String,
+    onModeChange: (Boolean) -> Unit,
+    customContent: @Composable () -> Unit,
 ) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.weight(1f)) {
+                Text(label, style = MaterialTheme.typography.bodyLarge)
+                if (detail != null) {
+                    Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            Spacer(Modifier.width(8.dp))
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHighest,
+            ) {
+                Row(Modifier.padding(2.dp)) {
+                    listOf(false to say("跟随", "Follow"), true to say("自定义", "Custom")).forEach { (custom, title) ->
+                        val active = isCustom == custom
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (active) MaterialTheme.colorScheme.primary else Color.Transparent,
+                            modifier = Modifier.clickable { onModeChange(custom) },
+                        ) {
+                            Text(
+                                title,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        if (isCustom) {
+            customContent()
+        } else {
+            Text(
+                say("全局：$globalSummary", "Global: $globalSummary"),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun <T> OverrideOptionChips(options: List<T>, selected: T, title: (T) -> String, onPick: (T) -> Unit) {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+        options.forEach { item ->
+            val on = item == selected
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = if (on) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHighest,
+                modifier = Modifier.weight(1f).clickable { onPick(item) },
+            ) {
+                Text(
+                    title(item),
+                    modifier = Modifier.padding(vertical = 8.dp),
+                    textAlign = TextAlign.Center,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = if (on) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun OverrideBoolSwitch(value: Boolean, onChange: (Boolean) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+        Text(
+            if (value) say("已开启", "Enabled") else say("已关闭", "Disabled"),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f),
+        )
+        Switch(checked = value, onCheckedChange = onChange)
+    }
+}
+
+/// What 编辑 shows of a computer. Nullable fields follow global defaults when null.
+internal data class ComputerEdit(
+    val name: String,
+    val mode: PortraitMode,
+    val quality: StreamQuality? = null,
+    val sound: Boolean? = null,
+    val privacy: Boolean? = null,
+    val turned: Boolean = false,
+    val way: ConnectWay = ConnectWay.AUTO,
+    val clipboard: Boolean? = null,
+    val size: ScreenSize = ScreenSize.STANDARD,
+    val controlMode: ControlMode? = null,
+    val joystickAction: JoystickAction? = null,
+    val leftStickKeys: LeftStickKeys? = null,
+    val joystickSpeed: JoystickSpeed? = null,
+) {
+    val overrideCount: Int
+        get() = listOf(controlMode, joystickAction, leftStickKeys, joystickSpeed, quality, sound, privacy, clipboard).count { it != null }
+
+    fun clearOverrides(): ComputerEdit = copy(
+        controlMode = null,
+        joystickAction = null,
+        leftStickKeys = null,
+        joystickSpeed = null,
+        quality = null,
+        sound = null,
+        privacy = null,
+        clipboard = null,
+    )
+
     /// The computer's settings with what was changed since was.
     fun applied(to: ComputerPrefs, was: ComputerEdit): ComputerPrefs {
         var p = to
@@ -1318,7 +1543,11 @@ internal data class ComputerEdit(
         if (mode != was.mode) p = p.copy(mode = mode.name, windowMode = mode.name) // for its desktop and its windows
         if (size != was.size) p = p.copy(size = size.saved)
         if (turned != was.turned) p = p.copy(turned = turned)
-        if (quality != was.quality) p = p.copy(quality = quality.id)
+        if (controlMode != was.controlMode) p = p.copy(controlMode = controlMode?.id)
+        if (joystickAction != was.joystickAction) p = p.copy(joystickAction = joystickAction?.id)
+        if (leftStickKeys != was.leftStickKeys) p = p.copy(leftStickKeys = leftStickKeys?.id)
+        if (joystickSpeed != was.joystickSpeed) p = p.copy(joystickSpeed = joystickSpeed?.id)
+        if (quality != was.quality) p = p.copy(quality = quality?.id)
         if (sound != was.sound) p = p.copy(sound = sound)
         if (privacy != was.privacy) p = p.copy(privacy = privacy)
         if (clipboard != was.clipboard) p = p.copy(clipboard = clipboard)

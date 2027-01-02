@@ -1290,16 +1290,36 @@ struct ComputerEditView: View {
         }
     }
 
-    /// What the page changes of a computer's settings.
+    /// What the page changes of a computer's settings. Optional fields follow global defaults when nil.
     struct Edit: Equatable {
         var way = ConnectWay.auto
         var mode = PortraitMode.reflow
         /// 显示方向: sideways.
         var turned = false
-        var quality = StreamQuality.auto
-        var sound = true
-        var privacy = true
-        var clipboard = true
+        var controlMode: ControlMode?
+        var joystickAction: JoystickAction?
+        var leftStickKeys: LeftStickKeys?
+        var joystickSpeed: JoystickSpeed?
+        var quality: StreamQuality?
+        var sound: Bool?
+        var privacy: Bool?
+        var clipboard: Bool?
+
+        var overrideCount: Int {
+            [controlMode != nil, joystickAction != nil, leftStickKeys != nil, joystickSpeed != nil,
+             quality != nil, sound != nil, privacy != nil, clipboard != nil].filter { $0 }.count
+        }
+
+        mutating func clearOverrides() {
+            controlMode = nil
+            joystickAction = nil
+            leftStickKeys = nil
+            joystickSpeed = nil
+            quality = nil
+            sound = nil
+            privacy = nil
+            clipboard = nil
+        }
     }
 
     init(id: String, name: String) {
@@ -1362,34 +1382,159 @@ struct ComputerEditView: View {
                     } label: {
                         Label("连接方式", systemImage: "point.3.connected.trianglepath.dotted")
                     }
-                } footer: {
-                    Text("自动：优先通过 SnowRemote 连接，不可用时尝试系统远程服务。")
-                }
-                Section {
                     NavigationLink {
                         DisplayModeView(mode: $edit.mode, turned: $edit.turned, name: name.isEmpty ? shown : name)
                     } label: {
                         LabeledContent { Text(edit.mode.title) } label: { Label("显示方式", systemImage: "rectangle.portrait") }
                     }
-                    Picker(selection: $edit.quality) {
-                        ForEach(StreamQuality.allCases) { Text($0.title).tag($0) }
-                    } label: {
-                        Label("画质", systemImage: "sparkles.tv")
-                    }
-                    Toggle(isOn: $edit.sound) { Label("播放电脑音频", systemImage: "speaker.wave.2") }
-                    Toggle(isOn: $edit.privacy) {
-                        Label {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("隐私屏保")
-                                Text("控制期间将远端显示器设为黑屏").font(.footnote).foregroundStyle(Color.secondary)
-                            }
-                        } icon: { Image(systemName: "eye.slash") }
-                    }
-                } header: {
-                    Text("远程画面与音频")
+                } footer: {
+                    Text("名称、连接方式与显示方式仅属于这台电脑，不跟随全局设置。")
                 }
                 Section {
-                    Toggle(isOn: $edit.clipboard) { Label("剪贴板同步", systemImage: "doc.on.clipboard") }
+                    let d = UserDefaults.standard
+                    let gControl = ControlMode.loadDesktop(from: d)
+                    let gAction = JoystickAction(rawValue: d.string(forKey: JoystickAction.key) ?? "") ?? .dual
+                    let gLeftKeys = LeftStickKeys(rawValue: d.string(forKey: JoystickAction.leftKeysKey) ?? "") ?? .wasd
+                    let gSpeed = JoystickSpeed(rawValue: d.string(forKey: JoystickSpeed.key) ?? "") ?? .normal
+                    let gQuality = StreamQuality(rawValue: d.string(forKey: "streamQuality") ?? "") ?? .auto
+                    let gSound = d.object(forKey: "remoteSound") as? Bool ?? true
+                    let gPrivacy = d.object(forKey: "desktopPrivacy") as? Bool ?? true
+                    let gClipboard = d.object(forKey: "clipboardSync") as? Bool ?? true
+                    let effControl = edit.controlMode ?? gControl
+                    let effAction = edit.joystickAction ?? gAction
+
+                    ComputerOverrideRow(
+                        label: say("操作方式", "Control mode"),
+                        isCustom: edit.controlMode != nil,
+                        globalSummary: gControl.title,
+                        onModeChange: { edit.controlMode = $0 ? gControl : nil }
+                    ) {
+                        Picker(say("操作方式", "Control mode"), selection: Binding(
+                            get: { edit.controlMode ?? gControl },
+                            set: { edit.controlMode = $0 }
+                        )) {
+                            ForEach(ControlMode.allCases) { Text($0.title).tag($0) }
+                        }
+                        .pickerStyle(.segmented)
+                    }
+
+                    if effControl == .joystick {
+                        ComputerOverrideRow(
+                            label: say("摇杆布局", "Joystick layout"),
+                            isCustom: edit.joystickAction != nil,
+                            globalSummary: gAction.title,
+                            onModeChange: { edit.joystickAction = $0 ? gAction : nil }
+                        ) {
+                            Picker(say("摇杆布局", "Joystick layout"), selection: Binding(
+                                get: { edit.joystickAction ?? gAction },
+                                set: { edit.joystickAction = $0 }
+                            )) {
+                                ForEach(JoystickAction.allCases) { Text($0.title).tag($0) }
+                            }
+                            .pickerStyle(.segmented)
+                        }
+
+                        if effAction == .dual {
+                            ComputerOverrideRow(
+                                label: say("左摇杆按键", "Left stick keys"),
+                                isCustom: edit.leftStickKeys != nil,
+                                globalSummary: gLeftKeys.title,
+                                onModeChange: { edit.leftStickKeys = $0 ? gLeftKeys : nil }
+                            ) {
+                                Picker(say("左摇杆按键", "Left stick keys"), selection: Binding(
+                                    get: { edit.leftStickKeys ?? gLeftKeys },
+                                    set: { edit.leftStickKeys = $0 }
+                                )) {
+                                    ForEach(LeftStickKeys.allCases) { Text($0.title).tag($0) }
+                                }
+                                .pickerStyle(.segmented)
+                            }
+                        }
+
+                        if effAction.hasRightStick {
+                            ComputerOverrideRow(
+                                label: say("指针速度", "Pointer speed"),
+                                isCustom: edit.joystickSpeed != nil,
+                                globalSummary: gSpeed.title,
+                                onModeChange: { edit.joystickSpeed = $0 ? gSpeed : nil }
+                            ) {
+                                Picker(say("指针速度", "Pointer speed"), selection: Binding(
+                                    get: { edit.joystickSpeed ?? gSpeed },
+                                    set: { edit.joystickSpeed = $0 }
+                                )) {
+                                    ForEach(JoystickSpeed.allCases) { Text($0.title).tag($0) }
+                                }
+                                .pickerStyle(.segmented)
+                            }
+                        }
+                    }
+
+                    ComputerOverrideRow(
+                        label: say("画质", "Quality"),
+                        isCustom: edit.quality != nil,
+                        globalSummary: gQuality.title,
+                        onModeChange: { edit.quality = $0 ? gQuality : nil }
+                    ) {
+                        Picker(say("画质", "Quality"), selection: Binding(
+                            get: { edit.quality ?? gQuality },
+                            set: { edit.quality = $0 }
+                        )) {
+                            ForEach(StreamQuality.allCases) { Text($0.title).tag($0) }
+                        }
+                        .pickerStyle(.segmented)
+                    }
+
+                    ComputerOverrideRow(
+                        label: say("播放电脑音频", "Play computer audio"),
+                        isCustom: edit.sound != nil,
+                        globalSummary: gSound ? say("开启", "On") : say("关闭", "Off"),
+                        onModeChange: { edit.sound = $0 ? gSound : nil }
+                    ) {
+                        Toggle(say("播放电脑音频", "Play computer audio"), isOn: Binding(
+                            get: { edit.sound ?? gSound },
+                            set: { edit.sound = $0 }
+                        ))
+                        .labelsHidden()
+                    }
+
+                    ComputerOverrideRow(
+                        label: say("隐私屏保", "Privacy screen"),
+                        detail: say("控制期间将远端显示器设为黑屏", "Blank remote displays while controlling"),
+                        isCustom: edit.privacy != nil,
+                        globalSummary: gPrivacy ? say("开启", "On") : say("关闭", "Off"),
+                        onModeChange: { edit.privacy = $0 ? gPrivacy : nil }
+                    ) {
+                        Toggle(say("隐私屏保", "Privacy screen"), isOn: Binding(
+                            get: { edit.privacy ?? gPrivacy },
+                            set: { edit.privacy = $0 }
+                        ))
+                        .labelsHidden()
+                    }
+
+                    ComputerOverrideRow(
+                        label: say("剪贴板同步", "Clipboard sync"),
+                        isCustom: edit.clipboard != nil,
+                        globalSummary: gClipboard ? say("开启", "On") : say("关闭", "Off"),
+                        onModeChange: { edit.clipboard = $0 ? gClipboard : nil }
+                    ) {
+                        Toggle(say("剪贴板同步", "Clipboard sync"), isOn: Binding(
+                            get: { edit.clipboard ?? gClipboard },
+                            set: { edit.clipboard = $0 }
+                        ))
+                        .labelsHidden()
+                    }
+
+                    if edit.overrideCount > 0 {
+                        Button(role: .destructive) {
+                            edit.clearOverrides()
+                        } label: {
+                            Text(say("全部恢复跟随全局", "Reset all to follow global"))
+                        }
+                    }
+                } header: {
+                    Text(edit.overrideCount > 0
+                         ? say("操作与画面（已自定义 \(edit.overrideCount) 项）", "Controls & display (\(edit.overrideCount) custom)")
+                         : say("操作与画面（全部跟随全局）", "Controls & display (following global)"))
                 }
                 if let unlock {
                     Section("锁屏时") {
@@ -1428,14 +1573,18 @@ struct ComputerEditView: View {
 
     private func load() {
         guard before == nil else { return }
-        let d = UserDefaults.standard, p = model.prefs(id)
+        let p = model.prefs(id)
         edit.way = model.pickedWay(id)
         edit.mode = PortraitMode.desktop(p)
         edit.turned = PortraitMode.turned(p, desktop: true)
-        edit.quality = StreamQuality(rawValue: p.quality ?? d.string(forKey: "streamQuality") ?? "") ?? .auto
-        edit.sound = model.sound(of: id)
-        edit.privacy = p.privacy ?? d.object(forKey: "desktopPrivacy") as? Bool ?? true
-        edit.clipboard = model.clipSync(of: id)
+        edit.controlMode = p.controlMode.flatMap(ControlMode.init(rawValue:))
+        edit.joystickAction = p.joystickAction.flatMap(JoystickAction.init(rawValue:))
+        edit.leftStickKeys = p.leftStickKeys.flatMap(LeftStickKeys.init(rawValue:))
+        edit.joystickSpeed = p.joystickSpeed.flatMap(JoystickSpeed.init(rawValue:))
+        edit.quality = p.quality.flatMap(StreamQuality.init(rawValue:))
+        edit.sound = p.sound
+        edit.privacy = p.privacy
+        edit.clipboard = p.clipboard
         before = edit
     }
 
@@ -1443,6 +1592,44 @@ struct ComputerEditView: View {
         if name != shown { model.rename(id: id, to: name) } // unchanged: keeps following the computer's own
         guard let before else { return }
         model.setPrefs(id, edit.applied(to: model.prefs(id), from: before))
+    }
+}
+
+private struct ComputerOverrideRow<Control: View>: View {
+    let label: String
+    var detail: String? = nil
+    let isCustom: Bool
+    let globalSummary: String
+    let onModeChange: (Bool) -> Void
+    @ViewBuilder let control: () -> Control
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .center, spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(label)
+                    if let detail {
+                        Text(detail).font(.footnote).foregroundStyle(.secondary)
+                    }
+                }
+                Spacer(minLength: 8)
+                Picker("", selection: Binding(get: { isCustom }, set: onModeChange)) {
+                    Text(say("跟随", "Follow")).tag(false)
+                    Text(say("自定义", "Custom")).tag(true)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(width: 116)
+            }
+            if isCustom {
+                control()
+            } else {
+                Text(say("全局：\(globalSummary)", "Global: \(globalSummary)"))
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(.vertical, 2)
     }
 }
 
@@ -1456,7 +1643,11 @@ extension ComputerEditView.Edit {
             p.windowMode = mode.rawValue
         }
         if turned != from.turned { p.turned = turned }
-        if quality != from.quality { p.quality = quality.rawValue }
+        if controlMode != from.controlMode { p.controlMode = controlMode?.rawValue }
+        if joystickAction != from.joystickAction { p.joystickAction = joystickAction?.rawValue }
+        if leftStickKeys != from.leftStickKeys { p.leftStickKeys = leftStickKeys?.rawValue }
+        if joystickSpeed != from.joystickSpeed { p.joystickSpeed = joystickSpeed?.rawValue }
+        if quality != from.quality { p.quality = quality?.rawValue }
         if sound != from.sound { p.sound = sound }
         if privacy != from.privacy { p.privacy = privacy }
         if clipboard != from.clipboard { p.clipboard = clipboard }

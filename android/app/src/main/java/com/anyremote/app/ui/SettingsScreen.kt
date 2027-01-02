@@ -12,6 +12,10 @@ import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Lan
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Visibility
+import com.anyremote.app.stream.ControlMode
+import com.anyremote.app.stream.JoystickAction
+import com.anyremote.app.stream.JoystickSpeed
+import com.anyremote.app.stream.LeftStickKeys
 import com.anyremote.app.stream.NetworkStatus
 import com.anyremote.app.stream.PipMode
 import com.anyremote.app.stream.StreamCodecPref
@@ -485,20 +489,171 @@ private fun MyDevicesPage(model: AppModel, close: () -> Unit) {
     }
 }
 
-/// 设置 › 画面与操作: global defaults for PiP, stream quality, and pinned network HUD.
+/// 设置 › 画面与操作: global defaults (inherited by computers set to 跟随) and device-wide stream options.
 @Composable
 private fun DisplayPreferencesPage(close: () -> Unit) {
     val ctx = LocalContext.current
     val prefs = remember { ctx.getSharedPreferences("anyremote", Context.MODE_PRIVATE) }
     val pipSupported = remember { ctx.packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE) }
+    var controlMode by remember { mutableStateOf(ControlMode.loadDesktop(prefs)) }
+    var joystickAction by remember { mutableStateOf(JoystickAction.load(prefs)) }
+    var leftStickKeys by remember { mutableStateOf(LeftStickKeys.load(prefs)) }
+    var joystickSpeed by remember { mutableStateOf(JoystickSpeed.load(prefs)) }
     var pipMode by remember { mutableStateOf(PipMode.read(prefs)) }
     var quality by remember { mutableStateOf(StreamQuality.of(prefs.getString(StreamQuality.KEY, null))) }
+    var sound by remember { mutableStateOf(prefs.getBoolean("remoteSound", true)) }
+    var privacy by remember { mutableStateOf(prefs.getBoolean("desktopPrivacy", true)) }
+    var clipboard by remember { mutableStateOf(prefs.getBoolean("clipboardSync", true)) }
     var codecPref by remember { mutableStateOf(StreamCodecPref.of(prefs.getString(StreamCodecPref.KEY, null))) }
     var fpsPref by remember { mutableStateOf(StreamFpsPref.of(prefs.getInt(StreamFpsPref.KEY, 0))) }
     var titlePref by remember { mutableStateOf(StreamTitlePref.of(prefs.getString(StreamTitlePref.KEY, null))) }
     var pinned by remember { mutableStateOf(prefs.getBoolean(NetworkStatus.PINNED, false)) }
+    var confirmingReset by remember { mutableStateOf(false) }
+
+    fun resetDefaults() {
+        prefs.edit()
+            .remove(ControlMode.DESKTOP_KEY)
+            .remove("desktopPointer")
+            .remove(JoystickAction.KEY)
+            .remove(LeftStickKeys.KEY)
+            .remove(JoystickSpeed.KEY)
+            .remove(StreamQuality.KEY)
+            .remove("remoteSound")
+            .remove("desktopPrivacy")
+            .remove("clipboardSync")
+            .remove(StreamCodecPref.KEY)
+            .remove(StreamFpsPref.KEY)
+            .remove(StreamTitlePref.KEY)
+            .remove(NetworkStatus.PINNED)
+            .remove("networkPanelX")
+            .remove("networkPanelY")
+            .remove("networkPanelEdge")
+            .apply()
+        PipMode.save(prefs, PipMode.OFF)
+        controlMode = ControlMode.loadDesktop(prefs)
+        joystickAction = JoystickAction.load(prefs)
+        leftStickKeys = LeftStickKeys.load(prefs)
+        joystickSpeed = JoystickSpeed.load(prefs)
+        pipMode = PipMode.read(prefs)
+        quality = StreamQuality.AUTO
+        sound = true
+        privacy = true
+        clipboard = true
+        codecPref = StreamCodecPref.AUTO
+        fpsPref = StreamFpsPref.AUTO
+        titlePref = StreamTitlePref.AUTO
+        pinned = false
+    }
 
     SubPage(say("画面与操作", "Display and controls"), close) {
+        item {
+            Group(say("默认操作方式", "Default controls")) {
+                ControlMode.entries.forEachIndexed { i, m ->
+                    if (i > 0) Divider()
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                controlMode = m
+                                m.saveDesktop(prefs)
+                            }
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                    ) {
+                        Text(m.title, Modifier.weight(1f))
+                        if (m == controlMode) {
+                            Spacer(Modifier.width(12.dp))
+                            Icon(Icons.Filled.Check, null, tint = MaterialTheme.colorScheme.primary)
+                        }
+                    }
+                }
+                if (controlMode == ControlMode.JOYSTICK) {
+                    Divider()
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                    ) {
+                        Text(say("默认摇杆布局", "Default joystick layout"), Modifier.weight(1f))
+                        var open by remember { mutableStateOf(false) }
+                        Box {
+                            TextButton(onClick = { open = true }) { Text(joystickAction.title) }
+                            DropdownMenu(open, { open = false }) {
+                                JoystickAction.entries.forEach { a ->
+                                    DropdownMenuItem(
+                                        text = { Text(a.title) },
+                                        trailingIcon = { if (a == joystickAction) Icon(Icons.Filled.Check, null) },
+                                        onClick = { joystickAction = a; a.save(prefs); open = false },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    if (joystickAction == JoystickAction.DUAL) {
+                        Divider()
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                        ) {
+                            Text(say("默认左摇杆按键", "Default left stick keys"), Modifier.weight(1f))
+                            var open by remember { mutableStateOf(false) }
+                            Box {
+                                TextButton(onClick = { open = true }) { Text(leftStickKeys.title) }
+                                DropdownMenu(open, { open = false }) {
+                                    LeftStickKeys.entries.forEach { k ->
+                                        DropdownMenuItem(
+                                            text = { Text(k.title) },
+                                            trailingIcon = { if (k == leftStickKeys) Icon(Icons.Filled.Check, null) },
+                                            onClick = { leftStickKeys = k; k.save(prefs); open = false },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (joystickAction.hasRightStick) {
+                        Divider()
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                        ) {
+                            Text(say("默认指针速度", "Default pointer speed"), Modifier.weight(1f))
+                            var open by remember { mutableStateOf(false) }
+                            Box {
+                                TextButton(onClick = { open = true }) { Text(joystickSpeed.title) }
+                                DropdownMenu(open, { open = false }) {
+                                    JoystickSpeed.entries.forEach { sp ->
+                                        DropdownMenuItem(
+                                            text = { Text(sp.title) },
+                                            trailingIcon = { if (sp == joystickSpeed) Icon(Icons.Filled.Check, null) },
+                                            onClick = { joystickSpeed = sp; sp.save(prefs); open = false },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Note(say("未在「编辑电脑」中单独自定义的电脑会自动跟随这里的全局默认值。", "Computers set to Follow inherit these global defaults."))
+        }
+        item {
+            Group(say("默认音频与协作", "Default audio & sync")) {
+                SwitchRow(say("播放电脑音频", "Play computer audio"), null, sound) {
+                    sound = it
+                    prefs.edit().putBoolean("remoteSound", it).apply()
+                }
+                Divider()
+                SwitchRow(say("隐私屏保", "Privacy screen"), say("控制期间将远端显示器设为黑屏（Windows 请在桌面「更多」中单独开启）", "Blank remote displays while controlling (on Windows, toggle in desktop More)."), privacy) {
+                    privacy = it
+                    prefs.edit().putBoolean("desktopPrivacy", it).apply()
+                }
+                Divider()
+                SwitchRow(say("剪贴板同步", "Clipboard sync"), null, clipboard) {
+                    clipboard = it
+                    prefs.edit().putBoolean("clipboardSync", it).apply()
+                }
+            }
+        }
         item {
             Group(say("SnowRemote 远程画面", "SnowRemote remote display")) {
                 PipMode.entries.forEachIndexed { i, m ->
@@ -635,12 +790,32 @@ private fun DisplayPreferencesPage(close: () -> Unit) {
         }
         item {
             Group("") {
-                SwitchRow(say("始终显示网络状态", "Always show network status"), say("远程画面顶部常驻帧率与延迟胶囊", "Show frame rate and latency above the remote display."), pinned, Icons.Outlined.Visibility) { on ->
+                SwitchRow(say("始终显示网络状态", "Always show network status"), say("远程画面常驻帧率与延迟浮窗，拖到边缘可收起，向内滑出展开，静置自动弱化。", "Keep frame rate and latency on screen. Drag to an edge to tuck, swipe inward to expand, and auto-dim when idle."), pinned, Icons.Outlined.Visibility) { on ->
                     pinned = on
                     prefs.edit().putBoolean(NetworkStatus.PINNED, on).apply()
                 }
             }
         }
+        item {
+            Group("") {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth().clickable { confirmingReset = true }.padding(horizontal = 16.dp, vertical = 14.dp),
+                ) {
+                    Text(say("恢复默认配置", "Reset to defaults"), color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Medium)
+                }
+            }
+            Note(say("将本页所有全局设置恢复为出厂默认值；已为单台电脑单独自定义的配置不受影响。", "Reset all global settings on this page to defaults. Per-computer custom overrides are kept."))
+        }
+    }
+    if (confirmingReset) {
+        ConfirmDialog(
+            title = say("恢复默认配置？", "Reset to defaults?"),
+            text = say("操作方式、画质、编码、帧率上限、音频、隐私屏保与网络浮窗等全局设置将恢复为默认值。", "Global defaults for controls, quality, codec, frame rate, audio, privacy screen, and network overlay will be reset."),
+            action = say("恢复默认", "Reset"),
+            dismiss = { confirmingReset = false },
+            confirm = ::resetDefaults,
+        )
     }
 }
 
