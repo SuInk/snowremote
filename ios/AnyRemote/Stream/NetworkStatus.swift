@@ -180,11 +180,40 @@ struct NetworkStatusDot: View {
     }
 }
 
+enum NetworkPanelEdge: String {
+    case none, left, right, top, bottom
+
+    var vertical: Bool { self == .left || self == .right }
+    var handleSize: CGSize { vertical ? CGSize(width: 32, height: 48) : CGSize(width: 48, height: 32) }
+    var alignment: Alignment {
+        switch self {
+        case .left: .leading
+        case .right: .trailing
+        case .top: .top
+        case .bottom: .bottom
+        case .none: .center
+        }
+    }
+}
+
 /// Save a fraction of the available travel so rotation and split view keep the panel on screen.
 struct NetworkPanelPosition {
     let travel: CGSize
     init(pane: CGSize, panel: CGSize) {
         travel = CGSize(width: max(0, pane.width - panel.width), height: max(0, pane.height - panel.height))
+    }
+
+    // Require motion toward the edge so sliding along it doesn't tuck the panel away.
+    func edge(end: CGSize, drag: CGSize) -> NetworkPanelEdge {
+        let horizontal = travel.width > 0 && (drag.width < -5 && end.width <= 8 ||
+            drag.width > 5 && travel.width - end.width <= 8)
+        let vertical = travel.height > 0 && (drag.height < -5 && end.height <= 8 ||
+            drag.height > 5 && travel.height - end.height <= 8)
+        if horizontal && (!vertical || abs(drag.width) >= abs(drag.height)) {
+            return drag.width < 0 ? .left : .right
+        }
+        if vertical { return drag.height < 0 ? .top : .bottom }
+        return .none
     }
 
     func offset(x: Double, y: Double, drag: CGSize) -> CGSize {
@@ -202,6 +231,7 @@ struct NetworkStatusOverlay: View {
     @State private var notice = SlowNotice()
     @AppStorage("networkPanelX") private var x = 0.0
     @AppStorage("networkPanelY") private var y = 0.0
+    @AppStorage("networkPanelEdge") private var edge = NetworkPanelEdge.none
     @State private var panel = CGSize.zero
     @GestureState private var drag = CGSize.zero
     @State private var details = false
@@ -212,7 +242,23 @@ struct NetworkStatusOverlay: View {
         let rows = pinned ? status.short : notice.told ? status.slow : []
         GeometryReader { pane in
             let position = NetworkPanelPosition(pane: pane.size, panel: panel)
-            if !rows.isEmpty {
+            if pinned, edge != .none {
+                let handle = NetworkPanelPosition(pane: pane.size, panel: edge.handleSize)
+                Button {
+                    edge = .none
+                } label: {
+                    Capsule()
+                        .fill(status.worst.color(.white))
+                        .frame(width: edge.vertical ? 3 : 26, height: edge.vertical ? 26 : 3)
+                        .padding(5)
+                        .background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 6))
+                        .frame(width: edge.handleSize.width, height: edge.handleSize.height, alignment: edge.alignment)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(say("展开网络状态浮窗", "Show network stats"))
+                .offset(handle.offset(x: x, y: y, drag: .zero))
+            } else if !rows.isEmpty {
                 NetworkStatusCorner(rows: rows)
                     .onGeometryChange(for: CGSize.self) { $0.size } action: { panel = $0 }
                     .opacity(drag == .zero ? 0.82 : 1)
@@ -221,12 +267,20 @@ struct NetworkStatusOverlay: View {
                         .updating($drag) { value, delta, _ in delta = value.translation }
                         .onEnded { value in
                             let end = position.offset(x: x, y: y, drag: value.translation)
+                            edge = pinned ? position.edge(end: end, drag: value.translation) : .none
                             if position.travel.width > 0 { x = end.width / position.travel.width }
                             if position.travel.height > 0 { y = end.height / position.travel.height }
+                            switch edge {
+                            case .left: x = 0
+                            case .right: x = 1
+                            case .top: y = 0
+                            case .bottom: y = 1
+                            case .none: break
+                            }
                         })
                     .onTapGesture { details = true }
                     .accessibilityAddTraits(.isButton)
-                    .accessibilityHint("轻点查看网络状态，拖动可移位置")
+                    .accessibilityHint(say("轻点查看网络状态，拖动可移位置", "Tap for details or drag to move"))
                     .offset(position.offset(x: x, y: y, drag: drag))
                     .transition(.opacity)
             } else if notice.shown, !pinned {
@@ -253,9 +307,9 @@ struct NetworkStatusSheet: View {
         NavigationStack {
             List {
                 Section {
-                    Toggle("一直显示在画面上", isOn: $pinned)
+                    Toggle(say("一直显示在画面上", "Always show on screen"), isOn: $pinned)
                 } footer: {
-                    Text("拖动浮窗可调整位置，轻点可查看详情。关闭常显后，网络变慢时才短暂显示。")
+                    Text(say("轻点浮窗查看详情。常显时，拖到边缘松手即可收起，轻点边缘的短条展开。关闭常显后，仅在网络变慢时短暂显示。", "Tap the panel for details. When always visible, drag it to an edge to hide it. Tap the strip to bring it back. Otherwise, stats appear briefly when the network slows down."))
                 }
                 ForEach(Array(NetworkStatus(model: model, session: session).groups.enumerated()), id: \.offset) { _, rows in
                     Section {
