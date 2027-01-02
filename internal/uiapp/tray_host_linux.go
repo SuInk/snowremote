@@ -28,7 +28,10 @@ func (a *App) watchLinuxTray() {
 			if active {
 				a.syncTray()
 			}
-			if !a.trayAvailable() && windowHidden.Load() {
+			if !a.trayAvailable() && windowHidden.Load() && a.win != nil {
+				// Clear windowHidden before restoring so WMs that do not fire OnShow
+				// on ShowInactive()+Minimize() cannot re-trigger this every 2 seconds.
+				windowHidden.Store(false)
 				// Keep the indicator: MyGo resumes it when the watcher returns.
 				a.win.ShowInactive()
 				a.win.Minimize()
