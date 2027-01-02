@@ -242,14 +242,15 @@ type App struct {
 	streamBitmap      *ui.Bitmap
 	streamPermBlocked bool
 	frameSlot         chan protocol.VideoFrame
-	videoQ            chan protocol.VideoFrame // HEVC/H.264 pictures: every one, in order
+	videoQ            chan queuedVideo // HEVC/H.264 pictures: every one, in order
 	videoQMu          sync.Mutex
-	videoWaitKey      map[uint32]bool          // per-window: drop deltas and keep asking until a keyframe arrives
-	activeStreamCodec string                   // codec currently requested on conn ("hevc444", "hevc", "")
-	cantFullColor     bool                     // host or local hardware failed HEVC 4:4:4; fall back to 4:2:0
-	decodeMaxW        int                      // widest picture the decoder takes of the window now shown; 0: not found out
-	cantVideo         bool                     // this computer's decoder failed: pictures come as JPEG
-	useRGBADecode     atomic.Bool              // decode HEVC 4:4:4 directly to 32-bit RGBA to preserve colored UI text
+	videoStream       atomic.Pointer[videoDecodeStream]
+	videoWaitKey      map[uint32]bool // per-window: drop deltas and keep asking until a keyframe arrives
+	activeStreamCodec string          // codec currently requested on conn ("hevc444", "hevc", "")
+	cantFullColor     bool            // host or local hardware failed HEVC 4:4:4; fall back to 4:2:0
+	decodeMaxW        int             // widest picture the decoder takes of the window now shown; 0: not found out
+	cantVideo         bool            // this computer's decoder failed: pictures come as JPEG
+	useRGBADecode     atomic.Bool     // decode HEVC 4:4:4 directly to 32-bit RGBA to preserve colored UI text
 	lastKeyReq        time.Time
 	slowDecode        bool        // decoding over 60 pictures a second took too long here: ask for 60
 	audioPlaying      atomic.Bool // the other computer's sound is being played (远程声音)
@@ -360,7 +361,7 @@ func New(opts Options) (*App, error) {
 		vdec:              platform.NewVideoDecoder(),
 		sideHidden:        opts.Viewer,
 		frameSlot:         make(chan protocol.VideoFrame, 1),
-		videoQ:            make(chan protocol.VideoFrame, 8),
+		videoQ:            make(chan queuedVideo, 8),
 		fpsTick:           time.Now(),
 		unlockSaveChecked: true,
 	}
@@ -1975,6 +1976,7 @@ func (a *App) dialEndpointAsync(endpoint string, isAutoResume bool, seq uint64) 
 				if a.mode == modeWindowStream && a.activeWindow != nil {
 					resumedWin := resolveMatchingWindow(snap, *a.activeWindow)
 					a.activeWindow = &resumedWin
+					a.resetVideoQueue(&videoDecodeStream{windowID: resumedWin.WindowID})
 					a.vdec.Reset()
 					a.syncStreamCodec(cli)
 					a.syncDesktopDisplayFit(cli)
@@ -2152,11 +2154,34 @@ func isAnnexBKeyframe(codec uint8, data []byte) bool {
 	return false
 }
 
+// Each stream owns its four reusable output slots. Only the decode worker
+// touches their contents. Dropping the stream releases both formats even if
+// the worker waits indefinitely for the next picture.
+type videoDecodeStream struct {
+	windowID uint32
+	pics     [4]platform.VideoPicture
+	rgbas    [4]*image.RGBA
+	next     int
+	keyFails int
+	pace     decodePace
+}
+
+type queuedVideo struct {
+	protocol.VideoFrame
+	stream *videoDecodeStream
+}
+
 // queueVideo keeps every video picture in order; when a keyframe arrives it preempts stale queued
 // frames, and when the decoder falls behind it drops them all and keeps asking for a keyframe.
 func (a *App) queueVideo(vf protocol.VideoFrame) {
 	isKey := isAnnexBKeyframe(vf.Codec, vf.Data)
 	a.videoQMu.Lock()
+	stream := a.videoStream.Load()
+	if stream == nil || stream.windowID != vf.WindowID {
+		a.videoQMu.Unlock()
+		return
+	}
+	frame := queuedVideo{vf, stream}
 	if a.videoWaitKey == nil {
 		a.videoWaitKey = make(map[uint32]bool)
 	}
@@ -2171,7 +2196,7 @@ func (a *App) queueVideo(vf protocol.VideoFrame) {
 			break
 		}
 		select {
-		case a.videoQ <- vf:
+		case a.videoQ <- frame:
 		default:
 		}
 		a.videoQMu.Unlock()
@@ -2183,7 +2208,7 @@ func (a *App) queueVideo(vf protocol.VideoFrame) {
 		return
 	}
 	select {
-	case a.videoQ <- vf:
+	case a.videoQ <- frame:
 		a.videoQMu.Unlock()
 		return
 	default:
@@ -2201,8 +2226,11 @@ func (a *App) queueVideo(vf protocol.VideoFrame) {
 	a.askKeyframe(vf.WindowID)
 }
 
-func (a *App) resetVideoQueue() {
+// Swap the stream and discard its compressed queue together so late frames
+// cannot recreate a closed stream's buffers.
+func (a *App) resetVideoQueue(stream *videoDecodeStream) {
 	a.videoQMu.Lock()
+	a.videoStream.Store(stream)
 	clear(a.videoWaitKey)
 	for {
 		select {
@@ -2255,12 +2283,12 @@ func (p *decodePace) note(began, done time.Time) bool {
 }
 
 // noteDecode goes back to 60 pictures a second when this computer can't decode more.
-func (a *App) noteDecode(p *decodePace, began time.Time) {
+func (a *App) noteDecode(stream *videoDecodeStream, began time.Time) {
 	a.decodeUs.Store((a.decodeUs.Load()*4 + time.Since(began).Microseconds()) / 5)
-	if !p.note(began, time.Now()) {
+	if !stream.pace.note(began, time.Now()) {
 		return
 	}
-	a.runUI(func() {
+	a.postVideo(stream, func() {
 		if !a.slowDecode && a.autoFPS() > 60 {
 			a.slowDecode = true
 			a.pushStreamSettings()
@@ -2278,37 +2306,47 @@ func (a *App) videoFailed() {
 	}
 }
 
+// A previous stream can finish decoding after the same window has reopened.
+func (a *App) postVideo(stream *videoDecodeStream, fn func()) {
+	a.runUI(func() {
+		if a.videoStream.Load() == stream {
+			fn()
+		}
+	})
+}
+
 // videoDecodeWorker decodes video pictures with VideoToolbox:
 // - Full-chroma 32-bit RGBA when HEVC 4:4:4 is active (razor-sharp colored UI text & code);
 // - Zero-copy GPU NV12 when 4:2:0 video is active (流畅 / 省流 / H.264).
 func (a *App) videoDecodeWorker() {
-	var pics [4]platform.VideoPicture
-	var rgbas [4]*image.RGBA
-	next := 0
-	keyFails := 0 // keyframes in a row that didn't decode; what follows one can't either
-	var pace decodePace
 	for {
 		select {
 		case <-a.scanCtx.Done():
 			return
-		case vf := <-a.videoQ:
+		case frame := <-a.videoQ:
+			stream := frame.stream
+			if stream != a.videoStream.Load() {
+				continue
+			}
+			vf := frame.VideoFrame
 			n := len(vf.Data)
 			began := time.Now()
 			if mw, mh := platform.MaxVideoSize(); mw > 0 && (int(vf.Width) > mw || int(vf.Height) > mh) {
-				a.runUI(func() { a.videoTooLarge(int(vf.Width), int(vf.Height)) })
+				a.postVideo(stream, func() { a.videoTooLarge(int(vf.Width), int(vf.Height)) })
 				continue
 			}
 			a.vdec.FrameHint(int(vf.Width), int(vf.Height))
 			if a.useRGBADecode.Load() && vf.Codec != protocol.CodecH264 {
-				slot := &rgbas[next]
+				slot := &stream.rgbas[stream.next]
+				stream.pics[stream.next] = platform.VideoPicture{}
 				switch a.vdec.DecodeRGBA(vf.Data, true, slot) {
 				case -1:
 					if protocol.VideoIsKeyframe(vf.Codec, vf.Data) {
-						keyFails++
+						stream.keyFails++
 					}
-					if keyFails >= 2 {
-						keyFails = 0
-						a.runUI(func() {
+					if stream.keyFails >= 2 {
+						stream.keyFails = 0
+						a.postVideo(stream, func() {
 							if !a.cantFullColor {
 								a.cantFullColor = true
 								a.pushStreamSettings()
@@ -2320,12 +2358,12 @@ func (a *App) videoDecodeWorker() {
 				case 0:
 					continue
 				}
-				keyFails = 0
-				a.noteDecode(&pace, began)
+				stream.keyFails = 0
+				a.noteDecode(stream, began)
 				rgba := *slot
-				next = (next + 1) % len(rgbas)
+				stream.next = (stream.next + 1) % len(stream.rgbas)
 				w, h := rgba.Rect.Dx(), rgba.Rect.Dy()
-				a.runUI(func() {
+				a.postVideo(stream, func() {
 					if a.activeWindow == nil || a.activeWindow.WindowID != vf.WindowID {
 						return
 					}
@@ -2343,30 +2381,31 @@ func (a *App) videoDecodeWorker() {
 				continue
 			}
 
-			pic := &pics[next]
+			pic := &stream.pics[stream.next]
+			stream.rgbas[stream.next] = nil
 			switch a.vdec.Decode(vf.Data, vf.Codec != protocol.CodecH264, pic) {
 			case -1:
 				if protocol.VideoIsKeyframe(vf.Codec, vf.Data) {
-					keyFails++
+					stream.keyFails++
 				}
-				if keyFails >= 3 {
-					keyFails = 0
-					a.runUI(a.videoFailed)
+				if stream.keyFails >= 3 {
+					stream.keyFails = 0
+					a.postVideo(stream, a.videoFailed)
 				}
 				a.askKeyframe(vf.WindowID)
 				continue
 			case 0:
 				continue
 			}
-			keyFails = 0
-			a.noteDecode(&pace, began)
-			next = (next + 1) % len(pics)
+			stream.keyFails = 0
+			a.noteDecode(stream, began)
+			stream.next = (stream.next + 1) % len(stream.pics)
 			img := &ui.YUVImage{Format: ui.NV12, Width: pic.W, Height: pic.H,
 				Planes: [3][]byte{pic.Y, pic.UV}, Strides: [3]int{pic.YStride, pic.UVStride}, Matrix: ui.BT709}
 			if !pic.BT709 {
 				img.Matrix = ui.BT601
 			}
-			a.runUI(func() {
+			a.postVideo(stream, func() {
 				if a.activeWindow == nil || a.activeWindow.WindowID != vf.WindowID {
 					return
 				}
@@ -2446,7 +2485,7 @@ func (a *App) openWindowStream(win protocol.WindowInfo) {
 	cp := win
 	a.activeWindow = &cp
 	a.streamBitmap, a.streamFrame = nil, nil
-	a.resetVideoQueue()
+	a.resetVideoQueue(&videoDecodeStream{windowID: win.WindowID})
 	a.streamPermBlocked = false
 	a.errorBanner = ""
 	a.lastAutoFitW, a.lastAutoFitH = 0, 0
@@ -2482,6 +2521,7 @@ func (a *App) pushStreamSettings() {
 	_, codecChanged := a.syncStreamCodec(a.conn)
 	fitRestart := a.syncDesktopDisplayFit(a.conn)
 	if codecChanged || fitRestart {
+		a.resetVideoQueue(&videoDecodeStream{windowID: a.activeWindow.WindowID})
 		a.vdec.Reset()
 		_ = a.conn.StartWindowStreamEx(a.activeWindow.WindowID, fps, maxW, qual, a.effectiveShowCursor(), adaptive)
 		return
@@ -2510,6 +2550,7 @@ func (a *App) leaveStreamToBrowser() {
 // releaseVideoDecoder frees the native hardware/software video decoder and its DPB frame buffers
 // when leaving a stream; the decoder recreates itself automatically on the next stream.
 func (a *App) releaseVideoDecoder() {
+	a.resetVideoQueue(nil)
 	if a.vdec == nil {
 		return
 	}
