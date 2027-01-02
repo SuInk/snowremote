@@ -2,6 +2,7 @@ package uiapp
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"image"
 	"image/jpeg"
@@ -94,15 +95,17 @@ type recordState struct {
 	records     *recordStore
 	chatLoaded  map[string]bool
 	termTexts   map[string]map[string]savedTermText // by computer, then terminal
-	lastWindows map[string]*savedWindows
-	lastScreens map[string]*lastScreen
-	lastConns   map[string]*savedConn
-	stillJPEG   map[uint32][]byte // the connected computer's stills as they came
-	stillHost   string            // whose they are
-	termsAt     time.Time
-	windowsAt   time.Time
+	lastWindows    map[string]*savedWindows
+	lastScreens    map[string]*lastScreen
+	lastScreenHash map[string][32]byte
+	lastConns      map[string]*savedConn
+	stillJPEG      map[uint32][]byte // the connected computer's stills as they came
+	stillHost      string            // whose they are
+	termsAt        time.Time
+	windowsAt      time.Time
 
 	wallpapers     map[string]*ui.Bitmap // by computer
+	wallpaperHash  map[string][32]byte
 	wallpaperAsked map[string]time.Time
 	ambients       map[string]*ambient // by computer, nil while it is made
 }
@@ -275,9 +278,13 @@ func (a *App) keepTermText(now bool) {
 	}
 	a.termsAt = time.Now()
 	m := a.termTextsOf(host)
-	cwd := m[a.activeTermID].Cwd
+	prev, had := m[a.activeTermID]
+	cwd := prev.Cwd
 	if s, ok := a.activeTermSession(); ok {
 		cwd = s.Cwd
+	}
+	if had && prev.Text == text && prev.Cwd == cwd {
+		return
 	}
 	m[a.activeTermID] = savedTermText{Text: text, Cwd: cwd, At: time.Now()}
 	a.writeRecord(host, recTerms, m)
@@ -359,8 +366,24 @@ func (a *App) keepWindows(now bool) {
 	if len(kept.Windows) == 0 && last == nil {
 		return
 	}
+	if last != nil && sameSavedWindows(last.Windows, kept.Windows) {
+		return
+	}
 	a.lastWindows[host] = kept
 	a.writeRecord(host, recWindows, kept)
+}
+
+func sameSavedWindows(a, b []savedWindow) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i].ID != b[i].ID || a[i].AppID != b[i].AppID || a[i].App != b[i].App ||
+			a[i].Title != b[i].Title || !bytes.Equal(a[i].Still, b[i].Still) {
+			return false
+		}
+	}
+	return true
 }
 
 // windowsOf is a computer's windows as last seen, nil when none were.
@@ -403,6 +426,14 @@ func (a *App) noteStill(id uint32, data []byte, bmp *ui.Bitmap, screen bool) {
 			a.lastScreens = map[string]*lastScreen{}
 		}
 		a.lastScreens[host] = &lastScreen{bmp, time.Now()}
+		sum := sha256.Sum256(data)
+		if prev, ok := a.lastScreenHash[host]; ok && prev == sum {
+			return
+		}
+		if a.lastScreenHash == nil {
+			a.lastScreenHash = map[string][32]byte{}
+		}
+		a.lastScreenHash[host] = sum
 		a.writeRecord(host, recScreen, savedScreen{time.Now(), data})
 		return
 	}
@@ -428,6 +459,12 @@ func (a *App) screenOf(host string) *lastScreen {
 	var out *lastScreen
 	var saved savedScreen
 	if a.readRecord(host, recScreen, &saved) {
+		if len(saved.JPEG) > 0 {
+			if a.lastScreenHash == nil {
+				a.lastScreenHash = map[string][32]byte{}
+			}
+			a.lastScreenHash[host] = sha256.Sum256(saved.JPEG)
+		}
 		if img, err := jpeg.Decode(bytes.NewReader(saved.JPEG)); err == nil {
 			out = &lastScreen{ui.NewBitmap(img), saved.At}
 		}
@@ -493,7 +530,9 @@ func (a *App) clearRecords(host string) {
 	delete(a.termTexts, host)
 	delete(a.lastWindows, host)
 	delete(a.lastScreens, host)
+	delete(a.lastScreenHash, host)
 	delete(a.wallpapers, host)
+	delete(a.wallpaperHash, host)
 	delete(a.ambients, host)
 	delete(a.wallpaperAsked, host)
 	delete(a.lastConns, host)

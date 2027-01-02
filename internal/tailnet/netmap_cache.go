@@ -105,8 +105,52 @@ var errNoFreshNetmap = errors.New("tailnet: no network map from the control serv
 // measures the relays first, which takes 3 seconds where UDP doesn't get through.
 var errNoHomeRelay = errors.New("tailnet: no relay chosen yet")
 
+// netmapSaver reuses a single netmapcache.Cache per directory so Tailscale's
+// built-in per-key digest cache (lastWrote) skips rewriting unchanged peer and
+// control files on every periodic save.
+type netmapSaver struct {
+	dir   string
+	cache *netmapcache.Cache
+}
+
+func (s *netmapSaver) close() {
+	if s.cache != nil {
+		_ = s.cache.Close(context.Background())
+		s.cache = nil
+		s.dir = ""
+	}
+}
+
+func (s *netmapSaver) store(ctx context.Context, dir string, nm *netmap.NetworkMap) error {
+	if s.cache == nil || s.dir != dir {
+		s.close()
+		store, err := netmapcache.NewStore(ctx, dir)
+		if err != nil {
+			return err
+		}
+		cache := netmapcache.NewCache(store)
+		// Warm lastWrote from existing files on disk so even the first save
+		// after a restart skips rewriting unchanged entries.
+		_, _ = cache.Load(ctx)
+		s.dir, s.cache = dir, cache
+	}
+	if err := s.cache.Store(ctx, nm); err != nil {
+		return err
+	}
+	if !nm.SelfNode.Valid() || nm.SelfNode.HomeDERP() == 0 {
+		return errNoHomeRelay
+	}
+	return nil
+}
+
 // saveNetmap writes the running node's network map for its next start.
 func saveNetmap(ctx context.Context, dir string) error {
+	var s netmapSaver
+	defer s.close()
+	return s.save(ctx, dir, false)
+}
+
+func (s *netmapSaver) save(ctx context.Context, dir string, skipNoRelay bool) error {
 	v, ok := backends.Load(dir)
 	if !ok {
 		return errNoFreshNetmap
@@ -116,38 +160,38 @@ func saveNetmap(ctx context.Context, dir string) error {
 	if nm == nil || nm.Cached {
 		return errNoFreshNetmap
 	}
+	if skipNoRelay && (!nm.SelfNode.Valid() || nm.SelfNode.HomeDERP() == 0) {
+		return errNoHomeRelay
+	}
 	saved, err := lb.ProfileMkdirAll(lb.CurrentProfile().ID(), savedDir)
 	if err != nil {
 		return err
 	}
-	return storeNetmap(ctx, saved, nm)
+	return s.store(ctx, saved, nm)
 }
 
 func storeNetmap(ctx context.Context, dir string, nm *netmap.NetworkMap) error {
-	store, err := netmapcache.NewStore(ctx, dir)
-	if err != nil {
-		return err
-	}
-	cache := netmapcache.NewCache(store)
-	defer cache.Close(ctx)
-	if err := cache.Store(ctx, nm); err != nil {
-		return err
-	}
-	if !nm.SelfNode.Valid() || nm.SelfNode.HomeDERP() == 0 {
-		return errNoHomeRelay
-	}
-	return nil
+	var s netmapSaver
+	defer s.close()
+	return s.store(ctx, dir, nm)
 }
 
 // keepNetmap saves the network map once the control server sent it, and now and then after.
 func keepNetmap(ctx context.Context, dir string) {
+	var saver netmapSaver
+	defer saver.close()
+	savedNoRelay := false
 	for {
 		wait := netmapSaveEvery
-		if err := saveNetmap(ctx, dir); err != nil {
+		if err := saver.save(ctx, dir, savedNoRelay); err != nil {
 			wait = netmapSaveRetry
-			if !errors.Is(err, errNoFreshNetmap) && !errors.Is(err, errNoHomeRelay) {
+			if errors.Is(err, errNoHomeRelay) {
+				savedNoRelay = true
+			} else if !errors.Is(err, errNoFreshNetmap) {
 				wait = time.Minute
 			}
+		} else {
+			savedNoRelay = false
 		}
 		select {
 		case <-ctx.Done():

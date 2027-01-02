@@ -2,6 +2,7 @@ package uiapp
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"image/jpeg"
 	"time"
 
@@ -32,6 +33,12 @@ func (a *App) wallpaperOf(host string) *ui.Bitmap {
 	var bmp *ui.Bitmap
 	var saved savedWallpaper
 	if a.records != nil && a.readRecord(host, recWallpaper, &saved) {
+		if len(saved.JPEG) > 0 {
+			if a.wallpaperHash == nil {
+				a.wallpaperHash = map[string][32]byte{}
+			}
+			a.wallpaperHash[host] = sha256.Sum256(saved.JPEG)
+		}
 		if img, err := jpeg.Decode(bytes.NewReader(saved.JPEG)); err == nil {
 			bmp = ui.NewBitmap(img)
 		}
@@ -48,6 +55,14 @@ func (a *App) keepWallpaper(host string, data []byte, bmp *ui.Bitmap) {
 		a.wallpapers = map[string]*ui.Bitmap{}
 	}
 	a.wallpapers[host] = bmp
+	sum := sha256.Sum256(data)
+	if prev, ok := a.wallpaperHash[host]; ok && prev == sum {
+		return
+	}
+	if a.wallpaperHash == nil {
+		a.wallpaperHash = map[string][32]byte{}
+	}
+	a.wallpaperHash[host] = sum
 	a.makeAmbient(host, data)
 	a.writeRecord(host, recWallpaper, savedWallpaper{data})
 }

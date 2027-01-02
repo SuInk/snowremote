@@ -1,6 +1,7 @@
 package devicegroup
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -38,6 +39,7 @@ type Client struct {
 	hostPort      int
 	lastLAN       []string
 	path          string
+	lastCached    []byte
 	send          chan packet
 	wake          chan struct{}
 	pendingRemove map[string]bool
@@ -55,6 +57,7 @@ func New(store *auth.Store, platform string) *Client {
 		var list []Device
 		if json.Unmarshal(b, &list) == nil && c.validList(list) {
 			c.state.Devices = list
+			c.lastCached = b
 			return c
 		}
 	}
@@ -600,7 +603,12 @@ func (c *Client) cacheLocked(devices []Device) {
 		cached[i].LANAddrs = nil
 	}
 	data, _ := json.Marshal(cached)
+	if bytes.Equal(data, c.lastCached) {
+		return
+	}
 	if os.WriteFile(c.path+".tmp", data, 0600) != nil || os.Rename(c.path+".tmp", c.path) != nil {
 		c.state.Message = "无法保存设备组"
+		return
 	}
+	c.lastCached = data
 }

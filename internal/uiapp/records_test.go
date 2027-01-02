@@ -5,6 +5,7 @@ import (
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/rand"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -167,5 +168,103 @@ func TestTermTextKept(t *testing.T) {
 	b.forgetEndedTerms(protocol.StateSnapshot{Host: protocol.HostInfo{HostID: "h"}})
 	if len(b.termTextsOf("h")) != 0 {
 		t.Error("an ended one is kept")
+	}
+}
+
+func TestRecordsSkipUnchangedWrites(t *testing.T) {
+	a := newTestApp(t)
+	a.records = newRecordStore(a.configDir)
+	host := "host-unchanged"
+	a.snapshot = protocol.StateSnapshot{
+		Host:     protocol.HostInfo{HostID: host},
+		Sessions: []protocol.TermSessionInfo{{SessionID: "1", Running: true, Cwd: "/w"}},
+		Apps: []protocol.AppEntry{{
+			ID: "app1", Name: "Editor", Category: protocol.CategoryAICoding,
+			Windows: []protocol.WindowInfo{{WindowID: 7, Title: "main.go"}},
+		}},
+	}
+	a.activeTermID, a.termFallbackLog = "1", "$ go test\nok"
+
+	past := time.Now().Add(-time.Hour)
+	backdate := func(kind string) string {
+		t.Helper()
+		p := filepath.Join(a.records.dir, recordPath(host, kind))
+		if err := os.Chtimes(p, past, past); err != nil {
+			t.Fatalf("chtimes %s: %v", kind, err)
+		}
+		return p
+	}
+	assertUnchanged := func(kind, p string) {
+		t.Helper()
+		info, err := os.Stat(p)
+		if err != nil {
+			t.Fatalf("stat %s: %v", kind, err)
+		}
+		if !info.ModTime().Equal(past) {
+			t.Fatalf("%s was rewritten when unchanged (mtime %v != %v)", kind, info.ModTime(), past)
+		}
+	}
+
+	// 1. Terminal text
+	a.keepTermText(true)
+	a.records.flush()
+	tp := backdate(recTerms)
+	a.keepTermText(true)
+	a.records.flush()
+	assertUnchanged(recTerms, tp)
+
+	// 2. Windows list
+	a.keepWindows(true)
+	a.records.flush()
+	wp := backdate(recWindows)
+	a.keepWindows(true)
+	a.records.flush()
+	assertUnchanged(recWindows, wp)
+
+	// 3. Screen still
+	img := []byte("fake-jpeg-bytes")
+	a.noteStill(1, img, nil, true)
+	a.records.flush()
+	sp := backdate(recScreen)
+	a.noteStill(1, img, nil, true)
+	a.records.flush()
+	assertUnchanged(recScreen, sp)
+
+	// 4. Wallpaper
+	a.keepWallpaper(host, img, nil)
+	a.records.flush()
+	wpp := backdate(recWallpaper)
+	a.keepWallpaper(host, img, nil)
+	a.records.flush()
+	assertUnchanged(recWallpaper, wpp)
+}
+
+func TestTrimScreenPeeksCapsDirectorySize(t *testing.T) {
+	dir := t.TempDir()
+	base := time.Now().Add(-time.Hour)
+	for i := range 50 {
+		p := filepath.Join(dir, fmt.Sprintf("%02d.jpg", i))
+		if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		mt := base.Add(time.Duration(i) * time.Second)
+		if err := os.Chtimes(p, mt, mt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	trimScreenPeeks(dir, 10)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 10 {
+		t.Fatalf("kept %d files, want 10", len(entries))
+	}
+	// Oldest 40 (00..39) should be removed; newest 10 (40..49) kept.
+	if _, err := os.Stat(filepath.Join(dir, "00.jpg")); !os.IsNotExist(err) {
+		t.Fatal("oldest file 00.jpg was not evicted")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "49.jpg")); err != nil {
+		t.Fatalf("newest file 49.jpg missing: %v", err)
 	}
 }

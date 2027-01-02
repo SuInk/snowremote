@@ -15,7 +15,10 @@ import (
 // window it shows, touched every second and gone once it isn't in front. One left by a viewer that
 // crashed goes stale.
 
-const viewerSeenStale = 5 * time.Second
+const (
+	viewerSeenStale  = 15 * time.Second
+	viewerTouchEvery = 5 * time.Second
+)
 
 type viewerSeen struct {
 	Host   string `json:"host"`
@@ -39,9 +42,14 @@ func (a *App) noteViewerSeen(front bool) {
 			_ = os.Remove(path)
 		}
 	case now == a.viewerSaid:
-		t := time.Now()
-		if os.Chtimes(path, t, t) == nil {
-			return
+		if info, err := os.Stat(path); err == nil {
+			if time.Since(info.ModTime()) < viewerTouchEvery {
+				return
+			}
+			t := time.Now()
+			if os.Chtimes(path, t, t) == nil {
+				return
+			}
 		}
 		fallthrough
 	default:

@@ -57,6 +57,12 @@ func (s *Store) SetAccountChain(accountID string, recs []devicechain.Record) err
 		if err := st.Continues(s.chain.Genesis(), s.chain.Seq, s.chain.Head()); err != nil {
 			return err
 		}
+		if st.Seq == s.chain.Seq && st.Head() == s.chain.Head() {
+			if s.keepsAccess && (s.access == nil || s.access.Seq != st.Seq || s.access.Head != st.Head()) {
+				s.settleLocked()
+			}
+			return nil
+		}
 	}
 	if s.chain == nil || s.chain.AccountID != accountID {
 		s.askAfter = 0 // an account new to this computer
@@ -71,6 +77,7 @@ func (s *Store) ClearAccountChain() {
 	defer s.mu.Unlock()
 	s.dropChainLocked()
 	s.access = nil
+	s.lastAccessJSON = nil
 	_ = os.Remove(filepath.Join(s.dir, accessFile))
 }
 

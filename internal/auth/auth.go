@@ -68,8 +68,9 @@ type Store struct {
 	chain       *devicechain.State
 	chainRecs   []devicechain.Record
 	askAfter    uint64          // devices listed after this record ask first (account_chain.go)
-	access      *accountAccess  // who comes in through the account (account_access.go)
-	keepsAccess bool            // KeepAccess
+	access         *accountAccess  // who comes in through the account (account_access.go)
+	lastAccessJSON []byte          // last persisted JSON of account_access.json
+	keepsAccess    bool            // KeepAccess
 	removed     map[string]bool // RemovedFromAccount
 
 	// Pairing code state. A fixed code (from -pin or tests) never expires or rotates.
