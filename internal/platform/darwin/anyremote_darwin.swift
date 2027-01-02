@@ -3045,8 +3045,15 @@ public func ar_list_displays_json() -> UnsafeMutablePointer<CChar>? {
     return allocCString(String(decoding: data, as: UTF8.self))
 }
 
+// Go worker threads can outlive thousands of polls without draining an AppKit
+// event-loop pool. Drain Cocoa temporaries per call. Only strdup/malloc buffers
+// cross these list and preview boundaries, owned by the caller until ar_free_buffer.
 @_cdecl("ar_list_windows_json")
 public func ar_list_windows_json() -> UnsafeMutablePointer<CChar>? {
+    autoreleasepool { listWindowsJSON() }
+}
+
+private func listWindowsJSON() -> UnsafeMutablePointer<CChar>? {
     var pidToApp: [pid_t: NSRunningApplication] = [:]
     var frontPID: pid_t = 0
     let myPID = ProcessInfo.processInfo.processIdentifier
@@ -3316,6 +3323,10 @@ public func ar_current_space() -> Int32 {
 /// Short per-Space summary (up to 2 frontmost app names on each Space), JSON string array.
 @_cdecl("ar_space_names_json")
 public func ar_space_names_json() -> UnsafeMutablePointer<CChar>? {
+    autoreleasepool { spaceNamesJSON() }
+}
+
+private func spaceNamesJSON() -> UnsafeMutablePointer<CChar>? {
     let per = Spaces.perDisplay()
     guard let best = per.max(by: { $0.all.count < $1.all.count }), !best.all.isEmpty else {
         return allocCString("[]")
@@ -3396,6 +3407,10 @@ public func ar_switch_space(_ way: Int32) -> Int32 {
 /// The apps installed on this Mac: [{bundle_id, name, path}].
 @_cdecl("ar_list_apps_json")
 public func ar_list_apps_json() -> UnsafeMutablePointer<CChar>? {
+    autoreleasepool { listAppsJSON() }
+}
+
+private func listAppsJSON() -> UnsafeMutablePointer<CChar>? {
     let fm = FileManager.default
     var out: [[String: String]] = []
     var seen = Set<String>()
@@ -4232,6 +4247,10 @@ public func ar_ai_status(_ windowID: UInt32) -> Int32 {
 
 @_cdecl("ar_app_icon")
 public func ar_app_icon(_ path: UnsafePointer<CChar>?, _ size: Int32, _ outLen: UnsafeMutablePointer<Int32>?) -> UnsafeMutableRawPointer? {
+    autoreleasepool { appIconPNG(path, size, outLen) }
+}
+
+private func appIconPNG(_ path: UnsafePointer<CChar>?, _ size: Int32, _ outLen: UnsafeMutablePointer<Int32>?) -> UnsafeMutableRawPointer? {
     guard let path, size > 0 else { return nil }
     let p = String(cString: path)
     guard FileManager.default.fileExists(atPath: p) else { return nil }
@@ -4321,6 +4340,16 @@ private func wallpaperJPEG(
 /// malloc'd buffer (free with ar_free_buffer) and its size, or nil when the window cannot be captured.
 @_cdecl("ar_window_thumbnail")
 public func ar_window_thumbnail(
+    _ windowID: UInt32,
+    _ maxWidth: Int32,
+    _ outWidth: UnsafeMutablePointer<UInt32>?,
+    _ outHeight: UnsafeMutablePointer<UInt32>?,
+    _ outLen: UnsafeMutablePointer<Int32>?
+) -> UnsafeMutableRawPointer? {
+    autoreleasepool { windowThumbnailJPEG(windowID, maxWidth, outWidth, outHeight, outLen) }
+}
+
+private func windowThumbnailJPEG(
     _ windowID: UInt32,
     _ maxWidth: Int32,
     _ outWidth: UnsafeMutablePointer<UInt32>?,
