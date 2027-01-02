@@ -5326,9 +5326,12 @@ private enum Skydive {
 
 @_cdecl("ar_skydive_available")
 public func ar_skydive_available() -> Int32 {
-    guard #available(macOS 26, *),
-          let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: Skydive.chatID) else { return 0 }
-    return FileManager.default.fileExists(atPath: url.appendingPathComponent("Contents/Resources/Skydive.app").path) ? 1 : 0
+    // HostInfo polls this on Go workers even when no windows are being streamed.
+    autoreleasepool {
+        guard #available(macOS 26, *),
+              let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: Skydive.chatID) else { return 0 }
+        return FileManager.default.fileExists(atPath: url.appendingPathComponent("Contents/Resources/Skydive.app").path) ? 1 : 0
+    }
 }
 
 @_cdecl("ar_skydive")
