@@ -187,7 +187,8 @@ type HostInfo struct {
 	// PrivacyCurtain lets controllers distinguish capable Windows hosts from older ones.
 	PrivacyCurtain bool `json:"privacy_curtain,omitempty"`
 	// Skydive is available through the Mac's ChatGPT desktop app.
-	Skydive bool `json:"skydive,omitempty"`
+	Skydive   bool `json:"skydive,omitempty"`
+	GameInput bool `json:"game_input,omitempty"` // Relative mouse motion and session-scoped buttons.
 	// InputAck: the computer answers for numbered keys and text (InputEvent.Seq).
 	InputAck bool `json:"input_ack,omitempty"`
 	// Spaces: the computer switches between its desktops (SwitchSpaceRequest).
@@ -639,6 +640,7 @@ type TextFocus struct {
 // that asked for it (StartWindowStreamRequest.PointerShape) and whenever it changes. Sizes are in
 // points, however many pixels the picture has; the hot spot is the point that clicks.
 type PointerShape struct {
+	Hidden bool   `json:"hidden,omitempty"` // Windows explicitly hid the cursor, e.g. for camera control.
 	PNG    []byte  `json:"png,omitempty"` // empty: not known, the device draws its own arrow
 	Width  float64 `json:"width"`
 	Height float64 `json:"height"`
@@ -979,6 +981,7 @@ type InputEvent struct {
 	RY         float64        `json:"ry"`
 	Button     int            `json:"button,omitempty"` // 0=left, 1=right, 2=middle
 	ClickCount int            `json:"click_count,omitempty"`
+	Game       bool           `json:"game,omitempty"` // Game input uses deltas instead of RX/RY.
 	DeltaX     float64        `json:"delta_x,omitempty"`
 	DeltaY     float64        `json:"delta_y,omitempty"`
 	KeyCode    uint16         `json:"key_code,omitempty"`
@@ -999,6 +1002,10 @@ type InputEvent struct {
 
 // Typed reports whether an event is typing, which must neither get lost nor come twice.
 func (e InputEvent) Typed() bool {
+	// Game holds end with the connection. Never replay them in a later session.
+	if e.Game {
+		return false
+	}
 	switch e.Kind {
 	case InputKeyDown, InputKeyUp, InputKeyShortcut, InputIMEText:
 		return true

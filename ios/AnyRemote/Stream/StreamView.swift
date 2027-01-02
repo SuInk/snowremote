@@ -279,7 +279,7 @@ struct StreamView: View {
         ZStack(alignment: .topTrailing) {
             RemoteScreen(session: s, pointerPicture: model.pointerPicture)
             if isActive, s.controlMode == .joystick, s.hasPicture, !s.inPip, !lockCovers, busy == nil, !gone {
-                sessionJoystick(s)
+                sessionJoystick(s, visible: model.pointerVisible)
             }
             if s === session, s.hasPicture, !lockCovers {
                 NetworkStatusOverlay(session: s, pinned: networkPinned)
@@ -2915,7 +2915,7 @@ private struct ComputerPane: View {
             RemoteScreen(session: session, pointerPicture: peer.pointerPicture)
                 .allowsHitTesting(live && session.hasPicture)
             if active, live, session.hasPicture, session.controlMode == .joystick {
-                sessionJoystick(session)
+                sessionJoystick(session, visible: peer.pointerVisible)
             }
             if !live || !session.hasPicture {
                 ZStack {
@@ -2946,23 +2946,30 @@ private struct ComputerPane: View {
 }
 
 @MainActor
-private func sessionJoystick(_ s: StreamSession) -> some View {
+private func sessionJoystick(_ s: StreamSession, visible: Bool) -> some View {
     let b = s.liveWindow.bounds
     let aspect = b.width > 0 && b.height > 0 ? CGFloat(b.width / b.height) : 1
-    return JoystickOverlay(
-        turned: s.pictureTurned,
-        aspect: aspect,
-        cursor: { s.cursor },
-        onCursorMove: { p, dragging in
-            s.cursor = p
-            if dragging { s.mouseDrag(to: p) } else { s.mouseMove(to: p) }
-        },
-        onLeftClick: { s.click(at: s.cursor, button: 0) },
-        onRightClick: { s.click(at: s.cursor, button: 1) },
-        onDragBegin: { s.mouseDown(at: $0) },
-        onDragEnd: { s.mouseUp(at: $0) },
-        onScroll: { dy in s.scroll(at: s.cursor, dx: 0, dy: dy) },
-        onKeyDown: { k, rep in s.keyHold(k, down: true, isRepeat: rep) },
-        onKeyUp: { k in s.keyHold(k, down: false) }
-    )
+    return GamePad(session: s, pointerVisible: visible) { turned, game in
+        JoystickOverlay(
+            turned: turned,
+            aspect: aspect,
+            cursor: { s.cursor },
+            onCursorMove: { p, dragging in
+                s.cursor = p
+                if dragging { s.mouseDrag(to: p) } else { s.mouseMove(to: p) }
+            },
+            onLeftClick: { s.click(at: s.cursor, button: 0) },
+            onRightClick: { s.click(at: s.cursor, button: 1) },
+            onDragBegin: { s.mouseDown(at: $0) },
+            onDragEnd: { s.mouseUp(at: $0) },
+            onScroll: { dy in s.scroll(at: s.cursor, dx: 0, dy: dy) },
+            onKeyDown: { k, rep in
+                if !game { s.keyHold(k, down: true, isRepeat: rep) }
+                else if !rep { s.gamePress(k, down: true) }
+            },
+            onKeyUp: { k in
+                if game { s.gamePress(k, down: false) } else { s.keyHold(k, down: false) }
+            }
+        )
+    }
 }

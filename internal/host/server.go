@@ -641,6 +641,7 @@ func (s *Server) HostInfo() protocol.HostInfo {
 		PrivacyCurtain: interactive && curtain.PrivacyAvailable(),
 		Skydive:        hasSky && sky.HasSkydive(),
 		InputAck:       true,
+		GameInput:      runtime.GOOS == "windows",
 		Wake:           wake,
 		WakeReady:      wakeReady,
 	}
@@ -1535,7 +1536,8 @@ type clientConn struct {
 	arrangeTold  map[uint32]bool // the windows the phone was told are being put in place
 	goneMu       sync.Mutex
 	goneTold     map[uint32]bool // the windows the phone was told are closed
-	droppedPress bool            // the last press came while windows were put in place (takesInput)
+	game         gameHolds
+	droppedPress bool // the last press came while windows were put in place (takesInput)
 
 	termMu     sync.Mutex
 	termUnsub  map[string]func()
@@ -3060,6 +3062,10 @@ func (c *clientConn) handleUnlockHost(req protocol.UnlockHostRequest, reqID stri
 // injectInput plays a click, key or text on the computer, from the control channel or the direct
 // (WebRTC) one, and after a click tells the phone whether it landed in a text box.
 func (c *clientConn) injectInput(ev protocol.InputEvent) {
+	if ev.Game {
+		c.game.input(c, ev)
+		return
+	}
 	if c.isClosed() || !c.takesInput(ev) {
 		return
 	}
@@ -3365,6 +3371,7 @@ func (c *clientConn) closeSession(byHost bool) {
 			c.restoreOnClose.Store(true)
 		}
 		close(c.closed)
+		c.game.release(c)
 		if byHost {
 			// Bound the wait for a busy media writer. If the encrypted notice is
 			// lost, the next handshake still refuses automatic reconnection.

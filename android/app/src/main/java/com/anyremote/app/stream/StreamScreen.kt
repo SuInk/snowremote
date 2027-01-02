@@ -617,6 +617,7 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                     joystickEnabled = split == null || !splitActive,
                     prefs = prefs,
                     pointerPicture = events.pointerPicture,
+                    pointerVisible = events.pointerVisible,
                     label = if (second == null) target.title else model.connection.host.hostname,
                     onActivate = { if (split != null) splitActive = false },
                     onStarted = { mainStarts++ },
@@ -646,6 +647,7 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                             joystickEnabled = splitActive,
                             prefs = prefs,
                             pointerPicture = if (second == null) events.pointerPicture else null,
+                            pointerVisible = second == null && events.pointerVisible,
                             onActivate = { splitActive = true },
                             onClose = { closeSplit() },
                             followStarts = if (second == null) mainStarts else 0,
@@ -1738,6 +1740,7 @@ private fun ColumnScope.StreamPane(
     joystickEnabled: Boolean = true,
     prefs: SharedPreferences? = null,
     pointerPicture: PointerPicture? = null,
+    pointerVisible: Boolean = false,
     onActivate: () -> Unit,
     input: InputSender,
     onClose: (() -> Unit)? = null,
@@ -2275,7 +2278,8 @@ private fun ColumnScope.StreamPane(
         controlMode == ControlMode.MOUSE ||
             (controlMode == ControlMode.JOYSTICK && joystickAction.usesTrackpadScreen)
         )
-    val showCursor = cursor != null && controlMode.scrollsAtCursor
+    var gameCamera by remember(input) { mutableStateOf(false) }
+    val showCursor = cursor != null && controlMode.scrollsAtCursor && !gameCamera
     // How far a finger held down may stray before that is a drag: a hand isn't quite still.
     val dragSlop = with(density) { 12.dp.toPx() }
     // Like the iPhone's: a tap clicks; a long press right-clicks or, moved, drags (selects text, moves
@@ -2715,24 +2719,36 @@ private fun ColumnScope.StreamPane(
         val gone = !lockShown && connected && target.windowId in goneWindows
         if (joystickEnabled && controlMode == ControlMode.JOYSTICK && ready && !gone && prefs != null) {
             val aspect = if (shownSize.width > 0 && shownSize.height > 0) shownSize.width.toFloat() / shownSize.height else 1f
-            JoystickOverlay(
-                prefs = prefs,
-                action = joystickAction,
-                leftStickKeys = leftStickKeys,
-                onLeftStickKeysChange = onLeftStickKeys,
-                speed = joystickSpeed,
-                aspect = aspect,
-                zoom = scale,
-                cursor = { cursor?.value ?: Offset(0.5f, 0.5f) },
-                onCursorMove = { next, dragging -> moveCursor(next, dragging) },
-                onLeftClick = { cursor?.value?.let { input.click(it, 0) } },
-                onRightClick = { cursor?.value?.let { input.click(it, 1) } },
-                onDragBegin = { input.mouseDown(it) },
-                onDragEnd = { input.mouseUp(it) },
-                onScroll = { dy -> cursor?.value?.let { input.scroll(it, 0f, dy * pointsPerPixel()) } },
-                onKeyDown = { k, rep -> input.keyHold(k, down = true, isRepeat = rep) },
-                onKeyUp = { k -> input.keyHold(k, down = false) },
-            )
+            val stick: @Composable (Boolean) -> Unit = { game ->
+                JoystickOverlay(
+                    prefs = prefs,
+                    action = joystickAction,
+                    leftStickKeys = leftStickKeys,
+                    onLeftStickKeysChange = onLeftStickKeys,
+                    speed = joystickSpeed,
+                    aspect = aspect,
+                    zoom = scale,
+                    cursor = { cursor?.value ?: Offset(0.5f, 0.5f) },
+                    onCursorMove = { next, dragging -> moveCursor(next, dragging) },
+                    onLeftClick = { cursor?.value?.let { input.click(it, 0) } },
+                    onRightClick = { cursor?.value?.let { input.click(it, 1) } },
+                    onDragBegin = { input.mouseDown(it) },
+                    onDragEnd = { input.mouseUp(it) },
+                    onScroll = { dy -> cursor?.value?.let { input.scroll(it, 0f, dy * pointsPerPixel()) } },
+                    onKeyDown = { k, rep ->
+                        if (!game) input.keyHold(k, down = true, isRepeat = rep)
+                        else if (!rep) input.gamePress(k, true)
+                    },
+                    onKeyUp = { k -> if (game) input.gamePress(k, false) else input.keyHold(k, down = false) },
+                )
+            }
+            if (host?.gameInput == true && joystickAction == JoystickAction.WASD && !lockShown && busy == null) {
+                key2(input) {
+                    GamePad(prefs, pointerVisible, { gameCamera = it }, input::gameLook, input::gamePress, stick)
+                }
+            } else {
+                stick(false)
+            }
         }
         // Nothing done here reaches the computer. Closed, it is said again the next time.
         val blockedBy = host?.inputBlockedBy.orEmpty()
@@ -3062,6 +3078,32 @@ private class InputSender(private val model: AppModel, private val windowId: Lon
         send(buildJsonObject {
             put("kind", "key_shortcut"); put("key", name)
             putJsonArray("modifiers") { modifiers.forEach { add(JsonPrimitive(it)) } }
+        })
+    }
+
+    fun gameLook(delta: Offset) {
+        send(buildJsonObject {
+            put("kind", "mouse_move")
+            put("game", true)
+            put("delta_x", delta.x)
+            put("delta_y", delta.y)
+        })
+    }
+
+    fun gamePress(id: String, down: Boolean) {
+        val button = id.removePrefix("m").toIntOrNull()
+        if (!id.startsWith("m") || button == null) {
+            send(buildJsonObject {
+                put("kind", if (down) "key_down" else "key_up")
+                put("key", id)
+                put("game", true)
+            })
+            return
+        }
+        send(buildJsonObject {
+            put("kind", if (down) "mouse_down" else "mouse_up")
+            put("game", true)
+            put("button", button)
         })
     }
 

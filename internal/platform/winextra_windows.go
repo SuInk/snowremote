@@ -256,8 +256,11 @@ func (p *winProvider) PointerShape() (protocol.PointerShape, bool) {
 	}
 	var ci winCursorInfo
 	ci.CbSize = uint32(unsafe.Sizeof(ci))
-	if ok, _, _ := pGetCursorInfo.Call(uintptr(unsafe.Pointer(&ci))); ok == 0 || ci.Flags&1 == 0 || ci.HCursor == 0 {
+	if ok, _, _ := pGetCursorInfo.Call(uintptr(unsafe.Pointer(&ci))); ok == 0 {
 		return protocol.PointerShape{}, false
+	}
+	if ci.Flags&1 == 0 || ci.HCursor == 0 {
+		return protocol.PointerShape{Hidden: true}, true
 	}
 	return p.pointer.ofCursor(ci.HCursor)
 }

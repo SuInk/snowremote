@@ -271,7 +271,7 @@ struct JoystickKeys: Equatable {
 
 /// Dedicated UIKit single-touch tracker view so Left Stick, Right Stick, Hold-Left button, and Scroll Strip
 /// operate simultaneously with two thumbs without SwiftUI DragGesture cross-cancellation.
-private struct MultiTouchSurface: UIViewRepresentable {
+struct MultiTouchSurface: UIViewRepresentable {
     var onBegan: (CGPoint) -> Void
     var onMoved: (_ start: CGPoint, _ current: CGPoint, _ delta: CGPoint) -> Void
     var onEnded: (_ duration: TimeInterval, _ cancelled: Bool) -> Void
@@ -291,7 +291,7 @@ private struct MultiTouchSurface: UIViewRepresentable {
     }
 }
 
-private final class TouchSurfaceUIView: UIView {
+final class TouchSurfaceUIView: UIView {
     var onBegan: ((CGPoint) -> Void)?
     var onMoved: ((CGPoint, CGPoint, CGPoint) -> Void)?
     var onEnded: ((TimeInterval, Bool) -> Void)?
