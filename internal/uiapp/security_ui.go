@@ -733,7 +733,7 @@ func macText(mac, other string) string {
 func closeStaysText() (title, hint string) {
 	switch runtime.GOOS {
 	case "darwin":
-		return tr("关闭窗口后留在菜单栏"), tr("其他设备仍能控制这台 Mac；要退出，点菜单栏图标里的退出")
+		return tr("关闭窗口后留在菜单栏"), tr("关闭所有窗口后隐藏 Dock 图标，仍可远程控制。可从菜单栏重新打开或退出。")
 	case "windows":
 		return tr("关闭窗口后留在系统托盘"), tr("其他设备仍能控制这台电脑；要退出，点任务栏右下角图标里的退出")
 	}

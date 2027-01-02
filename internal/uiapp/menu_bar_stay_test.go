@@ -40,3 +40,40 @@ func TestCloseStaysInMenuBar(t *testing.T) {
 		t.Fatalf("not back; texts: %v", tt.Texts())
 	}
 }
+
+// Before the MyGo event loop starts the application records the policy
+// without sending it to AppKit, so this also runs on a headless builder.
+func TestMenuBarDock(t *testing.T) {
+	hidden, quitAfter, policy := windowHidden.Load(), besides.quitAfter, mygo.App.ActivationPolicy()
+	t.Cleanup(func() {
+		windowHidden.Store(hidden)
+		besides.quitAfter = quitAfter
+		mygo.App.SetActivationPolicy(policy)
+	})
+	a := &App{win: &mygo.Window{}}
+	check := func(step string, want mygo.ActivationPolicy) {
+		t.Helper()
+		if got := mygo.App.ActivationPolicy(); got != want {
+			t.Fatalf("%s: Dock policy = %s, want %s", step, got, want)
+		}
+	}
+	windowHidden.Store(true)
+	a.syncMenuBarDock()
+	check("no tray yet", mygo.ActivationPolicyRegular)
+	a.tray = &mygo.Tray{}
+	a.settings.QuitOnClose = true
+	a.syncMenuBarDock()
+	check("quit on close", mygo.ActivationPolicyRegular)
+	a.settings.QuitOnClose = false
+	a.syncMenuBarDock()
+	want := mygo.ActivationPolicyRegular
+	if runtime.GOOS == "darwin" {
+		want = mygo.ActivationPolicyAccessory
+	}
+	check("only the menu bar remains", want)
+	a.mainWindowShown()
+	check("reopened", mygo.ActivationPolicyRegular)
+	if windowHidden.Load() {
+		t.Fatal("reopened window still treated as hidden")
+	}
+}
