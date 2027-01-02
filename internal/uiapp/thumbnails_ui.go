@@ -3,12 +3,15 @@ package uiapp
 import (
 	"bytes"
 	"crypto/sha1"
+	"crypto/sha256"
 	"encoding/hex"
 	"image"
 	"image/jpeg"
 	"math"
 	"os"
 	"path/filepath"
+	"sort"
+	"strings"
 	"time"
 
 	"anyremote/internal/auth"
@@ -26,11 +29,12 @@ import (
 // at once when a window shows up that has none yet.
 
 const (
-	thumbRefresh  = 8 * time.Second
-	thumbMaxWidth = 640  // pixels: sharp enough for a card on a Retina display, ~30 KB each
-	peekMinWidth  = 960  // a computer's screen: at least this wide, for the small cards
-	peekMaxWidth  = 2560 // and at most this, which is the host's own limit
-	thumbAspect   = 1.6  // cards show the top of the window in a 16:10 frame
+	thumbRefresh       = 8 * time.Second
+	thumbMaxWidth      = 640  // pixels: sharp enough for a card on a Retina display, ~30 KB each
+	peekMinWidth       = 960  // a computer's screen: at least this wide, for the small cards
+	peekMaxWidth       = 2560 // and at most this, which is the host's own limit
+	thumbAspect        = 1.6  // cards show the top of the window in a 16:10 frame
+	maxScreenPeekFiles = 40   // cap cached screen stills so stale endpoints don't grow unbounded
 )
 
 const remotePeekInterval = 45 * time.Second
@@ -43,8 +47,9 @@ type remotePreview struct {
 // thumbState is the app's thumbnail cache; it lives on App.
 type thumbState struct {
 	// screenPeek is each computer's main display as last seen, by endpoint (previewOf).
-	screenPeek   map[string]*ui.Bitmap
-	peekAt       time.Time
+	screenPeek     map[string]*ui.Bitmap
+	screenPeekHash map[string][32]byte // sha256 of last saved JPEG per endpoint
+	peekAt         time.Time
 	peekWidth    int // pixels asked for at peekAt
 	remotePeekAt map[string]remotePreview
 	peekAspect   map[string]float32 // the main screen's width over height, by endpoint
@@ -131,7 +136,7 @@ func (a *App) onThumbnail(th protocol.WindowThumbnail, post func(func())) {
 			ep := a.conn.Endpoint()
 			if !mostlyBlack(img) { // asleep or black: the last one says more
 				a.screenPeek[ep] = bmp
-				go saveScreenPeek(a.configDir, ep, th.JPEG)
+				a.keepScreenPeek(ep, th.JPEG)
 				a.noteStill(th.WindowID, th.JPEG, bmp, true)
 			}
 		}
@@ -150,8 +155,58 @@ func screenPeekPath(dir, key string) string {
 
 func saveScreenPeek(dir, key string, data []byte) {
 	p := screenPeekPath(dir, key)
-	_ = os.MkdirAll(filepath.Dir(p), 0o700)
-	_ = os.WriteFile(p, data, 0o600)
+	screenDir := filepath.Dir(p)
+	_ = os.MkdirAll(screenDir, 0o700)
+	if os.WriteFile(p, data, 0o600) == nil {
+		trimScreenPeeks(screenDir, maxScreenPeekFiles)
+	}
+}
+
+func trimScreenPeeks(dir string, max int) {
+	if max <= 0 {
+		return
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) <= max {
+		return
+	}
+	type fileEntry struct {
+		path string
+		mod  time.Time
+	}
+	files := make([]fileEntry, 0, len(entries))
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".jpg") {
+			continue
+		}
+		info, err := e.Info()
+		if err != nil {
+			continue
+		}
+		files = append(files, fileEntry{path: filepath.Join(dir, e.Name()), mod: info.ModTime()})
+	}
+	if len(files) <= max {
+		return
+	}
+	sort.Slice(files, func(i, j int) bool { return files[i].mod.After(files[j].mod) })
+	for _, f := range files[max:] {
+		_ = os.Remove(f.path)
+	}
+}
+
+func (a *App) keepScreenPeek(key string, data []byte) {
+	if len(data) == 0 {
+		return
+	}
+	sum := sha256.Sum256(data)
+	if prev, ok := a.screenPeekHash[key]; ok && prev == sum {
+		return
+	}
+	if a.screenPeekHash == nil {
+		a.screenPeekHash = map[string][32]byte{}
+	}
+	a.screenPeekHash[key] = sum
+	go saveScreenPeek(a.configDir, key, data)
 }
 
 // screenPeekFor is the still to draw for a computer: the one in memory, else the one kept on disk
@@ -165,6 +220,10 @@ func (a *App) screenPeekFor(key string) *ui.Bitmap {
 	}
 	var bmp *ui.Bitmap
 	if data, err := os.ReadFile(screenPeekPath(a.configDir, key)); err == nil {
+		if a.screenPeekHash == nil {
+			a.screenPeekHash = map[string][32]byte{}
+		}
+		a.screenPeekHash[key] = sha256.Sum256(data)
 		if img, err := jpeg.Decode(bytes.NewReader(data)); err == nil {
 			bmp = ui.NewBitmap(img)
 		}
@@ -269,7 +328,7 @@ func (a *App) maybeRemotePeek(pc sideComputer, width int) {
 						return
 					}
 					a.screenPeek[key] = bmp
-					go saveScreenPeek(a.configDir, key, th.JPEG)
+					a.keepScreenPeek(key, th.JPEG)
 				})
 				got <- struct{}{}
 			}},
@@ -343,7 +402,11 @@ func (a *App) maybeRequestScreenPeek(width int) {
 		ids = append(ids, d.DisplayID)
 	}
 	if a.snapshot.Host.ScreenLocked {
-		ids = []uint32{protocol.WallpaperStillID}
+		if a.wallpaperDue(a.snapshot.Host.HostID) {
+			ids = []uint32{protocol.WallpaperStillID}
+		} else {
+			ids = nil
+		}
 	} else if a.wallpaperDue(a.snapshot.Host.HostID) {
 		ids = append(ids, protocol.WallpaperStillID)
 	}

@@ -2,6 +2,7 @@ package uiapp
 
 import (
 	"anyremote/internal/account"
+	"bytes"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -261,8 +262,13 @@ func loadUserSettings(dir string) UserSettings {
 
 func saveUserSettings(dir string, cfg UserSettings) {
 	p := settingsFilePath(dir)
-	_ = os.MkdirAll(filepath.Dir(p), 0o700)
-	if raw, err := json.MarshalIndent(cfg, "", "  "); err == nil {
-		_ = os.WriteFile(p, raw, 0o600)
+	raw, err := json.MarshalIndent(cfg, "", "  ")
+	if err != nil {
+		return
 	}
+	if prev, err := os.ReadFile(p); err == nil && bytes.Equal(prev, raw) {
+		return
+	}
+	_ = os.MkdirAll(filepath.Dir(p), 0o700)
+	_ = os.WriteFile(p, raw, 0o600)
 }

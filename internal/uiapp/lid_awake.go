@@ -165,8 +165,10 @@ func (k *lidKeeper) sync(want bool) error {
 	if on && !k.ours() {
 		return nil // SleepCat's, or the user's own: not ours to turn off later
 	}
-	if err := os.WriteFile(k.mark, nil, 0o600); err != nil {
-		return err
+	if !k.ours() {
+		if err := os.WriteFile(k.mark, nil, 0o600); err != nil {
+			return err
+		}
 	}
 	if err := k.startGuard(); err != nil {
 		return err

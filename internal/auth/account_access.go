@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -60,6 +61,8 @@ func (s *Store) keepAccessLocked(expected string) bool {
 	var a accountAccess
 	if raw, err := os.ReadFile(filepath.Join(s.dir, accessFile)); err != nil || json.Unmarshal(raw, &a) != nil {
 		a = accountAccess{}
+	} else {
+		s.lastAccessJSON = raw
 	}
 	if a.Devices == nil {
 		a.Devices = map[string]accountDevice{}
@@ -258,9 +261,12 @@ func (s *Store) saveAccessLocked() {
 	if err != nil {
 		return
 	}
+	if bytes.Equal(raw, s.lastAccessJSON) {
+		return
+	}
 	tmp := filepath.Join(s.dir, accessFile+".tmp")
-	if os.WriteFile(tmp, raw, 0o600) == nil {
-		_ = os.Rename(tmp, filepath.Join(s.dir, accessFile))
+	if os.WriteFile(tmp, raw, 0o600) == nil && os.Rename(tmp, filepath.Join(s.dir, accessFile)) == nil {
+		s.lastAccessJSON = raw
 	}
 }
 

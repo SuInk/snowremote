@@ -11,6 +11,7 @@ package mobilecore
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -204,6 +205,8 @@ type Core struct {
 	store      *auth.Store
 	typingTo   string // the computer keys and text go to, while its connection is made again too
 	iconDir    string // where app icons are saved, a folder per computer
+	mediaMu    sync.Mutex
+	mediaHash  map[string][32]byte // sha256 of last persisted icon/thumbnail per path
 	listener   Listener
 	deviceName string
 
@@ -1654,20 +1657,42 @@ func (c *Core) iconFileOf(host, appID string) string {
 	return filepath.Join(c.iconDir, host, name+".png")
 }
 
+func (c *Core) writeMediaIfChanged(p string, data []byte) bool {
+	sum := sha256.Sum256(data)
+	c.mediaMu.Lock()
+	prev, ok := c.mediaHash[p]
+	c.mediaMu.Unlock()
+	if ok && prev == sum {
+		if _, err := os.Stat(p); err == nil {
+			return true
+		}
+	}
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		return false
+	}
+	// Written aside and moved in, so a reader never sees half a file.
+	tmp := p + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o644); err != nil {
+		return false
+	}
+	if err := os.Rename(tmp, p); err != nil {
+		return false
+	}
+	c.mediaMu.Lock()
+	if c.mediaHash == nil {
+		c.mediaHash = map[string][32]byte{}
+	}
+	c.mediaHash[p] = sum
+	c.mediaMu.Unlock()
+	return true
+}
+
 func (c *Core) saveIcon(ic protocol.AppIcon) {
 	p := c.iconFile(ic.AppID)
 	if p == "" || len(ic.PNG) == 0 {
 		return
 	}
-	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-		return
-	}
-	// Written aside and moved in, so a reader never sees half an icon.
-	tmp := p + ".tmp"
-	if err := os.WriteFile(tmp, ic.PNG, 0o644); err != nil {
-		return
-	}
-	if err := os.Rename(tmp, p); err != nil {
+	if !c.writeMediaIfChanged(p, ic.PNG) {
 		return
 	}
 	c.emit(EventAppIcon, map[string]string{"app_id": ic.AppID, "path": p})
@@ -1756,15 +1781,7 @@ func (c *Core) saveThumbnail(th protocol.WindowThumbnail) {
 	if p == "" || len(th.JPEG) == 0 {
 		return
 	}
-	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-		return
-	}
-	// Written aside and moved in, so a reader never sees half a picture.
-	tmp := p + ".tmp"
-	if err := os.WriteFile(tmp, th.JPEG, 0o644); err != nil {
-		return
-	}
-	if err := os.Rename(tmp, p); err != nil {
+	if !c.writeMediaIfChanged(p, th.JPEG) {
 		return
 	}
 	c.emit(EventThumbnail, map[string]any{"window_id": th.WindowID, "path": p})

@@ -121,3 +121,47 @@ func TestLegacyRecoveryOnlyFromStoredHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestSetAccountChainSkipsUnchangedWrites(t *testing.T) {
+	dir := t.TempDir()
+	host, err := LoadOrCreateStore(dir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	host.KeepAccess()
+	me, err := devicechain.DeviceSigner(host.Identity().PrivateKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	k := me.Keys()
+	st := devicechain.NewState("acct1")
+	g, err := st.Next(me, devicechain.Record{Op: devicechain.OpGenesis, DeviceID: me.ID, DeviceKeys: &k, Recovery: &k}, time.Now().Unix())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := host.SetAccountChain("acct1", []devicechain.Record{g}); err != nil {
+		t.Fatal(err)
+	}
+
+	past := time.Now().Add(-time.Hour)
+	chainPath := filepath.Join(dir, chainFile)
+	accessPath := filepath.Join(dir, accessFile)
+	for _, p := range []string{chainPath, accessPath} {
+		if err := os.Chtimes(p, past, past); err != nil {
+			t.Fatalf("chtimes %s: %v", p, err)
+		}
+	}
+
+	if err := host.SetAccountChain("acct1", []devicechain.Record{g}); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{chainPath, accessPath} {
+		info, err := os.Stat(p)
+		if err != nil {
+			t.Fatalf("stat %s: %v", p, err)
+		}
+		if !info.ModTime().Equal(past) {
+			t.Fatalf("%s rewritten on unchanged chain (mtime %v != %v)", filepath.Base(p), info.ModTime(), past)
+		}
+	}
+}

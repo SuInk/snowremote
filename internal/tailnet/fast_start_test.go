@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"tailscale.com/tailcfg"
 	"tailscale.com/types/key"
@@ -87,5 +88,45 @@ func TestNetmapWithoutRelayIsSavedAgain(t *testing.T) {
 	}
 	if err := storeNetmap(context.Background(), dir, nm(3)); err != nil {
 		t.Fatalf("with a relay: %v", err)
+	}
+}
+
+func TestNetmapSaverSkipsUnchangedWrites(t *testing.T) {
+	dir := t.TempDir()
+	k := key.NewNode().Public()
+	nm := &netmap.NetworkMap{
+		SelfNode:     (&tailcfg.Node{ID: 1, StableID: "me", Name: "mac.", User: 1, Key: k, HomeDERP: 3}).View(),
+		UserProfiles: map[tailcfg.UserID]tailcfg.UserProfileView{1: (&tailcfg.UserProfile{ID: 1, LoginName: "me@example.com"}).View()},
+	}
+
+	var s netmapSaver
+	defer s.close()
+	if err := s.store(context.Background(), dir, nm); err != nil {
+		t.Fatalf("first store: %v", err)
+	}
+
+	past := time.Now().Add(-time.Hour)
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) == 0 {
+		t.Fatalf("expected cached netmap files, got %d err=%v", len(entries), err)
+	}
+	for _, e := range entries {
+		p := filepath.Join(dir, e.Name())
+		if err := os.Chtimes(p, past, past); err != nil {
+			t.Fatalf("chtimes %s: %v", e.Name(), err)
+		}
+	}
+
+	if err := s.store(context.Background(), dir, nm); err != nil {
+		t.Fatalf("second store: %v", err)
+	}
+	for _, e := range entries {
+		info, err := os.Stat(filepath.Join(dir, e.Name()))
+		if err != nil {
+			t.Fatalf("stat %s: %v", e.Name(), err)
+		}
+		if !info.ModTime().Equal(past) {
+			t.Fatalf("netmap file %s was rewritten when unchanged (mtime %v != %v)", e.Name(), info.ModTime(), past)
+		}
 	}
 }
