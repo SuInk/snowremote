@@ -488,19 +488,32 @@ private func isAnnexBKeyframe(_ data: Data, hevc: Bool) -> Bool {
     }
 }
 
+protocol StreamVideoDecoder: AnyObject {
+    var hardware: Bool? { get }
+    func decode(_ data: Data, hevc: Bool) -> H264Decoder.Result
+}
+
+extension H264Decoder: StreamVideoDecoder {}
+
 /// Receives the Go core's pictures on its goroutine and decodes them off the main thread: JPEG
 /// (only the newest matters) or H.264/HEVC video (bounded queue with keyframe preemption).
-private final class FrameReceiver: NSObject, MobilecoreFrameSinkProtocol {
+final class FrameReceiver: NSObject, MobilecoreFrameSinkProtocol {
     private static let maxPendingVideo = 6
     private static let keyframeReqInterval: CFTimeInterval = 0.38
 
     private let queue = DispatchQueue(label: "net.0oq.anyremote.decode", qos: .userInteractive)
     private var busy = false
     private let lock = NSLock()
-    private let decoder = H264Decoder()
+    private let decoder: StreamVideoDecoder
+
+    init(decoder: StreamVideoDecoder = H264Decoder()) {
+        self.decoder = decoder
+        super.init()
+    }
+
     private var showing = false // a picture is on its way to the screen
     private var pending: Picture?
-    private var pendingVideo: [(data: Data, hevc: Bool)] = []
+    private var pendingVideo: [(data: Data, hevc: Bool, key: Bool)] = []
     private var drainScheduled = false
     private var waitingForKeyframe = true
     private var lastKeyframeReqAt: CFTimeInterval = 0
@@ -549,13 +562,30 @@ private final class FrameReceiver: NSObject, MobilecoreFrameSinkProtocol {
         lock.unlock()
     }
 
+    private var retryScheduled = false
+
     private func requestKeyframeThrottled() {
-        let now = CACurrentMediaTime()
         lock.lock()
-        let allow = now - lastKeyframeReqAt >= Self.keyframeReqInterval
-        if allow { lastKeyframeReqAt = now }
+        guard waitingForKeyframe, !retryScheduled else { lock.unlock(); return }
+        let now = CACurrentMediaTime()
+        let delay = Self.keyframeReqInterval - (now - lastKeyframeReqAt)
+        if delay > 0 {
+            // A static Mac screen may send nothing else after a failed replacement
+            // keyframe. Defer this request instead of relying on another delta.
+            retryScheduled = true
+            lock.unlock()
+            queue.asyncAfter(deadline: .now() + delay) { [weak self] in
+                guard let self else { return }
+                self.lock.lock()
+                self.retryScheduled = false
+                self.lock.unlock()
+                self.requestKeyframeThrottled()
+            }
+            return
+        }
+        lastKeyframeReqAt = now
         lock.unlock()
-        if allow { onNeedKeyframe?() }
+        onNeedKeyframe?()
     }
 
     private func drainVideo() {
@@ -578,7 +608,13 @@ private final class FrameReceiver: NSObject, MobilecoreFrameSinkProtocol {
             case .failed:
                 failures += 1
                 if failures == 4 { onCantDecode?() }
+                // A keyframe arriving during decode already replaced every dependent
+                // picture. Keep that new sequence even if the old decode failed.
                 lock.lock()
+                if pendingVideo.first?.key == true {
+                    lock.unlock()
+                    continue
+                }
                 waitingForKeyframe = true
                 pendingVideo.removeAll(keepingCapacity: true)
                 lock.unlock()
@@ -619,7 +655,7 @@ private final class FrameReceiver: NSObject, MobilecoreFrameSinkProtocol {
             if isKey {
                 pendingVideo.removeAll(keepingCapacity: true)
                 waitingForKeyframe = false
-                pendingVideo.append((data, hevc))
+                pendingVideo.append((data, hevc, isKey))
             } else if waitingForKeyframe {
                 needKey = true
             } else if pendingVideo.count >= Self.maxPendingVideo {
@@ -627,7 +663,7 @@ private final class FrameReceiver: NSObject, MobilecoreFrameSinkProtocol {
                 waitingForKeyframe = true
                 needKey = true
             } else {
-                pendingVideo.append((data, hevc))
+                pendingVideo.append((data, hevc, isKey))
             }
             if !pendingVideo.isEmpty && !drainScheduled {
                 drainScheduled = true
@@ -666,6 +702,28 @@ private final class FlingTick: NSObject {
     private let run: (CADisplayLink) -> Void
     init(_ run: @escaping (CADisplayLink) -> Void) { self.run = run }
     @objc func tick(_ link: CADisplayLink) { run(link) }
+}
+
+/// A lost picture can leave the decoder with no more input. Check only after
+/// interaction, since an idle Mac can legitimately send no pictures for hours.
+@MainActor
+final class InputPictureCheck {
+    private var pending: Task<Void, Never>?
+
+    func afterInput(delay: Duration = .seconds(1.5), refresh: @escaping () -> Void) {
+        guard pending == nil else { return }
+        pending = Task { [weak self] in
+            do { try await Task.sleep(for: delay) } catch { return }
+            guard let self, !Task.isCancelled else { return }
+            self.pending = nil
+            refresh()
+        }
+    }
+
+    func cancel() {
+        pending?.cancel()
+        pending = nil
+    }
 }
 
 /// One window shown on the phone: its stream, how it fits the screen, and the input sent back.
@@ -835,6 +893,7 @@ final class StreamSession: ObservableObject {
 
     private weak var model: AppModel?
     private let receiver = FrameReceiver()
+    private let pictureCheck = InputPictureCheck()
     var decodeMs: Double { receiver.decodeMs }
     var decodedFPS: Double { receiver.decodedFPS }
     /// Whether the chip decodes the video (H264Decoder.hardware).
@@ -886,7 +945,12 @@ final class StreamSession: ObservableObject {
             self.pushSettings(restart: false)
         }
         let wid = Int64(target.window.windowID)
-        receiver.onNeedKeyframe = { [weak model] in model?.core?.requestWindowKeyframe(wid) }
+        receiver.onNeedKeyframe = { [weak self] in
+            DispatchQueue.main.async {
+                guard let self, self.running else { return }
+                self.core?.requestWindowKeyframe(wid)
+            }
+        }
         receiver.onCantDecode = { [weak self] in
             DispatchQueue.main.async {
                 guard let self, self.sentCodec == "hevc444", !self.cantFullColour else { return }
@@ -896,6 +960,7 @@ final class StreamSession: ObservableObject {
         }
         receiver.onImage = { [weak self] img in
             guard let self else { return }
+            self.pictureCheck.cancel()
             let size = img.size
             if size != self.frameSize { self.frameSize = size }
             if !self.hasPicture { self.hasPicture = true }
@@ -979,6 +1044,7 @@ final class StreamSession: ObservableObject {
     }
 
     func stop() {
+        pictureCheck.cancel()
         running = false
         if Self.latest?.session == ObjectIdentifier(self) { Self.latest = nil }
         stopFling()
@@ -1230,6 +1296,12 @@ final class StreamSession: ObservableObject {
         guard let data = try? JSONSerialization.data(withJSONObject: e), let json = String(data: data, encoding: .utf8) else { return }
         if alongside && (model?.connection.answers != true || model?.snapshot?.host.screenLocked == true) { return }
         core?.sendHostInput(hostID, eventJSON: json)
+        if running, hasPicture, hostOS == "darwin", ev["kind"] as? String != "mouse_move" {
+            pictureCheck.afterInput { [weak self] in
+                guard let self, self.running, self.hasPicture else { return }
+                self.core?.requestWindowKeyframe(self.windowID)
+            }
+        }
     }
 
     /// A click at p (relative to the window), counting quick repeats as double and triple clicks.
