@@ -141,11 +141,6 @@ fun SignInScreen(model: AppModel, close: (() -> Unit)? = null, anyRemoteOnly: Bo
                     }
                 }
             }
-            if (acct.providers?.googleBrowserAlternative == true && !model.emailSignInRequested) {
-                TextButton(onClick = { acct.signInWithGoogleBrowser(ctx) }, enabled = !acct.working) {
-                    Text(say("用浏览器登录 Google", "Sign in with Google in browser"))
-                }
-            }
             if (!showAnyRemoteFocus && ways.isNotEmpty()) {
                 Text(
                     say("仅用于设备自动互信；跨网连接请搭配内置 Tailscale。", "Used for automatic device trust; use built-in Tailscale across networks."),
@@ -158,6 +153,11 @@ fun SignInScreen(model: AppModel, close: (() -> Unit)? = null, anyRemoteOnly: Bo
             acct.error?.let {
                 Spacer(Modifier.height(12.dp))
                 Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.fillMaxWidth())
+                if (!model.emailSignInRequested && acct.canRetryGoogleInBrowser(link = false)) {
+                    TextButton(onClick = { acct.retryGoogleInBrowser(ctx, link = false) }) {
+                        Text(say("改用浏览器登录 Google", "Try Google sign-in in your browser"))
+                    }
+                }
             }
             tn.status.error?.takeIf { tn.status.state == "error" }?.let {
                 Spacer(Modifier.height(12.dp))

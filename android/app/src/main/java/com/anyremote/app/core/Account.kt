@@ -17,7 +17,6 @@ import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.credentials.exceptions.GetCredentialException
-import androidx.credentials.exceptions.NoCredentialException
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.android.libraries.identity.googleid.GoogleIdTokenParsingException
@@ -126,8 +125,6 @@ data class SignInProviders(
     val googleWebClientId: String? get() = googleClients?.webClientId?.takeIf { google && it.isNotEmpty() }
     val googleDesktopClientId: String? get() = googleClients?.desktopClientId?.takeIf { google && it.isNotEmpty() }
     val googleOn: Boolean get() = googleWebClientId != null || googleDesktopClientId != null
-    // With only the desktop client configured the main Google button already opens the browser.
-    val googleBrowserAlternative: Boolean get() = googleWebClientId != null && googleDesktopClientId != null
 }
 
 @Serializable
@@ -152,6 +149,11 @@ internal fun credentialsReady(email: Boolean, user: String, password: String, co
     }
 }
 
+internal data class AccountFailure(val message: String, val googleLink: Boolean? = null) {
+    fun offersBrowser(link: Boolean, providers: SignInProviders?) =
+        googleLink == link && providers?.googleDesktopClientId != null
+}
+
 class AccountModel(private val core: Core?, private val prefs: SharedPreferences, private val scope: CoroutineScope) {
     /// Signed in on this phone (it may still be waiting to be let in).
     var sessionAccountId by mutableStateOf<String?>(null)
@@ -174,7 +176,17 @@ class AccountModel(private val core: Core?, private val prefs: SharedPreferences
         private set
     var busy by mutableStateOf(false)
         private set
-    var error by mutableStateOf<String?>(null)
+    private var failure by mutableStateOf<AccountFailure?>(null)
+    var error: String?
+        get() = failure?.message
+        set(value) { failure = value?.let { AccountFailure(it) } }
+
+    fun canRetryGoogleInBrowser(link: Boolean) = !working && failure?.offersBrowser(link, providers) == true
+
+    fun retryGoogleInBrowser(context: Context, link: Boolean) {
+        if (canRetryGoogleInBrowser(link)) signInWithGoogleBrowser(context, link)
+    }
+
     var remindTailscale by mutableStateOf(false)
     private var tailscaleRemindDismissed = false
 
@@ -488,22 +500,18 @@ class AccountModel(private val core: Core?, private val prefs: SharedPreferences
         if (gitHubWaiting) giveUpOAuth()
     }
 
-    // A cancelled picker must not launch a browser automatically.
-    // Keep cancellation quiet and let the user explicitly choose the browser in that case.
-    fun signInWithGoogleBrowser(context: Context, link: Boolean = false) {
+    private fun signInWithGoogleBrowser(context: Context, link: Boolean) {
         val c = core ?: return
         if (providers?.googleDesktopClientId == null) return
         openWebSignIn(context, "google", link) { c.accountGoogleWebBegin(ACCOUNT_SERVICE) }
     }
 
-    /// Google's account picker (Credential Manager), falling back to Custom Tab browser OAuth when
-    /// Google Play Services is unavailable, blocked by split-tunnel VPN, or rejects the package signer.
+    // Where native sign-in is available, only offer the browser after an actual failure.
     fun signInWithGoogle(context: Context, link: Boolean = false) {
         val c = core ?: return
         val p = providers ?: return
         if (!p.googleOn || working) return
         val clientId = p.googleWebClientId
-        val canWebFallback = p.googleDesktopClientId != null
         if (clientId == null) {
             signInWithGoogleBrowser(context, link)
             return
@@ -515,49 +523,32 @@ class AccountModel(private val core: Core?, private val prefs: SharedPreferences
                 .setNonce(c.accountGoogleNonce())
                 .build()
             val request = GetCredentialRequest.Builder().addCredentialOption(option).build()
-            var tryBrowser = false
             val idToken = try {
                 val cred = CredentialManager.create(context).getCredential(context, request).credential
                 if (cred is CustomCredential && cred.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                     GoogleIdTokenCredential.createFrom(cred.data).idToken
-                } else {
-                    tryBrowser = canWebFallback
-                    if (!tryBrowser) error = "未能获取 Google 登录凭据，请重试"
-                    null
-                }
-            } catch (e: GetCredentialCancellationException) {
-                null
+                } else null
+            } catch (_: GetCredentialCancellationException) {
+                giveUpOAuth()
+                return@launch
             } catch (_: GoogleIdTokenParsingException) {
-                tryBrowser = canWebFallback
-                if (!tryBrowser) error = "未能获取 Google 登录凭据，请重试"
-                null
-            } catch (e: NoCredentialException) {
-                Log.w("AccountModel", "google sign-in no credential (browser fallback=$canWebFallback): ${e.type}")
-                tryBrowser = canWebFallback
-                if (!tryBrowser) {
-                    val detail = e.errorMessage?.toString()?.trim()?.takeIf { it.isNotEmpty() }
-                    error = if (detail != null) "无法使用 Google 登录：$detail" else "无法使用 Google 登录（请确认手机已启用 Google 服务并登录账号）"
-                }
                 null
             } catch (e: GetCredentialException) {
-                Log.w("AccountModel", "google sign-in failed (browser fallback=$canWebFallback): ${e.type}")
-                tryBrowser = canWebFallback
-                if (!tryBrowser) {
-                    val detail = e.errorMessage?.toString()?.trim()?.takeIf { it.isNotEmpty() }
-                    error = "Google 登录未完成" + (detail?.let { "：$it" } ?: "")
-                }
+                Log.w("AccountModel", "Google sign-in failed: ${e.type}")
                 null
             }
-            if (idToken == null) {
+            if (idToken.isNullOrBlank()) {
                 giveUpOAuth()
-                if (tryBrowser) {
-                    signInWithGoogleBrowser(context, link)
-                }
+                failure = AccountFailure(say("未能获取 Google 登录凭据，请重试。", "Couldn’t get your Google credentials. Please try again."), link)
                 return@launch
             }
             io { if (link) c.accountGoogleLink(idToken) else c.accountGoogleSignIn(ACCOUNT_SERVICE, idToken) }
                 .onSuccess { if (link) linked(it) else signedInWith(it) }
-                .onFailure { e -> e.message.takeIf { it != CANCELED }?.let { error = it } }
+                .onFailure { e ->
+                    if (e.message != CANCELED) {
+                        failure = AccountFailure(e.message ?: say("Google 登录失败", "Google sign-in failed"), link)
+                    }
+                }
             oauthInFlight = null
         }
     }
