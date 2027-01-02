@@ -91,7 +91,11 @@ func (s *Server) keepChainFresh(ctx context.Context, sess AccountSession, wake c
 			rctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 			defer cancel()
 			// A fresh access token each time: refreshing is what tells us we were signed out.
-			res, err := cl.Refresh(rctx, refresh)
+			signer, err := devicechain.DeviceSigner(s.auth.Identity().PrivateKey)
+			if err != nil {
+				return err
+			}
+			res, err := cl.RefreshSigned(rctx, refresh, signer)
 			if err != nil {
 				return err
 			}
