@@ -115,11 +115,34 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      - name: Install NSIS for Windows cross-compilation
+      - name: Cache minimal bundled ffmpeg
+        if: matrix.platform == 'linux' || matrix.platform == 'windows'
+        id: ffmpeg-cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            resources/linux-amd64/ffmpeg
+            resources/linux-arm64/ffmpeg
+            resources/windows-amd64/ffmpeg.exe
+            resources/windows-arm64/ffmpeg.exe
+          key: ffmpeg-${{ matrix.platform }}-${{ hashFiles('scripts/build-ffmpeg.sh') }}
+      - name: Build minimal bundled ffmpeg for Linux
+        if: matrix.platform == 'linux' && steps.ffmpeg-cache.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends nasm gcc-aarch64-linux-gnu
+          ./scripts/build-ffmpeg.sh linux
+      - name: Install NSIS and build minimal bundled ffmpeg for Windows
         if: matrix.platform == 'windows'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends nsis
+          if [[ "${{ steps.ffmpeg-cache.outputs.cache-hit }}" != "true" ]]; then
+            sudo apt-get install -y --no-install-recommends nasm mingw-w64
+            LLVM_MINGW_URL="https://github.com/mstorsjo/llvm-mingw/releases/download/20261215/llvm-mingw-20261215-ucrt-ubuntu-22.04-x86_64.tar.xz"
+            curl -fsSL "$LLVM_MINGW_URL" | tar -xJ -C "$RUNNER_TEMP"
+            PATH="$PATH:$RUNNER_TEMP/llvm-mingw-20261215-ucrt-ubuntu-22.04-x86_64/bin" ./scripts/build-ffmpeg.sh windows
+          fi
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         if: matrix.platform == 'android'
         with:

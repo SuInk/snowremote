@@ -91,18 +91,12 @@ func CanDecodeVideo() bool {
 }
 
 func CanDecodeVideoRGBA() bool {
-	if nativeVideo() {
-		return false
-	}
 	_, hevc := ffmpegCaps()
 	return hevc
 }
 
 // CanDecodeHEVC says whether to ask for HEVC; H.264 otherwise.
 func CanDecodeHEVC() bool {
-	if nativeVideo() {
-		return false
-	}
 	_, hevc := ffmpegCaps()
 	return hevc
 }
