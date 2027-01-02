@@ -16,6 +16,7 @@ func CanDecodeVideo() bool                                         { return fals
 func CanDecodeH264() bool                                          { return false }
 func CanDecodeVideoRGBA() bool                                     { return false }
 func CanDecodeHEVC() bool                                          { return false }
+func PreferH264() bool                                             { return false }
 func MaxVideoSize() (w, h int)                                     { return 0, 0 }
 func VideoDecoderKind() string                                     { return "" }
 func ScreenHz() int                                                { return 60 }

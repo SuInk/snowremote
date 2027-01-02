@@ -92,6 +92,9 @@ func CanDecodeVideoRGBA() bool {
 // CanDecodeHEVC says whether to ask for HEVC; H.264 otherwise.
 func CanDecodeHEVC() bool { return vdec() != nil }
 
+// PreferH264 is false on macOS where VideoToolbox decodes HEVC in hardware too.
+func PreferH264() bool { return false }
+
 // MaxVideoSize is the largest picture the decoder takes; 0, 0 when it has no limit to mind.
 func MaxVideoSize() (w, h int) { return 0, 0 }
 

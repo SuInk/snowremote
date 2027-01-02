@@ -152,8 +152,8 @@ build_target() {
     windows-arm64)
       bin="ffmpeg.exe"
       if ! command -v aarch64-w64-mingw32-gcc >/dev/null 2>&1; then
-        echo "[$target] aarch64-w64-mingw32-gcc not found; skipping windows-arm64 ffmpeg" >&2
-        return 0
+        echo "[$target] aarch64-w64-mingw32-gcc not found" >&2
+        exit 1
       fi
       extra+=(--enable-cross-compile --target-os=mingw32 --arch=aarch64 --cross-prefix=aarch64-w64-mingw32- --enable-w32threads --extra-ldflags="-static")
       strip_cmd="aarch64-w64-mingw32-strip"
