@@ -87,8 +87,7 @@ type Session struct {
 	cur *Saved
 	// merge is the ticket of the last Status.Merge.
 	merge string
-	// renewedAt is when AccessToken last swapped a token that wasn't active, so a device left waiting
-	// asks the service at most every so often.
+	// renewedAt also covers an expiry refresh during AccessToken itself.
 	renewedAt time.Time
 }
 
@@ -162,13 +161,21 @@ func (s *Session) signedOut() {
 // old one, whose devices are moving too, is kept. Under mu.
 func (s *Session) renew(ctx context.Context) error {
 	sv := s.cur
-	res, err := (&account.Client{BaseURL: sv.ServiceURL}).Refresh(ctx, sv.RefreshToken)
+	signer, err := s.signer()
+	if err != nil {
+		return err
+	}
+	res, err := (&account.Client{BaseURL: sv.ServiceURL}).RefreshSigned(ctx, sv.RefreshToken, signer)
 	if err != nil {
 		if account.IsUnauthorized(err) {
 			s.signedOut()
 		}
 		return err
 	}
+	if res.RefreshToken == "" || res.AccessToken == "" || res.AccessExpiresAt <= 0 {
+		return account.ErrUnreachable
+	}
+	s.renewedAt = time.Now()
 	next := *sv
 	next.RefreshToken, next.AccessToken, next.AccessExpiresAt = res.RefreshToken, res.AccessToken, res.AccessExpiresAt
 	if res.AccountID != "" {
@@ -198,7 +205,7 @@ func (s *Session) access(ctx context.Context) (*account.Client, string, error) {
 // about to run out. ctx bounds the refresh.
 //
 // A gateway lets in only active devices: a token from while this device waited to be let in (or
-// before its account's chain started) says pending for up to an hour, so it is swapped for a new one.
+// before its account's chain started) can still say pending, so it is swapped for a new one.
 func (s *Session) AccessToken(ctx context.Context) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
