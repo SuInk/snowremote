@@ -449,6 +449,9 @@ func (a *App) desiredStreamCodec() string {
 	if a.cantVideo {
 		return ""
 	}
+	if a.settings.StreamCodec == "" && platform.PreferH264() && platform.CanDecodeH264() {
+		return "h264"
+	}
 	if a.settings.StreamCodec != "h264" && !a.cantHEVC && platform.CanDecodeHEVC() {
 		if a.wantFullColorVideo() {
 			return "hevc444"

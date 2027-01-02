@@ -29,8 +29,9 @@ var (
 	ffmpegH264OK   bool
 	ffmpegHEVCOK   bool
 
-	vdecHintW atomic.Int32
-	vdecHintH atomic.Int32
+	vdecHintW        atomic.Int32
+	vdecHintH        atomic.Int32
+	lastDecodeFFmpeg atomic.Bool
 )
 
 func ffmpegCaps() (h264, hevc bool) {
@@ -76,7 +77,7 @@ const nativeMaxW, nativeMaxH = 4096, 2304
 
 // VideoDecoderKind: ffmpeg is run without the graphics card.
 func VideoDecoderKind() string {
-	if nativeVideo() && nativeOnGPU() {
+	if !lastDecodeFFmpeg.Load() && nativeVideo() && nativeOnGPU() {
 		return "hardware"
 	}
 	return "software"
@@ -89,6 +90,10 @@ func CanDecodeH264() bool {
 	h264, _ := ffmpegCaps()
 	return h264
 }
+
+// PreferH264 reports whether default auto codec selection should prefer H.264
+// over software HEVC (Windows Media Foundation hardware H.264 vs bundled ffmpeg HEVC).
+func PreferH264() bool { return nativeVideo() }
 
 func CanDecodeVideo() bool {
 	if nativeVideo() {
@@ -191,8 +196,10 @@ func DecodeVideo(data []byte, hevc bool, pic *VideoPicture) int {
 		return -1
 	}
 	if !hevc && nativeVideo() {
+		lastDecodeFFmpeg.Store(false)
 		return nativeDecode(data, int(vdecHintW.Load()), int(vdecHintH.Load()), pic)
 	}
+	lastDecodeFFmpeg.Store(true)
 	raw, w, h, rc := decodeWithFFmpeg(data, hevc, false)
 	if rc != 1 {
 		return rc
@@ -222,6 +229,7 @@ func DecodeVideoRGBA(data []byte, hevc bool, out **image.RGBA) int {
 	if out == nil {
 		return -1
 	}
+	lastDecodeFFmpeg.Store(true)
 	raw, w, h, rc := decodeWithFFmpeg(data, hevc, true)
 	if rc != 1 {
 		return rc
