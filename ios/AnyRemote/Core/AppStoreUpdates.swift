@@ -163,9 +163,16 @@ struct AppStoreRelease: Equatable, Codable {
         }
         let os = ProcessInfo.processInfo.operatingSystemVersion
         let system = "\(os.majorVersion).\(os.minorVersion).\(os.patchVersion)"
+        if ProcessInfo.processInfo.isiOSAppOnMac { return .current }
         let service = await AppModel.accountService
+        return try await Self.lookupLive(service: service, installed: installed, build: build, system: system, get: fetch)
+    }
+
+    @inline(never)
+    private static func lookupLive(service: String, installed: String, build: String,
+                                   system: String, get: (URL) async throws -> Data) async throws -> Status {
         return try await lookup(distributor: AppDistributor.current, service: service,
-                                installed: installed, build: build, system: system, get: fetch)
+                                installed: installed, build: build, system: system, get: get)
     }
 
     static func lookup(distributor: AppDistributor, service: String, installed: String, build: String,

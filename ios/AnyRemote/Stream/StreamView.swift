@@ -987,8 +987,23 @@ enum StreamPanel: Hashable { case apps, display, mouse, keys }
 /// The row under a remote screen.
 let streamRowHeight: CGFloat = 54
 
-private extension EnvironmentValues {
+extension EnvironmentValues {
     @Entry var streamSidebarRoom: CGSize? = nil
+}
+
+enum SidebarLayout {
+    static let verticalChrome: CGFloat = 20 // outer 4+4 + inner 6+6
+    static let minSlotHeight: CGFloat = 40
+    static let scrollSlotHeight: CGFloat = 44
+
+    static func slotHeight(roomHeight: CGFloat, itemCount: Int) -> CGFloat {
+        let total = max(1, itemCount + 2)
+        return max(0, roomHeight - verticalChrome) / CGFloat(total)
+    }
+
+    static func scrolls(roomHeight: CGFloat, itemCount: Int) -> Bool {
+        slotHeight(roomHeight: roomHeight, itemCount: itemCount) < minSlotHeight
+    }
 }
 
 /// Keep the same remote surface and keyboard responder alive while the controls change edges.
@@ -1104,6 +1119,7 @@ enum StreamOverlay: Equatable { case more, customize, windows(String), quality, 
 /// above the row, over the picture, whose size stays; the row stays too, the button lit.
 struct StreamControls<Back: View>: ToolbarStyling {
     @EnvironmentObject private var model: AppModel
+    @Environment(\.streamSidebarRoom) private var sidebarRoom
     @ObservedObject var session: StreamSession
     @ObservedObject var active: StreamSession
     @ObservedObject var voice: VoiceInput
@@ -1468,7 +1484,7 @@ struct StreamControls<Back: View>: ToolbarStyling {
     @ViewBuilder
     private func barFace(on: Bool) -> some View {
         if let app = faceApp {
-            appIcon(app, size: 22).frame(width: 36, height: 36)
+            appIcon(app, size: 22).frame(width: 36, height: sidebarRoom != nil ? 26 : 36)
                 .background(on ? Color.white.opacity(0.22) : .clear, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         } else {
             BarIcon(symbol: "dock.rectangle", on: on)
@@ -2075,15 +2091,16 @@ private struct StreamToolbar<Back: View, Face: View, ExtraButton: View, ExtraRow
     private func sidebar(_ room: CGSize) -> some View {
         Group(subviews: sidebarItems) { items in
             // Read the saved row from the bottom up. Back and More stay put even on overflow.
-            let slot = (room.height - 28) / CGFloat(items.count + 2)
-            let fixedHeight = max(44, slot)
+            let slot = SidebarLayout.slotHeight(roomHeight: room.height, itemCount: items.count)
+            let scrolls = SidebarLayout.scrolls(roomHeight: room.height, itemCount: items.count)
+            let fixedHeight = scrolls ? SidebarLayout.scrollSlotHeight : slot
             VStack(spacing: 0) {
-                if slot >= 44 {
+                if !scrolls {
                     ForEach(items.reversed()) { item in item.frame(height: slot) }
                 } else {
                     ScrollView(.vertical) {
                         VStack(spacing: 0) {
-                            ForEach(items.reversed()) { item in item.frame(height: streamRowHeight) }
+                            ForEach(items.reversed()) { item in item.frame(height: SidebarLayout.scrollSlotHeight) }
                         }
                     }
                     .defaultScrollAnchor(typing ? .top : .bottom)
@@ -2095,10 +2112,11 @@ private struct StreamToolbar<Back: View, Face: View, ExtraButton: View, ExtraRow
         }
         .foregroundStyle(.white)
         .frame(width: streamRowHeight)
-        .padding(.vertical, 8)
+        .padding(.vertical, 6)
         .environment(\.inGlassBar, true)
         .barGlass(RoundedRectangle(cornerRadius: 26, style: .continuous))
-        .padding(6)
+        .padding(.horizontal, 6)
+        .padding(.vertical, 4)
         .overlay(alignment: .trailing) {
             if let open {
                 ZStack(alignment: .trailing) {
@@ -2760,9 +2778,10 @@ private struct Waiting<Content: View>: View {
 private struct Named: ViewModifier {
     let name: String
     @Environment(\.barTurned) private var turned
+    @Environment(\.streamSidebarRoom) private var sidebarRoom
 
     func body(content: Content) -> some View {
-        VStack(spacing: -3) {
+        VStack(spacing: sidebarRoom != nil ? 1 : -3) {
             content
             Text(name)
                 .font(.system(size: 9.5, weight: .medium))

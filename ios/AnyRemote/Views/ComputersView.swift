@@ -643,36 +643,23 @@ private struct CurrentConnectionRow: View {
         return !s.host.hostname.isEmpty ? s.host.hostname : (model.dialing.name.isEmpty ? "电脑" : model.dialing.name)
     }
 
+    private var unlocking: Bool {
+        model.connection.phase == .connected && model.unlockStatus?.phase == .working
+    }
+
     var body: some View {
-        VStack(spacing: 2) {
-            card
-            if model.connection.phase == .connected, let issue = model.desktopIssue {
-                VStack(alignment: .leading, spacing: 8) {
-                    Label(issue, systemImage: "exclamationmark.triangle")
-                        .font(.footnote).fixedSize(horizontal: false, vertical: true)
-                    HStack {
-                        if let h = model.snapshot?.host, h.screenLocked, h.canUnlock {
-                            Button("解锁") { model.unlockNow() }
-                        }
-                        Button("重试打开桌面") { model.retryDesktop() }
-                        Button("工作台") { model.go(to: .windows) }
-                    }.buttonStyle(.bordered).controlSize(.small)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.vertical, 8)
-            }
-        }
+        card
     }
 
     private var card: some View {
         let s = model.connection
         return Group {
             // Green only once its desktop is up: until then it is still on its way.
-            if s.isConnecting || model.enteringDesktop {
+            if s.isConnecting || model.enteringDesktop || unlocking {
                 Button { if !CardSwipe.justSwiped, !HoldGate.justHeld { takeOver(s) } } label: {
                     HStack(spacing: 14) {
                         ScreenThumb(image: model.cardPicture(s.host.hostID.isEmpty ? model.dialing.id : s.host.hostID),
-                                    badge: .init(text: say("连接中", "Connecting"), color: .orange))
+                                    badge: .init(text: unlocking ? say("解锁中", "Unlocking") : say("连接中", "Connecting"), color: .orange))
                         row(s)
                     }
                     .padding(.trailing, cardMenuWidth)
@@ -748,6 +735,14 @@ private struct CurrentConnectionRow: View {
                 if s.phase == .connecting, !s.approvalCode.isEmpty {
                     Text(say("请在电脑上点允许", "Click Allow on the computer")).font(.footnote).foregroundStyle(Color.secondary).lineLimit(1)
                     Text(s.approvalCode).font(.title3.monospacedDigit().weight(.semibold)).foregroundStyle(Color.primary)
+                } else if unlocking {
+                    HStack(spacing: 6) {
+                        ProgressView().controlSize(.mini)
+                        Text(say("正在解锁…", "Unlocking…"))
+                            .font(.subheadline)
+                            .foregroundStyle(Color.secondary)
+                            .lineLimit(1)
+                    }
                 } else if s.isConnecting || model.enteringDesktop {
                     HStack(spacing: 6) {
                         ProgressView().controlSize(.mini)
