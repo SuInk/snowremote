@@ -388,7 +388,9 @@ func New(opts Options) (*App, error) {
 	}
 
 	// Restore the saved session before refresh can hold the session lock on network I/O.
-	go a.keepAccountFresh()
+	if !a.viewer && !a.beside {
+		go a.keepAccountFresh()
+	}
 	go a.frameDecodeWorker()
 	go a.videoDecodeWorker()
 	return a, nil

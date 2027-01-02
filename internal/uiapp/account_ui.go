@@ -88,6 +88,12 @@ func accountPlatform() string {
 
 // setupAccount makes the sign-in and takes back the one kept from the last launch.
 func (a *App) setupAccount() {
+	// A viewer shares the main window's identity, but must never rotate its
+	// single-use refresh token or overwrite the session saved by the main window.
+	if a.viewer || a.beside {
+		a.acct = &accountsession.Session{Store: a.authStore}
+		return
+	}
 	a.acctVault = newSessionVault(a.configDir)
 	a.acct = &accountsession.Session{
 		Store:      a.authStore,
@@ -869,3 +875,23 @@ func (a *App) renderMacSignIn(c *ui.Context, close func()) {
 }
 
 // macLink is a small accent-colored text link, the Mac way to offer a side path.
+
+// initialRelayAccount lets a viewer use the saved, verified account route
+// without restoring a second copy of the session. SetAccount checks the chain.
+func (a *App) initialRelayAccount() string {
+	if a.viewer || a.beside {
+		var sv struct {
+			AccountID string `json:"account_id"`
+			DeviceID  string `json:"device_id"`
+		}
+		raw := newSessionVault(a.configDir).Load()
+		if json.Unmarshal([]byte(raw), &sv) == nil && sv.DeviceID == a.authStore.Identity().DeviceID {
+			return sv.AccountID
+		}
+	} else if a.acct != nil {
+		if sv := a.acct.Current(); sv != nil && sv.DeviceID == a.authStore.Identity().DeviceID {
+			return sv.AccountID
+		}
+	}
+	return ""
+}
