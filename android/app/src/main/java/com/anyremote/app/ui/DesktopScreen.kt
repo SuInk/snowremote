@@ -82,6 +82,8 @@ import androidx.compose.ui.platform.testTag
 import kotlinx.coroutines.delay
 import com.anyremote.app.stream.NoExtractIme
 import com.anyremote.app.stream.PictureAndBar
+import com.anyremote.app.stream.SyncStreamSystemBars
+import com.anyremote.app.stream.findActivity
 import com.anyremote.app.stream.landscapeSafeArea
 import com.anyremote.app.stream.SyncStreamOrientation
 import androidx.compose.ui.text.TextRange
@@ -164,6 +166,8 @@ private fun DesktopContent(model: AppModel, s: DesktopSession) {
     val display = rememberDisplay(s, prefs, box, typing || panel != null)
     SyncStreamOrientation(display.orientationPref)
     val isLandscape = LocalConfiguration.current.run { screenWidthDp > screenHeightDp }
+    val inMultiWindow = ctx.findActivity()?.isInMultiWindowMode == true
+    SyncStreamSystemBars(isLandscape && !inMultiWindow)
     val sideBar = isLandscape && s.phase == DesktopSession.Phase.CONNECTED && !typing && panel == null
     val frame = s.frame
     val dimensions = frame?.let { IntSize(it.width, it.height) } ?: IntSize.Zero
@@ -254,7 +258,7 @@ private fun DesktopContent(model: AppModel, s: DesktopSession) {
             Modifier
                 .fillMaxSize()
                 .background(Color.Black)
-                .landscapeSafeArea(isLandscape)
+                .landscapeSafeArea(isLandscape, includeStatusBars = inMultiWindow)
                 .then(if (isLandscape) Modifier else Modifier.statusBarsPadding())
                 .navigationBarsPadding()
                 .imePadding(),
