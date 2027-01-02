@@ -78,6 +78,8 @@ func (d *VideoDecoder) Close() {
 // FrameHint is a no-op on macOS where VideoToolbox parses SPS/VPS dimensions directly.
 func (d *VideoDecoder) FrameHint(w, h int) {}
 
+func CanDecodeH264() bool { return CanDecodeVideo() }
+
 // CanDecodeVideo says whether this Mac can show HEVC/H.264 window streams.
 func CanDecodeVideo() bool { return vdec() != nil }
 
