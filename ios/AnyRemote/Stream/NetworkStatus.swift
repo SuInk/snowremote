@@ -248,6 +248,7 @@ struct NetworkStatusOverlay: View {
                 .offset(handle.offset(x: x, y: y, drag: .zero))
             } else if !rows.isEmpty {
                 NetworkStatusCorner(rows: rows)
+                    .quarterTurned(session.pictureTurned)
                     .onGeometryChange(for: CGSize.self) { $0.size } action: { panel = $0 }
                     .opacity(drag == .zero ? 0.82 : 1)
                     .contentShape(Rectangle())
