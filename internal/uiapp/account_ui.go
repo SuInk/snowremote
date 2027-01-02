@@ -7,6 +7,7 @@ import (
 	"log"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -39,6 +40,7 @@ const (
 type accountState struct {
 	acct      *accountsession.Session
 	acctVault sessionVault
+	acctEnded atomic.Bool
 
 	acctUserDraft     string
 	acctPassDraft     string
@@ -92,6 +94,7 @@ func (a *App) setupAccount() {
 		DeviceName: accountDeviceName(a.authStore.Identity().DeviceName),
 		Platform:   accountPlatform(),
 		OnSaved: func(sv *accountsession.Saved) {
+			a.acctEnded.Store(sv == nil)
 			if sv == nil {
 				a.acctVault.Save("")
 				return

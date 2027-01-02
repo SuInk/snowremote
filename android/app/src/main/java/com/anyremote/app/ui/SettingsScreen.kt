@@ -139,7 +139,8 @@ fun SettingsScreen(model: AppModel) {
                         },
                         if (acct.signedIn) acct.profile.name.ifEmpty { say("SnowRemote 账号", "SnowRemote account") } else say("登录 SnowRemote", "Sign in to SnowRemote"),
                         when {
-                            !acct.signedIn -> say("同一账号设备自动互信；跨网搭配内置 Tailscale", "Trust your devices automatically. Use Tailscale across networks.")
+                            !acct.signedIn && acct.sessionEnded -> say("SnowRemote 已退出，轻点重新登录", "Signed out of SnowRemote. Tap to sign in again.")
+                            !acct.signedIn -> say("登录后同步电脑列表", "Sign in to sync computers")
                             acct.pending -> say("等待设备批准", "Waiting for device approval")
                             else -> say("管理账号与设备", "Manage account and devices")
                         },

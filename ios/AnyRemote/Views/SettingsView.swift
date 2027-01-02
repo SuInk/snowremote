@@ -32,9 +32,9 @@ struct MeView: View {
                         HStack(spacing: 12) {
                             AccountAvatar(size: 40)
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(model.signedIn ? model.accountName : "登录 SnowRemote")
+                                Text(model.signedIn ? model.accountName : say("登录 SnowRemote", "Sign in to SnowRemote"))
                                     .font(.body.weight(.semibold))
-                                Text(model.signedIn ? (model.accountPending ? "等待设备批准" : "管理账号与设备") : "同一账号设备自动互信；跨网搭配内置 Tailscale")
+                                Text(model.signedIn ? (model.accountPending ? "等待设备批准" : "管理账号与设备") : (model.snowSessionEnded ? say("SnowRemote 已退出，轻点重新登录", "Signed out of SnowRemote. Tap to sign in again.") : say("登录后同步电脑列表", "Sign in to sync computers")))
                                     .font(.footnote).foregroundStyle(.secondary)
                             }
                         }.padding(.vertical, 2)
@@ -140,9 +140,9 @@ struct AccountsSection: View {
                 HStack(spacing: 12) {
                     AccountAvatar(size: 40)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(model.signedIn ? model.accountName : "登录 SnowRemote")
+                        Text(model.signedIn ? model.accountName : say("登录 SnowRemote", "Sign in to SnowRemote"))
                             .font(.body.weight(.semibold))
-                        Text(model.signedIn ? (model.accountPending ? "等待设备批准" : "管理账号与设备") : "同一账号设备自动互信；跨网搭配内置 Tailscale")
+                        Text(model.signedIn ? (model.accountPending ? "等待设备批准" : "管理账号与设备") : (model.snowSessionEnded ? say("SnowRemote 已退出，轻点重新登录", "Signed out of SnowRemote. Tap to sign in again.") : say("登录后同步电脑列表", "Sign in to sync computers")))
                             .font(.footnote).foregroundStyle(.secondary)
                     }
                 }.padding(.vertical, 2)

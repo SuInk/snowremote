@@ -59,14 +59,16 @@ func TestAccountMenu(t *testing.T) {
 	}
 	a.signInOpen = false
 
-	// On Tailscale alone: signed in, so nothing says 登录…, and the menu starts with 设置.
-	a.settings.TailnetOn, a.settings.TailnetLogin = true, "SuInk@github"
+	// Tailscale stays active when the SnowRemote session ends.
+	a.settings.TailnetOn, a.settings.TailnetLogin = true, "example@test"
+	a.acct.OnSaved(nil)
 	open()
-	if tt.HasText("Tailscale 账号") || tt.HasText("登录…") || !tt.HasText("反馈问题或建议") {
+	if !tt.HasText("SnowRemote 已退出") || !tt.HasText("登录 SnowRemote") || !a.tailnetSignedIn() || tt.HasText("Tailscale 账号") || tt.HasText("登录…") || !tt.HasText("反馈问题或建议") {
 		t.Fatalf("on Tailscale; texts: %v", tt.Texts())
 	}
 	saveSnap(t, tt, "account_menu_tailscale.png")
 	tt.Key(0, ui.KeyDown)
+	tt.Key(0, ui.KeyDown) // 设置
 	tt.Key(0, ui.KeyDown) // 反馈问题或建议, under 设置
 	tt.Key(0, ui.KeyEnter)
 	if tt.Frame(); a.page != navPreferences || a.prefsSub != "feedback" {
