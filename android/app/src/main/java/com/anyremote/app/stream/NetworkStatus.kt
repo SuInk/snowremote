@@ -81,7 +81,7 @@ data class NetworkStatus(
     private val fps = if (still) "静止" else "${(if (decodedFps > 0) decodedFps else (stats?.recvFps ?: 0.0)).roundToInt()} fps"
 
     private val networkMs = stats?.networkMs(rttMs)
-    private val network = Level.of(networkMs?.toDouble(), 100.0, 200.0)
+    private val network = Level.of(networkMs?.toDouble(), 150.0, 300.0)
     private val frames = Level.of(frameMs?.toDouble(), 150.0, 300.0)
     private val lossy = Level.of(stats?.lossPct, 2.0, 5.0)
 

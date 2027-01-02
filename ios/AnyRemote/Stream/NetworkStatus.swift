@@ -42,7 +42,7 @@ struct NetworkStatus {
     }
 
     private var networkMs: Int? { stats?.networkMs(control: rttMs) }
-    private var network: Level { Level(networkMs.map(Double.init), slow: 100, bad: 200) }
+    private var network: Level { Level(networkMs.map(Double.init), slow: 150, bad: 300) }
     private var frames: Level { Level(frameMs.map(Double.init), slow: 150, bad: 300) }
     private var lossy: Level { Level(stats?.lossPct, slow: 2, bad: 5) }
 

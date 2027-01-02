@@ -67,9 +67,10 @@ class NetworkStatusTest {
 
     @Test fun yellowThenRed() {
         fun level(ms: Int) = NetworkStatus(StreamStats(via = "websocket"), rttMs = ms).short.last().level
-        assertEquals(NetworkStatus.Level.FINE, level(100))
-        assertEquals(NetworkStatus.Level.SLOW, level(101))
-        assertEquals(NetworkStatus.Level.BAD, level(409))
+        assertEquals(NetworkStatus.Level.FINE, level(150))
+        assertEquals(NetworkStatus.Level.SLOW, level(151))
+        assertEquals(NetworkStatus.Level.SLOW, level(300))
+        assertEquals(NetworkStatus.Level.BAD, level(301))
     }
 
     @Test fun slowNumbersComeAndGoByThemselves() {

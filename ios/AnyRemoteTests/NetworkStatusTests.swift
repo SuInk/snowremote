@@ -65,9 +65,10 @@ final class NetworkStatusTests: XCTestCase {
     func testYellowThenRed() throws {
         let st = try stats(#"{"fps":5,"kb_per_frame":1,"delivery_ms":0,"width":0,"height":0,"direct":false,"via":"websocket"}"#)
         func level(_ ms: Int) -> NetworkStatus.Level? { NetworkStatus(stats: st, rttMs: ms, clientVersion: "", clientSystem: "").short.last?.level }
-        XCTAssertEqual(level(100), .fine)
-        XCTAssertEqual(level(101), .slow)
-        XCTAssertEqual(level(409), .bad)
+        XCTAssertEqual(level(150), .fine)
+        XCTAssertEqual(level(151), .slow)
+        XCTAssertEqual(level(300), .slow)
+        XCTAssertEqual(level(301), .bad)
     }
 
     func testSlowNumbersComeAndGoByThemselves() {

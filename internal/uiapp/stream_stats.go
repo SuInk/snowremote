@@ -151,8 +151,10 @@ func (a *App) renderStreamStats(c *ui.Context) {
 	dim, text, line := ui.RGBA(235, 235, 240, 0.6), ui.RGBA(245, 245, 248, 0.96), ui.RGBA(255, 255, 255, 0.12)
 	bad, rtt := ui.RGB(255, 99, 90), text
 	ms, known := a.streamRTT()
-	if ms > 150 {
+	if ms > 300 {
 		rtt = bad
+	} else if ms > 150 {
+		rtt = ui.RGB(255, 214, 10)
 	}
 	ui.Column(c).Absolute().Right(10).Top(10).Width(322).Padding(10, 12).Gap(5).Radius(10).
 		Background(ui.RGBA(18, 18, 20, 0.86)).Border(1, line).Children(func() {
