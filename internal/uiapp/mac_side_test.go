@@ -373,3 +373,42 @@ func TestSidebarAddMenu(t *testing.T) {
 		}
 	})
 }
+
+// An incoming pairing alone gives us no address for a reverse connection.
+func TestPairedDesktopWithoutDiscovery(t *testing.T) {
+	a, srv, tt := macApp(t)
+	store, err := auth.LoadOrCreateStore(t.TempDir(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.SetDeviceName("Desk-A")
+	cli, _, err := clientconn.Connect(clientconn.ConnectOptions{Endpoint: fmt.Sprintf("127.0.0.1:%d", srv.Port()), PIN: "246810", Store: store, ForceTCP: true, Platform: "darwin"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cli.Close()
+	id := store.Identity().DeviceID
+	a.deviceSel = "all"
+	if !pump(t, tt, time.Second, func() bool { return tt.HasText("Desk-A") }) {
+		t.Fatal("paired desktop disappeared from device overview")
+	}
+	if rows := a.offlineSidebarComputers(nil); len(rows) != 1 || rows[0].DeviceID != id || rows[0].Host || !rows[0].pairedDesktop {
+		t.Fatalf("expected a paired desktop without host capability: %+v", rows)
+	}
+	if len(a.phonesWithPeers(nil)) != 0 {
+		t.Fatal("desktop listed as a phone")
+	}
+	if len(a.sidebarComputers()) != 0 {
+		t.Fatal("pairing alone must not create a host endpoint")
+	}
+	if err := tt.RightClick("Desk-A"); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(tt.Menu(), "移除设备…") {
+		t.Fatalf("no removal action: %v", tt.Menu())
+	}
+	a.discovered = []discovery.DiscoveredHost{{Endpoint: "192.0.2.1:24946", Source: "lan", Host: protocol.HostInfo{HostID: id, Hostname: "Desk-A", OS: "darwin"}}}
+	if len(a.phonesWithPeers(nil)) != 0 || len(a.sidebarComputers()) != 1 || len(a.offlineSidebarComputers(a.sidebarComputers())) != 0 {
+		t.Fatal("discovered desktop should only appear once")
+	}
+}

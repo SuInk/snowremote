@@ -300,16 +300,17 @@ func (a *App) removeAccountDevice(deviceID string) {
 
 // acctDevice is one of the account's devices, as the 电脑 list and the account page show it.
 type acctDevice struct {
-	DeviceID   string
-	DeviceName string
-	Platform   string
-	LastSeen   int64
-	IsSelf     bool
-	Host       bool // confirmed by the group or a previous outgoing connection
+	DeviceID      string
+	DeviceName    string
+	Platform      string
+	LastSeen      int64
+	IsSelf        bool
+	pairedDesktop bool // incoming desktop pairing, not evidence of a host service
+	Host          bool // confirmed by the group or a previous outgoing connection
 }
 
 func (d acctDevice) isComputer() bool {
-	if d.Host {
+	if d.Host || d.pairedDesktop {
 		return true
 	}
 	switch strings.ToLower(strings.TrimSpace(d.Platform)) {

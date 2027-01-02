@@ -81,20 +81,22 @@ func (a *App) knownSidebarDevices() []groupDevice {
 	} else {
 		peers = a.authStore.TrustedPeers()
 	}
-	devices := a.linkedDevices()
-	for i, d := range devices {
-		if _, confirmed := hosts[d.DeviceID]; confirmed {
-			devices[i].Host = true
-		}
-	}
+	// Keep paired desktop controllers visible and removable even when discovery
+	// has no endpoint. Never infer a reverse connection from their platform.
+	pairedOnly := make(map[string]bool)
 	for _, p := range peers {
 		if _, known := hosts[p.DeviceID]; known {
 			hosts[p.DeviceID] = firstNonEmpty(hosts[p.DeviceID], p.DeviceName)
+		} else if isDesktopPlatform(p.Platform) {
+			hosts[p.DeviceID] = p.DeviceName
+			pairedOnly[p.DeviceID] = true
 		}
 	}
-
+	devices := a.linkedDevices()
 	for i, d := range devices {
 		if name, ok := hosts[d.DeviceID]; ok {
+			devices[i].pairedDesktop = pairedOnly[d.DeviceID]
+			devices[i].Host = !devices[i].pairedDesktop
 			if d.DeviceName == "" || d.DeviceName == d.DeviceID {
 				devices[i].DeviceName = name
 			}
@@ -111,7 +113,8 @@ func (a *App) knownSidebarDevices() []groupDevice {
 	}
 	for _, id := range slices.Sorted(maps.Keys(hosts)) {
 		devices = append(devices, groupDevice{
-			DeviceID: id, DeviceName: hosts[id], LastSeen: a.settings.LastUsed[id], Host: true,
+			DeviceID: id, DeviceName: hosts[id], LastSeen: a.settings.LastUsed[id],
+			Host: !pairedOnly[id], pairedDesktop: pairedOnly[id],
 		})
 	}
 	return devices
@@ -132,7 +135,7 @@ func (a *App) offlineSidebarComputers(online []sideComputer) []groupDevice {
 	}
 	var out []groupDevice
 	for _, d := range a.knownSidebarDevices() {
-		if d.IsSelf || !d.Host {
+		if d.IsSelf || (!d.Host && !d.pairedDesktop) {
 			continue
 		}
 		if onlineIDs[d.DeviceID] || (d.DeviceName != "" && onlineNames[norm(d.DeviceName)]) {
@@ -246,6 +249,16 @@ func (a *App) deviceStatus(c *ui.Context, d sideDevice) (string, ui.Color) {
 		}
 		return a.computerStatus(c, d.pc, true)
 	case devOffline:
+		if d.offline.pairedDesktop && !d.offline.Host {
+			if a.localHost != nil {
+				for _, cl := range a.localHost.ActiveClients() {
+					if cl.DeviceID == d.offline.DeviceID {
+						return tr("正在控制这台电脑"), t.Success
+					}
+				}
+			}
+			return tr("已配对"), t.TextMuted
+		}
 		if ago := offlineAgoText(d.offline.LastSeen); ago != "" {
 			return tr("离线 · ") + ago, t.TextMuted
 		}
