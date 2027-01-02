@@ -605,6 +605,8 @@ struct StreamView: View {
     var commandChanges: Published<Bool>.Publisher { get }
     func key(_ name: String, modifiers: [String])
     func type(_ text: String, submit: Bool)
+    func handleHardwareKey(usage: UIKeyboardHIDUsage, isDown: Bool, typing: Bool, hasComposingText: Bool) -> Bool
+    func releasePhysicalModifiers()
 }
 
 extension StreamSession: TypingTarget {
@@ -650,6 +652,10 @@ struct DirectTyping: UIViewRepresentable {
             session = s
             v.onText = { [weak s] t in s?.type(t, submit: false) }
             v.onKey = { [weak s] k in s?.key(k, modifiers: []) }
+            v.onHardwareKey = { [weak s] usage, down, composing in
+                s?.handleHardwareKey(usage: usage, isDown: down, typing: true, hasComposingText: composing) ?? false
+            }
+            v.onReleaseHardwareKeys = { [weak s] in s?.releasePhysicalModifiers() }
             command = s.commandChanges.removeDuplicates().sink { [weak v] on in v?.letters(on) }
         }
     }
@@ -659,6 +665,8 @@ struct DirectTyping: UIViewRepresentable {
 final class KeyCatcher: UITextField, UITextFieldDelegate {
     var onText: ((String) -> Void)?
     var onKey: ((String) -> Void)?
+    var onHardwareKey: ((UIKeyboardHIDUsage, Bool, Bool) -> Bool)?
+    var onReleaseHardwareKeys: (() -> Void)?
     var onResign: (() -> Void)?
     /// Only allow becoming first responder while DirectTyping wants the keyboard up.
     /// Prevents UIKit from auto-restoring a ghost keyboard when a modal picker (photos/files) dismisses.
@@ -845,6 +853,7 @@ final class KeyCatcher: UITextField, UITextFieldDelegate {
             focusRetryWork?.cancel()
             focusRetryWork = nil
             hasAcquiredFocus = false
+            onReleaseHardwareKeys?()
             if isFirstResponder { resignFirstResponder() }
         } else if !isFirstResponder {
             scheduleAcquireFocus(remaining: 8)
@@ -854,6 +863,36 @@ final class KeyCatcher: UITextField, UITextFieldDelegate {
                 reloadInputViews()
             }
         }
+    }
+
+    override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        var unhandled = Set<UIPress>()
+        let composing = markedTextRange != nil
+        for press in presses {
+            if let usage = press.key?.keyCode, onHardwareKey?(usage, true, composing) == true { continue }
+            unhandled.insert(press)
+        }
+        if !unhandled.isEmpty { super.pressesBegan(unhandled, with: event) }
+    }
+
+    override func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        var unhandled = Set<UIPress>()
+        let composing = markedTextRange != nil
+        for press in presses {
+            if let usage = press.key?.keyCode, onHardwareKey?(usage, false, composing) == true { continue }
+            unhandled.insert(press)
+        }
+        if !unhandled.isEmpty { super.pressesEnded(unhandled, with: event) }
+    }
+
+    override func pressesCancelled(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        var unhandled = Set<UIPress>()
+        let composing = markedTextRange != nil
+        for press in presses {
+            if let usage = press.key?.keyCode, onHardwareKey?(usage, false, composing) == true { continue }
+            unhandled.insert(press)
+        }
+        if !unhandled.isEmpty { super.pressesCancelled(unhandled, with: event) }
     }
 
     private func scheduleAcquireFocus(remaining: Int) {

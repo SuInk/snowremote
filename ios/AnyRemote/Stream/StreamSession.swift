@@ -1058,6 +1058,7 @@ final class StreamSession: ObservableObject {
     }
 
     func stop(away: Bool = false) {
+        releasePhysicalModifiers()
         pictureCheck.cancel()
         running = false
         if Self.latest?.session == ObjectIdentifier(self) { Self.latest = nil }
@@ -1307,10 +1308,34 @@ final class StreamSession: ObservableObject {
     /// The computer is putting the windows in place: what is under a finger isn't what shows yet.
     var arranging: Bool { model?.arranging.contains(target.window.windowID) == true }
 
+    private let physicalKeys = PhysicalKeyState()
+
+    func handleHardwareKey(usage: UIKeyboardHIDUsage, isDown: Bool, typing: Bool, hasComposingText: Bool) -> Bool {
+        physicalKeys.handle(
+            usage: usage,
+            isDown: isDown,
+            typing: typing,
+            hasComposingText: hasComposingText,
+            onKeyHold: { [weak self] name, down, isRepeat in self?.keyHold(name, down: down, isRepeat: isRepeat) },
+            onShortcut: { [weak self] name, mods in self?.key(name, modifiers: mods) }
+        )
+    }
+
+    func releasePhysicalModifiers() {
+        physicalKeys.releaseAll { [weak self] name, down, isRepeat in
+            self?.keyHold(name, down: down, isRepeat: isRepeat)
+        }
+    }
+
     private func send(_ ev: [String: Any]) {
         // What was pressed before is still let go, and keys go to the window wherever it is.
         if arranging, let kind = ev["kind"] as? String, kind.hasPrefix("mouse"), kind != "mouse_up" { return }
         var e = ev
+        if e["modifiers"] == nil, let kind = e["kind"] as? String,
+           (kind == "mouse_down" || kind == "mouse_scroll"),
+           !physicalKeys.activeModifiers.isEmpty {
+            e["modifiers"] = physicalKeys.activeModifiers
+        }
         e["window_id"] = Int(target.window.windowID)
         guard let data = try? JSONSerialization.data(withJSONObject: e), let json = String(data: data, encoding: .utf8) else { return }
         if alongside && (model?.connection.answers != true || model?.snapshot?.host.screenLocked == true) { return }

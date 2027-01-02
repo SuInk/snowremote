@@ -2541,6 +2541,10 @@ private func unminimizeAndFocusWindow(windowID: UInt32, pid: pid_t, activate: Bo
 
 private func macKeyCode(for name: String) -> CGKeyCode? {
     switch name.lowercased() {
+    case "cmd", "command", "meta", "super": return 55
+    case "shift": return 56
+    case "alt", "option", "opt": return 58
+    case "ctrl", "control": return 59
     case "return", "enter": return 36
     case "tab": return 48
     case "space", " ": return 49

@@ -231,10 +231,36 @@ final class RemoteDesktopSession: ObservableObject, TypingTarget {
         }
     }
 
+    private let physicalKeys = PhysicalKeyState()
+
+    func handleHardwareKey(usage: UIKeyboardHIDUsage, isDown: Bool, typing: Bool, hasComposingText: Bool) -> Bool {
+        guard phase == .connected else { return false }
+        return physicalKeys.handle(
+            usage: usage,
+            isDown: isDown,
+            typing: typing,
+            hasComposingText: hasComposingText,
+            onKeyHold: { [weak self] name, down, isRepeat in self?.keyHold(name, down: down, isRepeat: isRepeat) },
+            onShortcut: { [weak self] name, mods in self?.key(name, modifiers: mods) }
+        )
+    }
+
+    func releasePhysicalModifiers() {
+        physicalKeys.releaseAll { [weak self] name, down, isRepeat in
+            self?.keyHold(name, down: down, isRepeat: isRepeat)
+        }
+    }
+
     /// Sends a protocol.InputEvent, coordinates 0–1 of the screen.
     func send(_ ev: [String: Any]) {
-        guard phase == .connected, !sendingPassword, !askingPassword, let core,
-              let data = try? JSONSerialization.data(withJSONObject: ev),
+        guard phase == .connected, !sendingPassword, !askingPassword, let core else { return }
+        var e = ev
+        if e["modifiers"] == nil, let kind = e["kind"] as? String,
+           (kind == "mouse_down" || kind == "mouse_scroll"),
+           !physicalKeys.activeModifiers.isEmpty {
+            e["modifiers"] = host.desktopModifiers(physicalKeys.activeModifiers)
+        }
+        guard let data = try? JSONSerialization.data(withJSONObject: e),
               let s = String(data: data, encoding: .utf8) else { return }
         core.desktopInput(s)
     }
@@ -276,6 +302,7 @@ final class RemoteDesktopSession: ObservableObject, TypingTarget {
     }
 
     func close() {
+        releasePhysicalModifiers()
         displayTask?.cancel()
         attempt += 1
         let core = self.core
@@ -324,6 +351,8 @@ private struct DesktopSurface: UIViewRepresentable {
         v.onPointerTap = { s.click(at: s.cursor, button: $0) }
         v.onScroll = { s.scroll(at: $0, dx: $1, dy: $2) }
         v.onViewport = { size in DispatchQueue.main.async { s.viewport = size } }
+        v.onHardwareKey = { usage, down in s.handleHardwareKey(usage: usage, isDown: down, typing: false, hasComposingText: false) }
+        v.onReleaseHardwareKeys = { s.releasePhysicalModifiers() }
         return v
     }
 
@@ -335,6 +364,7 @@ private struct DesktopSurface: UIViewRepresentable {
         v.pointer = trackpad
         v.cursor = showCursor ? session.cursor : nil
         v.keyboardUp = typing
+        v.syncHardwareKeyFocus()
     }
 }
 
