@@ -24,7 +24,7 @@ GitHub Actions 的 Package clients 会将各平台上传的临时包保留三天
 
 任务校验 GitHub 摘要、`SHA256SUMS`、六个平台架构的更新包签名和 Android 正式签名，改写下载地址并生成 `latest.json`。上传草稿后再次核对所有附件，全部一致才发布为 [Latest](https://github.com/SuInk/snowremote/releases/latest)。已有草稿可重跑补齐，摘要冲突时请检查草稿。同步标签记录官方发布时主分支的快照，安装包来自原签名发布，未从标签重新编译。
 
-正式版附件仅包含无版本号固定文件名的 10 个安装包和 `latest.json`，支持通过 `releases/latest/download/` 永久直链下载。GitHub 另附两份源码。正式版和预览版的 `SHA256SUMS` 仅用于构建时校验，下载后可用 `jq -r '.releases[0].assets[] | "\(.sha256)  \(.name)"' latest.json | shasum -a 256 -c -` 核验同目录下的全部安装包。
+正式版附件包含 10 个常规安装包、两份 Win7 安装测试包和 `latest.json`，支持通过 `releases/latest/download/` 永久直链下载。GitHub 另附两份源码。正式版和预览版的 `SHA256SUMS` 仅用于构建时校验，下载后可用 `jq -r '.releases[0].assets[] | "\(.sha256)  \(.name)"' latest.json | shasum -a 256 -c -` 核验同目录下的常规安装包。
 
 - 新桌面客户端从 `releases/latest/download/latest.json` 的 `releases[0].updates[系统-架构]` 读取对应的 MyGo 更新清单。签名压缩包与增量包按版本存入同仓库的 `desktop-updates` 预发布页，同名内容不同会停止发布。测试通道优先查询固定的 `canary` 签名清单，缺失时读取正式版。带编号的 Canary、Beta 和 RC 仅供手动下载。
 - Android 读取同一仓库的 `releases/latest/download/latest.json`，按设备架构匹配 `packages` 中的正式版 APK（如 `snowremote-android-arm64.apk`）并核对 SHA-256。iOS 的 App Store 和 TestFlight 流程保持不变。
@@ -38,6 +38,8 @@ GitHub Actions 的 Package clients 会将各平台上传的临时包保留三天
 | --- | --- |
 | `snowremote-windows-win7-386-<版本>.exe` | 32 位 x86，要求 SSE2 |
 | `snowremote-windows-win7-amd64-<版本>.exe` | 64 位 x64 |
+
+GitHub 发布时将上述两个文件重命名为 `snowremote-windows-win7-386.exe` 和 `snowremote-windows-win7-amd64.exe`。正式版 RPM 的公开文件名为 `snowremote-linux-amd64.rpm` 和 `snowremote-linux-arm64.rpm`，包内仍使用 RPM 原生架构名。
 
 两包共用 `cmd/snowremote`、`cmd/snowremoted`、MyGo 构建命令和 `mygo.json` 版本。点击安装后自动打开。首次启动默认注册登录自启，使用「设置 → 通用 → 启动和语言」管理自启和托盘。请先从托盘退出旧版。测试包不注册自动更新。清单用 win7 区分 Windows 10/11 的同架构 EXE。Win7 使用 GDI 采集，不支持 ConPTY。32 位默认使用 JPEG，不支持内置终端和虚拟显示驱动。
 

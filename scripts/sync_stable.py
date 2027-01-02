@@ -42,15 +42,20 @@ def packages(v):
         yield "windows", arch, f"snowremote-setup-{v}-{arch}.exe", f"snowremote-windows-{arch}.exe"
         yield "linux", arch, f"snowremote_{v}_{arch}.deb", f"snowremote-linux-{arch}.deb"
         rpm = "x86_64" if arch == "amd64" else "aarch64"
-        yield "linux", arch, f"snowremote-{v}-1.{rpm}.rpm", f"snowremote-linux-{rpm}.rpm"
+        yield "linux", arch, f"snowremote-{v}-1.{rpm}.rpm", f"snowremote-linux-{arch}.rpm"
     yield "android", "arm64", "snowremote.apk", "snowremote-android-arm64.apk"
     yield "ios", "arm64", "snowremote.ipa", "snowremote-ios-arm64.ipa"
 
 
-def win7_names(v):
+def win7_files(v):
     # Keep the two public 1.0.6 ZIPs on refresh. Subsequent builds use NSIS.
     ext = "zip" if v == "1.0.6" else "exe"
-    return {f"snowremote-windows-win7-{arch}-{v}.{ext}" for arch in ("386", "amd64")}
+    return {f"snowremote-windows-win7-{arch}-{v}.{ext}": f"snowremote-windows-win7-{arch}.{ext}"
+            for arch in ("386", "amd64")}
+
+
+def win7_names(v):
+    return set(win7_files(v).values())
 
 
 def expected_assets(v):
@@ -140,13 +145,14 @@ def prepare(directory, release, key):
     download = f"{base}/download/{tag}"
     stable = directory / "stable"
     updates = directory / "updates"
-    previews = win7_names(v) & files.keys()
-    if previews and previews != win7_names(v):
+    preview_files = win7_files(v)
+    previews = preview_files.keys() & files.keys()
+    if previews and previews != preview_files.keys():
         raise ValueError("Incomplete Win7 preview pair")
     stable.mkdir()
     # The installer itself is never an update payload.
     for name in previews:
-        os.link(directory / name, stable / name)
+        os.link(directory / name, stable / preview_files[name])
     updates.mkdir()
     descriptors = {}
 
@@ -259,9 +265,9 @@ def verify_replaceable(raw_dir, v, assets):
         h = "sha256:" + digest(raw_dir / src)
         allowed[src] = h
         allowed[dst] = h
-    for name in win7_names(v):
+    for name, public in win7_files(v).items():
         if (raw_dir / name).is_file():
-            allowed[name] = "sha256:" + digest(raw_dir / name)
+            allowed[public] = allowed[name] = "sha256:" + digest(raw_dir / name)
     for a in assets:
         name = a["name"]
         if name == "latest.json":
@@ -321,8 +327,8 @@ def release_notes(release, previous):
                           for label, arch in (("x64", "amd64"), ("ARM64", "arm64")))
 
     win7 = ""
-    if tag != "v1.0.6" and win7_names(tag[1:]) <= {a["name"] for a in release.get("assets", [])}:
-        links = " · ".join(f"[{bits} 位]({base}/snowremote-windows-win7-{arch}-{tag[1:]}.exe)"
+    if tag != "v1.0.6" and win7_files(tag[1:]).keys() <= {a["name"] for a in release.get("assets", [])}:
+        links = " · ".join(f"[{bits} 位]({base}/snowremote-windows-win7-{arch}.exe)"
                            for bits, arch in ((32, "386"), (64, "amd64")))
         win7 = f"\n| Windows 7 SP1 安装测试版 | {links} | 点击安装，完成后自动打开。32 位需要 SSE2，不含内置终端。画面可能延迟。 |"
 

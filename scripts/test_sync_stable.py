@@ -104,7 +104,8 @@ class SyncTest(unittest.TestCase):
 
     def test_win7_separate_updates(self):
         previews = sync.win7_names("1.2.3")
-        for name in previews:
+        self.assertEqual(previews, {"snowremote-windows-win7-386.exe", "snowremote-windows-win7-amd64.exe"})
+        for name in sync.win7_files("1.2.3"):
             (self.root / name).write_bytes(name.encode())
         for arch in ("386", "amd64"):
             archive = self.root / f"snowremote-1.2.3-win7-{arch}.tar.gz"
@@ -118,6 +119,11 @@ class SyncTest(unittest.TestCase):
         self.assertEqual({p.name for p in stable.iterdir()}, sync.expected_assets("1.2.3") | previews)
         item = json.loads((stable / "latest.json").read_text())["releases"][0]
         self.assertNotIn("win7", str(item["packages"]))
+        for src, dst in sync.win7_files("1.2.3").items():
+            self.assertEqual((stable / dst).read_bytes(), src.encode())
+        sync.verify_replaceable(self.root, "1.2.3", [
+            dict(name=p.name, digest="sha256:" + sync.digest(p)) for p in stable.iterdir()
+        ])
         for arch in ("386", "amd64"):
             self.assertTrue(item["updates"]["win7-" + arch]["url"].endswith(f"-win7-{arch}.tar.gz"))
         notes = sync.release_notes(self.release, "v1.2.2")
@@ -148,8 +154,8 @@ class SyncTest(unittest.TestCase):
             "snowremote-windows-arm64.exe",
             "snowremote-linux-amd64.deb",
             "snowremote-linux-arm64.deb",
-            "snowremote-linux-x86_64.rpm",
-            "snowremote-linux-aarch64.rpm",
+            "snowremote-linux-amd64.rpm",
+            "snowremote-linux-arm64.rpm",
             "snowremote-android-arm64.apk",
             "snowremote-ios-arm64.ipa",
         })
