@@ -114,7 +114,7 @@ func (a *App) syncTray() {
 	}
 	icon, items := a.trayState()
 	if a.tray == nil {
-		t, err := mygo.NewTray(mygo.TrayOptions{ID: "main", Icon: trayPNG(icon), IconIsTemplate: true, ToolTip: "SnowRemote"})
+		t, err := mygo.NewTray(mygo.TrayOptions{ID: "main", Icon: trayPNG(icon), IconIsTemplate: trayTemplate, ToolTip: "SnowRemote"})
 		if err != nil {
 			log.Printf("menu bar icon: %v", err)
 			a.trayFailed = true
@@ -128,7 +128,7 @@ func (a *App) syncTray() {
 	}
 	if icon != a.trayIcon {
 		a.trayIcon = icon
-		_ = a.tray.SetIcon(trayPNG(icon), true)
+		_ = a.tray.SetIcon(trayPNG(icon), trayTemplate)
 	}
 	if sig := traySignature(items); sig != a.traySig {
 		a.traySig = sig
@@ -171,7 +171,11 @@ func (a *App) trayMenu(items []trayItem) *mygo.Menu {
 	return mygo.NewMenu(out)
 }
 
-// trayPNG draws the icon, black on clear (macOS tints it), 18 points at two pixels each: a computer's
+// AppIndicator knows the desktop color preference, not the panel background.
+// Keep both a white stroke and a dark rim on Linux, even on theme changes.
+const trayTemplate = runtime.GOOS != "linux"
+
+// trayPNG draws the icon, 18 points at two pixels each: a computer's
 // screen, and in front of its lower left corner a phone.
 func trayPNG(icon trayIcon) []byte {
 	const px, sub = 36, 4 // samples a side of each pixel
@@ -181,16 +185,16 @@ func trayPNG(icon trayIcon) []byte {
 		dy := math.Abs(y-(y0+y1)/2) - (y1-y0)/2 + r
 		return math.Hypot(max(dx, 0), max(dy, 0)) + min(max(dx, dy), 0) - r
 	}
-	ink := func(x, y float64) bool {
+	ink := func(x, y, pad float64) bool {
 		screen := dist(x, y, 9, 6, 34, 24, 4)
 		phone := dist(x, y, 2, 14, 14, 32, 3.5)
 		switch {
-		case phone < 0:
-			return icon == trayConnected || phone > -2.6
-		case phone < 2.4: // a gap around the phone
+		case phone < pad:
+			return icon == trayConnected || phone > -2.6-pad
+		case phone < 2.4-pad: // a gap around the phone
 			return false
 		}
-		return screen < 0 && (icon == trayConnected || screen > -2.6)
+		return screen < pad && (icon == trayConnected || screen > -2.6-pad)
 	}
 	full := 255.0
 	if icon == trayOff {
@@ -199,13 +203,22 @@ func trayPNG(icon trayIcon) []byte {
 	img := image.NewNRGBA(image.Rect(0, 0, px, px))
 	for y := range px {
 		for x := range px {
-			n := 0
+			stroke, total := 0, 0
 			for i := range sub * sub {
-				if ink(float64(x)+(float64(i%sub)+0.5)/sub, float64(y)+(float64(i/sub)+0.5)/sub) {
-					n++
+				sx := float64(x) + (float64(i%sub)+0.5)/sub
+				sy := float64(y) + (float64(i/sub)+0.5)/sub
+				if ink(sx, sy, 0) {
+					stroke++
+					total++
+				} else if !trayTemplate && ink(sx, sy, 1.6) {
+					total++
 				}
 			}
-			img.SetNRGBA(x, y, color.NRGBA{A: uint8(full * float64(n) / (sub * sub))})
+			var gray uint8
+			if !trayTemplate && total > 0 {
+				gray = uint8(255 * stroke / total)
+			}
+			img.SetNRGBA(x, y, color.NRGBA{R: gray, G: gray, B: gray, A: uint8(full * float64(total) / (sub * sub))})
 		}
 	}
 	var b bytes.Buffer
