@@ -18,6 +18,26 @@ final class ComputerEditTests: XCTestCase {
         XCTAssertEqual(e.applied(to: own, from: was), want)
     }
 
+    func testFollowClearsOverridesAndResetClearsAll() {
+        var custom = was
+        custom.controlMode = .joystick
+        custom.joystickAction = .wasd
+        custom.quality = .hd
+        custom.sound = false
+        XCTAssertEqual(custom.overrideCount, 4)
+        let saved = custom.applied(to: ComputerPrefs(), from: was)
+        var expected = ComputerPrefs()
+        expected.controlMode = ControlMode.joystick.rawValue
+        expected.joystickAction = JoystickAction.wasd.rawValue
+        expected.quality = StreamQuality.hd.rawValue
+        expected.sound = false
+        XCTAssertEqual(saved, expected)
+        var cleared = custom
+        cleared.clearOverrides()
+        XCTAssertEqual(cleared.overrideCount, 0)
+        XCTAssertEqual(cleared.applied(to: saved, from: custom), ComputerPrefs())
+    }
+
     func testTheModeIsForDesktopAndWindows() {
         var e = was
         e.mode = .fitWidth

@@ -1,6 +1,8 @@
 package com.anyremote.app.ui
 
 import com.anyremote.app.core.ComputerPrefs
+import com.anyremote.app.stream.ControlMode
+import com.anyremote.app.stream.JoystickAction
 import com.anyremote.app.stream.PortraitMode
 import com.anyremote.app.stream.ScreenSize
 import com.anyremote.app.stream.StreamQuality
@@ -9,7 +11,7 @@ import org.junit.Test
 
 // The same cases as the iPhone app's ComputerEditTests.swift.
 class ComputerEditTest {
-    private val was = ComputerEdit("Mac", PortraitMode.REFLOW, StreamQuality.AUTO, sound = true, privacy = true)
+    private val was = ComputerEdit("Mac", PortraitMode.REFLOW)
 
     @Test fun onlyWhatChangedIsKept() {
         val own = ComputerPrefs(quality = "hd")
@@ -18,6 +20,21 @@ class ComputerEditTest {
         assertEquals(own.copy(clipboard = false), was.copy(clipboard = false).applied(own, was))
         assertEquals(ComputerPrefs(name = "家里的 Mac"), was.copy(name = " 家里的 Mac ").applied(ComputerPrefs(), was))
         assertEquals(ComputerPrefs(), was.copy(name = "").applied(ComputerPrefs(name = "Mac"), was))
+    }
+
+    @Test fun followClearsOverridesAndResetClearsAll() {
+        val custom = was.copy(
+            controlMode = ControlMode.JOYSTICK,
+            joystickAction = JoystickAction.WASD,
+            quality = StreamQuality.HD,
+            sound = false,
+        )
+        assertEquals(4, custom.overrideCount)
+        val saved = custom.applied(ComputerPrefs(), was)
+        assertEquals(ComputerPrefs(controlMode = "joystick", joystickAction = "wasd", quality = "hd", sound = false), saved)
+        val cleared = custom.clearOverrides()
+        assertEquals(0, cleared.overrideCount)
+        assertEquals(ComputerPrefs(), cleared.applied(saved, custom))
     }
 
     @Test fun theModeIsForDesktopAndWindows() {

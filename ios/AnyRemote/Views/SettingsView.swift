@@ -68,8 +68,21 @@ struct MeView: View {
                         .onChange(of: autoPip) { _, on in
                             model.pip?.setEnabled(on)
                         }
+                        NavigationLink {
+                            DisplayPreferencesView()
+                        } label: {
+                            Label(say("画面与操作", "Display and controls"), systemImage: "slider.horizontal.3")
+                        }
                     } footer: {
-                        Text("开启后，切换 App 时用小窗继续看电脑。关闭后暂停画面。也可以在远程画面的「屏幕」里调整，适用于所有电脑。")
+                        Text("开启后台画中画后，切换 App 时用小窗继续看电脑。关闭后暂停画面。")
+                    }
+                } else {
+                    Section {
+                        NavigationLink {
+                            DisplayPreferencesView()
+                        } label: {
+                            Label(say("画面与操作", "Display and controls"), systemImage: "slider.horizontal.3")
+                        }
                     }
                 }
 
@@ -110,6 +123,156 @@ struct MeView: View {
             .navigationDestination(isPresented: $model.openAccountPage) {
                 AccountView()
             }
+        }
+    }
+}
+
+/// 设置 › 画面与操作: global defaults (inherited by computers set to 跟随) and device-wide stream options.
+private struct DisplayPreferencesView: View {
+    @AppStorage(ControlMode.desktopKey) private var controlModeRaw = ControlMode.mouse.rawValue
+    @AppStorage(JoystickAction.key) private var joystickActionRaw = JoystickAction.dual.rawValue
+    @AppStorage(JoystickAction.leftKeysKey) private var leftStickKeysRaw = LeftStickKeys.wasd.rawValue
+    @AppStorage(JoystickSpeed.key) private var joystickSpeedRaw = JoystickSpeed.normal.rawValue
+    @AppStorage("streamQuality") private var qualityRaw = StreamQuality.auto.rawValue
+    @AppStorage("remoteSound") private var sound = true
+    @AppStorage("desktopPrivacy") private var privacy = true
+    @AppStorage("clipboardSync") private var clipboard = true
+    @AppStorage(StreamCodecPref.key) private var codecRaw = StreamCodecPref.auto.rawValue
+    @AppStorage(StreamFPSPref.key) private var fpsRaw = StreamFPSPref.auto.rawValue
+    @AppStorage(StreamTitlePref.key) private var titleRaw = StreamTitlePref.auto.rawValue
+    @AppStorage(NetworkStatus.pinnedKey) private var networkPinned = false
+    @AppStorage(StreamPip.autoKey) private var autoPip = false
+    @State private var confirmingReset = false
+
+    private var controlMode: ControlMode { ControlMode(rawValue: controlModeRaw) ?? .mouse }
+    private var joystickAction: JoystickAction { JoystickAction(rawValue: joystickActionRaw) ?? .dual }
+
+    private func resetDefaults() {
+        let d = UserDefaults.standard
+        for key in [
+            ControlMode.desktopKey, "desktopPointer",
+            JoystickAction.key, JoystickAction.leftKeysKey, JoystickSpeed.key,
+            "streamQuality", "remoteSound", "desktopPrivacy", "clipboardSync",
+            StreamCodecPref.key, StreamFPSPref.key, StreamTitlePref.key,
+            NetworkStatus.pinnedKey, "networkPanelX", "networkPanelY", "networkPanelEdge",
+            StreamPip.autoKey,
+        ] {
+            d.removeObject(forKey: key)
+        }
+        controlModeRaw = ControlMode.mouse.rawValue
+        joystickActionRaw = JoystickAction.dual.rawValue
+        leftStickKeysRaw = LeftStickKeys.wasd.rawValue
+        joystickSpeedRaw = JoystickSpeed.normal.rawValue
+        qualityRaw = StreamQuality.auto.rawValue
+        sound = true
+        privacy = true
+        clipboard = true
+        codecRaw = StreamCodecPref.auto.rawValue
+        fpsRaw = StreamFPSPref.auto.rawValue
+        titleRaw = StreamTitlePref.auto.rawValue
+        networkPinned = false
+        autoPip = false
+    }
+
+    var body: some View {
+        List {
+            Section {
+                Picker(say("默认操作方式", "Default control mode"), selection: Binding(
+                    get: { controlMode },
+                    set: { controlModeRaw = $0.rawValue }
+                )) {
+                    ForEach(ControlMode.allCases) { m in Text(m.title).tag(m) }
+                }
+                if controlMode == .joystick {
+                    Picker(say("默认摇杆布局", "Default joystick layout"), selection: Binding(
+                        get: { joystickAction },
+                        set: { joystickActionRaw = $0.rawValue }
+                    )) {
+                        ForEach(JoystickAction.allCases) { a in Text(a.title).tag(a) }
+                    }
+                    if joystickAction == .dual {
+                        Picker(say("默认左摇杆按键", "Default left stick keys"), selection: Binding(
+                            get: { LeftStickKeys(rawValue: leftStickKeysRaw) ?? .wasd },
+                            set: { leftStickKeysRaw = $0.rawValue }
+                        )) {
+                            ForEach(LeftStickKeys.allCases) { k in Text(k.title).tag(k) }
+                        }
+                    }
+                    if joystickAction.hasRightStick {
+                        Picker(say("默认指针速度", "Default pointer speed"), selection: Binding(
+                            get: { JoystickSpeed(rawValue: joystickSpeedRaw) ?? .normal },
+                            set: { joystickSpeedRaw = $0.rawValue }
+                        )) {
+                            ForEach(JoystickSpeed.allCases) { sp in Text(sp.title).tag(sp) }
+                        }
+                    }
+                }
+            } header: {
+                Text(say("默认操作方式", "Default controls"))
+            } footer: {
+                Text(say("未在「编辑电脑」中单独自定义的电脑会自动跟随这里的全局默认值。", "Computers set to Follow inherit these global defaults."))
+            }
+
+            Section {
+                Picker(say("默认画质", "Default quality"), selection: Binding(
+                    get: { StreamQuality(rawValue: qualityRaw) ?? .auto },
+                    set: { qualityRaw = $0.rawValue }
+                )) {
+                    ForEach(StreamQuality.allCases) { q in Text(q.title).tag(q) }
+                }
+                Toggle(say("播放电脑音频", "Play computer audio"), isOn: $sound)
+                Toggle(say("隐私屏保", "Privacy screen"), isOn: $privacy)
+                Toggle(say("剪贴板同步", "Clipboard sync"), isOn: $clipboard)
+            } header: {
+                Text(say("默认画面与音频", "Default display & audio"))
+            }
+
+            Section {
+                Picker(say("编码方式", "Video codec"), selection: Binding(
+                    get: { StreamCodecPref(rawValue: codecRaw) ?? .auto },
+                    set: { codecRaw = $0.rawValue }
+                )) {
+                    ForEach(StreamCodecPref.allCases) { c in Text(c.shortTitle).tag(c) }
+                }
+                Picker(say("帧率上限", "Frame rate"), selection: Binding(
+                    get: { StreamFPSPref(rawValue: fpsRaw) ?? .auto },
+                    set: { fpsRaw = $0.rawValue }
+                )) {
+                    ForEach(StreamFPSPref.allCases) { f in Text(f.shortTitle).tag(f) }
+                }
+                Picker(say("顶部屏幕名称", "Top screen title"), selection: Binding(
+                    get: { StreamTitlePref(rawValue: titleRaw) ?? .auto },
+                    set: { titleRaw = $0.rawValue }
+                )) {
+                    ForEach(StreamTitlePref.allCases) { t in Text(t.shortTitle).tag(t) }
+                }
+                Toggle(say("始终显示网络状态", "Always show network status"), isOn: $networkPinned)
+            } header: {
+                Text(say("本机显示与传输", "Device display & stream"))
+            } footer: {
+                Text(say("远程画面常驻帧率与延迟浮窗，拖到边缘可收起，向内滑出展开，静置自动弱化。",
+                         "Keep frame rate and latency on screen. Drag to an edge to tuck, swipe inward to expand, and auto-dim when idle."))
+            }
+
+            Section {
+                Button(role: .destructive) {
+                    confirmingReset = true
+                } label: {
+                    Text(say("恢复默认配置", "Reset to defaults"))
+                }
+            } footer: {
+                Text(say("将本页所有全局设置恢复为出厂默认值；已为单台电脑单独自定义的配置不受影响。",
+                         "Reset all global settings on this page to defaults. Per-computer custom overrides are kept."))
+            }
+        }
+        .navigationTitle(say("画面与操作", "Display and controls"))
+        .navigationBarTitleDisplayMode(.inline)
+        .confirmationDialog(say("恢复默认配置？", "Reset to defaults?"), isPresented: $confirmingReset, titleVisibility: .visible) {
+            Button(say("恢复默认", "Reset"), role: .destructive) { resetDefaults() }
+            Button(say("取消", "Cancel"), role: .cancel) {}
+        } message: {
+            Text(say("操作方式、画质、编码、帧率上限、音频、隐私屏保与网络浮窗等全局设置将恢复为默认值。",
+                     "Global defaults for controls, quality, codec, frame rate, audio, privacy screen, and network overlay will be reset."))
         }
     }
 }
