@@ -46,7 +46,7 @@ func main() {
 		return
 	}
 	uiapp.UseAppLanguage()
-	if !*viewer && !uiapp.PortableWindows() {
+	if !*viewer && uiapp.DesktopUpdatesAllowed() {
 		uiapp.UseUpdater()
 	}
 
@@ -78,7 +78,7 @@ func main() {
 	}
 
 	mygo.App.WhenReady(func() {
-		if *installUp && !*viewer && !uiapp.PortableWindows() {
+		if *installUp && !*viewer && uiapp.DesktopUpdatesAllowed() {
 			go func() {
 				ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 				defer cancel()
@@ -95,6 +95,8 @@ func main() {
 		}
 		if *hidden && !*viewer {
 			state.StartHidden()
+		} else if !*viewer {
+			state.FinishLoginLaunch()
 		}
 		if !*viewer && !*noLocalHost {
 			state.OpenAtLoginByDefault()

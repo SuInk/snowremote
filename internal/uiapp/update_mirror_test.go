@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 )
@@ -84,5 +85,39 @@ func TestDesktopManifestRejectsInvalidFeed(t *testing.T) {
 		if _, err := desktopManifest([]byte(bad), "linux-amd64"); err == nil {
 			t.Errorf("accepted %s", bad)
 		}
+	}
+}
+
+func TestWin7StableChannel(t *testing.T) {
+	const old = `{"schema":1,"releases":[{"tag":"v1.0.6","prerelease":false,"updates":{}}]}`
+	for _, arch := range []string{"386", "amd64"} {
+		platform := "win7-" + arch
+		feed := func(v string) []byte {
+			return []byte(fmt.Sprintf(`{"schema":1,"releases":[{"tag":"v%s","prerelease":false,"updates":{"%s":{"version":"%s","url":"https://example.org/%s","signature":"test","size":12}}}]}`, v, platform, v, platform))
+		}
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/download/win7-v1.0.6/latest.json" {
+				http.NotFound(w, r)
+				return
+			}
+			w.Write(feed("1.0.6"))
+		}))
+		s := newReleaseSource()
+		s.release = srv.URL + "/"
+		for v, data := range map[string][]byte{"1.0.6": []byte(old), "1.0.7": feed("1.0.7")} {
+			body, err := s.stableDescriptor(t.Context(), data, platform)
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw, err := io.ReadAll(body)
+			body.Close()
+			if err != nil || !strings.Contains(string(raw), v) || !strings.Contains(string(raw), platform) {
+				t.Fatalf("unexpected %s", raw)
+			}
+		}
+		if _, err := s.stableDescriptor(t.Context(), feed("1.0.7"), "windows-amd64"); err == nil {
+			t.Fatal("wrong platform accepted")
+		}
+		srv.Close()
 	}
 }

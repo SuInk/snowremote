@@ -35,7 +35,7 @@ case "$platform" in
       cp "dist/windows-$arch/snowremote-setup-$source_version-$arch.exe" "$out/snowremote-windows-$arch-$version.exe"
     done
     for arch in 386 amd64; do
-      cp "dist/windows-compat/snowremote-windows-win7-$arch-$source_version.zip" "$out/snowremote-windows-win7-$arch-$version.zip"
+      cp "dist/windows-compat/snowremote-windows-win7-$arch-$source_version.exe" "$out/snowremote-windows-win7-$arch-$version.exe"
     done
     ;;
   macos)

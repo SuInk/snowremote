@@ -106,3 +106,17 @@ func TestHostRetryRespectsOptOut(t *testing.T) {
 		t.Fatal("retried after host was disabled")
 	}
 }
+
+func TestLoginTrayPreference(t *testing.T) {
+	for _, c := range []struct{ on, tray, blocked, quit bool }{
+		{true, true, false, false}, {true, true, true, true}, {false, true, false, true}, {true, false, false, true},
+	} {
+		a := newTestApp(t)
+		a.settings.QuitOnClose = true
+		system := &testLoginSystem{blocked: c.blocked}
+		err := a.changeLoginPreference(system, c.on, c.tray)
+		if (err != nil) != c.blocked || a.settings.QuitOnClose != c.quit {
+			t.Fatalf("case %+v: quit=%v err=%v", c, a.settings.QuitOnClose, err)
+		}
+	}
+}

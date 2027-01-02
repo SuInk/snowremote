@@ -39,16 +39,16 @@ python3 scripts/verify-ios-ipa.py "$out/snowremote.ipa" sideload "$version" "$bu
 启动 iOS 后即可用同一提交的独立副本并行打包。使用维护者签名环境，参考[构建指南](build.md)。若签名发布脚本只存在于维护环境，先核对脚本路径与配置。公开仓库的 CI 测试包不能用于正式更新。
 
 - macOS 两种架构验证 Developer ID、应用和 DMG 公证票据、Gatekeeper。
-- Windows x64 和 ARM64 核对安装器及更新包。Win7 SP1 32 位和 64 位便携测试版单独发布，保持手动更新。
+- Windows x64 和 ARM64 核对安装器及更新包。在同一版本源码运行 `WIN7_SIGNED_RELEASE=1 make build-windows-compat`，将 `dist/windows-compat/` 中 Win7 SP1 的 386 和 amd64 两个带版本号的 EXE、两个更新归档和对应签名清单一起纳入签名源附件及 SHA256SUMS。使用现有桌面签名流程对 snowremote-<版本>-win7-<架构>.tar.gz 签名，生成 update-win7-<架构>.json。清单键为 win7-386、win7-amd64，不得使用普通 Windows 更新归档。
 - Linux amd64 和 arm64 核对 DEB、RPM 与更新归档内容一致。
 - Android 验证 APK 签名指纹与上版一致，核对包名、版本号和 ABI。iOS 只把新版本侧载 IPA 放进公开下载目录。
-- 核对六份桌面更新清单的版本、URL、大小、签名与归档。保留旧客户端需要的文件名和安装脚本。生成 SHA256SUMS 并逐项复核，确认无签名专用文件或 App Store IPA。
+- 核对含 Win7 的八份桌面更新清单的版本、URL、大小、签名与归档。保留旧客户端需要的文件名和安装脚本。生成 SHA256SUMS 并逐项复核，确认无签名专用文件或 App Store IPA。
 
 在 SuInk/anyremote-releases 创建正式版草稿。上传全部附件，逐项比对远端名称、大小和 SHA-256。确认版本未被占用、说明匹配本次改动后，一次性发布为 Latest，无需等 TestFlight 审核。已有草稿只补缺少的文件，遇到同名摘要冲突先查明原因。
 
 ## 4. 验证与交付
 
-运行 `gh workflow run sync-stable.yml -R SuInk/snowremote --ref main` 或等待定时同步。确认公开 Latest、latest.json、六份桌面更新和十个安装包匹配。逐个平台检查官网实际下载、版本号、架构和校验值。核对 Win7 独立入口未被覆盖。
+运行 `gh workflow run sync-stable.yml -R SuInk/snowremote --ref main` 或等待定时同步。确认公开 Latest、latest.json、含 Win7 的八份桌面更新和十个常规安装包及两个 Win7 安装包匹配。逐个平台检查官网实际下载、版本号、架构和校验值。核对 Win7 两份 EXE 的下载摘要，再将官网 WIN7_PREVIEW 更新为对应正式版号并验证两条直链。
 
 记录提交、正式版链接、各平台验证、两条 TestFlight 进度和未覆盖场景。失败时保留签名包和日志，从失败步骤继续。CI 构建只复用同一运行 ID 的产物，缺失或过期时全量重跑。已公开的版本有误时递增版本修复，避免覆盖用户已下载的文件。
 

@@ -1,4 +1,4 @@
-"""Build both Windows 7 portable clients without changing the installed SDK or module cache."""
+"""Build both Windows 7 installers without changing the installed SDK or module cache."""
 import json
 import os
 from pathlib import Path
@@ -6,7 +6,7 @@ import shutil
 import struct
 import subprocess
 import tempfile
-from zipfile import ZipFile, ZIP_DEFLATED
+import tarfile
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -67,12 +67,16 @@ def build(work):
     for name in ("go.mod", "go.sum"):
         shutil.copyfile(ROOT / name, app / name)
     config = json.loads((ROOT / "mygo.json").read_text())
-    config.pop("updates", None)
+    stable = os.environ.get("WIN7_SIGNED_RELEASE") == "1"
+    if stable and os.environ.get("GITHUB_ACTIONS"):
+        raise RuntimeError("Test builds must not enable stable updates")
+    if not stable:
+        config.pop("updates", None)
     (app / "mygo.json").write_text(json.dumps(config))
     version = config["version"]
     tags = (ROOT / "scripts/go-build-tags.txt").read_text().strip()
     os.environ.update(GOFLAGS="-tags=" + tags + ",mygo_nowebview", GO386="sse2", GOAMD64="v1",
-                      MYGO_LDFLAGS="-X anyremote/internal/uiapp.portableWindows=1")
+                      MYGO_LDFLAGS="-X anyremote/internal/uiapp.win7Build=" + ("stable" if stable else "test"))
     dest = ROOT / "dist/windows-compat"
     dest.mkdir(parents=True, exist_ok=True)
     for arch, machine in TARGETS.items():
@@ -87,17 +91,20 @@ def build(work):
                        env=dict(os.environ, GOOS="windows", GOARCH=arch))
         check_pe(gui, machine, 2)
         check_pe(host, machine, 3)
-        name = f"snowremote-windows-win7-{arch}-{version}.zip"
-        with ZipFile(work / name, "w", ZIP_DEFLATED) as z:
-            for resource in sorted(folder.rglob("*")):
-                if resource.is_file():
-                    z.write(resource, resource.relative_to(folder))
-            z.write(ROOT / "LICENSE", "LICENSE.txt")
-            z.write(Path(env["GOROOT"]) / "LICENSE", "Go-LICENSE.txt")
-            z.write(Path(module["Dir"]) / "LICENSE", "MyGo-LICENSE.txt")
-            z.write(HERE / "README.txt", "README.txt")
-    for archive in work.glob("*.zip"):
-        shutil.move(str(archive), dest / archive.name)
+        for source, target in [(ROOT / "LICENSE", "LICENSE.txt"), (Path(env["GOROOT"]) / "LICENSE", "Go-LICENSE.txt"),
+                               (Path(module["Dir"]) / "LICENSE", "MyGo-LICENSE.txt"), (HERE / "README.txt", "README.txt")]:
+            shutil.copyfile(source, folder / target)
+        name = f"snowremote-windows-win7-{arch}-{version}.exe"
+        run(app, "makensis", "-V2", f"-DARCH={arch}", f"-DVERSION={version}",
+            f"-DPAYLOAD={folder}", f"-DOUTPUT={work / name}", HERE / "setup.nsi")
+        check_pe(work / name, 0x14c, 2)  # NSIS bootstrapper runs on both architectures.
+        if stable:
+            with tarfile.open(work / f"snowremote-{version}-win7-{arch}.tar.gz", "w:gz") as archive:
+                for entry in sorted(folder.iterdir()):
+                    archive.add(entry, arcname=entry.name)
+    for pattern in ("*.exe", "*.tar.gz"):
+        for artifact in work.glob(pattern):
+            shutil.move(str(artifact), dest / artifact.name)
 
 
 if __name__ == "__main__":

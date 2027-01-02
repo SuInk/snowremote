@@ -7,10 +7,12 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// portableWindows is set only by the Windows compatibility packager.
-var portableWindows string
+// win7Build is set only by the Windows compatibility packager.
+var win7Build string
 
-func PortableWindows() bool { return runtime.GOOS == "windows" && portableWindows == "1" }
+func Windows7Build() bool { return runtime.GOOS == "windows" && win7Build != "" }
+
+func DesktopUpdatesAllowed() bool { return !Windows7Build() || win7Build == "stable" }
 
 // NewWindow makes the app's window: with a sidebar, or for a viewer the picture and a slim bar.
 // Call it on the main thread, then AttachWindow.
@@ -31,11 +33,12 @@ func (a *App) NewWindow() *mygo.Window {
 	}
 	style := mygo.TitleBarHidden
 	// Windows 7 cannot create the layered child windows used for caption buttons.
-	if PortableWindows() {
+	if Windows7Build() {
 		style = mygo.TitleBarDefault
 	}
 	win := mygo.NewWindow(mygo.WindowOptions{
 		Title:          "SnowRemote",
+		Hidden:         a.startInTray(),
 		Width:          w,
 		Height:         h,
 		X:              x,
@@ -51,15 +54,15 @@ func (a *App) NewWindow() *mygo.Window {
 		BackgroundColor: "light-dark(#ffffff, #141416)",
 		Content:         ui.View(a.View),
 	})
-	if PortableWindows() {
-		watchPortableDisplay(win)
+	if Windows7Build() {
+		watchCompatDisplay(win)
 	}
 	return win
 }
 
 // Display mode changes can discard the GDI surface without resizing the window.
 // Defer until Windows has finished sending the display and window messages.
-func watchPortableDisplay(win *mygo.Window) {
+func watchCompatDisplay(win *mygo.Window) {
 	refit := func() {
 		win.Update(func() {
 			if win.IsDestroyed() || win.IsMinimized() || win.IsMaximized() || win.IsFullScreen() {

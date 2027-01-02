@@ -78,7 +78,7 @@ class SyncTest(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
-        key = Ed25519PrivateKey.generate()
+        self.key = key = Ed25519PrivateKey.generate()
         self.pub = key.public_key()
         self.release = dict(tag_name="v1.2.3", published_at="2026-01-01T00:00:00Z",
                             draft=False, prerelease=False, body="Release notes")
@@ -101,6 +101,38 @@ class SyncTest(unittest.TestCase):
         sums = self.root / "SHA256SUMS"
         sums.write_text("".join(f"{sync.digest(p)}  {p.name}\n" for p in self.root.iterdir() if p != sums))
         self.release["assets"] = [dict(name=p.name, digest="sha256:" + sync.digest(p)) for p in self.root.iterdir()]
+
+    def test_win7_separate_updates(self):
+        previews = sync.win7_names("1.2.3")
+        for name in previews:
+            (self.root / name).write_bytes(name.encode())
+        for arch in ("386", "amd64"):
+            archive = self.root / f"snowremote-1.2.3-win7-{arch}.tar.gz"
+            archive.write_bytes(arch.encode())
+            sig = self.key.sign(bytes.fromhex(sync.digest(archive)))
+            (self.root / f"update-win7-{arch}.json").write_text(json.dumps(dict(
+                version="1.2.3", size=archive.stat().st_size, signature=base64.b64encode(sig).decode())))
+        self.hashes()
+        sync.prepare(self.root, self.release, self.pub)
+        stable = self.root / "stable"
+        self.assertEqual({p.name for p in stable.iterdir()}, sync.expected_assets("1.2.3") | previews)
+        item = json.loads((stable / "latest.json").read_text())["releases"][0]
+        self.assertNotIn("win7", str(item["packages"]))
+        for arch in ("386", "amd64"):
+            self.assertTrue(item["updates"]["win7-" + arch]["url"].endswith(f"-win7-{arch}.tar.gz"))
+        notes = sync.release_notes(self.release, "v1.2.2")
+        for name in previews:
+            self.assertIn(name, notes)
+        dest = dict(tag_name="v1.2.3", assets=[dict(name=p.name) for p in stable.iterdir()])
+        self.assertFalse(sync.needs_sync("v1.2.3", dest))
+        dest["assets"].append(dict(name="snowremote-windows-win7-386-1.2.2.zip"))
+        self.assertTrue(sync.needs_sync("v1.2.3", dest))
+
+    def test_win7_requires_both_architectures(self):
+        (self.root / "snowremote-windows-win7-386-1.2.3.exe").write_bytes(b"preview")
+        self.hashes()
+        with self.assertRaisesRegex(ValueError, "Incomplete Win7"):
+            sync.prepare(self.root, self.release, self.pub)
 
     def test_import(self):
         sync.prepare(self.root, self.release, self.pub)

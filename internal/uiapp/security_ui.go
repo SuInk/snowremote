@@ -428,14 +428,19 @@ func (a *App) wireguardSummary() string {
 }
 
 func (a *App) loginRow(c *ui.Context) {
-	macSettingRow(c, tr("开机时打开"), tr("登录系统后自动打开，停在登录界面时不会启动"), func() {
+	label, hint := tr("开机时打开"), tr("登录系统后自动打开，停在登录界面时不会启动")
+	if Windows7Build() {
+		label = tr("登录后在托盘启动")
+		hint = tr("开启后，登录 Windows 时自动启动，关闭窗口后仍在后台运行。")
+	}
+	macSettingRow(c, label, hint, func() {
 		on := a.openAtLogin()
-		if macSwitch(c.Key("gen-login"), &on).Label(tr("开机时打开")).Changed() {
+		if macSwitch(c.Key("gen-login"), &on).Label(label).Changed() {
 			var system loginSystem
 			if a.win != nil {
 				system = mygo.App
 			}
-			if err := a.changeLoginItem(system, on); err != nil {
+			if err := a.changeLoginPreference(system, on, Windows7Build()); err != nil {
 				c.Toast(err.Error())
 			}
 		}

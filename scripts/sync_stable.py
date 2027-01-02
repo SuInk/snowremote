@@ -47,6 +47,12 @@ def packages(v):
     yield "ios", "arm64", "snowremote.ipa", "snowremote-ios-arm64.ipa"
 
 
+def win7_names(v):
+    # Keep the two public 1.0.6 ZIPs on refresh. Subsequent builds use NSIS.
+    ext = "zip" if v == "1.0.6" else "exe"
+    return {f"snowremote-windows-win7-{arch}-{v}.{ext}" for arch in ("386", "amd64")}
+
+
 def expected_assets(v):
     return {dst for _, _, _, dst in packages(v)} | {"latest.json"}
 
@@ -57,7 +63,8 @@ def needs_sync(source_tag, dest_release):
     if cmp != cur:
         return cmp > cur
     names = {a["name"] for a in dest_release.get("assets") or []}
-    return names != expected_assets(source_tag[1:])
+    v = source_tag[1:]
+    return names - win7_names(v) != expected_assets(v)
 
 
 def verify_assets(directory, assets):
@@ -133,7 +140,13 @@ def prepare(directory, release, key):
     download = f"{base}/download/{tag}"
     stable = directory / "stable"
     updates = directory / "updates"
+    previews = win7_names(v) & files.keys()
+    if previews and previews != win7_names(v):
+        raise ValueError("Incomplete Win7 preview pair")
     stable.mkdir()
+    # The installer itself is never an update payload.
+    for name in previews:
+        os.link(directory / name, stable / name)
     updates.mkdir()
     descriptors = {}
 
@@ -149,8 +162,11 @@ def prepare(directory, release, key):
         if not (updates / asset).exists():
             os.link(path, updates / asset)
 
-    for system in PLATFORMS:
-        for arch in ARCHES:
+    targets = {system: ARCHES for system in PLATFORMS}
+    if previews and v != "1.0.6":
+        targets["win7"] = ("386", "amd64")
+    for system, arches in targets.items():
+        for arch in arches:
             name = f"update-{system}-{arch}.json"
             path = directory / name
             m = json.loads(path.read_text())
@@ -243,6 +259,9 @@ def verify_replaceable(raw_dir, v, assets):
         h = "sha256:" + digest(raw_dir / src)
         allowed[src] = h
         allowed[dst] = h
+    for name in win7_names(v):
+        if (raw_dir / name).is_file():
+            allowed[name] = "sha256:" + digest(raw_dir / name)
     for a in assets:
         name = a["name"]
         if name == "latest.json":
@@ -260,7 +279,10 @@ def refresh_current(directory, release, dest):
         raise ValueError("Refusing to refresh a non-matching release")
     endpoint = f"repos/{DEST}/releases/{dest['id']}"
     current = json.loads(gh("api", endpoint))["assets"]
-    verify_replaceable(directory, tag[1:], current)
+    # Preserve manually added, version-matched previews during a legacy refresh.
+    extras = {a["name"]: a["digest"] for a in current
+              if a["name"] in win7_names(tag[1:]) and not (stable / a["name"]).exists()}
+    verify_replaceable(directory, tag[1:], [a for a in current if a["name"] not in extras])
     args = ["--repo", DEST]
     uploaded = {a["name"]: a["digest"] for a in current}
     binaries = [str(p) for p in sorted(stable.iterdir()) if p.name != "latest.json" and p.name not in uploaded]
@@ -271,10 +293,13 @@ def refresh_current(directory, release, dest):
         if p.name != "latest.json" and after_bins.get(p.name) != "sha256:" + digest(p):
             raise ValueError(f"Failed to verify uploaded asset: {p.name}")
     gh("release", "upload", tag, *args, "--clobber", str(stable / "latest.json"))
-    keep = {p.name for p in stable.iterdir()}
+    keep = {p.name for p in stable.iterdir()} | set(extras)
     for name in sorted(set(after_bins) - keep):
         gh("release", "delete-asset", tag, name, "--yes", *args)
-    verify_assets(stable, json.loads(gh("api", endpoint))["assets"])
+    final = json.loads(gh("api", endpoint))["assets"]
+    if {a["name"]: a["digest"] for a in final if a["name"] in extras} != extras:
+        raise ValueError("Win7 previews changed during refresh")
+    verify_assets(stable, [a for a in final if a["name"] not in extras])
     print(dest.get("html_url") or f"https://github.com/{DEST}/releases/tag/{tag}")
 
 
@@ -294,6 +319,12 @@ def release_notes(release, previous):
     def pair(system, fmt):
         return " · ".join(link(label, system, arch, fmt)
                           for label, arch in (("x64", "amd64"), ("ARM64", "arm64")))
+
+    win7 = ""
+    if tag != "v1.0.6" and win7_names(tag[1:]) <= {a["name"] for a in release.get("assets", [])}:
+        links = " · ".join(f"[{bits} 位]({base}/snowremote-windows-win7-{arch}-{tag[1:]}.exe)"
+                           for bits, arch in ((32, "386"), (64, "amd64")))
+        win7 = f"\n| Windows 7 SP1 安装测试版 | {links} | 点击安装，完成后自动打开。32 位需要 SSE2，不含内置终端。画面可能延迟。 |"
 
     path = ROOT / ".github" / "release-notes" / f"{tag}.md"
     if path.is_file():
@@ -315,7 +346,7 @@ def release_notes(release, previous):
 | 平台 | 下载 | 安装方式 |
 | --- | --- | --- |
 | macOS 13+ | {link("Apple Silicon", "darwin", "arm64", "dmg")} · {link("Intel", "darwin", "amd64", "dmg")} | 打开 DMG，将 SnowRemote 拖入「应用程序」。作为被控端时按提示允许屏幕录制和辅助功能。 |
-| Windows 10 / 11 | {pair("windows", "exe")} | 双击安装程序。大多数 Intel 和 AMD 电脑选 x64。 |
+| Windows 10 / 11 | {pair("windows", "exe")} | 双击安装程序。大多数 Intel 和 AMD 电脑选 x64。 |{win7}
 | Ubuntu / Debian | {pair("linux", "deb")} | 下载 DEB 后用系统软件安装器打开。 |
 | Fedora / RHEL | {pair("linux", "rpm")} | 下载 RPM 后用系统软件安装器打开。 |
 | Android 8+ | {link("ARM64 APK", "android", "arm64", "apk")} | 下载正式签名 APK，在手机上打开安装。 |
