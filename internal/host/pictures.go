@@ -157,6 +157,9 @@ func (c *clientConn) describeStream(st *protocol.StreamStats, way int32) {
 			st.EncoderIs = "VideoToolbox"
 		case runtime.GOOS == "windows" && !made.OnCard:
 			st.Encoder = "software"
+		case runtime.GOOS == "linux" && made.Encoder != "" && !made.OnCard:
+			// An unnamed encoder supplies no hardware hint. Keep its existing default.
+			st.Encoder = "software"
 		}
 	case st.Codec != "":
 		st.Encoder = "software"
