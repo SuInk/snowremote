@@ -6,11 +6,19 @@ import SwiftUI
 /// Hears the Go core, on its goroutines, and hands each event to the model on the main thread.
 private final class CoreListener: NSObject, MobilecoreListenerProtocol {
     weak var model: AppModel?
+    var ownsAccount = false
 
     func onEvent(_ kind: String?, payload: String?) {
         guard let kind, let data = payload?.data(using: .utf8) else { return }
+        // Go serializes rotations under the session lock. Persist the new
+        // single-use credential before returning, even while UI work is queued.
+        let saved = kind != MobilecoreEventAccountSession || !ownsAccount ||
+            Keychain.set("accountSession", payload == "null" ? nil : payload)
         DispatchQueue.main.async { [weak self] in
             self?.model?.handle(kind: kind, data: data)
+            if !saved {
+                self?.model?.alert = say("无法更新钥匙串，重启后可能需要重新登录。", "Could not update Keychain. You may need to sign in again after restarting.")
+            }
         }
     }
 }
@@ -558,6 +566,7 @@ final class AppModel: ObservableObject {
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         var err: NSError?
         let name = Self.savedLocalName
+        listener.ownsAccount = true
         core = MobilecoreNewCore(dir.path, name.isEmpty ? Self.defaultDeviceName : name, listener, &err)
         core?.setSSHKeyVault(PhoneSSHKeyVault())
         listener.model = self
@@ -2570,7 +2579,6 @@ final class AppModel: ObservableObject {
     fileprivate func accountSessionChanged(_ data: Data) {
         guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             snowSessionEnded = true
-            Keychain.set("accountSession", nil)
             sessionAccountID = nil
             signedIn = false
             account = nil
@@ -2578,7 +2586,6 @@ final class AppModel: ObservableObject {
             return
         }
         snowSessionEnded = false
-        Keychain.set("accountSession", String(decoding: data, as: UTF8.self))
         sessionAccountID = obj["account_id"] as? String
         if let u = obj["username"] as? String, !u.isEmpty { accountUser = u }
         signedIn = true

@@ -741,6 +741,13 @@ final class StreamSession: ObservableObject {
         }
     }
     @Published private(set) var hasPicture = false
+    // Keep the last image on screen while waiting for this stream to catch up.
+    @Published private(set) var needsPicture = true
+
+    func expectPicture() {
+        if !needsPicture { needsPicture = true }
+    }
+
     /// What was on this phone's screen when it switched here from another window or screen of the same
     /// computer: shown until the first picture, instead of nothing.
     let before: Picture?
@@ -892,6 +899,7 @@ final class StreamSession: ObservableObject {
             let size = img.size
             if size != self.frameSize { self.frameSize = size }
             if !self.hasPicture { self.hasPicture = true }
+            if self.needsPicture { self.needsPicture = false }
             if self.running, !self.alongside, !self.turned, let host = self.model?.connection.host.hostID {
                 Self.latest = (ObjectIdentifier(self), host, img)
             }
@@ -951,6 +959,7 @@ final class StreamSession: ObservableObject {
         // Not in front (opened in the background, or put away before it got here): no picture,
         // and no privacy curtain on the computer for nobody to look at. It starts on coming back.
         guard UIApplication.shared.applicationState != .background || pip?.on == true else { return }
+        expectPicture()
         running = true
         if let pip { model?.pip = pip }
         core?.setWindowSink(windowID, s: receiver)
@@ -988,7 +997,6 @@ final class StreamSession: ObservableObject {
 
     /// Starts the stream again after the connection comes back.
     func resume() {
-        hasPicture = false
         start()
     }
 

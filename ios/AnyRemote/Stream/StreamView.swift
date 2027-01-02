@@ -1,3 +1,4 @@
+import UniformTypeIdentifiers
 import AVFoundation
 import Combine
 import SwiftUI
@@ -35,7 +36,9 @@ struct StreamView: View {
     }
 
     private var waitingForPicture: Bool {
-        scenePhase == .active && model.connection.answers && !session.hasPicture &&
+        scenePhase == .active && model.connection.answers && session.needsPicture &&
+            !session.inPip && !model.lockOpening && model.snapshot?.host.screenLocked != true &&
+            model.snapshot?.host.screenRecordingGranted != false &&
             !lockCovers && model.streamFailure == nil && !windowGone(session)
     }
 
@@ -155,15 +158,16 @@ struct StreamView: View {
         .onChange(of: backgroundPip) { _, enabled in session.pip?.setEnabled(enabled) }
         .task(id: waitingForPicture) {
             guard waitingForPicture else { return }
-            try? await Task.sleep(for: .seconds(3))
-            guard !Task.isCancelled, waitingForPicture else { return }
-            model.refreshState()
-            model.core?.requestWindowKeyframe(Int64(session.target.window.windowID))
-            try? await Task.sleep(for: .seconds(7))
-            guard !Task.isCancelled, waitingForPicture else { return }
-            model.streamFailure = "已连接，但还没收到画面。"
+            await recoverPicture()
         }
-        .onChange(of: session.hasPicture) { _, shown in if shown { model.streamFailure = nil } }
+        .onChange(of: session.needsPicture) { _, pending in
+            if !pending { model.streamFailure = nil }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NetworkWatch.routeChanged)) { _ in
+            guard scenePhase == .active, session.running, !session.inPip else { return }
+            if model.streamFailure == Self.pictureTimeout { model.streamFailure = nil }
+            session.expectPicture()
+        }
         .task(id: "\(session.target.id)-\(split?.target.id ?? 0)-\(session.titlePref.rawValue)") {
             guard session.titlePref == .auto else { return }
             titleBrieflyShown = true
@@ -229,10 +233,29 @@ struct StreamView: View {
                 if session.running, session.pip?.goesOn() == true { return } // in 画中画
                 session.stop()
             case .active:
+                if model.streamFailure == Self.pictureTimeout { model.streamFailure = nil }
                 session.cameBack()
                 if !session.running { session.start() }
                 if split?.running == false { split?.start() } // after the first: it runs alongside
             default: break
+            }
+        }
+    }
+
+    private static var pictureTimeout: String {
+        say("已连接，但还没收到画面。", "Connected, but no picture has arrived.")
+    }
+
+    @MainActor private func recoverPicture() async {
+        await PictureRecovery.run(pending: { waitingForPicture && session.running }) { action in
+            switch action {
+            case .keyframe:
+                model.refreshState()
+                model.core?.requestWindowKeyframe(Int64(session.target.window.windowID))
+            case .restart:
+                resumeAll()
+            case .manual:
+                model.streamFailure = Self.pictureTimeout
             }
         }
     }
@@ -262,11 +285,11 @@ struct StreamView: View {
             }
             if lockCovers {
                 if !s.hasPicture, s.target.isDesktop { backdrop }
-            } else if !gone, s === session, !s.hasPicture, model.connection.answers, let failure = model.streamFailure {
+            } else if !gone, s === session, s.needsPicture, model.connection.answers, let failure = model.streamFailure {
                 VStack(spacing: 14) {
                     Text(failure).font(.subheadline)
                     if let help = model.snapshot?.host.desktopPermissionHelp { Text(help).font(.footnote) }
-                    Button("重试画面") {
+                    Button(say("重试画面", "Retry picture")) {
                         model.streamFailure = nil
                         model.refreshState()
                         resumeAll()
@@ -1201,7 +1224,7 @@ struct StreamControls<Back: View>: ToolbarStyling {
         case .quality: qualityPanel
         case .size: sizePanel
         case .split: splitPanel
-        case .files: StreamFilesMenu(pick: openPicker)
+        case .files: StreamFilesMenu(pick: openPicker) { items in close(); model.pasteImage(items) }
         case .choices(.apps): appsPanel
         case .choices(.display): displayPanel
         default: EmptyView()
@@ -1722,11 +1745,16 @@ private struct FileButtonAnchor: PreferenceKey {
 
 private struct StreamFilesMenu: View {
     let pick: (Bool) -> Void
+    let paste: ([NSItemProvider]) -> Void
 
     var body: some View {
         VStack(spacing: 0) {
             option("photo.artframe", "照片或视频", photos: true)
             option("paperclip", "文件", photos: false)
+            HStack {
+                Text(say("图片到电脑", "Image to computer"))
+                PasteButton(supportedContentTypes: [.image], payloadAction: paste)
+            }.padding(.vertical, 8)
         }
         .padding(.vertical, 12)
         .padding(.horizontal, 24)

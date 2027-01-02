@@ -3,14 +3,14 @@ import Foundation
 import SwiftUI
 import UIKit
 
-/// The clipboard shared with the connected computer, plain text only.
+/// The clipboard shared with the connected computer, text and PNG images.
 ///
 /// Computer → phone: as the phone connects or comes back to the front (and while a window streams,
 /// whenever the computer copies), what the computer copied is put on the phone's clipboard. Writing
 /// asks nothing of the user; only text not seen before is put there, so the phone's own newer copy
 /// isn't overwritten by an old one each time the app comes back.
 /// 剪贴板同步 in the computer's 编辑 turns that off; the text still shows in 会话.
-/// Phone → computer: only from the conversation with it (Chat.swift), when the user sends something.
+/// Phone → computer: only when the user sends a message or taps Paste.
 /// The text itself is never logged or saved; only fingerprints of the last text per computer are kept.
 extension AppModel {
     private static let lastClipKey = "clipboard.lastFromComputer"
@@ -27,12 +27,57 @@ extension AppModel {
         core?.requestClipboard()
     }
 
+    func pasteImage(_ providers: [NSItemProvider]) {
+        let host = connection.host.hostID
+        guard !host.isEmpty, let item = providers.first else { return }
+        item.loadObject(ofClass: UIImage.self) { [weak self] object, _ in
+            let image = object as? UIImage
+            let bytes = image.flatMap { value -> Data? in
+                guard let cg = value.cgImage, cg.width * cg.height <= 32 << 20 else { return nil }
+                return value.pngData()
+            }
+            Task { @MainActor [weak self] in
+                guard let self, self.connection.host.hostID == host, let core = self.core else { return }
+                guard let bytes, bytes.count <= 8 << 20 else {
+                    self.clipNotice = say("无法读取图片或图片超过 8 MB", "Unreadable image or over 8 MB")
+                    return
+                }
+                do {
+                    try core.copyPNG(host, data: bytes)
+                    Self.noteOwnClip(Self.imageKey(bytes), host: host)
+                    self.clipNotice = say("正在发送图片", "Sending image")
+                } catch {
+                    self.clipNotice = say("图片发送失败", "Could not send image")
+                }
+            }
+        }
+    }
+
+    private static func imageKey(_ bytes: Data) -> String {
+        "png:" + Data(SHA256.hash(data: bytes)).base64EncodedString()
+    }
+
     func computerClipboard(_ data: Data) {
-        struct Incoming: Decodable { let text: String; let chat: Bool? }
-        guard let r = try? JSONDecoder().decode(Incoming.self, from: data), !r.text.isEmpty else { return }
-        let text = r.text
+        struct Incoming: Decodable {
+            let text, host_id: String?
+            let chat, image_received: Bool?
+            let image_png: Data?
+        }
+        guard let r = try? JSONDecoder().decode(Incoming.self, from: data) else { return }
         let host = connection.host.hostID
         guard !host.isEmpty, connection.phase == .connected else { return }
+        if let ok = r.image_received, r.host_id == host {
+            clipNotice = ok ? say("图片已复制到电脑", "Image copied to computer") : say("图片发送失败", "Could not send image")
+            return
+        }
+        if let bytes = r.image_png {
+            guard r.host_id == host, bytes.count <= 8 << 20, UIApplication.shared.applicationState == .active,
+                  Self.takesClip(Self.imageKey(bytes), sync: clipSync(of: host), host: host) else { return }
+            UIPasteboard.general.setData(bytes, forPasteboardType: "public.png")
+            clipNotice = say("已复制电脑上的图片", "Image copied from computer")
+            return
+        }
+        guard let text = r.text, !text.isEmpty else { return }
         if r.chat == true {
             let foreground = UIApplication.shared.applicationState == .active
             if chat.receivedMessage(text, from: host, foreground: foreground) {

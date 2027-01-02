@@ -76,6 +76,7 @@ const (
 	// how that went.
 	MsgFileOffer        MessageType = "file_offer"        // FileOffer, host to client
 	MsgFileOfferResult  MessageType = "file_offer_result" // FileOfferResult, client to host
+	MsgClipboardImage   MessageType = "clipboard_image"
 	MsgClipboardSync    MessageType = "clipboard_sync"
 	MsgClipboardGet     MessageType = "clipboard_get" // the computer answers with its clipboard_sync
 	MsgUnlockHost       MessageType = "unlock_host"
@@ -428,6 +429,7 @@ const (
 
 // All application messages, including HelloRequest, travel inside mutual TLS.
 type HelloAuth struct {
+	ClipboardChunks bool `json:"clipboard_chunks,omitempty"`
 	// CodeNonce is the device's part of the approval code, when the challenge had Approval.
 	CodeNonce string `json:"code_nonce,omitempty"`
 	// ConfirmApproval means the device expects MsgApprovalGranted after a person allows it and
@@ -440,8 +442,9 @@ type HelloAuth struct {
 }
 
 type HelloAck struct {
-	Trusted  bool          `json:"trusted"`
-	Snapshot StateSnapshot `json:"snapshot"`
+	ClipboardChunks bool          `json:"clipboard_chunks,omitempty"`
+	Trusted         bool          `json:"trusted"`
+	Snapshot        StateSnapshot `json:"snapshot"`
 	// ICEServers are STUN/TURN servers the host's gateway lent it, credentials included, for this
 	// client's WebRTC offer. They travel sealed, so only the two ends see the credentials.
 	ICEServers []ICEServer `json:"ice_servers,omitempty"`

@@ -17,6 +17,7 @@ import (
 	"github.com/gorilla/websocket"
 
 	"anyremote/internal/auth"
+	"anyremote/internal/clipimage"
 	"anyremote/internal/portfwd"
 	"anyremote/internal/protocol"
 	"anyremote/internal/securechan"
@@ -79,6 +80,7 @@ type Callbacks struct {
 // - FrameAck pacing feedback for zero TCP bufferbloat & Host Adaptive Bitrate (ABR)
 // - Priority input delivery with high-RTT mouse/scroll coalescing
 type Client struct {
+	images   *ClipboardImages
 	wire     *heardConn
 	heard    atomic.Int64 // when the computer last sent something, by the clock on the wall (CheckAlive)
 	answered atomic.Int64 // when the newest ping it has answered was sent, in milliseconds
@@ -160,15 +162,22 @@ type Client struct {
 	termSinks map[string]func([]byte)
 }
 
+// ClipboardImages belongs to the controller, across authenticated reconnects.
+type ClipboardImages struct {
+	Incoming clipimage.Receiver
+	Outgoing clipimage.Sender
+}
+
 type ConnectOptions struct {
-	RetainedOnly bool
-	Sessions     *Sessions
-	Endpoint     string
-	PIN          string
-	Store        *auth.Store
-	ICEServers   []string
-	ForceTCP     bool
-	Callbacks    Callbacks
+	ClipboardImages *ClipboardImages
+	RetainedOnly    bool
+	Sessions        *Sessions
+	Endpoint        string
+	PIN             string
+	Store           *auth.Store
+	ICEServers      []string
+	ForceTCP        bool
+	Callbacks       Callbacks
 	// ExpectedHostID, when set, is the host this connection must reach; the handshake fails if the
 	// other end proves a different identity.
 	ExpectedHostID string
@@ -497,6 +506,7 @@ func connect(opts ConnectOptions, tail []devicechain.Record, pre *Prepared) (*Cl
 		ChainTail:       authTail,
 		CodeNonce:       codeNonce,
 		ConfirmApproval: chal.Approval,
+		ClipboardChunks: opts.ClipboardImages != nil && !opts.Peek,
 		TakesFiles:      opts.Callbacks.OnFileOffer != nil && !opts.Peek,
 	})
 	if err := writeJSONEnvelope(sec, authEnv); err != nil {
@@ -609,6 +619,9 @@ func connect(opts ConnectOptions, tail []devicechain.Record, pre *Prepared) (*Cl
 		hostKey:          chal.HostPublicKey,
 		inputWake:        make(chan struct{}, 1),
 		termSinks:        make(map[string]func([]byte)),
+	}
+	if ack.ClipboardChunks && !opts.Peek {
+		c.images = opts.ClipboardImages
 	}
 	c.setCallbacks(opts.Callbacks)
 	c.latest.Store(&ack.Snapshot)
@@ -1074,9 +1087,30 @@ func (c *Client) sendText(text string, chat bool) error {
 	if len(text) > protocol.MaxClipboardText {
 		return errors.New("复制的内容太大")
 	}
+	if c.images != nil && !chat {
+		c.images.Outgoing.Cancel()
+	}
 	return c.sendControl(protocol.MsgClipboardSync, protocol.ClipboardPayload{Text: text, Chat: chat})
 }
 
+func (c *Client) sendClipPacket(m clipimage.Packet) error {
+	return c.sendControl(protocol.MsgClipboardImage, m)
+}
+func (c *Client) ResumeClipboardImage() {
+	if c.images != nil {
+		c.images.Outgoing.Resume(c.peerID, c.sendClipPacket, c.closed)
+	}
+}
+func (c *Client) SendClipboardImage(pngData []byte, done func(bool)) error {
+	if c.images == nil {
+		return c.SyncClipboardImage(pngData)
+	}
+	if len(pngData) == 0 || len(pngData) > protocol.MaxClipboardImage {
+		return errors.New("图片为空或超过 8 MiB")
+	}
+	c.images.Outgoing.Start(c.peerID, pngData, c.sendClipPacket, c.closed, done)
+	return nil
+}
 func (c *Client) SyncClipboardImage(pngData []byte) error {
 	if len(pngData) == 0 {
 		return nil
@@ -1600,11 +1634,34 @@ func (c *Client) readLoop() {
 					cb.OnRTT(c.latency.network(rtt, time.Now()))
 				}
 			}
+		case protocol.MsgClipboardImage:
+			if c.images == nil {
+				continue
+			}
+			var m clipimage.Packet
+			if json.Unmarshal(env.Payload, &m) != nil {
+				continue
+			}
+			if m.Ack {
+				c.images.Outgoing.Ack(c.peerID, m)
+				continue
+			}
+			ack := c.images.Incoming.Receive(c.peerID, m, func(png []byte) bool {
+				if cb.OnClipboardImage == nil {
+					return false
+				}
+				cb.OnClipboardImage(png)
+				return true
+			})
+			_ = c.sendClipPacket(ack)
 		case protocol.MsgClipboardSync:
 			var cp protocol.ClipboardPayload
 			if json.Unmarshal(env.Payload, &cp) == nil {
 				switch {
 				case cp.Text != "" && len(cp.Text) <= protocol.MaxClipboardText && cb.OnClipboard != nil:
+					if c.images != nil && !cp.Chat {
+						c.images.Incoming.Forget(c.peerID)
+					}
 					cb.OnClipboard(cp.Text, cp.Chat)
 				case len(cp.ImagePNG) > 0 && len(cp.ImagePNG) <= protocol.MaxClipboardImage && cb.OnClipboardImage != nil:
 					cb.OnClipboardImage(cp.ImagePNG)
