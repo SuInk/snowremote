@@ -60,7 +60,36 @@ func (s *releaseSource) Manifest(ctx context.Context, pre bool) (io.ReadCloser, 
 	if err != nil {
 		return nil, err
 	}
-	return desktopManifest(data, updatePlatform())
+	return s.stableDescriptor(ctx, data, updatePlatform())
+}
+
+// The original v1.0.6 manifest predates Win7. Later versions provide both
+// Win7 descriptors in the normal feed. Never use a Windows 10 archive.
+func (s *releaseSource) stableDescriptor(ctx context.Context, data []byte, platform string) (io.ReadCloser, error) {
+	body, err := desktopManifest(data, platform)
+	if err == nil || (platform != "win7-386" && platform != "win7-amd64") {
+		return body, err
+	}
+	var feed struct {
+		Schema   int
+		Releases []struct {
+			Tag     string
+			Updates map[string]json.RawMessage
+		}
+	}
+	if len(data) > updatefeed.MaxManifestSize || json.Unmarshal(data, &feed) != nil || feed.Schema != 1 || len(feed.Releases) != 1 || feed.Releases[0].Tag != "v1.0.6" || feed.Releases[0].Updates[platform] != nil {
+		return nil, err
+	}
+	base, err := s.get(ctx, s.release+"download/win7-v1.0.6/latest.json")
+	if err != nil {
+		return nil, err
+	}
+	defer base.Close()
+	raw, err := io.ReadAll(io.LimitReader(base, updatefeed.MaxManifestSize+1))
+	if err != nil {
+		return nil, err
+	}
+	return desktopManifest(raw, platform)
 }
 
 // Extract the signed archive descriptor used by MyGo. Installer hashes
