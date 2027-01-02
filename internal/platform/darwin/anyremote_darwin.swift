@@ -1941,9 +1941,12 @@ final class PhoneScreen: @unchecked Sendable {
         fillToken += 1
         let token = fillToken
         if moved || arranging { arrange(token: token, atMost: 4) } // an earlier shape's fill, called off now, may have been under way
-        for delay in [1.0, 3.0] { // the second for a busy Mac, whose Dock takes longer
+        for delay in [1.0, 3.0] {
             settleQueue.asyncAfter(deadline: .now() + delay) { [self] in fill(token: token) }
         }
+        // The Dock can still occupy its old height at both passes. Recheck only
+        // windows still spanning the work area from the menu bar, once.
+        settleQueue.asyncAfter(deadline: .now() + 6) { [self] in fill(token: token, gapOnly: true) }
     }
 
     /// A window that comes later (an app opened from the phone, a window restored or come to from
@@ -1964,23 +1967,28 @@ final class PhoneScreen: @unchecked Sendable {
             }
             let bounds = CGDisplayBounds(id)
             let out = Self.windowFrames(on: bounds).filter {
-                known[$0.key] == nil && ($0.value.minX < bounds.minX - 2 || $0.value.maxX > bounds.maxX + 2)
+                known[$0.key] == nil && ($0.value.minX < bounds.minX - 2 || $0.value.maxX > bounds.maxX + 2 ||
+                    phoneSpansScreen($0.value, screen: bounds))
             }
             if !out.isEmpty {
                 lock.lock()
-                let still = display != nil && virtualID == id
-                if still { for (num, f) in out { savedFrames[num] = f.offsetBy(dx: max(0, bounds.minX - f.minX), dy: 0) } }
+                let still = display != nil && virtualID == id && fillToken == token
+                if still {
+                    for (num, f) in out where savedFrames[num] == nil {
+                        savedFrames[num] = f.offsetBy(dx: max(0, bounds.minX - f.minX), dy: 0)
+                    }
+                }
                 lock.unlock()
                 if still {
                     arrange(token: token, atMost: 2)
-                    fill(token: token)
+                    fill(token: token, only: Set(out.keys))
                 }
             }
             watchNewcomers(id)
         }
     }
 
-    private func fill(token: Int) {
+    private func fill(token: Int, gapOnly: Bool = false, only: Set<UInt32>? = nil) {
         lock.lock()
         let current = display != nil && fillToken == token
         let id = virtualID, was = savedFrames
@@ -1993,7 +2001,7 @@ final class PhoneScreen: @unchecked Sendable {
             // Windows don't move behind the lock screen, and would pass for ones that won't get
             // narrower: once it is unlocked.
             arranged(token: token)
-            settleQueue.asyncAfter(deadline: .now() + 1) { [self] in fill(token: token) }
+            settleQueue.asyncAfter(deadline: .now() + 1) { [self] in fill(token: token, gapOnly: gapOnly, only: only) }
             return
         }
         // AppKit's screens are the main thread's. The headless host has no main run loop: it goes without.
@@ -2014,11 +2022,14 @@ final class PhoneScreen: @unchecked Sendable {
                     NSLog("SnowRemote: the phone's screen %u is %.0f×%.0f, %.0f×%.0f to AppKit", id, bounds.width, bounds.height, frame.width, frame.height)
                     return
                 }
+                let top = bounds.minY + bar, bottom = bounds.maxY - dock
                 for (num, now) in Self.windowFrames(on: bounds) {
+                    if let only, !only.contains(num) { continue }
+                    if gapOnly && !phoneHasBottomGap(now, screen: bounds, top: top, bottom: bottom) { continue }
                     // One too wide for the screen that was slid stays where it was slid to.
                     if now.width > bounds.width + 2, isSlid(num) { continue }
                     guard let want = was[num],
-                          let to = phoneFittedFrame(now: now, was: want, screen: bounds, top: bounds.minY + bar, bottom: bounds.maxY - dock) else { continue }
+                          let to = phoneFittedFrame(now: now, was: want, screen: bounds, top: top, bottom: bottom) else { continue }
                     lock.lock()
                     let still = display != nil && fillToken == token
                     lock.unlock()
@@ -2126,7 +2137,7 @@ final class PhoneScreen: @unchecked Sendable {
             restoreOwn(num, to)
             return
         }
-        guard let axWin = matchAXWindow(appElem: AXUIElementCreateApplication(info.pid), targetBounds: info.bounds) else { return }
+        guard let axWin = matchAXWindow(appElem: AXUIElementCreateApplication(info.pid), targetBounds: info.bounds, windowID: num) else { return }
         var size = to.size, pos = to.origin
         guard let sz = AXValueCreate(.cgSize, &size), let p = AXValueCreate(.cgPoint, &pos) else { return }
         if info.bounds.origin != to.origin { AXUIElementSetAttributeValue(axWin, kAXPositionAttribute as CFString, p) }
@@ -2174,13 +2185,24 @@ func phoneFilledHeight(now: CGRect, was: CGRect, bottom: CGFloat) -> CGFloat? {
     return h > now.height + 2 ? h : nil
 }
 
+/// A large window may already have been squeezed to exactly the display width
+/// before it first appears in the window list. Exclude short panels and sheets.
+func phoneSpansScreen(_ frame: CGRect, screen: CGRect) -> Bool {
+    abs(frame.minX - screen.minX) <= 2 && abs(frame.maxX - screen.maxX) <= 2 &&
+        frame.height >= screen.height / 2 && abs(frame.minY - screen.minY) <= 64
+}
+
+func phoneHasBottomGap(_ frame: CGRect, screen: CGRect, top: CGFloat, bottom: CGFloat) -> Bool {
+    phoneSpansScreen(frame, screen: screen) && abs(frame.minY - top) <= 2 && frame.maxY < bottom - 2
+}
+
 /// Where a window at now on the phone's screen, was on the display before, goes: no wider than the
 /// screen and within its sides, as wide as it was when there is room, and filled down to bottom
 /// (phoneFilledHeight). One as wide as the screen gets all of it, from the menu bar at top down,
 /// however tall it was. Nil when it is there already.
 func phoneFittedFrame(now: CGRect, was: CGRect, screen: CGRect, top: CGFloat, bottom: CGFloat) -> CGRect? {
     let w = min(was.width, screen.width)
-    if was.width >= screen.width {
+    if was.width >= screen.width || (phoneSpansScreen(now, screen: screen) && abs(now.minY - top) <= 2) {
         let full = CGRect(x: screen.minX, y: top, width: screen.width, height: bottom - top)
         let there = abs(now.minX - full.minX) <= 2 && abs(now.minY - full.minY) <= 2 && abs(now.width - full.width) <= 2 && abs(now.height - full.height) <= 2
         return there ? nil : full
