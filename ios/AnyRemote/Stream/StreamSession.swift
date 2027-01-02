@@ -984,7 +984,7 @@ final class StreamSession: ObservableObject {
             self?.stop()
             self?.model?.leftForGood()
         }
-        pip?.locked = { [weak self] lock in lock ? self?.stop() : self?.start() } // nobody sees it on a locked phone
+        pip?.locked = { [weak self] lock in lock ? self?.stop(away: true) : self?.start() } // nobody sees it on a locked phone
         // Dropped with the app away, where its page may not hear of it.
         reconnected = model.$connection.map(\.phase).removeDuplicates().dropFirst().sink { [weak self] phase in
             guard phase == .connected else { return }
@@ -1047,7 +1047,7 @@ final class StreamSession: ObservableObject {
         if !target.isDesktop, mode != .reflow || viewport.width > 0 { shapeWindow() }
     }
 
-    func stop() {
+    func stop(away: Bool = false) {
         pictureCheck.cancel()
         running = false
         if Self.latest?.session == ObjectIdentifier(self) { Self.latest = nil }
@@ -1058,7 +1058,11 @@ final class StreamSession: ObservableObject {
         } else if model?.streaming.map({ $0.id == target.id }) ?? true {
             // Switching to another window: its session has (or will have) the stream, so leave it
             // alone and only give this window back its size.
-            core?.stopStream()
+            if away {
+                core?.stopStreamAway()
+            } else {
+                core?.stopStream()
+            }
             model?.streamStats = nil
         }
         if resized { model?.restore(target.window) }

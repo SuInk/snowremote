@@ -61,6 +61,7 @@ type darwinProvider struct {
 	streamUpdate        func(handle uint64, maxFPS, maxWidth, quality, showCursor int32)
 	streamStop          func(handle uint64)
 	streamStopNow       func(handle uint64)
+	streamStopAway      func(handle uint64)
 	streamPollFrame     func(handle uint64, afterSeq uint64, outSeq *uint64, outW *uint32, outH *uint32, outTs *uint64, outLen *int32) uintptr
 	streamSetBoost      func(handle uint64, on int32)
 	phoneScreenHz       func(hz int32)
@@ -145,6 +146,9 @@ func NewProvider() (Provider, error) {
 	purego.RegisterLibFunc(&p.streamStop, cachedLib, "ar_stream_stop")
 	if _, err := purego.Dlsym(cachedLib, "ar_stream_stop_now"); err == nil {
 		purego.RegisterLibFunc(&p.streamStopNow, cachedLib, "ar_stream_stop_now")
+	}
+	if _, err := purego.Dlsym(cachedLib, "ar_stream_stop_away"); err == nil {
+		purego.RegisterLibFunc(&p.streamStopAway, cachedLib, "ar_stream_stop_away")
 	}
 	purego.RegisterLibFunc(&p.streamPollFrame, cachedLib, "ar_stream_poll_frame")
 	purego.RegisterLibFunc(&p.streamStart2, cachedLib, "ar_stream_start2")
@@ -705,8 +709,17 @@ func (c *darwinStreamCtrl) stop(ctx context.Context) {
 	c.fitMu.Lock()
 	defer c.fitMu.Unlock()
 	stop := c.prov.streamStop
-	if c.phone && context.Cause(ctx) == ErrViewerStopped && c.prov.streamStopNow != nil {
-		stop = c.prov.streamStopNow
+	if c.phone {
+		switch context.Cause(ctx) {
+		case ErrViewerStopped:
+			if c.prov.streamStopNow != nil {
+				stop = c.prov.streamStopNow
+			}
+		case ErrViewerAway:
+			if c.prov.streamStopAway != nil {
+				stop = c.prov.streamStopAway
+			}
+		}
 	}
 	c.phone = false // ignore any late reshape of this screen
 	stop(c.handle)

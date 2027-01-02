@@ -231,9 +231,9 @@ struct StreamView: View {
             switch phase {
             case .background:
                 voice.cancelRecording()
-                split?.stop()
+                split?.stop(away: true)
                 if session.running, session.pip?.goesOn() == true { return } // in 画中画
-                session.stop()
+                session.stop(away: true)
             case .active:
                 if model.streamFailure == Self.pictureTimeout { model.streamFailure = nil }
                 session.cameBack()

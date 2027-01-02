@@ -57,16 +57,16 @@ func TestX11RestoreOwnership(t *testing.T) {
 	old, next := &x11StreamCtrl{}, &x11StreamCtrl{}
 	x := &x11Session{}
 	p.fit.owner, p.fit.output = old, "Fake-1"
-	p.endDisplayFit(old, x, false)
+	p.endDisplayFit(old, x, ErrViewerAway)
 	if p.fit.pending == nil || p.fit.output == "" {
-		t.Fatal("lost the fitted mode before reconnect")
+		t.Fatal("lost the fitted mode during away grace")
 	}
 	p.beginDisplayFit(next, StreamOptions{FitWidth: 393, FitHeight: 852})
-	p.endDisplayFit(old, x, true)
+	p.endDisplayFit(old, x, ErrViewerStopped)
 	if p.fit.owner != next || p.fit.pending != nil || p.fit.output == "" {
 		t.Fatal("previous stream affected the new viewer")
 	}
-	p.endDisplayFit(next, x, true)
+	p.endDisplayFit(next, x, ErrViewerStopped)
 	if p.fit.pending != nil || p.fit.output != "" || p.fit.owner != nil {
 		t.Fatal("explicit stop did not clear the fitted display")
 	}

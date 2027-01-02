@@ -753,7 +753,7 @@ final class WindowStreamSession: NSObject, SCStreamOutput, SCStreamDelegate, @un
         update(maxFPS: f, maxWidth: w, quality: q, showCursor: c)
     }
 
-    func stop(restoreNow: Bool = false) {
+    func stop(restoreNow: Bool = false, grace: Double = 10) {
         lock.lock()
         if stopped {
             lock.unlock()
@@ -765,7 +765,7 @@ final class WindowStreamSession: NSObject, SCStreamOutput, SCStreamDelegate, @un
         let phone = captureDisplay != nil
         lock.unlock()
         s?.stopCapture(completionHandler: nil)
-        if phone { PhoneScreen.shared.release(restoreNow: restoreNow) }
+        if phone { PhoneScreen.shared.release(restoreNow: restoreNow, grace: grace) }
         encodeQueue.async { [weak self, encoder] in
             self?.idleWork?.cancel()
             self?.idleWork = nil
@@ -1367,6 +1367,8 @@ final class PhoneScreen: @unchecked Sendable {
     private var savedFrames: [UInt32: CGRect] = [:] // the display's windows before: macOS doesn't put back all of them
     private var fillToken = 0 // the screen's shape last taken: calls off filling an earlier one
     private var savedMode: Int32 = -1 // the display's own mode before, to bring its picture back sharp
+    private var screenParamObserver: NSObjectProtocol?
+    private var lastDockHeight: CGFloat?
 
     /// What a display given back still needs, done a little later and off the lock, so that a stream
     /// started again meanwhile doesn't wait seconds for it: it takes these over instead.
@@ -1450,18 +1452,18 @@ final class PhoneScreen: @unchecked Sendable {
     }
 
     /// Only the last viewer can release the shared display.
-    func release(restoreNow: Bool = false) {
+    func release(restoreNow: Bool = false, grace: Double = 10) {
         lock.lock()
         users = max(0, users - 1)
         let gen = generation
         let idle = users == 0
         lock.unlock()
-        if idle { watchIdle(gen, since: ProcessInfo.processInfo.systemUptime, restoreNow: restoreNow) }
+        if idle { watchIdle(gen, since: ProcessInfo.processInfo.systemUptime, restoreNow: restoreNow, grace: grace) }
     }
 
     /// Looks, while no stream uses the screen, whether it is time to let it go (phoneScreenGoes).
     /// Uptime, which stands still while the Mac sleeps, rather than the time of day.
-    private func watchIdle(_ gen: Int, since: Double, restoreNow: Bool, retry: Bool = false) {
+    private func watchIdle(_ gen: Int, since: Double, restoreNow: Bool, grace: Double, retry: Bool = false) {
         queue.asyncAfter(deadline: .now() + (restoreNow && !retry ? 0 : 0.5)) { [self] in
             lock.lock()
             defer { lock.unlock() }
@@ -1471,10 +1473,10 @@ final class PhoneScreen: @unchecked Sendable {
             sessionsLock.unlock()
             let now = ProcessInfo.processInfo.systemUptime
             let asleep = CGDisplayIsAsleep(CGMainDisplayID()) != 0
-            if phoneScreenGoes(idle: now - since, usedAgo: LocalUse.secondsAgo(), window: window, asleep: asleep, restoreNow: restoreNow) {
+            if phoneScreenGoes(idle: now - since, usedAgo: LocalUse.secondsAgo(), window: window, asleep: asleep, restoreNow: restoreNow, grace: grace) {
                 teardownLocked()
             } else {
-                watchIdle(gen, since: since, restoreNow: restoreNow, retry: true)
+                watchIdle(gen, since: since, restoreNow: restoreNow, grace: grace, retry: true)
             }
         }
     }
@@ -1632,8 +1634,12 @@ final class PhoneScreen: @unchecked Sendable {
         shownNow = Shown(virtual: id, physical: physical, name: name, bounds: bounds, main: main)
         savedFrames = before.flatMap { $0.frames.isEmpty ? nil : $0.frames } ?? frames
         savedMode = before?.mode ?? mode
-        settleQueue.async { [self] in tried = [:] }
+        settleQueue.async { [self] in
+            tried = [:]
+            lastDockHeight = nil
+        }
         forgetSlid()
+        startObservingScreenParams(for: id)
         watchNewcomers(id)
         var mirrored = false
         guard reshapeLocked(w: w, h: h, mirrorPhysical: physical, mirrored: &mirrored) else { return false }
@@ -1818,6 +1824,42 @@ final class PhoneScreen: @unchecked Sendable {
         shownNow = nil
         size = (0, 0)
         users = 0
+        stopObservingScreenParams()
+    }
+
+    private func startObservingScreenParams(for id: CGDirectDisplayID) {
+        stopObservingScreenParams()
+        let observer = NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            guard let self else { return }
+            self.lock.lock()
+            let active = self.display != nil && self.virtualID == id
+            let token = self.fillToken
+            self.lock.unlock()
+            guard active else { return }
+            let size = CGDisplayBounds(id).size
+            guard let screen = NSScreen.screens.first(where: {
+                ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == id
+            }) ?? NSScreen.screens.first(where: { $0.frame.size == size }) else { return }
+            let dock = screen.visibleFrame.minY - screen.frame.minY
+            self.settleQueue.async { [self] in
+                if let prev = self.lastDockHeight, abs(dock - prev) <= 1 { return }
+                self.lastDockHeight = dock
+                self.fill(token: token, gapOnly: true)
+            }
+        }
+        screenParamObserver = observer
+    }
+
+    private func stopObservingScreenParams() {
+        if let observer = screenParamObserver {
+            NotificationCenter.default.removeObserver(observer)
+            screenParamObserver = nil
+        }
+        settleQueue.async { [self] in lastDockHeight = nil }
     }
 
     /// Before the process ends: gives the display back and does at once what is otherwise done a
@@ -1980,15 +2022,23 @@ final class PhoneScreen: @unchecked Sendable {
                 }
                 lock.unlock()
                 if still {
+                    let ids = Set(out.keys)
                     arrange(token: token, atMost: 2)
-                    fill(token: token, only: Set(out.keys))
+                    fill(token: token, only: ids)
+                    // Electron/Chromium windows can asynchronously clamp their own height back
+                    // shortly after appearing or being resized; recheck gaps briefly.
+                    for delay in [0.8, 2.0] {
+                        settleQueue.asyncAfter(deadline: .now() + delay) { [self] in
+                            fill(token: token, gapOnly: true, only: ids)
+                        }
+                    }
                 }
             }
             watchNewcomers(id)
         }
     }
 
-    private func fill(token: Int, gapOnly: Bool = false, only: Set<UInt32>? = nil) {
+    private func fill(token: Int, gapOnly: Bool = false, only: Set<UInt32>? = nil, retries: Int = 6) {
         lock.lock()
         let current = display != nil && fillToken == token
         let id = virtualID, was = savedFrames
@@ -2001,7 +2051,7 @@ final class PhoneScreen: @unchecked Sendable {
             // Windows don't move behind the lock screen, and would pass for ones that won't get
             // narrower: once it is unlocked.
             arranged(token: token)
-            settleQueue.asyncAfter(deadline: .now() + 1) { [self] in fill(token: token, gapOnly: gapOnly, only: only) }
+            settleQueue.asyncAfter(deadline: .now() + 1) { [self] in fill(token: token, gapOnly: gapOnly, only: only, retries: retries) }
             return
         }
         // AppKit's screens are the main thread's. The headless host has no main run loop: it goes without.
@@ -2011,6 +2061,12 @@ final class PhoneScreen: @unchecked Sendable {
             guard let screen = NSScreen.screens.first(where: {
                 ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == id
             }) ?? NSScreen.screens.first(where: { $0.frame.size == size }) else {
+                if retries > 0 {
+                    settleQueue.asyncAfter(deadline: .now() + 0.5) { [self] in
+                        fill(token: token, gapOnly: gapOnly, only: only, retries: retries - 1)
+                    }
+                    return
+                }
                 arranged(token: token)
                 NSLog("SnowRemote: the phone's screen %u isn't among AppKit's: %@", id, NSScreen.screens.map { "\($0.frame) \($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] ?? "")" }.joined(separator: ", "))
                 return
@@ -2019,9 +2075,16 @@ final class PhoneScreen: @unchecked Sendable {
             settleQueue.async { [self] in
                 let bounds = CGDisplayBounds(id)
                 guard bounds.size == frame.size else { // turned meanwhile, or AppKit is behind
+                    if retries > 0 {
+                        settleQueue.asyncAfter(deadline: .now() + 0.5) { [self] in
+                            fill(token: token, gapOnly: gapOnly, only: only, retries: retries - 1)
+                        }
+                        return
+                    }
                     NSLog("SnowRemote: the phone's screen %u is %.0f×%.0f, %.0f×%.0f to AppKit", id, bounds.width, bounds.height, frame.width, frame.height)
                     return
                 }
+                lastDockHeight = dock
                 let top = bounds.minY + bar, bottom = bounds.maxY - dock
                 for (num, now) in Self.windowFrames(on: bounds) {
                     if let only, !only.contains(num) { continue }
@@ -2193,7 +2256,7 @@ func phoneSpansScreen(_ frame: CGRect, screen: CGRect) -> Bool {
 }
 
 func phoneHasBottomGap(_ frame: CGRect, screen: CGRect, top: CGFloat, bottom: CGFloat) -> Bool {
-    phoneSpansScreen(frame, screen: screen) && abs(frame.minY - top) <= 2 && frame.maxY < bottom - 2
+    phoneSpansScreen(frame, screen: screen) && abs(frame.minY - top) <= 4 && frame.maxY < bottom - 2
 }
 
 /// Where a window at now on the phone's screen, was on the display before, goes: no wider than the
@@ -2202,7 +2265,7 @@ func phoneHasBottomGap(_ frame: CGRect, screen: CGRect, top: CGFloat, bottom: CG
 /// however tall it was. Nil when it is there already.
 func phoneFittedFrame(now: CGRect, was: CGRect, screen: CGRect, top: CGFloat, bottom: CGFloat) -> CGRect? {
     let w = min(was.width, screen.width)
-    if was.width >= screen.width || (phoneSpansScreen(now, screen: screen) && abs(now.minY - top) <= 2) {
+    if was.width >= screen.width || (phoneSpansScreen(now, screen: screen) && abs(now.minY - top) <= 4) {
         let full = CGRect(x: screen.minX, y: top, width: screen.width, height: bottom - top)
         let there = abs(now.minX - full.minX) <= 2 && abs(now.minY - full.minY) <= 2 && abs(now.width - full.width) <= 2 && abs(now.height - full.height) <= 2
         return there ? nil : full
@@ -2223,9 +2286,9 @@ func phoneSlidX(_ frame: CGRect, by dx: CGFloat, on screen: CGRect) -> CGFloat {
 /// somebody used the Mac itself; window: a single window is being watched, which wants the Mac's own
 /// screen. Allow a brief reconnect or a settings change unless the user explicitly stopped.
 /// Never while the display is asleep, when macOS puts off such changes: once it is woken.
-func phoneScreenGoes(idle: Double, usedAgo: Double, window: Bool, asleep: Bool, restoreNow: Bool) -> Bool {
+func phoneScreenGoes(idle: Double, usedAgo: Double, window: Bool, asleep: Bool, restoreNow: Bool, grace: Double = 10) -> Bool {
     guard !asleep else { return false }
-    return restoreNow || idle >= 10 || (window && idle >= 5) || usedAgo < idle
+    return restoreNow || idle >= grace || (window && idle >= 5) || usedAgo < idle
 }
 
 /// When somebody last used this Mac's own mouse or keyboard.
@@ -3928,19 +3991,24 @@ public func ar_stream_fit(_ handle: UInt64, _ w: Int32, _ h: Int32) -> Int32 {
 
 @_cdecl("ar_stream_stop")
 public func ar_stream_stop(_ handle: UInt64) {
-    stopCapture(handle, restoreNow: false)
+    stopCapture(handle, restoreNow: false, grace: 10)
 }
 
 @_cdecl("ar_stream_stop_now")
 public func ar_stream_stop_now(_ handle: UInt64) {
-    stopCapture(handle, restoreNow: true)
+    stopCapture(handle, restoreNow: true, grace: 0)
 }
 
-private func stopCapture(_ handle: UInt64, restoreNow: Bool) {
+@_cdecl("ar_stream_stop_away")
+public func ar_stream_stop_away(_ handle: UInt64) {
+    stopCapture(handle, restoreNow: false, grace: 300)
+}
+
+private func stopCapture(_ handle: UInt64, restoreNow: Bool, grace: Double) {
     sessionsLock.lock()
     let sess = sessions.removeValue(forKey: handle)
     sessionsLock.unlock()
-    sess?.stop(restoreNow: restoreNow)
+    sess?.stop(restoreNow: restoreNow, grace: grace)
 }
 
 @_cdecl("ar_stream_poll_frame")

@@ -215,13 +215,14 @@ func (p *linuxProvider) beginDisplayFit(c *x11StreamCtrl, opts StreamOptions) {
 	p.applyFitLocked(opts.WindowID, opts.FitWidth, opts.FitHeight, opts.FitExact)
 }
 
-func (p *linuxProvider) endDisplayFit(c *x11StreamCtrl, x *x11Session, explicit bool) {
+func (p *linuxProvider) endDisplayFit(c *x11StreamCtrl, x *x11Session, cause error) {
 	p.fit.mu.Lock()
 	defer p.fit.mu.Unlock()
 	if p.fit.owner != c {
 		return
 	}
 	p.fit.owner = nil
+	grace, explicit := displayGraceFor(cause)
 	if explicit || p.fit.output == "" {
 		p.restoreCurrentFitLocked()
 		return
@@ -230,7 +231,7 @@ func (p *linuxProvider) endDisplayFit(c *x11StreamCtrl, x *x11Session, explicit 
 	var retry *time.Timer
 	const interval = 500 * time.Millisecond
 	retry = time.AfterFunc(interval, func() {
-		restore := time.Since(since) >= displayReconnectGrace
+		restore := time.Since(since) >= grace
 		if !restore && x.hasScreenSaver && !x.dead.Load() {
 			if info, err := screensaver.QueryInfo(x.c, xproto.Drawable(x.root)).Reply(); err == nil && info != nil {
 				restore = time.Duration(info.MsSinceUserInput)*time.Millisecond < time.Since(since)

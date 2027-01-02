@@ -787,7 +787,7 @@ func (p *winProvider) StartWindowStream(ctx context.Context, opts StreamOptions,
 		}}
 		defer s.close()
 		if display {
-			defer func() { winFit.end(ctrl, context.Cause(ctx) == ErrViewerStopped) }()
+			defer func() { winFit.end(ctrl, context.Cause(ctx)) }()
 		}
 		session := currentSession()
 		s.reset()

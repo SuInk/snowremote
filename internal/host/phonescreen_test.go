@@ -96,9 +96,16 @@ func displaySession(t *testing.T, plat platform.Provider, callbacks clientconn.C
 
 func TestDisplayRestoreIntent(t *testing.T) {
 	for _, tc := range []struct {
-		name      string
-		immediate bool
-	}{{"host", true}, {"viewer", true}, {"stop", true}, {"network", false}, {"background", true}, {"restart", false}} {
+		name string
+		want error
+	}{
+		{"host", platform.ErrViewerStopped},
+		{"viewer", platform.ErrViewerStopped},
+		{"stop", platform.ErrViewerStopped},
+		{"network", context.Canceled},
+		{"background", platform.ErrViewerAway},
+		{"restart", context.Canceled},
+	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p := &fitProvider{}
 			cli, disconnectHost := displaySession(t, p, clientconn.Callbacks{})
@@ -131,8 +138,8 @@ func TestDisplayRestoreIntent(t *testing.T) {
 			}
 			select {
 			case <-ctx.Done():
-				if (context.Cause(ctx) == platform.ErrViewerStopped) != tc.immediate {
-					t.Fatalf("capture stopped with %v, want immediate restore %v", context.Cause(ctx), tc.immediate)
+				if got := context.Cause(ctx); got != tc.want {
+					t.Fatalf("capture stopped with %v, want %v", got, tc.want)
 				}
 			case <-time.After(3 * time.Second):
 				t.Fatal("capture still running")
