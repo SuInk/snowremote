@@ -44,4 +44,21 @@ final class LockMotionTests: XCTestCase {
         let done = try JSONDecoder().decode(UnlockStatus.self, from: Data(#"{"phase":"done"}"#.utf8))
         XCTAssertEqual(LockPhase(host: try host(true), status: done), .opened) // its state comes a moment later
     }
+
+    @MainActor func testLockedDesktopWithoutDisplaysOpensLockStreamDirectly() {
+        let model = AppModel()
+        let conn = #"{"phase":"connected","route":"tailscale","host":{"host_id":"plan","hostname":"plan","os":"darwin","has_gui":true,"screen_recording_granted":true,"accessibility_granted":true,"screen_locked":true,"can_unlock":true}}"#
+        let lockedSnap = #"{"host":{"host_id":"plan","hostname":"plan","os":"darwin","has_gui":true,"screen_recording_granted":true,"accessibility_granted":true,"screen_locked":true,"can_unlock":true},"displays":[]}"#
+        let unlockedSnap = #"{"host":{"host_id":"plan","hostname":"plan","os":"darwin","has_gui":true,"screen_recording_granted":true,"accessibility_granted":true,"screen_locked":false,"can_unlock":true},"displays":[{"display_id":2147483649,"name":"Built-in","main":true}]}"#
+
+        model.handle(kind: "state", data: Data(conn.utf8))
+        model.retryDesktop()
+        model.handle(kind: "snapshot", data: Data(lockedSnap.utf8))
+        XCTAssertEqual(model.streaming, .pendingDesktop)
+        XCTAssertNil(model.desktopIssue)
+
+        model.handle(kind: "snapshot", data: Data(unlockedSnap.utf8))
+        XCTAssertEqual(model.streaming?.id, 2147483649)
+        XCTAssertFalse(model.streaming?.isPendingDesktop ?? true)
+    }
 }

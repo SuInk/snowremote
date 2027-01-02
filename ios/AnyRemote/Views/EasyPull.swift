@@ -26,6 +26,10 @@ private struct EasyPull: UIViewRepresentable {
         private weak var list: UIScrollView?
         private weak var bar: UINavigationBar?
         private var looking: Task<Void, Never>?
+        private var offsetObservation: NSKeyValueObservation?
+        private var boundsObservation: NSKeyValueObservation?
+        private var lastWidth: CGFloat = 0
+        private var snappingHorizontal = false
         private lazy var onBar: UIPanGestureRecognizer = {
             let pan = UIPanGestureRecognizer(target: self, action: #selector(barPulled))
             pan.delegate = self
@@ -39,6 +43,11 @@ private struct EasyPull: UIViewRepresentable {
 
         @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
 
+        deinit {
+            offsetObservation?.invalidate()
+            boundsObservation?.invalidate()
+        }
+
         override func didMoveToWindow() {
             super.didMoveToWindow()
             if window == nil { leave() } else { look() }
@@ -47,6 +56,7 @@ private struct EasyPull: UIViewRepresentable {
         override func layoutSubviews() {
             super.layoutSubviews()
             look()
+            snapHorizontalOffset()
         }
 
         /// The list comes with the page, its spinner sometimes a moment later: looks again until both are there.
@@ -69,6 +79,10 @@ private struct EasyPull: UIViewRepresentable {
         }
 
         private func drop() {
+            offsetObservation?.invalidate()
+            offsetObservation = nil
+            boundsObservation?.invalidate()
+            boundsObservation = nil
             list?.panGestureRecognizer.removeTarget(self, action: #selector(listPulled))
             list = nil
             bar?.removeGestureRecognizer(onBar)
@@ -84,13 +98,44 @@ private struct EasyPull: UIViewRepresentable {
                     list = Self.list(in: v)
                     up = v.superview
                 }
-                list?.panGestureRecognizer.addTarget(self, action: #selector(listPulled))
+                if let list {
+                    list.panGestureRecognizer.addTarget(self, action: #selector(listPulled))
+                    offsetObservation = list.observe(\.contentOffset, options: [.new]) { [weak self] _, _ in
+                        MainActor.assumeIsolated { self?.snapHorizontalOffset() }
+                    }
+                    boundsObservation = list.observe(\.bounds, options: [.new]) { [weak self] _, _ in
+                        MainActor.assumeIsolated {
+                            self?.snapHorizontalOffset()
+                            DispatchQueue.main.async { self?.snapHorizontalOffset() }
+                        }
+                    }
+                    snapHorizontalOffset()
+                }
             }
             guard let list, bar?.window == nil else { return }
             var next: UIResponder? = list
             while let r = next, !(r is UINavigationController) { next = r.next }
             bar = (next as? UINavigationController)?.navigationBar
             bar?.addGestureRecognizer(onBar)
+        }
+
+        /// Returning from a landscape full-screen cover to a portrait vertical List can leave
+        /// UICollectionView's contentOffset.x shifted by the old horizontal safe-area inset or
+        /// keep stale horizontal layout attributes from the wider orientation.
+        private func snapHorizontalOffset() {
+            guard let list, !snappingHorizontal else { return }
+            let width = list.bounds.width
+            let widthChanged = lastWidth > 0 && width > 0 && abs(width - lastWidth) > 1
+            if width > 0 { lastWidth = width }
+            if let cv = list as? UICollectionView, width > 0,
+               widthChanged || cv.contentSize.width > width + 1 {
+                cv.collectionViewLayout.invalidateLayout()
+            }
+            let expectedX = -list.adjustedContentInset.left
+            guard abs(list.contentOffset.x - expectedX) > 0.5 else { return }
+            snappingHorizontal = true
+            defer { snappingHorizontal = false }
+            list.contentOffset.x = expectedX
         }
 
         private static func list(in view: UIView) -> UIScrollView? {
@@ -124,7 +169,7 @@ private struct EasyPull: UIViewRepresentable {
             case .ended, .cancelled, .failed:
                 if pan.state == .ended { letGo(list) }
                 // Its place now: under the spinner, if that turns. Left to itself it stops short of it, and the title shrinks.
-                list.setContentOffset(CGPoint(x: list.contentOffset.x, y: -list.adjustedContentInset.top), animated: true)
+                list.setContentOffset(CGPoint(x: -list.adjustedContentInset.left, y: -list.adjustedContentInset.top), animated: true)
             default: break
             }
         }

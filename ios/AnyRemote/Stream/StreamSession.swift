@@ -261,6 +261,15 @@ struct StreamTarget: Identifiable, Equatable {
     /// A whole screen rather than one window (protocol.DisplayStreamFlag).
     var isDesktop: Bool { window.windowID & 0x8000_0000 != 0 }
 
+    /// Locked desktop entered before the host reports any active displays: shows LockPage and
+    /// swaps to the real display as soon as it wakes/unlocks.
+    var isPendingDesktop: Bool { window.windowID == 0x8000_0000 }
+
+    static var pendingDesktop: StreamTarget {
+        StreamTarget(app: AppEntry(id: "desktop", name: "整个桌面"),
+                     window: WindowInfo(windowID: 0x8000_0000, appName: "整个桌面", title: "显示器", bounds: Rect()))
+    }
+
     static func desktop(_ d: DisplayInfo) -> StreamTarget {
         StreamTarget(app: AppEntry(id: "desktop", name: "整个桌面"),
                      window: WindowInfo(windowID: d.displayID, appName: "整个桌面", title: d.name, bounds: d.bounds))
@@ -1028,6 +1037,7 @@ final class StreamSession: ObservableObject {
         // Not in front (opened in the background, or put away before it got here): no picture,
         // and no privacy curtain on the computer for nobody to look at. It starts on coming back.
         guard UIApplication.shared.applicationState != .background || pip?.on == true else { return }
+        guard !target.isPendingDesktop else { return }
         expectPicture()
         running = true
         if let pip { model?.pip = pip }
@@ -1143,6 +1153,7 @@ final class StreamSession: ObservableObject {
     }
 
     private func pushSettings(restart: Bool) {
+        guard !target.isPendingDesktop else { return }
         // Nothing to change before the start that waits for the measure.
         if !restart, running, awaitsViewport { return }
         var restart = restart

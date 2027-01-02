@@ -269,7 +269,10 @@ final class AppModel: ObservableObject {
     /// The window shown full screen, if any.
     @Published var streaming: StreamTarget? {
         didSet {
-            if streaming != nil { desktopIssue = nil }
+            if streaming != nil {
+                desktopIssue = nil
+                openDesktopAfterUnlock = false
+            }
             streamFailure = nil
             if oldValue?.isDesktop == true, streaming == nil {
                 // Back from the desktop: the list shows it as it was left.
@@ -491,6 +494,7 @@ final class AppModel: ObservableObject {
     /// unless a window is opened by then. (Connecting by itself at launch stays on the list.)
     @Published private(set) var desktopIssue: String?
     @Published var streamFailure: String?
+    private var openDesktopAfterUnlock = false
     private var desktopWait: Task<Void, Never>?
     private var openDesktopNext = false {
         didSet {
@@ -815,7 +819,7 @@ final class AppModel: ObservableObject {
 
     // MARK: - Events
 
-    fileprivate func handle(kind: String, data: Data) {
+    func handle(kind: String, data: Data) {
         let dec = JSONDecoder()
         if splitOnly {
             switch kind {
@@ -848,6 +852,7 @@ final class AppModel: ObservableObject {
             connection = s
             if s.phase != .connected {
                 desktopIssue = nil
+                openDesktopAfterUnlock = false
                 streamFailure = nil
             }
             if s.phase != was, !arranging.isEmpty { arranging = [] }
@@ -944,6 +949,10 @@ final class AppModel: ObservableObject {
                 openWantedTerminal(in: s)
                 openWantedPlace(in: s)
                 openPendingApp(in: s)
+                if streaming?.isPendingDesktop == true, s.host.hostID == connection.host.hostID,
+                   let d = preferredDisplay(s.displays) {
+                    streaming = .desktop(d)
+                }
                 openDesktopIfNew(s)
                 loadIcons(for: s)
                 loadThumbnails(for: s)
@@ -951,8 +960,23 @@ final class AppModel: ObservableObject {
         case MobilecoreEventUnlock:
             if let u = try? dec.decode(UnlockStatus.self, from: data) {
                 unlockStatus = u
-                if u.phase == .done && desktopIssue != nil { retryDesktop() }
-                if u.phase == .failed { unlockFailures += 1 }
+                if u.phase == .done {
+                    if streaming?.isPendingDesktop == true {
+                        refreshState()
+                        Task { @MainActor [weak self] in
+                            try? await Task.sleep(for: .seconds(1))
+                            guard let self, self.streaming?.isPendingDesktop == true else { return }
+                            self.refreshState()
+                        }
+                    } else if desktopIssue != nil || openDesktopAfterUnlock {
+                        openDesktopAfterUnlock = false
+                        retryDesktop()
+                    }
+                }
+                if u.phase == .failed {
+                    openDesktopAfterUnlock = false
+                    unlockFailures += 1
+                }
                 if u.wrongPassword { askPasswordAgain() }
                 loadUnlockSettings()
             }
@@ -1154,7 +1178,8 @@ final class AppModel: ObservableObject {
         if live && c.id == connection.host.hostID && !dialingByItself {
             openDesktopNext = true
             if connection.phase == .connected {
-                if let s = snapshot, s.host.hostID == c.id, !s.displays.isEmpty {
+                if let s = snapshot, s.host.hostID == c.id,
+                   !s.displays.isEmpty || (s.host.hasGUI && (s.host.screenLocked || s.host.sessionDisconnected)) {
                     openDesktopIfNew(s)
                 } else {
                     waitForDesktop(on: c.id)
@@ -1493,6 +1518,17 @@ final class AppModel: ObservableObject {
             return
         }
         guard let d = preferredDisplay(s.displays) else {
+            if s.host.hasGUI, s.host.screenLocked || s.host.sessionDisconnected {
+                streaming = .pendingDesktop
+                if s.host.canUnlock, unlockStatus?.phase != .working {
+                    _ = core?.unlockWithSaved()
+                }
+                Task { @MainActor in
+                    try? await Task.sleep(for: .seconds(0.7))
+                    if !openDesktopNext { enteringDesktop = false }
+                }
+                return
+            }
             enteringDesktop = false
             if requested { desktopIssue = s.host.desktopUnavailable }
             return

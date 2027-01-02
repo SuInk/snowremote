@@ -120,7 +120,7 @@ final class AnnouncementsModel: ObservableObject {
         #elseif arch(x86_64)
         features.append("amd64")
         #endif
-        if case .testFlight? = try? await AppDistributor.current { features.append("testflight") }
+        if !ProcessInfo.processInfo.isiOSAppOnMac, await Self.isTestFlight() { features.append("testflight") }
         guard requestID == generation, identity == Self.identity(model), !Task.isCancelled else { return }
         var parts = URLComponents(string: service + "/v1/announcements")
         parts?.queryItems = [URLQueryItem(name: "platform", value: "ios"), URLQueryItem(name: "inbox", value: "1"),
@@ -162,5 +162,11 @@ final class AnnouncementsModel: ObservableObject {
         list.removeAll { ($0.expiresAt ?? 0) > 0 && Double($0.expiresAt ?? 0) <= now.timeIntervalSince1970 }
         shown = Announcement.shown(list, closed: read, now: now, announcements: announceAlerts, replies: replyAlerts)
         unread = list.filter { !read.contains($0.id) }.count
+    }
+
+    @inline(never)
+    private static func isTestFlight() async -> Bool {
+        if case .testFlight? = try? await AppDistributor.current { return true }
+        return false
     }
 }

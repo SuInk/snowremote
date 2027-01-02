@@ -106,12 +106,13 @@ extension StreamBarItem {
 struct BarIcon: View {
     let symbol: String
     var on = false
+    @Environment(\.streamSidebarRoom) private var sidebarRoom
 
     var body: some View {
         Image(systemName: symbol)
             .font(.system(size: 16, weight: .semibold))
             .foregroundStyle(on ? Color.accentColor : .white)
-            .frame(width: 36, height: 36)
+            .frame(width: 36, height: sidebarRoom != nil ? 26 : 36)
     }
 }
 

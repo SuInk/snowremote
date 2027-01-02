@@ -303,6 +303,63 @@ final class JoystickTests: XCTestCase {
         XCTAssertEqual(bottomRight.x, 320)
         XCTAssertEqual(bottomRight.y, 605)
     }
+
+    func testLandscapeSidebarFitsDefaultToolbarWithoutClipping() {
+        // iPhone 15/16 Pro landscape safe height (393 - 21 = 372pt) with 6 default buttons + More + Back.
+        XCTAssertFalse(SidebarLayout.scrolls(roomHeight: 372, itemCount: 6))
+        XCTAssertEqual(SidebarLayout.slotHeight(roomHeight: 372, itemCount: 6), 44, accuracy: 0.1)
+
+        // Smaller iPhone landscape safe height (375 - 21 = 354pt) still fits without overflowing.
+        XCTAssertFalse(SidebarLayout.scrolls(roomHeight: 354, itemCount: 6))
+        XCTAssertGreaterThanOrEqual(SidebarLayout.slotHeight(roomHeight: 354, itemCount: 6), SidebarLayout.minSlotHeight)
+
+        // Customized toolbar with many extra items falls back to scrolling.
+        XCTAssertTrue(SidebarLayout.scrolls(roomHeight: 372, itemCount: 9))
+    }
+
+    @MainActor func testVerticalListSnapsHorizontalOffsetAfterRotation() async throws {
+        let model = AppModel()
+        let announcements = AnnouncementsModel()
+        let updates = AppStoreUpdates()
+        let conn = #"{"phase":"connected","route":"tailscale","host":{"host_id":"plan","hostname":"plan","os":"darwin","has_gui":true,"screen_recording_granted":true,"accessibility_granted":true,"screen_locked":true,"can_unlock":true}}"#
+        let unlock = #"{"phase":"working"}"#
+        model.handle(kind: "state", data: Data(conn.utf8))
+        model.handle(kind: "unlock", data: Data(unlock.utf8))
+        let view = NavigationStack {
+            ComputerList(embedded: true, title: "电脑")
+        }
+        .environmentObject(model)
+        .environmentObject(announcements)
+        .environmentObject(updates)
+        .environment(\.colorScheme, .dark)
+        let host = UIHostingController(rootView: view)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = host
+        window.frame = CGRect(origin: .zero, size: CGSize(width: 393, height: 852))
+        window.isHidden = false
+        defer { window.isHidden = true }
+        host.view.layoutIfNeeded()
+        try await Task.sleep(for: .milliseconds(250))
+
+        func findScrollView(_ v: UIView) -> UIScrollView? {
+            if let sv = v as? UIScrollView { return sv }
+            for sub in v.subviews { if let found = findScrollView(sub) { return found } }
+            return nil
+        }
+        let sv = try XCTUnwrap(findScrollView(host.view))
+        sv.contentOffset.x = 60
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(sv.contentOffset.x, -sv.adjustedContentInset.left, accuracy: 0.5)
+
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 393, height: 852)).image { _ in
+            host.view.drawHierarchy(in: host.view.bounds, afterScreenUpdates: true)
+        }
+        let attachment = XCTAttachment(image: image)
+        attachment.name = "ComputersListAfter"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
 }
 
 
