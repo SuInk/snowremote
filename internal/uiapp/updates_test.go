@@ -182,3 +182,23 @@ func TestClearRunningOldFile(t *testing.T) {
 		t.Fatalf("moved files = %v, want one .SnowRemote.exe.old-4412-* file", matches)
 	}
 }
+
+func TestUpdateRowsUsePermissionSnapshot(t *testing.T) {
+	oldOn, oldVisible := updatesOn.Swap(false), showUpdateControls.Load()
+	t.Cleanup(func() {
+		updatesOn.Store(oldOn)
+		showUpdateControls.Store(oldVisible)
+	})
+	// Simulate a positive snapshot without a packaged updater. Rendering
+	// must not recompute it, even when the live check would return false.
+	showUpdateControls.Store(true)
+	a := new(App)
+	for range 10 {
+		if len(a.updateRows()) == 0 {
+			t.Fatal("render ignored the cached update permission")
+		}
+	}
+	if refreshUpdateControls() || len(a.updateRows()) != 0 {
+		t.Fatal("disabled updater still visible after refresh")
+	}
+}

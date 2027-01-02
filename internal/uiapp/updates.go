@@ -23,6 +23,16 @@ import (
 // Desktop updates use signed archives from SuInk/snowremote releases.
 var updatesOn atomic.Bool
 
+// mygo probes install permissions by creating and removing a directory.
+// Render paths only read this snapshot; actual checks still probe live.
+var showUpdateControls atomic.Bool
+
+func refreshUpdateControls() bool {
+	enabled := updatesOn.Load() && mygo.Updater.Enabled()
+	showUpdateControls.Store(enabled)
+	return enabled
+}
+
 // UseUpdater turns on updates for the desktop apps. Call it before the app
 // runs.
 func UseUpdater() {
@@ -32,6 +42,7 @@ func UseUpdater() {
 	// The update window's own checks (with 自动安装 off): every 30 minutes, as the automatic ones.
 	mygo.Use(native.New(updater.Options{Interval: autoCheckEvery}))
 	updatesOn.Store(true)
+	refreshUpdateControls()
 	loadUpdatePrefs()
 	loadUpdateCheck()
 	mygo.App.WhenReady(startAutoUpdates)
@@ -149,7 +160,7 @@ func (a *App) languageRow(c *ui.Context) {
 
 // versionRow is the version, whether there is a newer one, and 检查更新.
 func (a *App) versionRow(c *ui.Context) {
-	if !updatesOn.Load() || !mygo.Updater.Enabled() {
+	if !showUpdateControls.Load() {
 		macSettingRow(c, fmt.Sprintf(tr("版本 %s"), shownVersion()), tr("开发版本不会自动更新"), nil)
 		return
 	}
@@ -186,7 +197,7 @@ func updateButton(c *ui.Context, newer string) bool {
 
 // updateRows is how updates come; none in a development build, which never updates.
 func (a *App) updateRows() []func(*ui.Context) {
-	if !updatesOn.Load() || !mygo.Updater.Enabled() {
+	if !showUpdateControls.Load() {
 		return nil
 	}
 	prefs := currentUpdatePrefs()
