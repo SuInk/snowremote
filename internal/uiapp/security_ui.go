@@ -452,7 +452,7 @@ func (a *App) loginRow(c *ui.Context) {
 
 // stayRow is what closing the window does.
 func (a *App) stayRow(c *ui.Context) {
-	stay, hint := closeStaysTextFor(runtime.GOOS, a.tray != nil)
+	stay, hint := closeStaysTextFor(runtime.GOOS, a.trayAvailable())
 	macSettingRow(c, stay, hint, func() {
 		on := !a.settings.QuitOnClose
 		if macSwitch(c.Key("gen-stay"), &on).Label(stay).Changed() {

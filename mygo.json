@@ -40,6 +40,9 @@
       }
     }
   },
+  "linux": {
+    "depends": ["libayatana-appindicator3-1 | libappindicator3-1"]
+  },
   "macos": {
     "entitlements": "resources/macos.entitlements",
     "notarize": {
