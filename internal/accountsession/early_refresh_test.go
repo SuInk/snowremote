@@ -173,3 +173,33 @@ func TestHalfLifeRetryBackoff(t *testing.T) {
 		}
 	}
 }
+
+func TestNetworkAvailableRetriesWithoutWaitingForBackoff(t *testing.T) {
+	var calls atomic.Int32
+	s := sessionWithExpiry(t, 9*time.Minute, func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) == 1 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		writeRotation(w)
+	})
+	saved := make(chan Saved, 1)
+	s.OnSaved = func(sv *Saved) { saved <- *sv }
+
+	s.RefreshIfDue(t.Context())
+	s.RefreshIfDue(t.Context())
+	if calls.Load() != 1 {
+		t.Fatal("timer ignored backoff")
+	}
+
+	s.NetworkAvailable()
+	s.NetworkAvailable()
+	select {
+	case sv := <-saved:
+		if sv.RefreshToken != "new" || calls.Load() != 2 {
+			t.Fatal("network recovery did not save exactly one refresh")
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("network recovery did not retry before backoff elapsed")
+	}
+}

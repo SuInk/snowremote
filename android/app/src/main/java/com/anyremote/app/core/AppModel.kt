@@ -7,6 +7,7 @@ import android.graphics.BitmapFactory
 import android.net.ConnectivityManager
 import android.net.LinkProperties
 import android.net.Network
+import android.net.NetworkCapabilities
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Handler
@@ -194,8 +195,22 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 if (active && connection.connected) core?.measureLatency()
             }
         }
+        private var validatedNetwork: Network? = null
+
         override fun onAvailable(network: Network) = changed()
-        override fun onLost(network: Network) = changed()
+        override fun onLost(network: Network) {
+            if (validatedNetwork == network) validatedNetwork = null
+            changed()
+        }
+        override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
+            if (capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) {
+                val recovered = validatedNetwork != network
+                validatedNetwork = network
+                if (recovered && active) core?.accountNetworkAvailable()
+            } else if (validatedNetwork == network) {
+                validatedNetwork = null
+            }
+        }
         override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) = changed()
     }
     private var reconnectHostId = ""
