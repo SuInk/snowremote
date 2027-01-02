@@ -26,7 +26,7 @@ type linuxH264Backend struct {
 }
 
 var (
-	linuxH264Once    sync.Once
+	linuxH264Once          sync.Once
 	linuxH264BackendCached *linuxH264Backend
 )
 
@@ -74,27 +74,17 @@ func findVAAPIDevice() string {
 	return ""
 }
 
-// testLinuxEncoder runs a tiny 64x64 1-frame smoke encode so broken GPU drivers fall back cleanly.
+// Probe with a frame large enough for NVENC. FFmpeg must emit an access
+// unit, not just accept the input and exit successfully.
 func testLinuxEncoder(b linuxH264Backend) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	args := buildFFmpegH264Args(b, 64, 64, 30, 75, false)
+	const side = 256
+	args := buildFFmpegH264Args(b, side, side, 30, 75, false)
 	cmd := exec.CommandContext(ctx, b.ffmpeg, args...)
-	stdin, err := cmd.StdinPipe()
-	if err != nil {
-		return false
-	}
-	var out bytes.Buffer
-	cmd.Stdout = &out
-	if err := cmd.Start(); err != nil {
-		return false
-	}
-	_, _ = stdin.Write(make([]byte, 64*64*4))
-	_ = stdin.Close()
-	if err := cmd.Wait(); err != nil {
-		return false
-	}
-	return out.Len() > 8
+	cmd.Stdin = bytes.NewReader(make([]byte, side*side*4))
+	out, err := cmd.Output()
+	return err == nil && len(out) > 8
 }
 
 func h264BitrateKbps(w, h, fps, quality int, boost bool) int {
@@ -117,7 +107,7 @@ func buildFFmpegH264Args(b linuxH264Backend, w, h, fps, quality int, boost bool)
 	gop := strconv.Itoa(max(30, fps*2))
 	args := []string{
 		"-hide_banner", "-loglevel", "error",
-		"-fflags", "nobuffer",
+		// nobuffer can discard the first raw frame, including the only probe frame.
 		"-f", "rawvideo",
 		"-pix_fmt", "rgba",
 		"-s", fmt.Sprintf("%dx%d", w, h),
@@ -138,7 +128,6 @@ func buildFFmpegH264Args(b linuxH264Backend, w, h, fps, quality int, boost bool)
 			"-refs", "1",
 			"-g", gop,
 			"-forced-idr", "1",
-			"-repeat-headers", "1",
 			"-pix_fmt", "yuv420p",
 		)
 	case "h264_vaapi":

@@ -4,7 +4,11 @@ package platform
 
 import (
 	"bytes"
+	"os"
+	"path/filepath"
 	"testing"
+
+	"anyremote/internal/protocol"
 )
 
 func TestAnnexBAUSplitter(t *testing.T) {
@@ -65,5 +69,52 @@ func TestH264BitrateKbpsBounds(t *testing.T) {
 	high := h264BitrateKbps(3840, 2160, 60, 100, true)
 	if high != 24000 {
 		t.Fatalf("expected capped high bitrate 24000, got %d", high)
+	}
+}
+
+// Exercise the same command as a real probe, without requiring an NVIDIA card or FFmpeg.
+func TestLinuxH264EncoderProbe(t *testing.T) {
+	bin := filepath.Join(t.TempDir(), "ffmpeg")
+	// Reject the unsupported NVENC option, the undersized frame and the
+	// demuxer flag that drops the probe's only input frame.
+	const script = `#!/bin/sh
+case " $* " in
+  *" -repeat-headers "*|*" -fflags nobuffer "*) exit 1 ;;
+esac
+case " $* " in
+  *" -s 256x256 "*) ;;
+  *) exit 1 ;;
+esac
+[ "$(wc -c)" -eq 262144 ] || exit 1
+case " $* " in
+  *" -c:v h264_nvenc "*|*" -c:v libx264 "*) printf 'fake encoded frame' ;;
+esac
+`
+	if err := os.WriteFile(bin, []byte(script), 0755); err != nil {
+		t.Fatal(err)
+	}
+	for _, encoder := range []string{"h264_nvenc", "libx264"} {
+		if !testLinuxEncoder(linuxH264Backend{ffmpeg: bin, encoder: encoder}) {
+			t.Errorf("probe failed for %s", encoder)
+		}
+	}
+	if testLinuxEncoder(linuxH264Backend{ffmpeg: bin, encoder: "h264_vaapi"}) {
+		t.Fatal("accepted a probe without encoded output")
+	}
+}
+
+func TestX11StreamUpdateKeepsCodec(t *testing.T) {
+	for _, codec := range []uint8{protocol.CodecH264, protocol.CodecHEVC, protocol.CodecHEVC444, protocol.CodecJPEG, 0} {
+		ctrl := x11StreamCtrl{opts: StreamOptions{WindowID: 7, Codec: codec}}
+		for _, fps := range []int{30, 60} {
+			ctrl.Update(StreamOptions{Quality: 70, MaxFPS: fps})
+			if got := ctrl.get(); got.Codec != codec || got.WindowID != 7 || got.MaxFPS != fps || got.Quality != 70 {
+				t.Fatalf("codec %d, update %d: %+v", codec, fps, got)
+			}
+		}
+		ctrl.Update(StreamOptions{Codec: protocol.CodecJPEG})
+		if got := ctrl.get().Codec; got != protocol.CodecJPEG {
+			t.Errorf("explicit JPEG ignored: got %d", got)
+		}
 	}
 }
