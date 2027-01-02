@@ -111,6 +111,8 @@ type movie struct {
 	want atomic.Bool
 }
 
+func (*movie) InjectInput(protocol.InputEvent) error { return nil }
+
 type movieCtrl struct {
 	platform.StreamController
 	m *movie
@@ -142,7 +144,7 @@ func (m *movie) StartWindowStream(ctx context.Context, opts platform.StreamOptio
 			if key {
 				d[4] = 0x65
 			}
-			f(platform.CapturedFrame{Codec: protocol.CodecH264, WindowID: opts.WindowID, Width: 100, Height: 100, Keyframe: key, Data: d})
+			f(platform.CapturedFrame{TimestampUs: uint64(time.Now().UnixMicro()), Codec: protocol.CodecH264, WindowID: opts.WindowID, Width: 100, Height: 100, Keyframe: key, Data: d})
 		}
 	}()
 	return movieCtrl{ctrl, m}, nil
@@ -337,6 +339,22 @@ func TestPicturesStayQuickOverALossyTailnet(t *testing.T) {
 		if p50 > tcp50 {
 			t.Errorf("no quicker than the WebSocket's %.0f ms", tcp50)
 		}
+	})
+}
+
+func TestInputToPictureOverUDP(t *testing.T) {
+	w := goAway(t, newLink(t, 8*time.Millisecond, "192.168.1.10:7890", "192.168.1.20"), true)
+	awaitAway(t, 5*time.Second, "UDP video", w.viaIs("tailnet-udp"))
+	for range 3 {
+		if err := w.cli.SendInput(protocol.InputEvent{WindowID: fakeDisplay, Kind: protocol.InputMouseMove, RX: 0.5, RY: 0.5}); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
+	awaitAway(t, 4*time.Second, "input and return frame", func() bool {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		return w.stats.ResponseMs >= 16 && len(w.stats.InputFrames) == 0
 	})
 }
 

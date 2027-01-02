@@ -42,6 +42,14 @@ final class NetworkStatusTests: XCTestCase {
                        ["帧率=静止", "带宽占用=0.0 Mbps", "丢包率=TCP 不统计", "加密通道=TCP 直连（未加密）"])
     }
 
+    func testInputToFrameIncludesDecode() throws {
+        let st = try stats(#"{"fps":30,"kb_per_frame":1,"delivery_ms":45,"frame_ms":25,"response_ms":68,"width":640,"height":480,"direct":true}"#)
+        let n = NetworkStatus(stats: st, decodeMs: 4, clientVersion: "", clientSystem: "")
+        XCTAssertTrue(n.short.contains { $0.value == "操作约 72 ms" })
+        XCTAssertFalse(n.short.contains { $0.name == "帧延时" })
+        XCTAssertTrue(n.groups.flatMap { $0 }.contains { $0.value == "29 ms" })
+    }
+
     func testYellowThenRed() {
         func level(_ ms: Int) -> NetworkStatus.Level? { NetworkStatus(rttMs: ms, clientVersion: "", clientSystem: "").short.first?.level }
         XCTAssertEqual(level(100), .fine)

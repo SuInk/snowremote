@@ -80,6 +80,8 @@ data class NetworkStatus(
 
     data class Row(val name: String, val value: String, val level: Level = Level.FINE)
 
+    private val responseMs = stats?.responseMs?.roundToInt()
+    private val response = Level.of(responseMs?.toDouble(), 150.0, 300.0)
     private val frameMs = stats?.frameMs?.takeIf { it > 0 }?.roundToInt()
     private val mbps = one(if (still || stats == null) 0.0 else stats.recvKBps * 8 / 1024) + " Mbps"
     private val fps = if (still) "静止" else "${(if (decodedFps > 0) decodedFps else (stats?.recvFps ?: 0.0)).roundToInt()} fps"
@@ -115,6 +117,7 @@ data class NetworkStatus(
         val codec = when (stats?.codec) { "hevc" -> "H265"; "hevc444" -> "H265 4:4:4"; "h264" -> "H264"; "jpeg" -> "JPEG"; else -> stats?.codec }
         listOf(
             listOfNotNull(
+                row("操作延时（估算）", responseMs?.let { "$it ms" }, response),
                 row("网络延时", rttMs?.let { "$it ms" }, network), row("帧延时", frameMs?.let { "$it ms" }, frames),
                 row("帧率", stats?.let { fps }), row("带宽占用", stats?.let { mbps }),
                 // TCP sends lost packets again by itself and tells no one.
@@ -137,8 +140,9 @@ data class NetworkStatus(
         channel?.let { Row("通道", it) },
         stats?.let { Row("帧率", fps) },
         stats?.let { Row("带宽", mbps) },
+        responseMs?.let { Row("操作延时（估算）", "操作约 $it ms", response) },
         rttMs?.let { Row("网络延时", "网络 $it ms", network) },
-        frameMs?.let { Row("帧延时", "画面 $it ms", frames) },
+        frameMs?.takeIf { responseMs == null }?.let { Row("帧延时", "画面 $it ms", frames) },
         stats?.lossPct?.let { Row("丢包率", "丢包 ${one(it)}%", lossy) },
     )
 

@@ -21,11 +21,14 @@ func TestStreamStatRows(t *testing.T) {
 	loss := 1.24
 	a := &App{lastFPS: 17, bitrateKBps: 166, fpsTick: time.Now(), lastFrameW: 1920, lastFrameH: 1080}
 	a.decodeUs.Store(4000)
-	a.noteStreamStats(protocol.StreamStats{FPS: 17, FrameMs: 22, Via: "webrtc", Route: "direct", LossPct: &loss, Codec: "jpeg",
+	a.noteStreamStats(protocol.StreamStats{FPS: 17, FrameMs: 22, ResponseMs: 68, Via: "webrtc", Route: "direct", LossPct: &loss, Codec: "jpeg",
 		Encoder: "software", EncoderIs: "Microsoft", Capture: "GDI", AppVersion: "0.2.6", System: "Windows 11", HostIP: "192.0.2.1", ClientIP: "192.0.2.2"})
+	if got := value(a, tr("操作延时（估算）")); got != "72 ms" {
+		t.Errorf("response including decode: %q", got)
+	}
 	a.noteStreamStats(protocol.StreamStats{Via: "webrtc"}) // a still second keeps the last numbers
 	for name, want := range map[string]string{
-		"帧延时": "26 ms", "帧率": "17 fps", "带宽占用": "1.3 Mbps", "丢包率": "1.2%", "加密通道": "UDP 直连",
+		"操作延时（估算）": "", "帧延时": "26 ms", "帧率": "17 fps", "带宽占用": "1.3 Mbps", "丢包率": "1.2%", "加密通道": "UDP 直连",
 		"被控端 IP": "192.0.2.1", "控制端 IP": "192.0.2.2", "被控端版本": "0.2.6", "被控端系统": "Windows 11",
 		"编解码器": "软编/软解", "编码器": "Microsoft", "编码模式": "JPEG", "采集方式": "GDI", "分辨率": "1920×1080",
 	} {

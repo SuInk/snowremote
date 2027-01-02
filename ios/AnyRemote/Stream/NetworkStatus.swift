@@ -31,6 +31,8 @@ struct NetworkStatus {
     var clientVersion = MeView.version
     var clientSystem = "\(UIDevice.current.systemName) \(UIDevice.current.systemVersion)"
 
+    private var responseMs: Int? { stats?.responseMs.map { Int(($0 + decodeMs).rounded()) } }
+    private var response: Level { Level(responseMs.map(Double.init), slow: 150, bad: 300) }
     private var frameMs: Int? { stats?.frameMs.map { Int(($0 + decodeMs).rounded()) } }
     private var mbps: Double { still ? 0 : (stats?.recvKBps ?? 0) * 8 / 1024 }
     private var fps: String {
@@ -72,7 +74,8 @@ struct NetworkStatus {
         }
         let codec = stats?.codec.map { ["hevc": "H265", "hevc444": "H265 4:4:4", "h264": "H264", "jpeg": "JPEG"][$0] ?? $0 }
         return [
-            [row("网络延时", rttMs.map { "\($0) ms" }, network), row("帧延时", frameMs.map { "\($0) ms" }, frames),
+            [row("操作延时（估算）", responseMs.map { "\($0) ms" }, response),
+             row("网络延时", rttMs.map { "\($0) ms" }, network), row("帧延时", frameMs.map { "\($0) ms" }, frames),
              row("帧率", stats == nil ? nil : fps), row("带宽占用", stats == nil ? nil : String(format: "%.1f Mbps", mbps)),
              row("丢包率", loss, lossy)],
             [row("加密通道", channel), row("被控端 IP", stats?.hostIP), row("控制端 IP", stats?.clientIP),
@@ -91,8 +94,9 @@ struct NetworkStatus {
             out.append(Row(name: "帧率", value: fps))
             out.append(Row(name: "带宽", value: String(format: "%.1f Mbps", mbps)))
         }
+        if let responseMs { out.append(Row(name: "操作延时（估算）", value: "操作约 \(responseMs) ms", level: response)) }
         if let rttMs { out.append(Row(name: "网络延时", value: "网络 \(rttMs) ms", level: network)) }
-        if let frameMs { out.append(Row(name: "帧延时", value: "画面 \(frameMs) ms", level: frames)) }
+        if responseMs == nil, let frameMs { out.append(Row(name: "帧延时", value: "画面 \(frameMs) ms", level: frames)) }
         if let l = stats?.lossPct { out.append(Row(name: "丢包率", value: String(format: "丢包 %.1f%%", l), level: lossy)) }
         return out
     }

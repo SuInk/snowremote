@@ -32,6 +32,11 @@ func (a *App) streamStatRows() [3][]statRow {
 		add(0, tr("帧延时"), fmt.Sprintf("%d ms", int(math.Round(ms))))
 		g[0][0].bad = ms > 200
 	}
+	if st.ResponseMs > 0 {
+		ms := st.ResponseMs + float64(a.decodeUs.Load())/1000
+		add(0, tr("操作延时（估算）"), fmt.Sprintf("%d ms", int(math.Round(ms))))
+		g[0][len(g[0])-1].bad = ms > 300
+	}
 	still := a.lastFPS == 0 || time.Since(a.fpsTick) > 2500*time.Millisecond
 	fps, mbps := tr("静止"), 0.0
 	if !still {
@@ -120,6 +125,8 @@ func (a *App) decoderKind(codec string) string {
 func (a *App) noteStreamStats(st protocol.StreamStats) {
 	if st.FPS > 0 || a.streamStats.Via == "" {
 		a.streamStats = st
+	} else {
+		a.streamStats.ResponseMs = st.ResponseMs
 	}
 }
 

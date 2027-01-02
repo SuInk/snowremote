@@ -17,6 +17,12 @@ class NetworkStatusTest {
         assertEquals(IntOffset.Zero, networkPanelOffset(at, Offset(20f, 20f), IntSize.Zero))
     }
 
+    @Test fun inputToFrameKeepsFrameTimeInDetails() {
+        val n = NetworkStatus(StreamStats(frameMs = 25.0, responseMs = 68.0))
+        assertEquals("操作约 68 ms", n.short.last().value)
+        assertEquals(true, "帧延时=25 ms" in n.texts())
+    }
+
     @Test fun webRTCChannel() {
         val n = NetworkStatus(StreamStats(via = "webrtc", route = "direct"))
         assertEquals("UDP P2P 直连", n.short.first().value)

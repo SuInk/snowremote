@@ -218,6 +218,7 @@ struct StreamStats: Decodable, Equatable {
     // Older computers send fewer of these.
     var via: String?
     /// From a picture taken to here, not yet decoded; and what came a second.
+    var responseMs: Double?
     var frameMs: Double?
     var recvFPS: Double?
     var recvKBps: Double?
@@ -236,6 +237,7 @@ struct StreamStats: Decodable, Equatable {
     enum CodingKeys: String, CodingKey {
         case fps, width, height, direct, via, codec, encoder, capture, system, route, sealed
         case kbPerFrame = "kb_per_frame", deliveryMs = "delivery_ms", lossPct = "loss_pct"
+        case responseMs = "response_ms"
         case frameMs = "frame_ms", recvFPS = "recv_fps", recvKBps = "recv_kbps"
         case appVersion = "app_version", clientIP = "client_ip", hostIP = "host_ip"
         case encoderIs = "encoder_is"

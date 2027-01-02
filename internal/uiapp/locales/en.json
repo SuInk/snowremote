@@ -1171,6 +1171,7 @@
   "在文件夹中显示": "Show in Folder",
   "显示画面统计": "Show stream statistics",
   "点击显示/隐藏网络、编码等统计": "Show or hide network and encoding statistics",
+  "操作延时（估算）": "Estimated input latency",
   "帧延时": "Frame delay",
   "帧率": "Frame rate",
   "带宽占用": "Bandwidth",

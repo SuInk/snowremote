@@ -1009,6 +1009,7 @@ final class AppModel: ObservableObject {
             // A still picture sends nothing: keep showing the last second that had frames.
             if let st = try? dec.decode(StreamStats.self, from: data) {
                 if st.fps > 0 { streamStats = st }
+                else if streamStats?.responseMs != st.responseMs { streamStats?.responseMs = st.responseMs }
                 if streamStill != (st.fps <= 0) { streamStill = st.fps <= 0 }
             }
         case MobilecoreEventTextFocus:

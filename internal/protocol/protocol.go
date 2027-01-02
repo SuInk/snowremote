@@ -569,16 +569,25 @@ type GetAppIconsRequest struct {
 	Size   int      `json:"size"`
 }
 
-// AppIcon is one app's icon as PNG. Hosts that have no icons don't answer.
+// InputFrame pairs a sampled input with the first subsequent picture prepared
+// for its window. Both timestamps used to time the trip stay on the client.
+type InputFrame struct {
+	Probe    uint64 `json:"probe"`
+	WindowID uint32 `json:"window_id"`
+	SentUs   uint64 `json:"sent_us"`
+}
+
 // StreamStats is how the picture is doing, sent about once a second while streaming.
 type StreamStats struct {
-	FPS        float64 `json:"fps"`          // frames sent per second
-	KBPerFrame float64 `json:"kb_per_frame"` // average JPEG size
-	DeliveryMs float64 `json:"delivery_ms"`  // from sending a frame to the phone saying it arrived
-	Width      uint32  `json:"width"`        // pixels
-	Height     uint32  `json:"height"`
-	Direct     bool    `json:"direct"` // sent over the direct (WebRTC) channel
-	Via        string  `json:"via"`    // "webrtc", "tailnet-udp" or "websocket"
+	InputFrames []InputFrame `json:"input_frames,omitempty"`
+	ResponseMs  float64      `json:"response_ms,omitempty"` // client only, before decoding
+	FPS         float64      `json:"fps"`                   // frames sent per second
+	KBPerFrame  float64      `json:"kb_per_frame"`          // average JPEG size
+	DeliveryMs  float64      `json:"delivery_ms"`           // from sending a frame to the phone saying it arrived
+	Width       uint32       `json:"width"`                 // pixels
+	Height      uint32       `json:"height"`
+	Direct      bool         `json:"direct"` // sent over the direct (WebRTC) channel
+	Via         string       `json:"via"`    // "webrtc", "tailnet-udp" or "websocket"
 
 	// Older computers send none of these.
 	HostMs     float64  `json:"host_ms,omitempty"`     // from a picture taken to sent: mostly encoding; Macs' video only
@@ -633,6 +642,7 @@ type PointerShape struct {
 	HotY   float64 `json:"hot_y"`
 }
 
+// AppIcon is one app's icon as PNG. Hosts that have no icons don't answer.
 type AppIcon struct {
 	AppID string `json:"app_id"`
 	PNG   []byte `json:"png"`
@@ -957,6 +967,8 @@ const (
 // InputEvent uses normalized window-relative coordinates (RX, RY in [0.0, 1.0])
 // so mobile and resized viewports map cleanly onto the target desktop window.
 type InputEvent struct {
+	QueuedAt   time.Time      `json:"-"`               // local monotonic clock, before coalescing
+	Probe      uint64         `json:"probe,omitempty"` // connection-local sample, independent of typing acknowledgements
 	WindowID   uint32         `json:"window_id"`
 	Kind       InputEventKind `json:"kind"`
 	RX         float64        `json:"rx"` // always sent: 0 is the left edge, and the Mac takes a missing one for the middle

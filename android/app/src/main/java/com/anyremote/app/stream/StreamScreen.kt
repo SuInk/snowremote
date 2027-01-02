@@ -1595,7 +1595,9 @@ private fun speedText(model: AppModel, st: StreamStats?): String? = when {
     st != null && st.fps > 0 -> {
         val localFps = VideoDecoder.currentDecodedFps()
         val shownFps = if (localFps > 0) localFps else st.recvFps
-        "${Math.round(shownFps)} 帧 · ${Math.round(st.frameMs)} ms"
+        val delay = st.responseMs?.let { " · 操作约 ${Math.round(it)} ms" }
+            ?: st.frameMs.takeIf { it > 0 }?.let { " · 画面 ${Math.round(it)} ms" }.orEmpty()
+        "${Math.round(shownFps)} 帧$delay"
     }
     else -> model.rttMs?.let { "$it ms" }
 }
