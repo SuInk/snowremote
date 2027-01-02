@@ -39,6 +39,28 @@ final class NetworkStatusTests: XCTestCase {
         XCTAssertEqual(bottom.offset(x: 0.5, y: 1, drag: .zero), CGSize(width: 216, height: 248))
     }
 
+    func testSwipeInwardPullsOutEdgeStrip() {
+        XCTAssertTrue(NetworkPanelEdge.left.swipedIn(CGSize(width: 18, height: 0)))
+        XCTAssertFalse(NetworkPanelEdge.left.swipedIn(CGSize(width: 17, height: 0)))
+        XCTAssertFalse(NetworkPanelEdge.left.swipedIn(CGSize(width: -24, height: 0)))
+        XCTAssertFalse(NetworkPanelEdge.left.swipedIn(CGSize(width: 20, height: 25)))
+        XCTAssertTrue(NetworkPanelEdge.right.swipedIn(CGSize(width: -18, height: 5)))
+        XCTAssertTrue(NetworkPanelEdge.top.swipedIn(CGSize(width: 5, height: 18)))
+        XCTAssertTrue(NetworkPanelEdge.bottom.swipedIn(CGSize(width: 0, height: -18)))
+        XCTAssertEqual(NetworkPanelEdge.left.inwardOffset(CGSize(width: 20, height: 30)), CGSize(width: 20, height: 0))
+        XCTAssertEqual(NetworkPanelEdge.left.inwardOffset(CGSize(width: -20, height: 0)), .zero)
+        XCTAssertEqual(NetworkPanelEdge.right.inwardOffset(CGSize(width: -80, height: 0)), CGSize(width: -24, height: 0))
+    }
+
+    func testIdleDimsPanelAndHandleUntilAlertOrDrag() {
+        XCTAssertEqual(networkPanelOpacity(idle: true, dragging: false, docked: false, worst: .fine), 0.38)
+        XCTAssertEqual(networkPanelOpacity(idle: true, dragging: false, docked: true, worst: .fine), 0.45)
+        XCTAssertEqual(networkPanelOpacity(idle: false, dragging: false, docked: false, worst: .fine), 0.82)
+        XCTAssertEqual(networkPanelOpacity(idle: true, dragging: true, docked: false, worst: .fine), 1.0)
+        XCTAssertEqual(networkPanelOpacity(idle: true, dragging: false, docked: false, worst: .slow), 0.85)
+        XCTAssertEqual(networkPanelOpacity(idle: true, dragging: false, docked: true, worst: .bad), 1.0)
+    }
+
     func testWebRTCChannel() throws {
         let st = try stats(#"{"fps":5,"kb_per_frame":1,"delivery_ms":0,"width":0,"height":0,"direct":true,"via":"webrtc","route":"direct"}"#)
         let n = NetworkStatus(stats: st, clientVersion: "", clientSystem: "")
