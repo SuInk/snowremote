@@ -78,7 +78,7 @@ func TestMacSignInHomeAllWays(t *testing.T) {
 	tt.SetScale(2)
 	a.openSignIn()
 	tt.Frame()
-	for _, s := range []string{"使用 Passkey 登录", "使用 GitHub 登录", "使用 Google 登录"} {
+	for _, s := range []string{"使用 通行密钥 登录", "使用 GitHub 登录", "使用 Google 登录"} {
 		if _, ok := tt.Find(s); !ok {
 			t.Fatalf("no %s; texts: %v", s, tt.Texts())
 		}
@@ -154,7 +154,7 @@ func TestMacSignInOrderAndAccountPage(t *testing.T) {
 	tt := ui.NewTesterWith(a.View, 1120, 820, ui.TesterOptions{})
 	tt.SetScale(2)
 	tt.Frame()
-	for _, s := range []string{"忘记密码？", "用户名", "登录 SnowRemote"} {
+	for _, s := range []string{"忘记密码？", "用户名", "跨网搭配内置 Tailscale"} {
 		if tt.HasText(s) {
 			t.Fatalf("account page shows %s while loading; texts: %v", s, tt.Texts())
 		}
@@ -167,7 +167,7 @@ func TestMacSignInOrderAndAccountPage(t *testing.T) {
 	tt.Frame()
 	snap(t, tt, "desktop_account_signed_out.png")
 	var ys []float32
-	for _, s := range []string{"使用 GitHub 登录", "使用 Google 登录", "使用 Passkey 登录"} {
+	for _, s := range []string{"使用 GitHub 登录", "使用 Google 登录", "使用 通行密钥 登录"} {
 		r, ok := tt.Find(s)
 		if !ok {
 			t.Fatalf("no %s; texts: %v", s, tt.Texts())
@@ -227,8 +227,8 @@ func TestMacSignInWithApple(t *testing.T) {
 	}
 }
 
-// The way used last comes first, marked 上次使用; hidden ways (Discord, Vercel) stay hidden.
-func TestMacLastSignInWayFirst(t *testing.T) {
+// The way used last stays in place, marked 上次使用; hidden ways (Discord, Vercel) stay hidden.
+func TestMacLastSignInWayMarked(t *testing.T) {
 	a := newTestApp(t)
 	a.simulateMobile = false
 	a.settings.AccountService = "http://127.0.0.1:1"
@@ -243,9 +243,9 @@ func TestMacLastSignInWayFirst(t *testing.T) {
 	a.openSignIn()
 	tt.Frame()
 	last, ok := tt.Find("使用 Google 登录")
-	next, _ := tt.Find("使用 GitHub 登录")
-	if !ok || last.Y >= next.Y || !tt.HasText("上次使用") {
-		t.Fatalf("Google %v, GitHub %v; texts: %v", last, next, tt.Texts())
+	first, found := tt.Find("使用 GitHub 登录")
+	if !ok || !found || last.Y <= first.Y || !tt.HasText("上次使用") || !tt.HasText("同一账号设备自动互信") {
+		t.Fatalf("Google %v, GitHub %v; texts: %v", last, first, tt.Texts())
 	}
 	if tt.HasText("使用 Discord 登录") || tt.HasText("使用 Vercel 登录") {
 		t.Fatal("Discord or Vercel is offered")

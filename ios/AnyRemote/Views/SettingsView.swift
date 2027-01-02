@@ -1238,7 +1238,7 @@ struct SignInForm: View {
     private var ways: [(OAuthProvider, String)] {
         let p = model.accountProviders
         var w: [(OAuthProvider, String)] = []
-        // Four, in one row of icon buttons: GitHub, Google, Apple and Passkey. Tailscale is under 第三方服务;
+        // One button per row: GitHub, Google, Apple and Passkey. Tailscale is under 第三方服务;
         // Discord and Vercel, which the service also takes, stay off the phone to keep it short.
         if p.github { w.append((.github, "GitHub")) }
         if p.google { w.append((.google, "Google")) }
@@ -1709,115 +1709,103 @@ private struct SignInHome: View {
     let ways: [(OAuthProvider, String)]
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: 0) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(Color(red: 0.07, green: 0.07, blue: 0.08))
-                    Image("LaunchLogo").resizable().scaledToFit()
-                }
-                .frame(width: 60, height: 60)
-                .accessibilityHidden(true)
-                .padding(.top, 12)
-
-                Text(say("登录 SnowRemote 账号", "Sign in to SnowRemote"))
-                    .font(.title2.weight(.bold))
-                    .padding(.top, 16)
-                Text(say("同一账号设备自动互信；跨网搭配内置 Tailscale", "Devices on the same account trust each other automatically; use built-in Tailscale across networks."))
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .padding(.top, 6)
-                    .padding(.bottom, 12)
-
-                Group {
-                    if ways.isEmpty, model.accountProvidersState == .failed {
-                        Button("无法连接账号服务，点击重试") {
-                            Task { await model.retryAccountProviders() }
-                        }
-                        .font(.subheadline)
-                        .frame(minHeight: 76)
-                    } else if ways.isEmpty {
-                        ProgressView()
-                            .frame(minHeight: 76)
-                            .accessibilityLabel("正在加载登录方式")
-                    } else {
-                        VStack(spacing: 10) {
-                            ForEach(ways, id: \.0) { way in
-                                let name = way.0 == .passkey ? say("通行密钥", "Passkey") : way.1
-                                Button { go(way.0) } label: {
-                                    HStack(spacing: 12) {
-                                        Group {
-                                            if model.oauthBusy == way.0 { ProgressView() }
-                                            else { icon(way.0).scaleEffect(1.15) }
-                                        }
-                                        .frame(width: 24, height: 24)
-                                        Text(say("使用 \(name) 登录", "Sign in with \(name)"))
-                                            .font(.body.weight(.medium))
-                                            .multilineTextAlignment(.leading)
-                                        Spacer(minLength: 0)
-                                        if model.lastSignInWay == way.0.rawValue {
-                                            Text(say("上次使用", "Last used"))
-                                                .font(.caption.weight(.medium))
-                                                .foregroundStyle(Color.accentColor)
-                                        }
-                                    }
-                                    .foregroundStyle(.primary)
-                                    .padding(.horizontal, 16)
-                                    .padding(.vertical, 10)
-                                    .frame(maxWidth: .infinity, minHeight: 52)
-                                    .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14))
-                                    .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.bouncy)
-                            }
-                        }
-                        .disabled(model.accountBusy || model.oauthBusy != nil)
+        GeometryReader { geometry in
+            ScrollView {
+                VStack(spacing: 0) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .fill(Color(red: 0.07, green: 0.07, blue: 0.08))
+                        Image("LaunchLogo").resizable().scaledToFit()
                     }
-                }
-                .padding(.top, 14)
+                    .frame(width: 60, height: 60)
+                    .accessibilityHidden(true)
+                    .padding(.top, 12)
 
-                if !model.tailnet.running, !ways.isEmpty {
-                    Text(say("仅用于设备自动互信；跨网连接请搭配内置 Tailscale。", "Used for automatic device trust; use built-in Tailscale across networks."))
-                        .font(.caption)
+                    Text(say("登录 SnowRemote 账号", "Sign in to SnowRemote"))
+                        .font(.title2.weight(.bold))
+                        .padding(.top, 16)
+                    Text(say("同一账号设备自动互信", "Devices on the same account trust each other automatically."))
+                        .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
-                        .padding(.top, 12)
-                }
+                        .padding(.top, 6)
 
-                if let err = model.accountError {
-                    Text(err)
-                        .font(.footnote)
-                        .foregroundStyle(.red)
-                        .padding(.top, 12)
-                }
-
-                NavigationLink {
-                    OwnNetworksView()
-                } label: {
-                    Text(say("使用自建网络（Headscale、WireGuard 等）", "Use self-hosted network (Headscale, WireGuard…)"))
-                        .font(.subheadline)
-                }
-                .padding(.top, 26)
-
-                HStack(spacing: 4) {
-                    Text("继续即表示同意")
-                    if let terms = URL(string: "https://snowremote.com/terms") {
-                        Link("服务条款", destination: terms)
+                    Group {
+                        if ways.isEmpty, model.accountProvidersState == .failed {
+                            Button("无法连接账号服务，点击重试") {
+                                Task { await model.retryAccountProviders() }
+                            }
+                            .font(.subheadline)
+                            .frame(minHeight: 76)
+                        } else if ways.isEmpty {
+                            ProgressView()
+                                .frame(minHeight: 76)
+                                .accessibilityLabel("正在加载登录方式")
+                        } else {
+                            VStack(spacing: 10) {
+                                ForEach(ways, id: \.0) { way in
+                                    let name = way.0 == .passkey ? say("通行密钥", "Passkey") : way.1
+                                    Button { go(way.0) } label: {
+                                        HStack(spacing: 12) {
+                                            Group {
+                                                if model.oauthBusy == way.0 { ProgressView() }
+                                                else { icon(way.0).scaleEffect(1.15) }
+                                            }
+                                            .frame(width: 24, height: 24)
+                                            Text(say("使用 \(name) 登录", "Sign in with \(name)"))
+                                                .font(.body.weight(.medium))
+                                                .multilineTextAlignment(.center)
+                                        }
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.horizontal, model.lastSignInWay == way.0.rawValue ? 58 : 0)
+                                        .overlay(alignment: .trailing) {
+                                            if model.lastSignInWay == way.0.rawValue {
+                                                Text(say("上次使用", "Last used"))
+                                                    .font(.caption.weight(.medium))
+                                                    .foregroundStyle(Color.accentColor)
+                                            }
+                                        }
+                                        .foregroundStyle(.primary)
+                                        .padding(.horizontal, 12)
+                                        .padding(.vertical, 10)
+                                        .frame(maxWidth: .infinity, minHeight: 52)
+                                        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14))
+                                        .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.bouncy)
+                                }
+                            }
+                            .disabled(model.accountBusy || model.oauthBusy != nil)
+                        }
                     }
-                    Text("和")
-                    if let privacy = URL(string: "https://snowremote.com/privacy") {
-                        Link("隐私政策", destination: privacy)
+                    .padding(.top, 24)
+
+                    if let err = model.accountError {
+                        Text(err)
+                            .font(.footnote)
+                            .foregroundStyle(.red)
+                            .padding(.top, 12)
                     }
+
+                    HStack(spacing: 4) {
+                        Text(say("继续即表示同意", "By continuing, you accept"))
+                        if let terms = URL(string: "https://snowremote.com/terms") {
+                            Link(say("服务条款", "Terms"), destination: terms)
+                        }
+                        Text(say("和", "and"))
+                        if let privacy = URL(string: "https://snowremote.com/privacy") {
+                            Link(say("隐私政策", "Privacy Policy"), destination: privacy)
+                        }
+                    }
+                    .font(.caption)
+                    .foregroundStyle(Color(.tertiaryLabel))
+                    .padding(.top, 24)
+                    .padding(.bottom, 16)
                 }
-                .font(.caption)
-                .foregroundStyle(Color(.tertiaryLabel))
-                .padding(.top, 36)
-                .padding(.bottom, 16)
+                .padding(.horizontal, 24)
+                .frame(maxWidth: 480)
+                .frame(maxWidth: .infinity, minHeight: geometry.size.height)
             }
-            .padding(.horizontal, 24)
-            .frame(maxWidth: 480)
-            .frame(maxWidth: .infinity)
         }
         .background(Color(.systemGroupedBackground))
     }

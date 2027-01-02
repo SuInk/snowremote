@@ -777,7 +777,7 @@ func (a *App) renderMacSignIn(c *ui.Context, close func()) {
 	email := a.emailForm()
 	switch {
 	case home:
-		title = tr("登录")
+		title = tr("登录 SnowRemote 账号")
 	case email:
 		title, note = a.emailTitle()
 	case a.acctSignupMode:
@@ -798,10 +798,21 @@ func (a *App) renderMacSignIn(c *ui.Context, close func()) {
 				a.emailSent, a.emailUnverified = "", false
 			}
 		}
-		ui.Text(c, title).FontSize(20).FontWeight(700).Grow(1).MinWidth(0)
+		if home {
+			ui.Column(c).FillWidth().Gap(12).Center().Children(func() {
+				ui.Image(c, appIcon()).Size(52, 52).Radius(12)
+				ui.Text(c, title).FontSize(20).FontWeight(700)
+				ui.Text(c, tr("同一账号设备自动互信")).FontSize(12.5).TextColor(t.TextMuted).TextAlign(ui.Center).FillWidth()
+			})
+		} else {
+			ui.Text(c, title).FontSize(20).FontWeight(700).Grow(1).MinWidth(0)
+		}
 		if close != nil {
 			b := ui.ButtonBase(c.Key("signin-close")).Size(26, 26).Radius(13).Center().Label(tr("取消")).Tooltip(tr("关闭")).FocusRing(false).
 				Background(t.Text.Alpha(0.07))
+			if home {
+				b.Absolute().Right(0).Top(0)
+			}
 			if b.Hovered() {
 				b.Background(t.Text.Alpha(0.13))
 			}
