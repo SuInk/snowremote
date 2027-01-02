@@ -89,6 +89,9 @@ type Session struct {
 	merge string
 	// renewedAt also covers an expiry refresh during AccessToken itself.
 	renewedAt time.Time
+	// A transient failure must not make every concurrent API call rotate again.
+	retryAfter time.Time
+	retryDelay time.Duration
 }
 
 func (s *Session) ctx() (context.Context, context.CancelFunc) {
@@ -119,6 +122,8 @@ func (s *Session) SignedIn() bool { return s.Current() != nil }
 
 func (s *Session) set(sv *Saved) {
 	s.cur = sv
+	s.retryAfter = time.Time{}
+	s.retryDelay = 0
 	if s.OnSaved == nil {
 		return
 	}
@@ -172,7 +177,7 @@ func (s *Session) renew(ctx context.Context) error {
 		}
 		return err
 	}
-	if res.RefreshToken == "" || res.AccessToken == "" || res.AccessExpiresAt <= 0 {
+	if res.RefreshToken == "" || res.AccessToken == "" || res.AccessExpiresAt <= time.Now().Unix() {
 		return account.ErrUnreachable
 	}
 	s.renewedAt = time.Now()
@@ -185,17 +190,50 @@ func (s *Session) renew(ctx context.Context) error {
 	return nil
 }
 
-// access is a working access token, refreshed when about to run out. Under mu.
+const (
+	fallbackLead = 10 * time.Minute
+	refreshRetry = 30 * time.Second
+)
+
+// RefreshIfDue is called by the main desktop window, including while idle.
+// Mobile foreground polling already calls Status every 30 seconds. The same
+// lock and deadline are used by foreground, polling and gateway requests.
+func (s *Session) RefreshIfDue(ctx context.Context) {
+	if !s.mu.TryLock() {
+		return
+	}
+	defer s.mu.Unlock()
+	if s.cur == nil || ctx.Err() != nil || time.Now().Before(s.retryAfter) {
+		return
+	}
+	_, _, _ = s.access(ctx)
+}
+
+// access returns an unexpired access token. An early refresh is best effort:
+// a temporary outage should not prevent calls using a still valid token.
 func (s *Session) access(ctx context.Context) (*account.Client, string, error) {
 	sv := s.cur
 	if sv == nil {
 		return nil, "", ErrNotSignedIn
 	}
 	cl := &account.Client{BaseURL: sv.ServiceURL}
-	if sv.AccessToken != "" && time.Until(time.Unix(sv.AccessExpiresAt, 0)) > time.Minute {
+	expiry := time.Unix(sv.AccessExpiresAt, 0)
+	now := time.Now()
+	if sv.AccessToken != "" && now.Before(expiry) && (now.Before(s.retryAfter) || now.Before(refreshAt(sv))) {
 		return cl, sv.AccessToken, nil
 	}
 	if err := s.renew(ctx); err != nil {
+		if s.cur != nil {
+			s.retryDelay = min(5*time.Minute, max(refreshRetry, 2*s.retryDelay))
+			delay := s.retryDelay
+			if time.Until(expiry) < 10*time.Minute {
+				delay = refreshRetry
+			}
+			s.retryAfter = time.Now().Add(delay)
+			if sv.AccessToken != "" && time.Now().Before(expiry) {
+				return cl, sv.AccessToken, nil
+			}
+		}
 		return nil, "", err
 	}
 	return cl, s.cur.AccessToken, nil
@@ -210,7 +248,7 @@ func (s *Session) AccessToken(ctx context.Context) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	_, tok, err := s.access(ctx)
-	if err != nil || tokenStatus(tok) == account.StatusActive || time.Since(s.renewedAt) < 30*time.Second {
+	if err != nil || tokenHints(tok).Status == account.StatusActive || time.Now().Before(s.retryAfter) || time.Since(s.renewedAt) < 30*time.Second {
 		return tok, err
 	}
 	s.renewedAt = time.Now()
@@ -220,22 +258,27 @@ func (s *Session) AccessToken(ctx context.Context) (string, error) {
 	return s.cur.AccessToken, nil
 }
 
-// tokenStatus reads the device status an access token was issued with, without checking it: only to
-// tell whether to ask for a fresh one.
-func tokenStatus(tok string) string {
-	parts := strings.Split(tok, ".")
-	if len(parts) != 3 {
-		return ""
+// Use half the issued lifetime even after restarting the app. Older or opaque
+// tokens without a usable issue time retain a fixed safety margin.
+func refreshAt(sv *Saved) time.Time {
+	c := tokenHints(sv.AccessToken)
+	if c.IssuedAt > 0 && c.IssuedAt < c.ExpiresAt && c.ExpiresAt == sv.AccessExpiresAt {
+		return time.Unix(c.IssuedAt+(c.ExpiresAt-c.IssuedAt)/2, 0)
 	}
-	raw, err := base64.RawURLEncoding.DecodeString(parts[1])
-	if err != nil {
-		return ""
-	}
+	return time.Unix(sv.AccessExpiresAt, 0).Add(-fallbackLead)
+}
+
+// Unverified claims are only scheduling hints, never used for authorization.
+func tokenHints(tok string) account.Claims {
 	var c account.Claims
-	if json.Unmarshal(raw, &c) != nil {
-		return ""
+	parts := strings.Split(tok, ".")
+	if len(parts) == 3 {
+		raw, err := base64.RawURLEncoding.DecodeString(parts[1])
+		if err == nil && json.Unmarshal(raw, &c) == nil {
+			return c
+		}
 	}
-	return c.Status
+	return account.Claims{}
 }
 
 // Register makes an account with a username and password, signs this device in and starts the
@@ -437,9 +480,8 @@ func (s *Session) status(ctx context.Context) (Status, error) {
 		access = s.cur.AccessToken
 	}
 	if err != nil {
-		if account.IsUnauthorized(err) {
-			s.signedOut()
-		}
+		// A rejected access token alone cannot invalidate a newly rotated
+		// refresh credential. Only the refresh endpoint can confirm revocation.
 		return Status{}, err
 	}
 	out := Status{AccountID: me.AccountID, DeviceID: me.DeviceID, DeviceStatus: me.DeviceStatus, ApprovalCode: me.ApprovalCode,
@@ -550,6 +592,9 @@ func (s *Session) Restore(sv Saved) error {
 	defer s.mu.Unlock()
 	// Use the new origin immediately and persist it on the next token rotation.
 	sv.ServiceURL = account.MigrateService(sv.ServiceURL)
+	s.retryAfter = time.Time{}
+	s.retryDelay = 0
+	s.renewedAt = time.Time{}
 	s.cur = &sv
 	return nil
 }
