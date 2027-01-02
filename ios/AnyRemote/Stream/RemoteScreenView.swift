@@ -978,7 +978,6 @@ private final class FastTick: NSObject {
 struct RemoteScreen: UIViewRepresentable {
     @ObservedObject var session: StreamSession
     var pointerPicture: PointerPicture?
-    @AppStorage(JoystickAction.key) private var joystickActionRaw = JoystickAction.dual.rawValue
 
     func makeUIView(context: Context) -> RemoteScreenUIView {
         let v = RemoteScreenUIView()
@@ -1012,7 +1011,7 @@ struct RemoteScreen: UIViewRepresentable {
         v.turned = session.turned
         let w = session.liveWindow.bounds
         if w.width > 0, w.height > 0 { v.windowPoints = CGSize(width: w.width, height: w.height) }
-        let action = JoystickAction(rawValue: joystickActionRaw) ?? .dual
+        let action = session.joystickAction
         let trackpad = session.pointer || (session.controlMode == .joystick && action.usesTrackpadScreen)
         let showCursor = session.pointer || (session.controlMode == .joystick && !session.gameCamera)
         v.pointer = trackpad

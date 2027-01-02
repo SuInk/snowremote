@@ -207,6 +207,34 @@ enum NetworkPanelEdge: String {
         case .none: .center
         }
     }
+
+    func inwardOffset(_ drag: CGSize, maxPull: CGFloat = 24) -> CGSize {
+        switch self {
+        case .left: CGSize(width: min(maxPull, max(0, drag.width)), height: 0)
+        case .right: CGSize(width: max(-maxPull, min(0, drag.width)), height: 0)
+        case .top: CGSize(width: 0, height: min(maxPull, max(0, drag.height)))
+        case .bottom: CGSize(width: 0, height: max(-maxPull, min(0, drag.height)))
+        case .none: .zero
+        }
+    }
+
+    func swipedIn(_ drag: CGSize) -> Bool {
+        let threshold: CGFloat = 18
+        switch self {
+        case .left: return drag.width >= threshold && abs(drag.width) >= abs(drag.height)
+        case .right: return drag.width <= -threshold && abs(drag.width) >= abs(drag.height)
+        case .top: return drag.height >= threshold && abs(drag.height) >= abs(drag.width)
+        case .bottom: return drag.height <= -threshold && abs(drag.height) >= abs(drag.width)
+        case .none: return false
+        }
+    }
+}
+
+func networkPanelOpacity(idle: Bool, dragging: Bool, docked: Bool, worst: NetworkStatus.Level) -> Double {
+    if dragging { return 1.0 }
+    if worst > .fine { return docked ? 1.0 : 0.85 }
+    if idle { return docked ? 0.45 : 0.38 }
+    return docked ? 1.0 : 0.82
 }
 
 /// Save a fraction of the available travel so rotation and split view keep the panel on screen.
@@ -246,39 +274,66 @@ struct NetworkStatusOverlay: View {
     @AppStorage("networkPanelEdge") private var edge = NetworkPanelEdge.none
     @State private var panel = CGSize.zero
     @GestureState private var drag = CGSize.zero
+    @GestureState private var handleDrag = CGSize.zero
     @State private var details = false
+    @State private var lastActive = Date()
+    @State private var idle = false
     private let tick = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
+
+    private func touch() {
+        lastActive = Date()
+        idle = false
+    }
 
     var body: some View {
         let status = NetworkStatus(model: model, session: session)
         let rows = pinned ? status.short : notice.told ? status.slow : []
+        let docked = pinned && edge != .none
+        let dragging = drag != .zero || handleDrag != .zero
+        let panelOpacity = networkPanelOpacity(idle: idle, dragging: dragging, docked: docked, worst: status.worst)
         GeometryReader { pane in
             let position = NetworkPanelPosition(pane: pane.size, panel: panel)
-            if pinned, edge != .none {
+            if docked {
                 let handle = NetworkPanelPosition(pane: pane.size, panel: edge.handleSize)
-                Button {
-                    edge = .none
-                } label: {
-                    Capsule()
-                        .fill(status.worst.handleColor)
-                        .frame(width: edge.vertical ? 2.5 : 24, height: edge.vertical ? 24 : 2.5)
-                        .padding(.horizontal, edge.vertical ? 3 : 5)
-                        .padding(.vertical, edge.vertical ? 5 : 3)
-                        .background(.black.opacity(0.16), in: RoundedRectangle(cornerRadius: 5))
-                        .frame(width: edge.handleSize.width, height: edge.handleSize.height, alignment: edge.alignment)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(say("展开网络状态浮窗", "Show network stats"))
-                .offset(handle.offset(x: x, y: y, drag: .zero))
+                let pull = edge.inwardOffset(handleDrag)
+                let base = handle.offset(x: x, y: y, drag: .zero)
+                Capsule()
+                    .fill(status.worst.handleColor)
+                    .frame(width: edge.vertical ? 2.5 : 24, height: edge.vertical ? 24 : 2.5)
+                    .padding(.horizontal, edge.vertical ? 3 : 5)
+                    .padding(.vertical, edge.vertical ? 5 : 3)
+                    .background(.black.opacity(0.16), in: RoundedRectangle(cornerRadius: 5))
+                    .frame(width: edge.handleSize.width, height: edge.handleSize.height, alignment: edge.alignment)
+                    .contentShape(Rectangle())
+                    .opacity(panelOpacity)
+                    .offset(x: base.width + pull.width, y: base.height + pull.height)
+                    .gesture(DragGesture(minimumDistance: 4, coordinateSpace: .global)
+                        .updating($handleDrag) { value, delta, _ in delta = value.translation }
+                        .onChanged { value in
+                            touch()
+                            if edge.swipedIn(value.translation) {
+                                edge = .none
+                                touch()
+                            }
+                        }
+                        .onEnded { value in
+                            if edge.swipedIn(value.translation) { edge = .none }
+                            touch()
+                        })
+                    .accessibilityLabel(say("从边缘向内滑出展开网络状态浮窗", "Swipe inward to show network stats"))
+                    .accessibilityAction {
+                        edge = .none
+                        touch()
+                    }
             } else if !rows.isEmpty {
                 NetworkStatusCorner(rows: rows)
                     .quarterTurned(session.pictureTurned)
                     .onGeometryChange(for: CGSize.self) { $0.size } action: { panel = $0 }
-                    .opacity(drag == .zero ? 0.82 : 1)
+                    .opacity(panelOpacity)
                     .contentShape(Rectangle())
                     .gesture(DragGesture(minimumDistance: 5, coordinateSpace: .global)
                         .updating($drag) { value, delta, _ in delta = value.translation }
+                        .onChanged { _ in touch() }
                         .onEnded { value in
                             let end = position.offset(x: x, y: y, drag: value.translation)
                             edge = pinned ? position.edge(end: end, drag: value.translation) : .none
@@ -291,8 +346,12 @@ struct NetworkStatusOverlay: View {
                             case .bottom: y = 1
                             case .none: break
                             }
+                            touch()
                         })
-                    .onTapGesture { details = true }
+                    .onTapGesture {
+                        touch()
+                        details = true
+                    }
                     .accessibilityAddTraits(.isButton)
                     .accessibilityHint(say("轻点查看网络状态，拖动可移位置", "Tap for details or drag to move"))
                     .offset(position.offset(x: x, y: y, drag: drag))
@@ -301,7 +360,13 @@ struct NetworkStatusOverlay: View {
         }
         .sheet(isPresented: $details) { NetworkStatusSheet(session: session) }
         .animation(.easeOut(duration: 0.2), value: rows.isEmpty)
-        .onReceive(tick) { notice.see(NetworkStatus(model: model, session: session).worst, at: $0) }
+        .animation(.easeInOut(duration: 0.45), value: panelOpacity)
+        .onChange(of: pinned) { _, _ in touch() }
+        .onChange(of: edge) { _, _ in touch() }
+        .onReceive(tick) { now in
+            notice.see(NetworkStatus(model: model, session: session).worst, at: now)
+            idle = !dragging && now.timeIntervalSince(lastActive) >= 4
+        }
     }
 }
 
@@ -319,7 +384,7 @@ struct NetworkStatusSheet: View {
                 Section {
                     Toggle(say("一直显示在画面上", "Always show on screen"), isOn: $pinned)
                 } footer: {
-                    Text(say("轻点浮窗查看详情。常显时，拖到边缘松手即可收起，轻点边缘的短条展开。关闭常显后，仅在网络变慢时短暂显示。", "Tap the panel for details. When always visible, drag it to an edge to hide it. Tap the strip to bring it back. Otherwise, stats appear briefly when the network slows down."))
+                    Text(say("轻点浮窗查看详情。常显时，拖到边缘松手即可收起，从边缘向内滑出展开，静置几秒后自动弱化显示。关闭常显后，仅在网络变慢时短暂显示。", "Tap the panel for details. When always visible, drag it to an edge to hide it, swipe inward from the strip to pull it back out, and it dims automatically when idle. Otherwise, stats appear briefly when the network slows down."))
                 }
                 ForEach(Array(NetworkStatus(model: model, session: session).groups.enumerated()), id: \.offset) { _, rows in
                     Section {

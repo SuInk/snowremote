@@ -273,11 +273,19 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
     var codecPref by remember(target.windowId) { mutableStateOf(StreamCodecPref.of(prefs.getString(StreamCodecPref.KEY, null))) }
     var fpsPref by remember(target.windowId) { mutableStateOf(StreamFpsPref.of(prefs.getInt(StreamFpsPref.KEY, 0))) }
     var titlePref by remember(target.windowId) { mutableStateOf(StreamTitlePref.of(prefs.getString(StreamTitlePref.KEY, null))) }
-    // 鼠标 / 触摸 / 摇杆: trackpad cursor, direct touch, or floating virtual joystick.
-    var controlMode by remember(target.windowId) { mutableStateOf(if (isDesktop) ControlMode.loadDesktop(prefs) else ControlMode.TOUCH) }
-    var joystickAction by remember { mutableStateOf(JoystickAction.load(prefs)) }
-    var leftStickKeys by remember { mutableStateOf(LeftStickKeys.load(prefs)) }
-    var joystickSpeed by remember { mutableStateOf(JoystickSpeed.load(prefs)) }
+    // 鼠标 / 触摸 / 摇杆: trackpad cursor, direct touch, or floating virtual joystick (per computer).
+    var controlMode by remember(hostId, target.windowId) {
+        mutableStateOf(if (isDesktop) ControlMode.of(own.controlMode) ?: ControlMode.loadDesktop(prefs) else ControlMode.TOUCH)
+    }
+    var joystickAction by remember(hostId) {
+        mutableStateOf(own.joystickAction?.let { JoystickAction.of(it) } ?: JoystickAction.load(prefs))
+    }
+    var leftStickKeys by remember(hostId) {
+        mutableStateOf(own.leftStickKeys?.let { LeftStickKeys.of(it) } ?: LeftStickKeys.load(prefs))
+    }
+    var joystickSpeed by remember(hostId) {
+        mutableStateOf(own.joystickSpeed?.let { JoystickSpeed.of(it) } ?: JoystickSpeed.load(prefs))
+    }
     val cursor = remember(target.windowId) { mutableStateOf(Offset(0.5f, 0.5f)) }
     // 快捷键, open above the bottom row.
     var barHeight by remember { mutableIntStateOf(0) }
@@ -303,30 +311,33 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
     var mainResized by remember(target.windowId) { mutableStateOf(false) }
     val mainInput = remember(target.windowId, model.connection.host.hostId) { InputSender(model, target.windowId) }
     val splitInput = remember(split?.windowId, second, model.connection.host.hostId) { split?.let { InputSender(model, it.windowId, second) } }
+    val splitHostId = second?.snapshot?.host?.hostId ?: hostId
     var splitControlMode by remember(split?.windowId, second) {
-        mutableStateOf(if (split != null && split!!.appId.isEmpty()) ControlMode.loadDesktop(prefs) else ControlMode.TOUCH)
+        val sp = model.prefsOf(splitHostId)
+        mutableStateOf(if (split != null && split!!.appId.isEmpty()) ControlMode.of(sp.controlMode) ?: ControlMode.loadDesktop(prefs) else ControlMode.TOUCH)
     }
     val splitCursor = remember(split?.windowId, second) { mutableStateOf(Offset(0.5f, 0.5f)) }
     val input = if (splitActive && splitInput != null) splitInput else mainInput
     val activeTarget = if (splitActive && split != null) split!! else target
+    val activeHostId = if (splitActive && second != null) second.snapshot.host.hostId else hostId
     val activeCursor = if (splitActive && split != null) splitCursor else cursor
     val activeControlMode = if (splitActive && split != null) splitControlMode else controlMode
     val pointer = activeControlMode == ControlMode.MOUSE
     fun setActiveControlMode(m: ControlMode) {
         if (splitActive && split != null) splitControlMode = m else controlMode = m
-        if (activeTarget.appId.isEmpty()) m.saveDesktop(prefs)
+        if (activeTarget.appId.isEmpty()) model.setPrefs(activeHostId, model.prefsOf(activeHostId).copy(controlMode = m.id))
     }
     fun setJoystickMode(a: JoystickAction) {
         joystickAction = a
-        a.save(prefs)
+        model.setPrefs(activeHostId, model.prefsOf(activeHostId).copy(joystickAction = a.id))
     }
     fun setLeftStickKeys(k: LeftStickKeys) {
         leftStickKeys = k
-        k.save(prefs)
+        model.setPrefs(activeHostId, model.prefsOf(activeHostId).copy(leftStickKeys = k.id))
     }
     fun setJoystickSpeed(sp: JoystickSpeed) {
         joystickSpeed = sp
-        sp.save(prefs)
+        model.setPrefs(activeHostId, model.prefsOf(activeHostId).copy(joystickSpeed = sp.id))
     }
     val activeWindow = activeTarget.windowId
     var skydive by remember(target.windowId) { mutableStateOf(false) }

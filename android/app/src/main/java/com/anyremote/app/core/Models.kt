@@ -282,6 +282,14 @@ data class ComputerPrefs(
     val sound: Boolean? = null,
     /// 剪贴板同步: text copied on it goes on the phone's clipboard.
     val clipboard: Boolean? = null,
+    /// 操作方式 on its whole desktop (ControlMode).
+    val controlMode: String? = null,
+    /// 摇杆布局 (JoystickAction).
+    val joystickAction: String? = null,
+    /// 左摇杆按键 (LeftStickKeys).
+    val leftStickKeys: String? = null,
+    /// 摇杆指针速度 (JoystickSpeed).
+    val joystickSpeed: String? = null,
 )
 
 /// Drops remembered computers that a newer entry replaced: the same computer name at the same

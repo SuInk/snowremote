@@ -41,6 +41,28 @@ class NetworkStatusTest {
         assertEquals(null, networkPanelEdge(IntOffset.Zero, Offset(100f, 100f), IntSize.Zero, 2f))
     }
 
+    @Test fun swipeInwardPullsOutEdgeStrip() {
+        assertEquals(true, NetworkPanelEdge.LEFT.swipedIn(Offset(36f, 0f), density = 2f))
+        assertEquals(false, NetworkPanelEdge.LEFT.swipedIn(Offset(34f, 0f), density = 2f))
+        assertEquals(false, NetworkPanelEdge.LEFT.swipedIn(Offset(-40f, 0f), density = 2f))
+        assertEquals(false, NetworkPanelEdge.LEFT.swipedIn(Offset(40f, 50f), density = 2f))
+        assertEquals(true, NetworkPanelEdge.RIGHT.swipedIn(Offset(-36f, 10f), density = 2f))
+        assertEquals(true, NetworkPanelEdge.TOP.swipedIn(Offset(10f, 36f), density = 2f))
+        assertEquals(true, NetworkPanelEdge.BOTTOM.swipedIn(Offset(0f, -36f), density = 2f))
+        assertEquals(IntOffset(20, 0), NetworkPanelEdge.LEFT.inwardOffset(Offset(20f, 30f), 24f))
+        assertEquals(IntOffset(0, 0), NetworkPanelEdge.LEFT.inwardOffset(Offset(-20f, 0f), 24f))
+        assertEquals(IntOffset(-24, 0), NetworkPanelEdge.RIGHT.inwardOffset(Offset(-80f, 0f), 24f))
+    }
+
+    @Test fun idleDimsPanelAndHandleUntilAlertOrDrag() {
+        assertEquals(0.38f, networkPanelAlpha(idle = true, dragging = false, docked = false, worst = NetworkStatus.Level.FINE))
+        assertEquals(0.45f, networkPanelAlpha(idle = true, dragging = false, docked = true, worst = NetworkStatus.Level.FINE))
+        assertEquals(0.82f, networkPanelAlpha(idle = false, dragging = false, docked = false, worst = NetworkStatus.Level.FINE))
+        assertEquals(1f, networkPanelAlpha(idle = true, dragging = true, docked = false, worst = NetworkStatus.Level.FINE))
+        assertEquals(0.85f, networkPanelAlpha(idle = true, dragging = false, docked = false, worst = NetworkStatus.Level.SLOW))
+        assertEquals(1f, networkPanelAlpha(idle = true, dragging = false, docked = true, worst = NetworkStatus.Level.BAD))
+    }
+
     @Test fun webRTCChannel() {
         val n = NetworkStatus(StreamStats(via = "webrtc", route = "direct"))
         assertEquals("UDP P2P 直连", n.short.first().value)

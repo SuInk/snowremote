@@ -2,6 +2,8 @@ package com.anyremote.app.stream
 
 import android.content.Context
 import com.anyremote.app.core.say
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -53,6 +55,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -217,6 +220,33 @@ internal enum class NetworkPanelEdge(val alignment: Alignment) {
     LEFT(Alignment.CenterStart), RIGHT(Alignment.CenterEnd), TOP(Alignment.TopCenter), BOTTOM(Alignment.BottomCenter);
 
     val vertical get() = this == LEFT || this == RIGHT
+
+    fun inwardOffset(drag: Offset, maxPull: Float): IntOffset {
+        val pull = when (this) {
+            LEFT -> drag.x.coerceIn(0f, maxPull)
+            RIGHT -> drag.x.coerceIn(-maxPull, 0f)
+            TOP -> drag.y.coerceIn(0f, maxPull)
+            BOTTOM -> drag.y.coerceIn(-maxPull, 0f)
+        }.roundToInt()
+        return if (vertical) IntOffset(pull, 0) else IntOffset(0, pull)
+    }
+
+    fun swipedIn(drag: Offset, density: Float): Boolean {
+        val threshold = 18 * density
+        return when (this) {
+            LEFT -> drag.x >= threshold && abs(drag.x) >= abs(drag.y)
+            RIGHT -> drag.x <= -threshold && abs(drag.x) >= abs(drag.y)
+            TOP -> drag.y >= threshold && abs(drag.y) >= abs(drag.x)
+            BOTTOM -> drag.y <= -threshold && abs(drag.y) >= abs(drag.x)
+        }
+    }
+}
+
+internal fun networkPanelAlpha(idle: Boolean, dragging: Boolean, docked: Boolean, worst: NetworkStatus.Level): Float = when {
+    dragging -> 1f
+    worst != NetworkStatus.Level.FINE -> if (docked) 1f else 0.85f
+    idle -> if (docked) 0.45f else 0.38f
+    else -> if (docked) 1f else 0.82f
 }
 
 // Require motion toward the edge so sliding along it doesn't tuck the panel away.
@@ -235,10 +265,57 @@ internal fun networkPanelEdge(end: IntOffset, drag: Offset, travel: IntSize, den
 }
 
 @Composable
-private fun NetworkPanelHandle(edge: NetworkPanelEdge, level: NetworkStatus.Level, modifier: Modifier, expand: () -> Unit) {
+private fun NetworkPanelHandle(
+    edge: NetworkPanelEdge,
+    level: NetworkStatus.Level,
+    modifier: Modifier,
+    onDragging: (Boolean) -> Unit,
+    expand: () -> Unit,
+) {
     val pad = if (edge.vertical) Modifier.padding(horizontal = 3.dp, vertical = 5.dp) else Modifier.padding(horizontal = 5.dp, vertical = 3.dp)
-    Box(modifier.clickable(role = Role.Button, onClick = expand)
-        .semantics { contentDescription = say("展开网络状态浮窗", "Show network stats") }, contentAlignment = edge.alignment) {
+    val maxPull = with(LocalDensity.current) { 24.dp.toPx() }
+    var drag by remember(edge) { mutableStateOf(Offset.Zero) }
+    var opened by remember(edge) { mutableStateOf(false) }
+    Box(
+        modifier
+            .offset { edge.inwardOffset(drag, maxPull) }
+            .pointerInput(edge) {
+                detectDragGestures(
+                    onDragStart = {
+                        drag = Offset.Zero
+                        opened = false
+                        onDragging(true)
+                    },
+                    onDragCancel = {
+                        drag = Offset.Zero
+                        opened = false
+                        onDragging(false)
+                    },
+                    onDragEnd = {
+                        if (!opened && edge.swipedIn(drag, density)) expand()
+                        drag = Offset.Zero
+                        opened = false
+                        onDragging(false)
+                    },
+                ) { change, delta ->
+                    change.consume()
+                    drag += delta
+                    if (!opened && edge.swipedIn(drag, density)) {
+                        opened = true
+                        onDragging(false)
+                        expand()
+                    }
+                }
+            }
+            .semantics {
+                contentDescription = say("从边缘向内滑出展开网络状态浮窗", "Swipe inward to show network stats")
+                onClick(label = say("展开网络状态浮窗", "Show network stats")) {
+                    expand()
+                    true
+                }
+            },
+        contentAlignment = edge.alignment,
+    ) {
         Box(Modifier.background(Color.Black.copy(alpha = 0.16f), RoundedCornerShape(5.dp)).then(pad)
             .then(if (edge.vertical) Modifier.size(2.5.dp, 24.dp) else Modifier.size(24.dp, 2.5.dp))
             .background(level.handleColor(), CircleShape))
@@ -266,6 +343,21 @@ fun NetworkStatusOverlay(status: NetworkStatus, pinned: Boolean, modifier: Modif
     }
     var panel by remember { mutableStateOf(IntSize.Zero) }
     val dock = edge.takeIf { pinned }
+    var dragging by remember { mutableStateOf(false) }
+    var activeTick by remember { mutableStateOf(0) }
+    var idle by remember { mutableStateOf(false) }
+    LaunchedEffect(activeTick, dragging, pinned, dock) {
+        idle = false
+        if (!dragging) {
+            delay(4000L)
+            idle = true
+        }
+    }
+    val overlayAlpha by animateFloatAsState(
+        targetValue = networkPanelAlpha(idle = idle, dragging = dragging, docked = dock != null, worst = status.worst),
+        animationSpec = tween(durationMillis = 450),
+        label = "networkPanelAlpha",
+    )
     if (dock == null && rows.isEmpty()) return
     BoxWithConstraints(modifier.fillMaxSize()) {
         val travel = IntSize((constraints.maxWidth - panel.width).coerceAtLeast(0), (constraints.maxHeight - panel.height).coerceAtLeast(0))
@@ -276,8 +368,17 @@ fun NetworkStatusOverlay(status: NetworkStatus, pinned: Boolean, modifier: Modif
                 IntSize((constraints.maxWidth - width.roundToPx()).coerceAtLeast(0),
                     (constraints.maxHeight - height.roundToPx()).coerceAtLeast(0))
             }
-            NetworkPanelHandle(dock, status.worst, Modifier.offset { networkPanelOffset(at, Offset.Zero, room) }.size(width, height)) {
+            NetworkPanelHandle(
+                dock,
+                status.worst,
+                Modifier.offset { networkPanelOffset(at, Offset.Zero, room) }.size(width, height).alpha(overlayAlpha),
+                onDragging = {
+                    dragging = it
+                    activeTick++
+                },
+            ) {
                 edge = null
+                activeTick++
                 prefs.edit().remove("networkPanelEdge").apply()
             }
         } else {
@@ -286,10 +387,18 @@ fun NetworkStatusOverlay(status: NetworkStatus, pinned: Boolean, modifier: Modif
             NetworkStatusCorner(rows, Modifier
                 .offset { networkPanelOffset(at, drag, travel) }
                 .onSizeChanged { panel = it }
-                .alpha(if (drag == Offset.Zero) 0.82f else 1f)
+                .alpha(overlayAlpha)
                 .pointerInput(pinned) {
                     detectDragGestures(
-                        onDragCancel = { drag = Offset.Zero },
+                        onDragStart = {
+                            dragging = true
+                            activeTick++
+                        },
+                        onDragCancel = {
+                            drag = Offset.Zero
+                            dragging = false
+                            activeTick++
+                        },
                         onDragEnd = {
                             val end = networkPanelOffset(at, drag, space)
                             edge = if (pinned) networkPanelEdge(end, drag, space, density) else null
@@ -307,13 +416,18 @@ fun NetworkStatusOverlay(status: NetworkStatus, pinned: Boolean, modifier: Modif
                             prefs.edit().putFloat("networkPanelX", at.x).putFloat("networkPanelY", at.y)
                                 .putString("networkPanelEdge", edge?.name).apply()
                             drag = Offset.Zero
+                            dragging = false
+                            activeTick++
                         },
                     ) { change, delta ->
                         change.consume()
                         drag += delta
                     }
                 }
-                .clickable(onClickLabel = say("查看网络状态", "View network stats"), onClick = onDetails))
+                .clickable(onClickLabel = say("查看网络状态", "View network stats")) {
+                    activeTick++
+                    onDetails()
+                })
         }
     }
 }
@@ -342,7 +456,7 @@ fun NetworkStatusSheet(status: NetworkStatus, pinned: Boolean, onPinned: (Boolea
             ) {
                 Column(Modifier.weight(1f)) {
                     Text(say("一直显示在画面上", "Always show on screen"))
-                    Text(say("轻点浮窗查看详情。常显时，拖到边缘松手即可收起，轻点边缘的短条展开。关闭常显后，仅在网络变慢时短暂显示。", "Tap the panel for details. When always visible, drag it to an edge to hide it. Tap the strip to bring it back. Otherwise, stats appear briefly when the network slows down."), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(say("轻点浮窗查看详情。常显时，拖到边缘松手即可收起，从边缘向内滑出展开，静置几秒后自动弱化显示。关闭常显后，仅在网络变慢时短暂显示。", "Tap the panel for details. When always visible, drag it to an edge to hide it, swipe inward from the strip to pull it back out, and it dims automatically when idle. Otherwise, stats appear briefly when the network slows down."), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Switch(pinned, onCheckedChange = null)
             }

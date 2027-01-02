@@ -897,6 +897,14 @@ struct ComputerPrefs: Codable, Equatable {
     var sound: Bool?
     /// 剪贴板同步: text copied on it goes on the phone's clipboard.
     var clipboard: Bool?
+    /// 操作方式 on its whole desktop (ControlMode).
+    var controlMode: String?
+    /// 摇杆布局 (JoystickAction).
+    var joystickAction: String?
+    /// 左摇杆按键 (LeftStickKeys).
+    var leftStickKeys: String?
+    /// 摇杆指针速度 (JoystickSpeed).
+    var joystickSpeed: String?
 }
 
 /// What this phone keeps for unlocking the connected computer (mobilecore.UnlockSettings).

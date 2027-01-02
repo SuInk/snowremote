@@ -1210,6 +1210,9 @@ struct StreamControls<Back: View>: ToolbarStyling {
                       turned: turned, floating: floating, useful: useful, key: active.key,
                       rightClick: { active.click(at: active.cursor, button: 1) },
                       doubleClick: { active.doubleClick(at: active.cursor) },
+                      joystickAction: $active.joystickAction,
+                      leftStickKeys: $active.leftStickKeys,
+                      joystickSpeed: $active.joystickSpeed,
                       back: { back }, appFace: { barFace(on: false) },
                       extraButton: button, extraRow: moreRow, extraPanel: { AnyView(nativePanel($0)) })
         .onChange(of: ObjectIdentifier(active)) { _, _ in
@@ -2078,6 +2081,9 @@ private struct StreamToolbar<Back: View, Face: View, ExtraButton: View, ExtraRow
     var remoteDesktop = false
     var enterPassword: (() -> Void)? = nil
     var extraKeys: [StreamKey] = []
+    var joystickAction: Binding<JoystickAction>? = nil
+    var leftStickKeys: Binding<LeftStickKeys>? = nil
+    var joystickSpeed: Binding<JoystickSpeed>? = nil
     @ViewBuilder let back: () -> Back
     @ViewBuilder let appFace: () -> Face
     @ViewBuilder let extraButton: (StreamBarItem) -> ExtraButton
@@ -2631,22 +2637,32 @@ private struct StreamToolbar<Back: View, Face: View, ExtraButton: View, ExtraRow
     // 鼠标 (whole desktop): a cursor moved like a trackpad, taps where the finger is, or a floating
     // virtual joystick; and the clicks a single tap can't give.
     private var mousePanel: some View {
-        let action = JoystickAction(rawValue: joystickActionRaw) ?? .dual
-        let leftKeys = LeftStickKeys(rawValue: leftKeysRaw) ?? .wasd
-        let speed = JoystickSpeed(rawValue: joystickSpeedRaw) ?? .normal
+        let actionBinding = joystickAction ?? Binding(
+            get: { JoystickAction(rawValue: joystickActionRaw) ?? .dual },
+            set: { joystickActionRaw = $0.rawValue }
+        )
+        let leftKeysBinding = leftStickKeys ?? Binding(
+            get: { LeftStickKeys(rawValue: leftKeysRaw) ?? .wasd },
+            set: { leftKeysRaw = $0.rawValue }
+        )
+        let speedBinding = joystickSpeed ?? Binding(
+            get: { JoystickSpeed(rawValue: joystickSpeedRaw) ?? .normal },
+            set: { joystickSpeedRaw = $0.rawValue }
+        )
+        let action = actionBinding.wrappedValue
         return VStack(spacing: 6) {
             segments(say("触控模式", "Touch mode"), ControlMode.allCases, $controlMode) { $0.title }
             if controlMode == .joystick {
                 segments(
                     say("摇杆布局", "Layout"),
                     JoystickAction.allCases,
-                    Binding(get: { action }, set: { joystickActionRaw = $0.rawValue })
+                    actionBinding
                 ) { $0.title }
                 if action == .dual {
                     segments(
                         say("左摇杆按键", "Left stick keys"),
                         LeftStickKeys.allCases,
-                        Binding(get: { leftKeys }, set: { leftKeysRaw = $0.rawValue })
+                        leftKeysBinding
                     ) { $0.title }
                     DualStickEditor(landscape: sidebarRoom != nil)
                         .id(sidebarRoom != nil)
@@ -2655,7 +2671,7 @@ private struct StreamToolbar<Back: View, Face: View, ExtraButton: View, ExtraRow
                     segments(
                         say("指针速度", "Pointer speed"),
                         JoystickSpeed.allCases,
-                        Binding(get: { speed }, set: { joystickSpeedRaw = $0.rawValue })
+                        speedBinding
                     ) { $0.title }
                 }
             }
@@ -3011,6 +3027,9 @@ private func sessionJoystick(_ s: StreamSession, visible: Bool) -> some View {
         JoystickOverlay(
             turned: turned,
             aspect: aspect,
+            action: s.joystickAction,
+            leftKeys: Binding(get: { s.leftStickKeys }, set: { s.leftStickKeys = $0 }),
+            speed: s.joystickSpeed,
             cursor: { s.cursor },
             onCursorMove: { p, dragging in
                 s.cursor = p
