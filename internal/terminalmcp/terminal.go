@@ -121,7 +121,7 @@ func (c config) connect(ctx context.Context, dst target, cb clientconn.Callbacks
 		for {
 			for _, h := range c.scanner.List() {
 				if h.Host.HostID == dst.hostID {
-					opts.Endpoint, opts.PreDialedConn, opts.PreDialedViaTailnet = clientconn.RaceEndpoints(ctx, append([]string{h.Endpoint}, h.Others...))
+					opts.Endpoint, opts.Prepared = clientconn.RaceTransport(ctx, append([]string{h.Endpoint}, h.Others...), clientconn.RaceOptions{ExpectedHostID: dst.hostID, Store: c.store})
 					return clientconn.Connect(opts)
 				}
 			}

@@ -110,6 +110,9 @@ func (a *App) setupGroup() {
 			}
 		})
 	}
+	if id := a.initialRelayAccount(); id != "" {
+		g.SetAccount(id)
+	}
 	if !a.viewer && !a.beside {
 		go g.Run(a.scanCtx)
 	}

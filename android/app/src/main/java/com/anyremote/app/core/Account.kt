@@ -153,6 +153,8 @@ class AccountModel(private val core: Core?, private val prefs: SharedPreferences
     /// Signed in on this phone (it may still be waiting to be let in).
     var sessionAccountId by mutableStateOf<String?>(null)
         private set
+    var sessionEnded by mutableStateOf(prefs.getBoolean("snowSessionEnded", false))
+        private set
     var signedIn by mutableStateOf(false)
         private set
 
@@ -227,7 +229,9 @@ class AccountModel(private val core: Core?, private val prefs: SharedPreferences
 
     /// The core sends the sign-in whenever it changes (a refresh token works once): keep the newest.
     fun onSession(payload: String) {
-        if (payload.isBlank() || payload == "null") {
+        sessionEnded = payload.isBlank() || payload == "null"
+        prefs.edit().putBoolean("snowSessionEnded", sessionEnded).apply()
+        if (sessionEnded) {
             SessionVault.clear(prefs)
             sessionAccountId = null
             prefs.edit().remove(KEY_USER).remove(KEY_STATUS).apply()

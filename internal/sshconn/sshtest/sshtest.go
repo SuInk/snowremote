@@ -164,6 +164,8 @@ func (s *Server) serve(c net.Conn, cfg *ssh.ServerConfig) {
 					}
 				case "exec":
 					_ = r.Reply(true, nil)
+					// Let the client finish sending stdin before closing the command channel.
+					_, _ = io.Copy(io.Discard, ch)
 					_, _ = io.WriteString(ch, s.Exec)
 					_, _ = ch.SendRequest("exit-status", false, []byte{0, 0, 0, 0})
 					_ = ch.Close()

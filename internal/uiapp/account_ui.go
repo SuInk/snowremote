@@ -7,6 +7,7 @@ import (
 	"log"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -39,6 +40,7 @@ const (
 type accountState struct {
 	acct      *accountsession.Session
 	acctVault sessionVault
+	acctEnded atomic.Bool
 
 	acctUserDraft     string
 	acctPassDraft     string
@@ -86,12 +88,19 @@ func accountPlatform() string {
 
 // setupAccount makes the sign-in and takes back the one kept from the last launch.
 func (a *App) setupAccount() {
+	// A viewer shares the main window's identity, but must never rotate its
+	// single-use refresh token or overwrite the session saved by the main window.
+	if a.viewer || a.beside {
+		a.acct = &accountsession.Session{Store: a.authStore}
+		return
+	}
 	a.acctVault = newSessionVault(a.configDir)
 	a.acct = &accountsession.Session{
 		Store:      a.authStore,
 		DeviceName: accountDeviceName(a.authStore.Identity().DeviceName),
 		Platform:   accountPlatform(),
 		OnSaved: func(sv *accountsession.Saved) {
+			a.acctEnded.Store(sv == nil)
 			if sv == nil {
 				a.acctVault.Save("")
 				return
@@ -117,7 +126,6 @@ func (a *App) setupAccount() {
 	if !a.signedIn() && tailnetAutoStart && a.settings.SignInProviders == nil {
 		a.loadProviders() // warm sign-in ways in the background so opening 登录 shows buttons at once
 	}
-	go a.keepAccountFresh()
 }
 
 // keepAccountFresh re-reads the account now and then, so a device removed elsewhere stops being let in
@@ -153,10 +161,16 @@ func (a *App) accountActive() bool {
 
 // pushChainToHost hands the chain this device holds to its embedded host (or takes it away).
 func (a *App) pushChainToHost() {
-	if a.localHost == nil {
+	if a.authStore == nil {
 		return
 	}
 	acct, recs := a.authStore.AccountChain()
+	if a.group != nil {
+		a.group.SetAccount(acct)
+	}
+	if a.localHost == nil {
+		return
+	}
 	if acct == "" {
 		a.localHost.LoseAccountChain() // leaving the account here is OnLeft's
 		a.acctHostErr = ""
@@ -861,3 +875,23 @@ func (a *App) renderMacSignIn(c *ui.Context, close func()) {
 }
 
 // macLink is a small accent-colored text link, the Mac way to offer a side path.
+
+// initialRelayAccount lets a viewer use the saved, verified account route
+// without restoring a second copy of the session. SetAccount checks the chain.
+func (a *App) initialRelayAccount() string {
+	if a.viewer || a.beside {
+		var sv struct {
+			AccountID string `json:"account_id"`
+			DeviceID  string `json:"device_id"`
+		}
+		raw := newSessionVault(a.configDir).Load()
+		if json.Unmarshal([]byte(raw), &sv) == nil && sv.DeviceID == a.authStore.Identity().DeviceID {
+			return sv.AccountID
+		}
+	} else if a.acct != nil {
+		if sv := a.acct.Current(); sv != nil && sv.DeviceID == a.authStore.Identity().DeviceID {
+			return sv.AccountID
+		}
+	}
+	return ""
+}

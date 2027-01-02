@@ -444,6 +444,7 @@ final class AppModel: ObservableObject {
     @Published private(set) var sshHosts: [SSHHost] = []
     /// Signed in on this phone (it may still be waiting for another device to let it in).
     @Published private(set) var signedIn = false
+    @AppStorage("snowSessionEnded") var snowSessionEnded = false
     @Published private(set) var sessionAccountID: String?
 
     let core: MobilecoreCore?
@@ -2568,6 +2569,7 @@ final class AppModel: ObservableObject {
     /// The core hands over the sign-in whenever it changes (a refresh token works once): keep the newest.
     fileprivate func accountSessionChanged(_ data: Data) {
         guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            snowSessionEnded = true
             Keychain.set("accountSession", nil)
             sessionAccountID = nil
             signedIn = false
@@ -2575,6 +2577,7 @@ final class AppModel: ObservableObject {
             approvals = []
             return
         }
+        snowSessionEnded = false
         Keychain.set("accountSession", String(decoding: data, as: UTF8.self))
         sessionAccountID = obj["account_id"] as? String
         if let u = obj["username"] as? String, !u.isEmpty { accountUser = u }

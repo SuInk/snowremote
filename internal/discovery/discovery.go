@@ -718,7 +718,8 @@ func (s *Scanner) SetGroup(state devicegroup.State) {
 	}
 	hasLAN := false
 	s.groupDevices = append(s.groupDevices[:0], state.Devices...)
-	for _, d := range state.Devices {
+	s.groupDevices = append(s.groupDevices, state.Relays...)
+	for _, d := range s.groupDevices {
 		if d.Self || !d.Host || !d.Online {
 			continue
 		}

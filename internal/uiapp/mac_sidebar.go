@@ -540,8 +540,13 @@ func (a *App) renderSidebarFoot(c *ui.Context) {
 	switch {
 	case a.signedIn():
 		name = firstNonEmpty(a.accountName(), a.settings.AccountUser, "SnowRemote")
+	case a.acctEnded.Load():
+		name = tr("SnowRemote 已退出")
 	case running:
-		name = firstNonEmpty(a.tailnetName(), "Tailscale")
+		name = "Tailscale"
+		if login := a.tailnetName(); login != "" {
+			name += " · " + login
+		}
 	}
 	sub, dot := a.localMacFootStatus(c)
 	selfSelected := a.page == navDevices && a.mode != modeWindowStream && !a.showingAllDevices() && a.chosenDevice().kind == devSelf
@@ -605,8 +610,12 @@ func (a *App) buildAccountMenu(c *ui.Context, m *ui.Menu) {
 			})
 		})
 	}
-	if !a.signedIn() && !a.tailnetSignedIn() {
-		if item(m.Item(tr("登录…")), tr("登录…"), "person.crop.circle", svgUser).Chosen() {
+	if !a.signedIn() {
+		label := tr("登录…")
+		if a.tailnetSignedIn() {
+			label = tr("登录 SnowRemote")
+		}
+		if item(m.Item(label), label, "person.crop.circle", svgUser).Chosen() {
 			a.openSignIn()
 		}
 		m.Separator()

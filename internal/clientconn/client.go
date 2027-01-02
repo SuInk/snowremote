@@ -368,10 +368,17 @@ func connect(opts ConnectOptions, tail []devicechain.Record, pre *Prepared) (*Cl
 	}
 
 	_ = ws.SetReadDeadline(time.Now().Add(clientHandshakeTimeout))
-	sec, err := securechan.Client(ws, opts.Store, strings.TrimSpace(opts.ExpectedHostID), clientWriteTimeout)
-	if err != nil {
+	sec := pre.sec
+	if sec == nil {
+		var err error
+		sec, err = securechan.Client(ws, opts.Store, strings.TrimSpace(opts.ExpectedHostID), clientWriteTimeout)
+		if err != nil {
+			_ = ws.Close()
+			return nil, protocol.StateSnapshot{}, err
+		}
+	} else if pre.store != opts.Store || sec.PeerID != opts.ExpectedHostID || !opts.Store.HostKeyMatches(sec.PeerID, sec.PeerKey) {
 		_ = ws.Close()
-		return nil, protocol.StateSnapshot{}, err
+		return nil, protocol.StateSnapshot{}, securechan.ErrHostIDMismatch
 	}
 	chainSeq, chainHead := opts.Store.AccountChainHead()
 	intent := protocol.ConnectAuto

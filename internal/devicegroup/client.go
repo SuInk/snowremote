@@ -20,6 +20,8 @@ import (
 )
 
 type State struct {
+	// Account routes are for discovery only. Never cache them as group grants.
+	Relays  []Device `json:"-"`
 	Phase   string   `json:"phase,omitempty"`
 	Devices []Device `json:"devices"`
 	Message string   `json:"message,omitempty"`
@@ -28,6 +30,7 @@ type State struct {
 	Connected bool `json:"connected"`
 }
 type Client struct {
+	account       string
 	mu            sync.Mutex
 	state         State
 	store         *auth.Store
@@ -84,11 +87,50 @@ func (c *Client) State() State {
 	defer c.mu.Unlock()
 	s := c.state
 	s.Devices = slices.Clone(s.Devices)
+	s.Relays = slices.Clone(s.Relays)
 	return s
 }
 
-// WithRelay includes any advertised LAN candidates and the group relay route for a known online
-// host, even when the caller only remembered an older address. Direct LAN addresses race first.
+// SetAccount changes relay presence independently of the persistent device group.
+func (c *Client) SetAccount(id string) {
+	if !c.store.RelayAccount(id, "") {
+		id = ""
+	}
+	c.mu.Lock()
+	if c.account == id {
+		n := len(c.state.Relays)
+		c.state.Relays = slices.DeleteFunc(c.state.Relays, func(d Device) bool { return !c.store.IsChainPeer(d.ID, d.Key) })
+		changed := len(c.state.Relays) != n
+		c.mu.Unlock()
+		if changed {
+			c.changed(nil)
+		}
+		return
+	}
+	c.account = id
+	changed := len(c.state.Relays) > 0
+	c.state.Relays = nil
+	if c.state.Connected {
+		c.queue(packet{Op: "account", Value: id})
+	}
+	select {
+	case c.wake <- struct{}{}:
+	default:
+	}
+	c.mu.Unlock()
+	if changed {
+		c.changed(nil)
+	}
+}
+
+func (c *Client) accountID() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.account
+}
+
+// WithRelay adds routes for signed account peers and group hosts. A disconnected watch
+// clears all Online flags, so let the relay check presence during recovery.
 func (c *Client) WithRelay(routes []string, hostID string) []string {
 	if hostID == "" {
 		return routes
@@ -96,7 +138,7 @@ func (c *Client) WithRelay(routes []string, hostID string) []string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for _, d := range c.state.Devices {
-		if d.ID == hostID && !d.Self && d.Online && d.Host {
+		if d.ID == hostID && !d.Self && d.Host && (d.Online || !c.state.Connected) {
 			out := slices.Clone(routes)
 			for _, ep := range CleanLANAddrs(d.LANAddrs) {
 				if !slices.Contains(out, ep) {
@@ -108,6 +150,9 @@ func (c *Client) WithRelay(routes []string, hostID string) []string {
 			}
 			return out
 		}
+	}
+	if c.store.RelayAccount(c.account, hostID) && !slices.ContainsFunc(routes, func(ep string) bool { return Target(ep) == hostID }) {
+		return append(slices.Clone(routes), Endpoint(hostID))
 	}
 	return routes
 }
@@ -326,7 +371,7 @@ func (c *Client) Run(ctx context.Context) {
 	delay := time.Second
 	for ctx.Err() == nil {
 		state := c.State()
-		if !state.Restoring && len(state.Devices) == 0 && len(c.send) == 0 {
+		if !state.Restoring && len(state.Devices) == 0 && len(c.send) == 0 && c.accountID() == "" {
 			select {
 			case <-ctx.Done():
 				return
@@ -340,7 +385,7 @@ func (c *Client) Run(ctx context.Context) {
 		ws, err := connect(ctx, c.store, d, "watch", "")
 		if err == nil && state.Restoring {
 			err = c.resumeLegacy(ctx, ws)
-			if err != nil || len(c.State().Devices) == 0 {
+			if err != nil || (len(c.State().Devices) == 0 && c.accountID() == "") {
 				ws.Close()
 				if err == nil {
 					continue // No legacy devices to watch.
@@ -384,7 +429,7 @@ func (c *Client) resumeLegacy(ctx context.Context, ws *websocket.Conn) error {
 	if first.Op != "list" || !c.validList(first.Devices) {
 		return errors.New("invalid initial device list")
 	}
-	if len(first.Devices) != 0 {
+	if len(first.Devices) != 0 || c.accountID() != "" {
 		c.receive(ctx, first)
 		return nil
 	}
@@ -403,6 +448,8 @@ func (c *Client) watch(ctx context.Context, ws *websocket.Conn) {
 	defer ws.Close()
 	stop := context.AfterFunc(ctx, func() { ws.Close() })
 	defer stop()
+	refresh := time.NewTicker(30 * time.Second)
+	defer refresh.Stop()
 	tick := time.NewTicker(10 * time.Second)
 	defer tick.Stop()
 	in := make(chan packet)
@@ -429,6 +476,15 @@ func (c *Client) watch(ctx context.Context, ws *websocket.Conn) {
 		case <-ctx.Done():
 			return
 		case out = <-c.send:
+			if out.Op == "account" {
+				out.Value = c.accountID()
+			}
+		case <-refresh.C:
+			id := c.accountID()
+			if id == "" {
+				continue
+			}
+			out = packet{Op: "account", Value: id}
 		case <-tick.C:
 			c.mu.Lock()
 			if c.self.Host {
@@ -460,6 +516,15 @@ func (c *Client) receive(ctx context.Context, p packet) {
 	var removed []string
 	s := &c.state
 	switch p.Op {
+	case "account":
+		s.Relays = nil
+		for _, d := range p.Devices {
+			if d.valid() && d.Host && d.Online && !d.Self && c.store.RelayAccount(c.account, d.ID) && c.store.IsChainPeer(d.ID, d.Key) {
+				d.LANAddrs = nil
+				d.Legacy = ""
+				s.Relays = append(s.Relays, d)
+			}
+		}
 	case "dial":
 		d := c.self
 		c.mu.Unlock()
@@ -511,6 +576,9 @@ func (c *Client) receive(ctx context.Context, p packet) {
 				s.Phase, s.Message = "", ""
 			}
 			c.announceHost()
+			if c.account != "" {
+				c.queue(packet{Op: "account", Value: c.account})
+			}
 		}
 		s.Restoring = false
 		s.Connected = true
