@@ -210,10 +210,12 @@ struct StreamView: View {
                 splitActive = false
                 typing = true
                 typingBump &+= 1
+                session.textFocusTick &+= 1
             } else if splitComputer == nil, w == split?.target.window.windowID {
                 splitActive = true
                 typing = true
                 typingBump &+= 1
+                split?.textFocusTick &+= 1
             }
         }
         .onChange(of: model.connection.phase) { old, new in
@@ -2933,7 +2935,12 @@ private struct ComputerPane: View {
         .clipped()
         .overlay { Rectangle().strokeBorder(active ? Color.accentColor : .clear, lineWidth: 2).allowsHitTesting(false) }
         .simultaneousGesture(TapGesture().onEnded { if live { active = true } })
-        .onChange(of: peer.textBoxClicked.count) { _, _ in if active && live { typing = true } }
+        .onChange(of: peer.textBoxClicked.count) { _, _ in
+            if active && live {
+                typing = true
+                session.textFocusTick &+= 1
+            }
+        }
         .onChange(of: locked) { was, now in if was && !now { session.resume() } }
     }
 }

@@ -2044,9 +2044,14 @@ private fun ColumnScope.StreamPane(
         }
     }
 
+    // The keyboard, whatever is typed into, takes some of the space until it has slid all the way out.
+    val ime = WindowInsets.ime
+    val imeUp by remember(ime, density) { derivedStateOf { ime.getBottom(density) > 0 } }
+    val keyboardSpace = (typing || imeUp) && viewport.width > 0 && viewport.height > 0
+
     // Set when the picture is wider than the screen and slides sideways (WideFill). By the screen's
     // size without the keyboard: that coming up leaves text as large as it was.
-    val wideFill = if (mode != PortraitMode.REFLOW) null else (if (typing) viewport else boxSize).let {
+    val wideFill = if (mode != PortraitMode.REFLOW) null else (if (keyboardSpace) viewport else boxSize).let {
         WideFill.scale(shownSize.width.toFloat(), shownSize.height.toFloat(), it.width.toFloat(), it.height.toFloat(), window = !isDesktop)
     }
 
@@ -2058,13 +2063,20 @@ private fun ColumnScope.StreamPane(
         val bw = boxSize.width.toFloat()
         val bh = boxSize.height.toFloat()
         val fit = minOf(bw / vw, bh / vh)
+        val ref = if (keyboardSpace && !turned) viewport else boxSize
+        val rw = ref.width.toFloat()
+        val rh = ref.height.toFloat()
         val k = when {
             small -> fit
             // Turned with the keyboard up, there is only a strip of it: filled.
             turned && typing -> maxOf(bw / vw, bh / vh)
             mode == PortraitMode.FIT_WIDTH -> if (turned) fit else bw / vw
-            // Shaped like the screen: fill it. Still another shape (a minimum width): show all.
-            else -> wideFill ?: if (abs((vw.toFloat() / vh) / (bw / bh) - 1f) < 0.06f) maxOf(bw / vw, bh / vh) else fit
+            // Shaped like the screen: fill it. While the keyboard is up, keep full width above it.
+            else -> wideFill ?: when {
+                abs((vw.toFloat() / vh) / (rw / rh) - 1f) < 0.06f -> maxOf(rw / vw, rh / vh)
+                typing -> maxOf(fit, bw / vw)
+                else -> fit
+            }
         }
         IntSize((vw * k).toInt(), (vh * k).toInt())
     }
@@ -2100,6 +2112,94 @@ private fun ColumnScope.StreamPane(
         if (q.adaptive) update()
     }
 
+    var keyboardAnchor by remember(target.windowId) { mutableStateOf<KeyboardAnchor?>(null) }
+    var restingMinY by remember(target.windowId) { mutableFloatStateOf(0f) }
+    var restingOffset by remember(target.windowId) { mutableStateOf(Offset.Zero) }
+    fun anchoredOffset(anchor: KeyboardAnchor, box: IntSize, m: IntSize, s: Float, cur: Offset): Offset {
+        if (box.width <= 0 || box.height <= 0 || m.width <= 0 || m.height <= 0) return cur
+        val pw = m.width * s
+        val ph = m.height * s
+        val bw = box.width.toFloat()
+        val bh = box.height.toFloat()
+        val y = if (anchor.useAnchor && ph > bh) {
+            val wantMinY = ScreenDrag.keyboardStart(anchor.beforeMinY, ph, 0f, bh, anchor.tap, density.density)
+            wantMinY - (bh / 2f - ph / 2f)
+        } else {
+            cur.y
+        }
+        return Offset(ScreenDrag.held(cur.x, pw, bw), ScreenDrag.held(y, ph, bh))
+    }
+
+    LaunchedEffect(mode, turned) {
+        keyboardAnchor = null
+        input.lastLeftClickY = null
+    }
+
+    var wasTyping by remember(target.windowId) { mutableStateOf(typing) }
+    LaunchedEffect(typing) {
+        if (typing && !wasTyping) {
+            val tap = input.lastLeftClickY
+            val anchor = KeyboardAnchor(
+                beforeMinY = if (scale <= 1.01f) 0f else restingMinY,
+                tap = tap,
+                useAnchor = tap != null || scale <= 1.01f,
+                beforeOffset = restingOffset,
+            )
+            keyboardAnchor = anchor
+            offset = anchoredOffset(anchor, boxSize, measured, scale, offset)
+        } else if (!typing && wasTyping) {
+            val anchor = keyboardAnchor
+            keyboardAnchor = null
+            input.lastLeftClickY = null
+            when {
+                mode == PortraitMode.FIT_WIDTH -> if (anchor != null) offset = anchor.beforeOffset
+                wideFill != null -> offset = Offset(ScreenDrag.held(offset.x, measured.width * scale, boxSize.width.toFloat()), 0f)
+                else -> {
+                    scale = 1f
+                    offset = Offset.Zero
+                }
+            }
+        }
+        wasTyping = typing
+    }
+
+    LaunchedEffect(boxSize, measured, scale, imeUp, offset) {
+        if (typing) {
+            keyboardAnchor?.let {
+                val next = anchoredOffset(it, boxSize, measured, scale, offset)
+                if (next != offset) offset = next
+            }
+        } else if (!imeUp && boxSize.width > 0 && measured.width > 0) {
+            val clamped = clamp(offset, scale)
+            if (clamped != offset) offset = clamped
+            val ph = measured.height * scale
+            val bh = boxSize.height.toFloat()
+            restingMinY = bh / 2f - ph / 2f + clamped.y
+            restingOffset = clamped
+        }
+    }
+
+    val focusTick = if (peer != null) peer.focusClicks else model.streamEvents.textBoxClicked.let { (w, n) -> if (w == target.windowId) n else 0 }
+    var lastFocus by remember(target.windowId) { mutableIntStateOf(focusTick) }
+    LaunchedEffect(focusTick) {
+        if (focusTick == lastFocus) return@LaunchedEffect
+        lastFocus = focusTick
+        val tap = input.lastLeftClickY ?: return@LaunchedEffect
+        if (!typing) return@LaunchedEffect
+        val ph = measured.height * scale
+        val bh = boxSize.height.toFloat()
+        val curMinY = bh / 2f - ph / 2f + offset.y
+        val saved = keyboardAnchor?.beforeOffset ?: offset
+        val anchor = KeyboardAnchor(
+            beforeMinY = if (ph <= bh + 1f) 0f else curMinY,
+            tap = tap,
+            useAnchor = true,
+            beforeOffset = saved,
+        )
+        keyboardAnchor = anchor
+        offset = anchoredOffset(anchor, boxSize, measured, scale, offset)
+    }
+
     // A new mode or picture shape: start from the whole, columns from the left edge. The same shape
     // in more or fewer pixels (a pixel off, rounded) stays zoomed where it is.
     var placed by remember(target.windowId) { mutableStateOf<Pair<PortraitMode, IntSize>?>(null) }
@@ -2109,7 +2209,8 @@ private fun ColumnScope.StreamPane(
         placed = mode to measured
         if (was != null && was.first == mode && abs(was.second.width - measured.width) <= 3 && abs(was.second.height - measured.height) <= 3) return@LaunchedEffect
         scale = 1f
-        offset = if (wideFill != null) clamp(Offset(Float.MAX_VALUE, 0f), 1f) else Offset.Zero
+        val initial = if (wideFill != null) clamp(Offset(Float.MAX_VALUE, 0f), 1f) else Offset.Zero
+        offset = keyboardAnchor?.takeIf { typing }?.let { anchoredOffset(it, boxSize, measured, 1f, initial) } ?: initial
     }
 
     fun unbounded(p: Offset): Offset? {
@@ -2135,17 +2236,21 @@ private fun ColumnScope.StreamPane(
         boxSize.height / 2f + offset.y + (c.y - 0.5f) * base.height * scale,
     )
 
-    // 鼠标: the cursor moved to c. Zoomed in, the picture follows it to the screen's edges.
+    // 鼠标: the cursor moved to c. Zoomed in or overflowing above the keyboard, the picture follows it to the edges.
     fun moveCursor(c: Offset, dragging: Boolean) {
         val state = cursor ?: return
         state.value = c
         if (dragging) input.mouseDrag(c) else input.mouseMove(c)
-        if (boxSize.width == 0 || (scale <= 1.01f && minScale == 1f)) return
+        val overflows = base.width * scale > boxSize.width + 1 || base.height * scale > boxSize.height + 1
+        if (boxSize.width == 0 || (!overflows && scale <= 1.01f && minScale == 1f)) return
         val p = screenPoint(c)
         val m = with(density) { 36.dp.toPx() }
         val dx = ScreenDrag.follow(p.x, 0f, boxSize.width.toFloat(), m)
         val dy = ScreenDrag.follow(p.y, 0f, boxSize.height.toFloat(), m)
-        if (dx != 0f || dy != 0f) offset = clamp(offset + Offset(dx, dy), scale)
+        if (dx != 0f || dy != 0f) {
+            keyboardAnchor = null
+            offset = clamp(offset + Offset(dx, dy), scale)
+        }
     }
 
     // A finger's move of d pixels, as on a trackpad, at speed dp a second.
@@ -2178,6 +2283,7 @@ private fun ColumnScope.StreamPane(
     // screen (ScreenDrag); two pinch to reposition or zoom, slide together to scroll, and
     // tapped, right-click.
     fun transform(two: TwoTouches) {
+        keyboardAnchor = null
         val next = PictureTransform(scale, offset).change(
             boxSize, androidx.compose.ui.geometry.Size(base.width.toFloat(), base.height.toFloat()),
             two.focus, two.pan, two.zoom, minScale,
@@ -2277,16 +2383,35 @@ private fun ColumnScope.StreamPane(
                     val total = ch.position - from
                     if (drag == null && total.getDistance() > touchSlop) {
                         fingers = null // no tap of two fingers any more
-                        drag = ScreenDrag.decide(
-                            total.x, total.y,
-                            wide = base.width * scale > boxSize.width + 1, zoomed = scale > 1.01f,
-                        )
+                        val ph = base.height * scale
+                        val bh = boxSize.height.toFloat()
+                        val minY = bh / 2f - ph / 2f + offset.y
+                        drag = if (ScreenDrag.edgePull(
+                                at = from.y, lo = 0f, hi = bh,
+                                along = total.x, across = total.y,
+                                startHidden = minY < -1f, endHidden = minY + ph > bh + 1f,
+                                unit = density.density,
+                            )
+                        ) {
+                            ScreenDrag.PULL_PICTURE
+                        } else {
+                            ScreenDrag.decide(
+                                total.x, total.y,
+                                wide = base.width * scale > boxSize.width + 1, zoomed = scale > 1.01f,
+                            )
+                        }
                     }
                     val d = ch.positionChange()
                     when (drag) {
                         null -> {}
                         ScreenDrag.MOVE_PICTURE -> {
+                            keyboardAnchor = null
                             offset = clamp(offset + Offset(d.x, 0f), scale)
+                            ch.consume()
+                        }
+                        ScreenDrag.PULL_PICTURE -> {
+                            keyboardAnchor = null
+                            offset = clamp(offset + Offset(0f, d.y), scale)
                             ch.consume()
                         }
                         ScreenDrag.SCROLL, ScreenDrag.SCROLL_UP_DOWN -> {
@@ -2429,9 +2554,6 @@ private fun ColumnScope.StreamPane(
     LaunchedEffect(pip?.held) {
         if (pip?.held == false && !typing && !lockShown && boxSize.width > 0 && viewport.width > 0) fitTo(boxSize) // turned meanwhile
     }
-    // The keyboard, whatever is typed into, takes some of the space until it has slid all the way out.
-    val ime = WindowInsets.ime
-    val imeUp by remember(ime, density) { derivedStateOf { ime.getBottom(density) > 0 } }
     LaunchedEffect(imeUp) {
         if (!imeUp && !typing && !lockShown && boxSize.width > 0 && viewport.width > 0) fitTo(boxSize)
     }
@@ -2782,12 +2904,20 @@ internal class TwoTouches(pressed: List<PointerInputChange>, private val density
     fun along(pan: Offset) = Offset(if (rule.sideways) pan.x else 0f, if (rule.upDown) pan.y else 0f)
 }
 
+private data class KeyboardAnchor(
+    val beforeMinY: Float,
+    val tap: Float?,
+    val useAnchor: Boolean,
+    val beforeOffset: Offset,
+)
+
 private class InputSender(private val model: AppModel, private val windowId: Long, private val peer: SplitComputer? = null) {
     private val hostId = peer?.snapshot?.host?.hostId ?: model.connection.host.hostId
     private val arranging get() = peer?.arranging ?: model.arranging
     private var lastClick = 0L
     private var lastPoint = Offset.Zero
     private var clicks = 0
+    var lastLeftClickY: Float? = null
 
     private fun send(ev: JsonObject) {
         // The computer is putting windows in place: what is under a finger isn't what shows yet.
@@ -2853,6 +2983,7 @@ private class InputSender(private val model: AppModel, private val windowId: Lon
         val p = if (clicks > 1) lastPoint else finger
         lastClick = now
         lastPoint = p
+        if (button == 0) lastLeftClickY = p.y.coerceIn(0f, 1f)
         for (kind in listOf("mouse_down", "mouse_up")) {
             send(buildJsonObject {
                 put("kind", kind); put("rx", p.x); put("ry", p.y); put("button", button); put("click_count", clicks)
@@ -2873,6 +3004,7 @@ private class InputSender(private val model: AppModel, private val windowId: Lon
     }
 
     fun mouseUp(p: Offset) {
+        lastLeftClickY = p.y.coerceIn(0f, 1f)
         flush() // the last move lands before the button goes up
         send(buildJsonObject { put("kind", "mouse_up"); put("rx", p.x); put("ry", p.y); put("button", 0); put("click_count", 1) })
     }

@@ -143,4 +143,26 @@ class ScreenDragTest {
         assertEquals(0 to 0, ScreenRoom.LARGE.screen(0, 0))
         assertEquals(ScreenRoom.LARGE, ScreenRoom.of(null))
     }
+
+    @Test fun keyboardStartKeepsTopAddressBarUnlessBottomInputNeedsRoom() {
+        // 730dp portrait browser in 380dp space above the keyboard.
+        assertEquals(0f, ScreenDrag.keyboardStart(0f, 730f, 0f, 380f, null), 0.01f)
+        assertEquals(0f, ScreenDrag.keyboardStart(0f, 730f, 0f, 380f, 0.06f), 0.01f) // address bar
+        assertEquals(0f, ScreenDrag.keyboardStart(0f, 730f, 0f, 380f, 0.40f), 0.01f) // upper-half search box
+        assertEquals(308f - 401.5f, ScreenDrag.keyboardStart(0f, 730f, 0f, 380f, 0.55f), 0.01f)
+        assertEquals(-350f, ScreenDrag.keyboardStart(0f, 730f, 0f, 380f, 0.95f), 0.01f)
+        // Scaled by pixel density (3x): 2190px picture in 1140px space.
+        assertEquals(0f, ScreenDrag.keyboardStart(0f, 2190f, 0f, 1140f, 0.40f, unit = 3f), 0.01f)
+        assertEquals((308f - 401.5f) * 3f, ScreenDrag.keyboardStart(0f, 2190f, 0f, 1140f, 0.55f, unit = 3f), 0.05f)
+    }
+
+    @Test fun edgePullBringsHiddenTopAddressBarBackWithoutStealingPageScroll() {
+        assertEquals(true, ScreenDrag.edgePull(24f, 0f, 380f, 2f, 20f, startHidden = true, endHidden = false))
+        assertEquals(false, ScreenDrag.edgePull(180f, 0f, 380f, 2f, 20f, startHidden = true, endHidden = false))
+        assertEquals(false, ScreenDrag.edgePull(24f, 0f, 380f, 2f, 20f, startHidden = false, endHidden = true))
+        assertEquals(true, ScreenDrag.edgePull(360f, 0f, 380f, 2f, -20f, startHidden = false, endHidden = true))
+        // 3x pixel coordinates: 56dp top zone = 168px.
+        assertEquals(true, ScreenDrag.edgePull(150f, 0f, 1140f, 6f, 60f, startHidden = true, endHidden = false, unit = 3f))
+        assertEquals(false, ScreenDrag.edgePull(220f, 0f, 1140f, 6f, 60f, startHidden = true, endHidden = false, unit = 3f))
+    }
 }

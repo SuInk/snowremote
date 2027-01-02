@@ -266,6 +266,97 @@ final class TailscaleAddressTests: XCTestCase {
         XCTAssertEqual(WideFill.height(width: 820, screen: CGSize(width: 390, height: 780)), 1200, accuracy: 0.1)
         XCTAssertEqual(WideFill.height(width: 820, screen: CGSize(width: 768, height: 960)), 1025, accuracy: 0.1) // a tablet: all of it
     }
+
+    func testKeyboardStartKeepsTopAddressBarUnlessBottomInputNeedsRoom() {
+        // 730-point portrait browser in 380-point space above the keyboard.
+        XCTAssertEqual(ScreenDrag.keyboardStart(before: 0, length: 730, from: 0, to: 380, tap: nil), 0)
+        XCTAssertEqual(ScreenDrag.keyboardStart(before: 0, length: 730, from: 0, to: 380, tap: 0.06), 0) // address bar
+        XCTAssertEqual(ScreenDrag.keyboardStart(before: 0, length: 730, from: 0, to: 380, tap: 0.40), 0) // upper-half search box
+        // Mid-page input at 401.5pt shifts up just enough to sit 72pt above the 380pt keyboard top.
+        XCTAssertEqual(ScreenDrag.keyboardStart(before: 0, length: 730, from: 0, to: 380, tap: 0.55), 308 - 401.5, accuracy: 0.01)
+        // Bottom input shifts up to the bottom edge without showing a gap.
+        XCTAssertEqual(ScreenDrag.keyboardStart(before: 0, length: 730, from: 0, to: 380, tap: 0.95), -350, accuracy: 0.01)
+    }
+
+    func testEdgePullBringsHiddenTopAddressBarBackWithoutStealingPageScroll() {
+        // Top hidden above the viewport: pulling down from the top zone pulls the picture.
+        XCTAssertTrue(ScreenDrag.edgePull(at: 24, from: 0, to: 380, along: 2, across: 20, startHidden: true, endHidden: false))
+        // Dragging down in the middle of the page still scrolls the webpage.
+        XCTAssertFalse(ScreenDrag.edgePull(at: 180, from: 0, to: 380, along: 2, across: 20, startHidden: true, endHidden: false))
+        // When the top is already visible, pulling down from the top edge scrolls the webpage.
+        XCTAssertFalse(ScreenDrag.edgePull(at: 24, from: 0, to: 380, along: 2, across: 20, startHidden: false, endHidden: true))
+        // Bottom hidden behind the keyboard: pulling up from the bottom zone pushes the picture back.
+        XCTAssertTrue(ScreenDrag.edgePull(at: 360, from: 0, to: 380, along: 2, across: -20, startHidden: false, endHidden: true))
+    }
+
+    @MainActor func testFollowPhoneKeyboardKeepsAddressBarAndPullsBackFromBottomInput() {
+        let v = RemoteScreenUIView(frame: CGRect(x: 0, y: 0, width: 390, height: 780))
+        v.mode = .reflow
+        v.layoutIfNeeded()
+        v.show(picture(780, 1560))
+
+        // Trackpad click on the browser's address bar at the top: address bar stays at y = 0.
+        v.pointer = true
+        v.cursor = CGPoint(x: 0.5, y: 0.06)
+        v.noteClick(at: v.cursor!)
+        v.keyboardUp = true
+        v.frame.size.height = 390
+        v.layoutIfNeeded()
+        XCTAssertEqual(v.rectForTesting.minY, 0, accuracy: 0.5)
+
+        // Clicking a bottom webpage input shifts up; moving the cursor back to the top pulls the address bar back.
+        v.keyboardUp = false
+        v.frame.size.height = 780
+        v.layoutIfNeeded()
+        v.cursor = CGPoint(x: 0.5, y: 0.90)
+        v.noteClick(at: v.cursor!)
+        v.keyboardUp = true
+        v.frame.size.height = 390
+        v.layoutIfNeeded()
+        XCTAssertLessThan(v.rectForTesting.minY, -300)
+        v.cursor = CGPoint(x: 0.5, y: 0.03)
+        XCTAssertGreaterThan(v.rectForTesting.minY, -30)
+
+        // In touch mode, a one-finger pull down from the top edge decides .pullPicture, while middle scrolls.
+        v.pointer = false
+        v.cursor = nil
+        v.keyboardUp = false
+        v.frame.size.height = 780
+        v.layoutIfNeeded()
+        v.noteClick(at: CGPoint(x: 0.5, y: 0.90))
+        v.keyboardUp = true
+        v.frame.size.height = 390
+        v.layoutIfNeeded()
+        XCTAssertLessThan(v.rectForTesting.minY, -300)
+        XCTAssertEqual(v.decidePan(from: CGPoint(x: 195, y: 20), by: CGPoint(x: 0, y: 18)), .pullPicture)
+        XCTAssertEqual(v.decidePan(from: CGPoint(x: 195, y: 200), by: CGPoint(x: 0, y: 18)), .scroll)
+
+        // Pulling down brings the top address bar back to y = 0, and clicking the address bar while
+        // the keyboard is already open keeps it at y = 0 instead of jumping back down.
+        v.pullForTesting(CGPoint(x: 0, y: 400))
+        v.letGoForTesting()
+        while v.glideForTesting(1 / 60) {}
+        XCTAssertEqual(v.rectForTesting.minY, 0, accuracy: 0.5)
+        v.noteClick(at: CGPoint(x: 0.5, y: 0.05))
+        v.focusTick += 1
+        XCTAssertEqual(v.rectForTesting.minY, 0, accuracy: 0.5)
+
+        // Clicking an input half-hidden near the keyboard while already open shifts just enough to clear it.
+        v.noteClick(at: CGPoint(x: 0.5, y: 0.48))
+        v.focusTick += 1
+        XCTAssertLessThan(v.rectForTesting.minY, -40)
+        XCTAssertGreaterThan(v.rectForTesting.minY, -80)
+
+        // Even if the system keyboard shrinks the view frame BEFORE keyboardUp turns true,
+        // clicking an upper-half box still keeps the top address bar at y = 0.
+        v.keyboardUp = false
+        v.frame.size.height = 390 // frame already shrunk by system keyboard
+        v.layoutIfNeeded()
+        v.noteClick(at: CGPoint(x: 0.5, y: 0.26))
+        v.keyboardUp = true
+        v.layoutIfNeeded()
+        XCTAssertEqual(v.rectForTesting.minY, 0, accuracy: 0.5)
+    }
 }
 
 private func picture(_ w: Int, _ h: Int) -> Picture {

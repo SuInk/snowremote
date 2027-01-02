@@ -861,6 +861,8 @@ final class StreamSession: ObservableObject {
     }
     /// The phone's keyboard is up for typing to the computer.
     @Published var keyboardUp = false { didSet { if !keyboardUp { command = false } } }
+    /// Bumped each time a remote click lands in an editable text box.
+    @Published var textFocusTick = 0
     /// ⌘ is held for the next key, as the terminal's Ctrl is.
     @Published var command = false
     /// The trackpad's cursor, relative to the window (the whole desktop's mouse).
@@ -901,6 +903,7 @@ final class StreamSession: ObservableObject {
     private var resized = false // this session resized the window (reflow): restore it on the way out
     private(set) var running = false
     var onImage: ((Picture) -> Void)?
+    var onClickPoint: ((CGPoint) -> Void)?
 
     /// Shown beside another window (split screen): its stream runs alongside the first one's.
     let alongside: Bool
@@ -1317,6 +1320,7 @@ final class StreamSession: ObservableObject {
             p = last.point
         }
         lastClick = button == 0 ? (Date(), p, count) : nil
+        if button == 0 { onClickPoint?(p) }
         send(["kind": "mouse_down", "rx": p.x, "ry": p.y, "button": button, "click_count": count])
         send(["kind": "mouse_up", "rx": p.x, "ry": p.y, "button": button, "click_count": count])
     }
@@ -1370,6 +1374,7 @@ final class StreamSession: ObservableObject {
     }
 
     func mouseUp(at p: CGPoint) {
+        onClickPoint?(p)
         flushPending() // the last move lands before the button goes up
         send(["kind": "mouse_up", "rx": p.x, "ry": p.y, "button": 0, "click_count": 1])
     }

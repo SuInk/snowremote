@@ -5,6 +5,7 @@ import Foundation
 /// app has the same rules (ScreenDrag.kt).
 enum ScreenDrag: Equatable {
     case movePicture   // sideways across the part of the picture past the screen's sides
+    case pullPicture   // from the top or bottom edge, pulls a vertically overflowing picture back in
     case scroll        // scrolls the computer's window, both ways
     case scrollUpDown  // scrolls it up and down only: zoomed in, sideways is the picture's
 
@@ -33,6 +34,37 @@ enum ScreenDrag: Equatable {
 
     static func held(_ start: CGFloat, length: CGFloat, from lo: CGFloat, to hi: CGFloat) -> CGFloat {
         length > hi - lo ? min(lo, max(hi - length, start)) : (lo + hi - length) / 2
+    }
+
+    /// Where a side of the picture `length` long starts in `lo...hi` above the keyboard, starting
+    /// from `before` (its start before the keyboard) and moving only as far as needed to keep `tap`
+    /// (0–1 along the picture) clear of the edges. Without a tap, stays at `before` (the top, at 1x).
+    static func keyboardStart(before: CGFloat, length: CGFloat, from lo: CGFloat, to hi: CGFloat, tap: CGFloat?) -> CGFloat {
+        let room = hi - lo
+        guard length > room, room > 0 else { return (lo + hi - length) / 2 }
+        guard let tap else { return held(before, length: length, from: lo, to: hi) }
+        let bottomMargin = min(72, room * 0.25)
+        let topMargin = min(36, room * 0.15)
+        let y = before + tap * length
+        var shift: CGFloat = 0
+        if y > hi - bottomMargin {
+            shift = (hi - bottomMargin) - y
+        } else if y < lo + topMargin {
+            shift = (lo + topMargin) - y
+        }
+        return held(before + shift, length: length, from: lo, to: hi)
+    }
+
+    /// Whether a one-finger drag starting at `at` inside `lo...hi` pulls an overflowing picture back
+    /// into view (such as pulling a browser's address bar down from above the viewport while the
+    /// keyboard is up) instead of scrolling the window's content.
+    static func edgePull(at: CGFloat, from lo: CGFloat, to hi: CGFloat, along: CGFloat, across: CGFloat, startHidden: Bool, endHidden: Bool) -> Bool {
+        let room = hi - lo
+        guard room > 0, abs(across) > abs(along) * 1.2 else { return false }
+        let zone = min(56, room * 0.18)
+        if across > 0, startHidden, at <= lo + zone { return true }
+        if across < 0, endHidden, at >= hi - zone { return true }
+        return false
     }
 }
 
