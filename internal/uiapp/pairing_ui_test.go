@@ -269,7 +269,7 @@ func TestPreferencesAreFew(t *testing.T) {
 	}
 	stay, _ := closeStaysText()
 	if !pump(t, tt, 2*time.Second, func() bool {
-		for _, w := range []string{"设备互联", "通用", "保持唤醒", "开机时打开", "语言", "关于", stay} {
+		for _, w := range []string{"设备互联", "通用", "保持唤醒", "开机时打开", "语言", "关于", stay, "退出 SnowRemote"} {
 			if !tt.HasText(w) {
 				return false
 			}

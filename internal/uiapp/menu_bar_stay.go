@@ -10,8 +10,8 @@ import (
 // MARK: - Closing the window
 //
 // Closing the window puts the app away, so that this computer can still be controlled: in the menu
-// bar on a Mac and the notification area on Windows (tray.go), minimized on Linux, where many
-// desktops show no such icon. The icon or opening the app again brings it back. Quitting (⌘Q, the
+// bar on a Mac and the tray on Windows and Linux (tray.go), minimized when no tray host is
+// available. The icon or opening the app again brings it back. Quitting (⌘Q, the
 // menus) quits. 设置 › 通用 turns it off.
 
 // windowHidden is whether the window is put away.
@@ -30,7 +30,7 @@ func (a *App) stayInMenuBar(win *mygo.Window) {
 		}
 		e.PreventDefault()
 		besides.quitAfter = a.settings.QuitOnClose
-		if !hasTray(runtime.GOOS) || a.tray == nil {
+		if !a.trayAvailable() {
 			win.Minimize()
 			return
 		}
@@ -71,7 +71,12 @@ func (a *App) closeHides(quitting bool) bool {
 	if besides.n.Load() > 0 && !quitting {
 		return true // it isn't the last window: with QuitOnClose the app quits once those are closed
 	}
-	return !quitting && !a.settings.QuitOnClose && (a.tray != nil || a.trayFailed || !hasTray(runtime.GOOS))
+	return !quitting && !a.settings.QuitOnClose && (a.tray != nil || a.trayFailed || runtime.GOOS == "linux" || !hasTray(runtime.GOOS))
+}
+
+// A Linux indicator can exist even when no panel can display it.
+func (a *App) trayAvailable() bool {
+	return a.tray != nil && (runtime.GOOS != "linux" || a.linuxTrayHost)
 }
 
 // hasTray is whether the app can show an icon in the menu bar or system tray.

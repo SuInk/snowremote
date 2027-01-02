@@ -14,7 +14,7 @@ import (
 	"github.com/egoist/mygo"
 )
 
-// MARK: - Menu bar icon (macOS), notification area icon (Windows)
+// MARK: - Menu bar icon (macOS), tray icon (Windows, Linux)
 //
 // The icon says at a glance whether another device is connected to this Mac: the app icon's two
 // screens in outline when none is, filled while one is, faint while the Mac can't be controlled. Its
@@ -109,7 +109,7 @@ func (a *App) bringForward() {
 // syncTray puts the icon in the menu bar and keeps it current. It is called on the UI thread about
 // once a second, and touches the icon only when something changed.
 func (a *App) syncTray() {
-	if a.viewer || a.trayFailed || !hasTray(runtime.GOOS) {
+	if a.viewer || a.trayFailed || !hasTray(runtime.GOOS) || (runtime.GOOS == "linux" && !a.linuxTrayHost) {
 		return
 	}
 	icon, items := a.trayState()

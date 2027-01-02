@@ -11,7 +11,7 @@ import (
 // bar icon to come back from (Linux minimizes instead, and needs none). Put away, it draws nothing and stays reachable.
 func TestCloseStaysInMenuBar(t *testing.T) {
 	a, srv, tt := macApp(t)
-	if a.closeHides(false) == hasTray(runtime.GOOS) {
+	if a.closeHides(false) == (runtime.GOOS == "windows" || runtime.GOOS == "darwin") {
 		t.Fatal("put away without a menu bar icon, or not minimized where there is none")
 	}
 	a.tray = &mygo.Tray{}

@@ -185,6 +185,7 @@ type App struct {
 	trayIcon            trayIcon
 	traySig             string // its menu, to tell a change
 	trayFailed          bool
+	linuxTrayHost       bool
 
 	viewer         bool          // this process is a viewer (viewer.go)
 	removeAsk      deviceRemoval // 我的设备: what the 移除 question is about
@@ -750,7 +751,7 @@ func (a *App) AttachWindow(win *mygo.Window) {
 	win.OnFocus(func() { a.runUI(a.menuBarFollows) })
 	if !a.viewer {
 		a.stayInMenuBar(win)
-		a.runUI(a.syncTray) // there before the window can be closed
+		a.startTray()
 		a.watchAnnouncements()
 		win.OnFocus(func() {
 			a.runUI(func() {
