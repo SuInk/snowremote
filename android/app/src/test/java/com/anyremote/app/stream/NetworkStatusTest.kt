@@ -30,14 +30,14 @@ class NetworkStatusTest {
 
     @Test fun allTheNumbers() {
         val st = StreamStats(
-            fps = 17.0, recvFps = 17.2, recvKBps = 166.0, frameMs = 26.0, width = 1920, height = 1080, via = "tailnet-udp", lossPct = 6.24, codec = "hevc",
+            fps = 17.0, recvFps = 17.2, recvKBps = 166.0, frameMs = 26.0, mediaRttMs = 23, width = 1920, height = 1080, via = "tailnet-udp", lossPct = 6.24, codec = "hevc",
             encoder = "hardware", encoderIs = "VideoToolbox", capture = "ScreenCaptureKit", appVersion = "0.2.6", system = "macOS 15.1 (arm64)",
             clientIp = "100.64.0.8", hostIp = "100.64.0.9", route = "tailnet-relay", sealed = true,
         )
-        val n = NetworkStatus(st, rttMs = 23, hardwareDecoding = true, clientVersion = "0.2.6", clientSystem = "Android 16")
+        val n = NetworkStatus(st, rttMs = 349, hardwareDecoding = true, clientVersion = "0.2.6", clientSystem = "Android 16")
         assertEquals(
             listOf(
-                "网络延时=23 ms", "帧延时=26 ms", "帧率=17 fps", "带宽占用=1.3 Mbps", "丢包率=6.2%",
+                "网络延时=23 ms", "WebSocket 延时=349 ms", "帧延时=26 ms", "帧率=17 fps", "带宽占用=1.3 Mbps", "丢包率=6.2%",
                 "加密通道=UDP Tailscale 中继", "被控端 IP=100.64.0.9", "控制端 IP=100.64.0.8", "被控端版本=0.2.6", "被控端系统=macOS 15.1 (arm64)",
                 "客户端版本=0.2.6", "客户端系统=Android 16", "编解码器=硬编/硬解", "编码器=VideoToolbox", "编码模式=H265", "采集方式=ScreenCaptureKit", "分辨率=1920×1080",
             ),
@@ -53,8 +53,20 @@ class NetworkStatusTest {
         assertEquals(listOf("帧率=静止", "带宽占用=0.0 Mbps", "丢包率=TCP 不统计", "加密通道=TCP 直连（未加密）"), n.texts())
     }
 
+    @Test fun controlIsOnlyInDetailsOnDirectVideo() {
+        val st = StreamStats(via = "webrtc")
+        val missing = NetworkStatus(st, rttMs = 349)
+        assertEquals(false, missing.short.any { it.name == "网络延时" })
+        assertEquals(true, "WebSocket 延时=349 ms" in missing.texts())
+        val direct = missing.copy(stats = st.copy(mediaRttMs = 28))
+        assertEquals(NetworkStatus.Level.FINE, direct.worst)
+        assertEquals("网络 28 ms", direct.short.last().value)
+        val relay = direct.copy(stats = st.copy(via = "websocket", mediaRttMs = 28))
+        assertEquals(listOf("网络 349 ms"), relay.slow.map { it.value })
+    }
+
     @Test fun yellowThenRed() {
-        fun level(ms: Int) = NetworkStatus(null, rttMs = ms).short.first().level
+        fun level(ms: Int) = NetworkStatus(StreamStats(via = "websocket"), rttMs = ms).short.last().level
         assertEquals(NetworkStatus.Level.FINE, level(100))
         assertEquals(NetworkStatus.Level.SLOW, level(101))
         assertEquals(NetworkStatus.Level.BAD, level(409))

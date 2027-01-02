@@ -92,3 +92,15 @@ func TestLookNoticesNewCongestion(t *testing.T) {
 		t.Fatalf("recent %s, smoothed %s", l.RecentRTT, l.RTT)
 	}
 }
+
+func TestMediaRTTWithoutPathComparison(t *testing.T) {
+	now := time.Now()
+	s := &mediaSender{heard: now}
+	if s.look(now).MediaRTT != 0 {
+		t.Fatal("no measurement yet")
+	}
+	s.noteRTT(30 * time.Millisecond)
+	if s.look(now).MediaRTT != 30*time.Millisecond || s.look(now.Add(4*time.Second)).MediaRTT != 0 {
+		t.Fatal("expected fresh packet RTT only")
+	}
+}

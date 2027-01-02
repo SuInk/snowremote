@@ -209,6 +209,14 @@ struct DisplayInfo: Codable, Identifiable, Equatable {
 
 /// How the picture is doing: what the computer sent in the last second.
 struct StreamStats: Decodable, Equatable {
+    func networkMs(control: Int?) -> Int? {
+        switch via {
+        case "websocket": return control
+        case "webrtc", "tailnet-udp": return mediaRTTMs.flatMap { $0 > 0 ? $0 : nil }
+        default: return nil
+        }
+    }
+
     var fps: Double
     var kbPerFrame: Double
     var deliveryMs: Double
@@ -217,6 +225,7 @@ struct StreamStats: Decodable, Equatable {
     var direct: Bool
     // Older computers send fewer of these.
     var via: String?
+    var mediaRTTMs: Int?
     /// From a picture taken to here, not yet decoded; and what came a second.
     var responseMs: Double?
     var frameMs: Double?
@@ -237,6 +246,7 @@ struct StreamStats: Decodable, Equatable {
     enum CodingKeys: String, CodingKey {
         case fps, width, height, direct, via, codec, encoder, capture, system, route, sealed
         case kbPerFrame = "kb_per_frame", deliveryMs = "delivery_ms", lossPct = "loss_pct"
+        case mediaRTTMs = "media_rtt_ms"
         case responseMs = "response_ms"
         case frameMs = "frame_ms", recvFPS = "recv_fps", recvKBps = "recv_kbps"
         case appVersion = "app_version", clientIP = "client_ip", hostIP = "host_ip"

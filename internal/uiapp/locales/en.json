@@ -1192,6 +1192,8 @@
   "软编": "software",
   "硬解": "hardware",
   "软解": "software",
+  "WebSocket 延时": "WebSocket latency",
+  "网络延时：—": "Network delay: —",
   "网络延时：%d ms": "Network delay: %d ms",
   "客户端版本": "This app's version",
   "客户端系统": "This system",

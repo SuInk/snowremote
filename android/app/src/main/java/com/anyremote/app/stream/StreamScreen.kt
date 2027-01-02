@@ -1599,7 +1599,7 @@ private fun speedText(model: AppModel, st: StreamStats?): String? = when {
             ?: st.frameMs.takeIf { it > 0 }?.let { " · 画面 ${Math.round(it)} ms" }.orEmpty()
         "${Math.round(shownFps)} 帧$delay"
     }
-    else -> model.rttMs?.let { "$it ms" }
+    else -> st?.networkMs(model.rttMs?.toInt())?.let { "$it ms" }
 }
 
 /// A short line on what happened to the clipboard shared with the computer.

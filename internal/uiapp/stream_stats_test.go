@@ -48,3 +48,21 @@ func TestStreamStatRows(t *testing.T) {
 		}
 	}
 }
+
+func TestStreamRTTFollowsVideo(t *testing.T) {
+	a := &App{rttMs: 349}
+	for _, via := range []string{"webrtc", "tailnet-udp"} {
+		a.noteStreamStats(protocol.StreamStats{Via: via, FPS: 30, MediaRTTMs: 28})
+		if ms, ok := a.streamRTT(); !ok || ms != 28 {
+			t.Fatal(via, ms)
+		}
+		a.noteStreamStats(protocol.StreamStats{Via: via})
+		if _, ok := a.streamRTT(); ok {
+			t.Fatal("stale media RTT or control fallback")
+		}
+	}
+	a.noteStreamStats(protocol.StreamStats{Via: "websocket", FPS: 30})
+	if ms, ok := a.streamRTT(); !ok || ms != 349 {
+		t.Fatal(ms)
+	}
+}

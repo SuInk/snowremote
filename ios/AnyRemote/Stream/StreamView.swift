@@ -478,7 +478,7 @@ struct StreamView: View {
                 let shownFPS = session.decodedFPS > 0 ? session.decodedFPS : (st.recvFPS ?? st.fps)
                 parts.append("\(Int(shownFPS.rounded())) fps")
                 parts.append(st.kbPerFrame < 10 ? String(format: "%.1f KB", st.kbPerFrame) : "\(Int(st.kbPerFrame)) KB")
-            } else if let ms = model.rttMs {
+            } else if let ms = model.streamStats?.networkMs(control: model.rttMs) {
                 parts.append("\(ms) ms")
             }
             return parts.joined(separator: " · ")

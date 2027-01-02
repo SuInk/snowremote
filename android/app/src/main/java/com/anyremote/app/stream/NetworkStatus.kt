@@ -86,7 +86,8 @@ data class NetworkStatus(
     private val mbps = one(if (still || stats == null) 0.0 else stats.recvKBps * 8 / 1024) + " Mbps"
     private val fps = if (still) "静止" else "${(if (decodedFps > 0) decodedFps else (stats?.recvFps ?: 0.0)).roundToInt()} fps"
 
-    private val network = Level.of(rttMs?.toDouble(), 100.0, 200.0)
+    private val networkMs = stats?.networkMs(rttMs)
+    private val network = Level.of(networkMs?.toDouble(), 100.0, 200.0)
     private val frames = Level.of(frameMs?.toDouble(), 150.0, 300.0)
     private val lossy = Level.of(stats?.lossPct, 2.0, 5.0)
 
@@ -118,7 +119,9 @@ data class NetworkStatus(
         listOf(
             listOfNotNull(
                 row("操作延时（估算）", responseMs?.let { "$it ms" }, response),
-                row("网络延时", rttMs?.let { "$it ms" }, network), row("帧延时", frameMs?.let { "$it ms" }, frames),
+                row("网络延时", networkMs?.let { "$it ms" }, network),
+                row("WebSocket 延时", rttMs?.takeIf { stats?.via != "websocket" }?.let { "$it ms" }),
+                row("帧延时", frameMs?.let { "$it ms" }, frames),
                 row("帧率", stats?.let { fps }), row("带宽占用", stats?.let { mbps }),
                 // TCP sends lost packets again by itself and tells no one.
                 row("丢包率", stats?.lossPct?.let { one(it) + "%" } ?: if (stats?.via == "websocket") "TCP 不统计" else null, lossy),
@@ -141,7 +144,7 @@ data class NetworkStatus(
         stats?.let { Row("帧率", fps) },
         stats?.let { Row("带宽", mbps) },
         responseMs?.let { Row("操作延时（估算）", "操作约 $it ms", response) },
-        rttMs?.let { Row("网络延时", "网络 $it ms", network) },
+        networkMs?.let { Row("网络延时", "网络 $it ms", network) },
         frameMs?.takeIf { responseMs == null }?.let { Row("帧延时", "画面 $it ms", frames) },
         stats?.lossPct?.let { Row("丢包率", "丢包 ${one(it)}%", lossy) },
     )
@@ -287,4 +290,10 @@ fun NetworkStatusSheet(status: NetworkStatus, pinned: Boolean, onPinned: (Boolea
             }
         }
     }
+}
+
+internal fun StreamStats.networkMs(control: Int?): Int? = when (via) {
+    "websocket" -> control
+    "webrtc", "tailnet-udp" -> mediaRttMs?.takeIf { it > 0 }
+    else -> null
 }

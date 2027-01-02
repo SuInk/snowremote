@@ -17,6 +17,17 @@ type statRow struct {
 	bad         bool // shown in red
 }
 
+// The control socket times the video only when it also carries the picture.
+func (a *App) streamRTT() (int64, bool) {
+	switch a.streamStats.Via {
+	case "websocket":
+		return a.rttMs, a.rttMs > 0 || len(a.rttHistory) > 0
+	case "webrtc", "tailnet-udp":
+		return a.streamStats.MediaRTTMs, a.streamStats.MediaRTTMs > 0
+	}
+	return 0, false
+}
+
 // streamStatRows are the picture's numbers in three groups: how quick it is, what it goes through,
 // and how it is made. What an older computer doesn't tell is left out.
 func (a *App) streamStatRows() [3][]statRow {
@@ -36,6 +47,9 @@ func (a *App) streamStatRows() [3][]statRow {
 		ms := st.ResponseMs + float64(a.decodeUs.Load())/1000
 		add(0, tr("操作延时（估算）"), fmt.Sprintf("%d ms", int(math.Round(ms))))
 		g[0][len(g[0])-1].bad = ms > 300
+	}
+	if st.Via != "websocket" && (a.rttMs > 0 || len(a.rttHistory) > 0) {
+		add(0, tr("WebSocket 延时"), fmt.Sprintf("%d ms", a.rttMs))
 	}
 	still := a.lastFPS == 0 || time.Since(a.fpsTick) > 2500*time.Millisecond
 	fps, mbps := tr("静止"), 0.0
@@ -127,6 +141,7 @@ func (a *App) noteStreamStats(st protocol.StreamStats) {
 		a.streamStats = st
 	} else {
 		a.streamStats.ResponseMs = st.ResponseMs
+		a.streamStats.MediaRTTMs = st.MediaRTTMs
 	}
 }
 
@@ -135,14 +150,19 @@ func (a *App) noteStreamStats(st protocol.StreamStats) {
 func (a *App) renderStreamStats(c *ui.Context) {
 	dim, text, line := ui.RGBA(235, 235, 240, 0.6), ui.RGBA(245, 245, 248, 0.96), ui.RGBA(255, 255, 255, 0.12)
 	bad, rtt := ui.RGB(255, 99, 90), text
-	if a.rttMs > 150 {
+	ms, known := a.streamRTT()
+	if ms > 150 {
 		rtt = bad
 	}
 	ui.Column(c).Absolute().Right(10).Top(10).Width(322).Padding(10, 12).Gap(5).Radius(10).
 		Background(ui.RGBA(18, 18, 20, 0.86)).Border(1, line).Children(func() {
 		ui.Row(c).Gap(7).AlignItems(ui.Center).Children(func() {
 			ui.Box(c).Size(7, 7).Radius(4).Shrink(0).Background(c.Theme().Success)
-			ui.Textf(c, tr("网络延时：%d ms"), a.rttMs).FontSize(13).FontWeight(600).TextColor(rtt).FontFeatures("tnum").SingleLine()
+			if known {
+				ui.Textf(c, tr("网络延时：%d ms"), ms).FontSize(13).FontWeight(600).TextColor(rtt).FontFeatures("tnum").SingleLine()
+			} else {
+				ui.Text(c, tr("网络延时：—")).FontSize(13).TextColor(text)
+			}
 		})
 		for _, rows := range a.streamStatRows() {
 			if len(rows) == 0 {

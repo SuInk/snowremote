@@ -28,6 +28,7 @@ data class StreamStats(
     val direct: Boolean = false,
     // Older computers send fewer of these.
     val via: String = "",
+    @SerialName("media_rtt_ms") val mediaRttMs: Int? = null,
     /// From a picture taken to here, not yet decoded; and what came a second.
     @SerialName("response_ms") val responseMs: Double? = null,
     @SerialName("frame_ms") val frameMs: Double = 0.0,
@@ -74,7 +75,7 @@ class StreamEvents private constructor(private val model: AppModel) {
             if (st != null) {
                 still = st.fps <= 0
                 if (!still) stats = st
-                else if (stats?.responseMs != st.responseMs) stats = stats?.copy(responseMs = st.responseMs)
+                else stats = stats?.copy(responseMs = st.responseMs, mediaRttMs = st.mediaRttMs.takeIf { stats?.via == st.via })
             }
         }
         model.onEvent(Mobilecore.EventTextFocus) { payload ->

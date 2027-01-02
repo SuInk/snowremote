@@ -354,7 +354,7 @@ func TestInputToPictureOverUDP(t *testing.T) {
 	awaitAway(t, 4*time.Second, "input and return frame", func() bool {
 		w.mu.Lock()
 		defer w.mu.Unlock()
-		return w.stats.ResponseMs >= 16 && len(w.stats.InputFrames) == 0
+		return w.stats.MediaRTTMs >= 15 && w.stats.ResponseMs >= 16 && len(w.stats.InputFrames) == 0
 	})
 }
 
@@ -385,7 +385,11 @@ func TestPicturesUpgradeFromWebSocketToWebRTC(t *testing.T) {
 			t.Skip("WebRTC finds no direct path on this machine")
 		}
 	}
-	awaitAway(t, 5*time.Second, "direct video", w.viaIs("webrtc"))
+	awaitAway(t, 5*time.Second, "direct video with WebRTC RTT", func() bool {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		return w.stats.Via == "webrtc" && w.stats.MediaRTTMs > 0
+	})
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	t.Logf("WebSocket to WebRTC: %d pictures, %d sequence gaps, longest interval %s", len(w.late), w.gaps, w.longestGap)

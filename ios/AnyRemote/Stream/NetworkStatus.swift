@@ -41,7 +41,8 @@ struct NetworkStatus {
         return "\(Int(v.rounded())) fps"
     }
 
-    private var network: Level { Level(rttMs.map(Double.init), slow: 100, bad: 200) }
+    private var networkMs: Int? { stats?.networkMs(control: rttMs) }
+    private var network: Level { Level(networkMs.map(Double.init), slow: 100, bad: 200) }
     private var frames: Level { Level(frameMs.map(Double.init), slow: 150, bad: 300) }
     private var lossy: Level { Level(stats?.lossPct, slow: 2, bad: 5) }
 
@@ -75,7 +76,9 @@ struct NetworkStatus {
         let codec = stats?.codec.map { ["hevc": "H265", "hevc444": "H265 4:4:4", "h264": "H264", "jpeg": "JPEG"][$0] ?? $0 }
         return [
             [row("操作延时（估算）", responseMs.map { "\($0) ms" }, response),
-             row("网络延时", rttMs.map { "\($0) ms" }, network), row("帧延时", frameMs.map { "\($0) ms" }, frames),
+             row("网络延时", networkMs.map { "\($0) ms" }, network),
+             row("WebSocket 延时", stats?.via == "websocket" ? nil : rttMs.map { "\($0) ms" }),
+             row("帧延时", frameMs.map { "\($0) ms" }, frames),
              row("帧率", stats == nil ? nil : fps), row("带宽占用", stats == nil ? nil : String(format: "%.1f Mbps", mbps)),
              row("丢包率", loss, lossy)],
             [row("加密通道", channel), row("被控端 IP", stats?.hostIP), row("控制端 IP", stats?.clientIP),
@@ -95,7 +98,7 @@ struct NetworkStatus {
             out.append(Row(name: "带宽", value: String(format: "%.1f Mbps", mbps)))
         }
         if let responseMs { out.append(Row(name: "操作延时（估算）", value: "操作约 \(responseMs) ms", level: response)) }
-        if let rttMs { out.append(Row(name: "网络延时", value: "网络 \(rttMs) ms", level: network)) }
+        if let networkMs { out.append(Row(name: "网络延时", value: "网络 \(networkMs) ms", level: network)) }
         if responseMs == nil, let frameMs { out.append(Row(name: "帧延时", value: "画面 \(frameMs) ms", level: frames)) }
         if let l = stats?.lossPct { out.append(Row(name: "丢包率", value: String(format: "丢包 %.1f%%", l), level: lossy)) }
         return out

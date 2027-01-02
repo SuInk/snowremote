@@ -579,6 +579,7 @@ type InputFrame struct {
 
 // StreamStats is how the picture is doing, sent about once a second while streaming.
 type StreamStats struct {
+	MediaRTTMs  int64        `json:"media_rtt_ms,omitempty"` // RTT on Via for UDP video, zero if unknown
 	InputFrames []InputFrame `json:"input_frames,omitempty"`
 	ResponseMs  float64      `json:"response_ms,omitempty"` // client only, before decoding
 	FPS         float64      `json:"fps"`                   // frames sent per second
