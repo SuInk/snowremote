@@ -34,6 +34,7 @@ Installeer SnowRemote zowel op de hostcomputer als op het bedienende apparaat (t
 | --- | --- | --- |
 | **macOS** | [Apple Silicon](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-macos-arm64.dmg) · [Intel](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-macos-amd64.dmg) | macOS 13.0+; ondertekend en genotariseerd, sleep naar `Applications` |
 | **Windows** | [x64](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-windows-amd64.exe) · [ARM64](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-windows-arm64.exe) | Windows 10 / 11; start het installatieprogramma en sta de firewall toe bij eerste start |
+| **Windows 7 (Compatibiliteit)** | [64-bits](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-windows-win7-amd64.exe) · [32-bits](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-windows-win7-386.exe) | Windows 7-compatibiliteitsinstallatie; 32-bits bevat geen ingebouwde terminal en het beeld kan vertragen |
 | **Linux** | Ubuntu / Debian (`.deb`): [x64](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-linux-amd64.deb) · [ARM64](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-linux-arm64.deb)<br>Fedora / RHEL (`.rpm`): [x64](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-linux-amd64.rpm) · [ARM64](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-linux-arm64.rpm) | X11 of Wayland (GNOME, KDE, enz.) |
 | **Android** | [APK](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-android-arm64.apk) | Android 8.0+ (ARM64); ondertekende APK, direct overschrijven bij updates |
 | **iPhone / iPad** | [TestFlight](https://snowremote.com/download/ios) · [IPA](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-ios-arm64.ipa) | iOS / iPadOS 18.0+; IPA vereist sideload-ondertekening |
@@ -60,8 +61,9 @@ Installeer SnowRemote zowel op de hostcomputer als op het bedienende apparaat (t
 | Taken en AI-agents onderweg laten doorlopen | Hostterminals blijven actief met een ringbuffer van 1 MiB, ook bij korte netwerkonderbrekingen; spreek direct tegen 20+ AI-apps (Claude, Codex, Cursor e.a.) met goedkeuringsverzoeken bovenaan vastgezet. |
 | Één venster kiezen of twee computers naast elkaar | Stream alleen het gewenste app-venster, schakel terug naar het volledige bureaublad of zet twee computers in gesplitst scherm en tik om te typen. |
 | Mac-trackpadgebaren & Android-naar-Windows-bediening | Scrollen met twee vingers, knijpzoomen en vegen op Mac-trackpads; privacyscherm op Windows (`Ctrl+Shift+F11` om te sluiten) en [je telefoon als live-microfoon](./docs/live-microphone.md). |
+| PC-games spelen vanaf je telefoon | Mobiele gamecameramodus, virtuele joysticks, aanpasbare zwevende toetsen en voorinstellingen. |
 | Servers beheren zonder SnowRemote te installeren | Verbind rechtstreeks via **SSH** (met live Linux-systeemstatistieken), **VNC** en **RDP** met alleen een adres en inloggegevens. |
-| `localhost`-webapps testen & bestanden delen | Stuur externe poorten zoals `localhost:3000` of `5173` versleuteld door naar je mobiele browser; deel foto’s, bestanden en klembord in beide richtingen. |
+| `localhost`-webapps testen & bestanden delen | Stuur externe poorten zoals `localhost:3000` of `5173` versleuteld door naar je mobiele browser; deel foto’s, bestanden en klembord in beide richtingen (met hervatbare afbeeldingsoverdracht). |
 | Lokale AI veilig toegang geven tot externe terminals | Selecteer onder *Instellingen → MCP* precies welke computers en SSH-servers toegankelijk zijn zodat lokale tools terminalgeschiedenis kunnen lezen en opdrachten uitvoeren. [MCP-machtigingen](./docs/terminal-mcp.md) |
 
 ## Verbinding & onbeheerde toegang
@@ -96,6 +98,7 @@ make build
 | [Geavanceerd gebruik](./docs/usage.md) | Tailscale, gesplitst scherm, MCP en Skydive |
 | [Externe terminal MCP](./docs/terminal-mcp.md) | Toegangsbereik kiezen, voorbeelden en intrekken |
 | [Live-microfoon](./docs/live-microphone.md) | Audio-invoer tussen apparaten en machtigingen |
+| [Wayland-afstandsbediening](./docs/wayland.md#english) | Wayland-vereisten en instellingen voor GNOME, KDE Plasma en Sway |
 
 ## Licentie
 

@@ -34,6 +34,7 @@ Installiere SnowRemote sowohl auf dem gesteuerten Host-Computer als auch auf dem
 | --- | --- | --- |
 | **macOS** | [Apple Silicon](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-macos-arm64.dmg) · [Intel](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-macos-amd64.dmg) | macOS 13.0+; signiert und notarisiert, in `Applications` ziehen |
 | **Windows** | [x64](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-windows-amd64.exe) · [ARM64](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-windows-arm64.exe) | Windows 10 / 11; Installer ausführen und beim ersten Start Firewall freigeben |
+| **Windows 7 (Kompatibel)** | [64-Bit](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-windows-win7-amd64.exe) · [32-Bit](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-windows-win7-386.exe) | Kompatibilitäts-Installer für Windows 7; 32-Bit ohne integriertes Terminal, Bildausgabe kann verzögert sein |
 | **Linux** | Ubuntu / Debian (`.deb`): [x64](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-linux-amd64.deb) · [ARM64](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-linux-arm64.deb)<br>Fedora / RHEL (`.rpm`): [x64](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-linux-amd64.rpm) · [ARM64](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-linux-arm64.rpm) | X11 oder Wayland (GNOME, KDE usw.) |
 | **Android** | [APK](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-android-arm64.apk) | Android 8.0+ (ARM64); signiertes Release-APK, direktes Update möglich |
 | **iPhone / iPad** | [TestFlight](https://snowremote.com/download/ios) · [IPA](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-ios-arm64.ipa) | iOS / iPadOS 18.0+; IPA erfordert Sideload-Signierung |
@@ -60,8 +61,9 @@ Installiere SnowRemote sowohl auf dem gesteuerten Host-Computer als auch auf dem
 | Laufende Jobs & KI-Agenten unterwegs weiterführen | Host-Terminals bleiben mit 1-MiB-Ringpuffer auch bei Verbindungsabbrüchen erhalten; diktiere direkt in über 20 KI-Tools (Claude, Codex, Cursor u. a.) mit oben angehefteten Freigabe-Hinweisen. |
 | Einzelnes App-Fenster oder Split-View für zwei Rechner | Streame gezielt nur ein Fenster, wechsle jederzeit zum gesamten Desktop oder bediene zwei Computer nebeneinander im Split-Screen. |
 | Mac-Trackpad-Gesten & Android-zu-Windows-Steuerung | Zwei-Finger-Scrollen, Zoomen und Seitenwischen am Mac-Trackpad; Sichtschutz-Schwarzbild auf Windows (`Ctrl+Shift+F11` zum Beenden) sowie [Smartphone als Live-Mikrofon](./docs/live-microphone.md). |
+| PC-Spiele auf dem Smartphone steuern | Mobiler Spielkamera-Modus, virtuelle Joysticks, anpassbare schwebende Tasten und Layout-Vorlagen. |
 | Server ohne installiertes SnowRemote verwalten | Direkte Verbindung per **SSH** (inkl. Linux-Systemmetriken), **VNC** und **RDP** nur mit Adresse und Zugangsdaten. |
-| `localhost`-Web-Apps testen & Dateien teilen | Leite entfernte Ports wie `localhost:3000` oder `5173` verschlüsselt an den mobilen Browser weiter; Bilder, Dateien und Zwischenablage lassen sich direkt synchronisieren. |
+| `localhost`-Web-Apps testen & Dateien teilen | Leite entfernte Ports wie `localhost:3000` oder `5173` verschlüsselt an den mobilen Browser weiter; Bilder, Dateien und Zwischenablage lassen sich direkt synchronisieren (inkl. fortsetzbarer Bildübertragung). |
 | Lokalen KI-Tools sicheren Terminal-Zugriff per MCP geben | Gib unter *Einstellungen → MCP* gezielt einzelne Computer und SSH-Hosts frei, damit lokale Agenten Terminal-Verläufe lesen und Befehle ausführen können. [MCP-Berechtigungen](./docs/terminal-mcp.md) |
 
 ## Verbindung & unbeaufsichtigter Betrieb
@@ -96,6 +98,7 @@ make build
 | [Erweiterte Nutzung](./docs/usage.md) | Tailscale, Split-View, MCP und Skydive |
 | [Remote-Terminal-MCP](./docs/terminal-mcp.md) | Freigabeumfang, Beispiele und Widerruf |
 | [Live-Mikrofon](./docs/live-microphone.md) | Geräteübergreifende Audioeingabe und Berechtigungen |
+| [Wayland-Fernsteuerung](./docs/wayland.md#english) | Wayland-Anforderungen und Einrichtung für GNOME, KDE Plasma und Sway |
 
 ## Lizenz
 

@@ -330,7 +330,7 @@ def release_notes(release, previous):
     if tag != "v1.0.6" and win7_files(tag[1:]).keys() <= {a["name"] for a in release.get("assets", [])}:
         links = " · ".join(f"[{bits} 位]({base}/snowremote-windows-win7-{arch}.exe)"
                            for bits, arch in ((32, "386"), (64, "amd64")))
-        win7 = f"\n| Windows 7 SP1 安装测试版 | {links} | 点击安装，完成后自动打开。32 位需要 SSE2，不含内置终端。画面可能延迟。 |"
+        win7 = f"\n| Windows 7 兼容版 | {links} | 点击安装，完成后自动打开。32 位需要 SSE2，不含内置终端。画面可能延迟。 |"
 
     path = ROOT / ".github" / "release-notes" / f"{tag}.md"
     if path.is_file():

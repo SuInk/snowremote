@@ -34,6 +34,7 @@
 | --- | --- | --- |
 | **macOS** | [Apple Silicon](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-macos-arm64.dmg) · [Intel](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-macos-amd64.dmg) | macOS 13.0+；已簽章並公證，拖入 `Applications` 即可 |
 | **Windows** | [x64](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-windows-amd64.exe) · [ARM64](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-windows-arm64.exe) | Windows 10 / 11；執行安裝程式，首次啟動依提示允許防火牆存取 |
+| **Windows 7（相容版）** | [64 位元](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-windows-win7-amd64.exe) · [32 位元](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-windows-win7-386.exe) | Windows 7 相容安裝包；32 位元不含內建終端機，畫面可能延遲 |
 | **Linux** | Ubuntu / Debian (`.deb`)：[x64](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-linux-amd64.deb) · [ARM64](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-linux-arm64.deb)<br>Fedora / RHEL (`.rpm`)：[x64](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-linux-amd64.rpm) · [ARM64](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-linux-arm64.rpm) | 支援 X11 與 Wayland（GNOME、KDE 等） |
 | **Android** | [APK](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-android-arm64.apk) | Android 8.0+（ARM64）；正式簽章套件，可直接覆蓋升級 |
 | **iPhone / iPad** | [TestFlight](https://snowremote.com/download/ios) · [IPA](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-ios-arm64.ipa) | iOS / iPadOS 18.0+；IPA 需自簽安裝 |
@@ -60,8 +61,9 @@
 | 出門前跑的任務與 AI 還沒完 | 電腦端終端機具備 1 MiB 環形緩衝獨立常駐，斷網不中斷；適配 Claude、Codex、Cursor 等 20+ 款 AI 直接語音輸入，「待確認 / 工作中」自動置頂。 |
 | 只看單一視窗，或同時操作兩台電腦 | 可單獨串流某個應用視窗，也能隨時切回整塊桌面，或以分割畫面並排控制兩台電腦，點哪一邊就在哪一邊輸入。 |
 | 用 Mac 觸控板或 Android 順手操控 | Mac 觸控板支援雙指捲動、捏合縮放與輕掃前後頁；Android 控制 Windows 支援隱私黑幕防窺（`Ctrl+Shift+F11` 退出）與[把手機當電腦麥克風](./docs/live-microphone.md)。 |
+| 用手機橫向玩電腦遊戲 | 行動端支援遊戲視角、虛擬搖桿、自訂懸浮按鍵與預設配置，觸控即可操作電腦遊戲。 |
 | 沒裝 SnowRemote 的伺服器也要管 | 填入位址與憑證即可直連 **SSH**（含 Linux 系統資源監控）、**VNC** 與 **RDP**，伺服器無須安裝任何元件。 |
-| 剛改完本機網頁，想在手機上測 | 把遠端 `localhost:3000`、`5173` 經同一條加密通道轉發到手機瀏覽器直接預覽；照片、檔案與剪貼簿一鍵雙向互通。 |
+| 剛改完本機網頁，想在手機上測 | 把遠端 `localhost:3000`、`5173` 經同一條加密通道轉發到手機瀏覽器直接預覽；照片、檔案與剪貼簿一鍵雙向互通（支援圖片斷點續傳）。 |
 | 讓本機 AI 安全使用遠端終端 | 在「設定 → MCP」按需勾選允許存取的電腦與 SSH 伺服器，接入的工具即可讀取終端歷史並執行指令。[權限說明](./docs/terminal-mcp.md) |
 
 ## 連線與無人值守
@@ -96,6 +98,7 @@ make build
 | [進階使用](./docs/usage.md) | Tailscale、跨裝置分割畫面、MCP 與 Skydive |
 | [遠端終端 MCP](./docs/terminal-mcp.md) | 選取可存取的電腦、接入範例與撤銷授權 |
 | [即時麥克風](./docs/live-microphone.md) | 跨端語音傳輸與權限說明 |
+| [Wayland 遠端控制](./docs/wayland.md) | GNOME、KDE Plasma 與 Sway 下的 Wayland 授權與說明 |
 
 ## 授權條款
 

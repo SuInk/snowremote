@@ -34,6 +34,7 @@
 | --- | --- | --- |
 | **macOS** | [Apple Silicon](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-macos-arm64.dmg) · [Intel](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-macos-amd64.dmg) | macOS 13.0+; 서명 및 공증 완료, `Applications`로 드래그 |
 | **Windows** | [x64](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-windows-amd64.exe) · [ARM64](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-windows-arm64.exe) | Windows 10 / 11; 설치 프로그램 실행 후 첫 실행 시 방화벽 허용 |
+| **Windows 7 (호환 버전)** | [64비트](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-windows-win7-amd64.exe) · [32비트](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-windows-win7-386.exe) | Windows 7 호환 설치 프로그램; 32비트 버전은 내장 터미널을 제외하며 화면 지연이 발생할 수 있습니다 |
 | **Linux** | Ubuntu / Debian (`.deb`): [x64](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-linux-amd64.deb) · [ARM64](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-linux-arm64.deb)<br>Fedora / RHEL (`.rpm`): [x64](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-linux-amd64.rpm) · [ARM64](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-linux-arm64.rpm) | X11 및 Wayland 지원 (GNOME, KDE 등) |
 | **Android** | [APK](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-android-arm64.apk) | Android 8.0+ (ARM64); 정식 서명 APK, 덮어쓰기 업데이트 지원 |
 | **iPhone / iPad** | [TestFlight](https://snowremote.com/download/ios) · [IPA](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-ios-arm64.ipa) | iOS / iPadOS 18.0+; IPA는 사이드로드 서명 필요 |
@@ -60,8 +61,9 @@
 | 자리를 비운 사이 실행 중인 작업과 AI 이어하기 | 호스트 터미널은 1 MiB 링 버퍼로 상주해 네트워크가 잠시 끊겨도 유지됩니다. Claude, Codex, Cursor 등 20개 이상의 AI에 음성으로 바로 말하고 승인 대기 세션을 상단에서 확인하세요. |
 | 단일 앱 창만 보거나 컴퓨터 두 대를 화면 분할 | 원하는 앱 창 하나만 스트리밍하거나 전체 데스크톱으로 전환하고, 두 대의 컴퓨터를 분할 화면에 나란히 띄워 탭한 쪽에 바로 입력할 수 있습니다. |
 | Mac 트랙패드 제스처 및 Android-Windows 제어 | Mac 트랙패드 두 손가락 스크롤·핀치 줌·페이지 스와이프를 지원하며, Android에서 Windows 제어 시 프라이버시 블랙 스크린(`Ctrl+Shift+F11` 해제)과 [스마트폰 마이크 공유](./docs/live-microphone.md)를 제공합니다. |
+| 스마트폰에서 PC 게임 조작 | 모바일 게임 시점 모드, 가상 조이스틱, 사용자 지정 플로팅 키 및 프리셋 레이아웃을 지원합니다. |
 | SnowRemote 미설치 서버 관리 | 주소와 인증 정보만으로 **SSH**(실시간 Linux 리소스 모니터 포함), **VNC**, **RDP**에 바로 연결할 수 있습니다. |
-| 로컬 웹 서버 모바일 프리뷰 및 파일 전송 | 원격 `localhost:3000`, `5173` 포트를 암호화 채널로 스마트폰 브라우저에 포워딩하고, 사진·파일 전송과 양방향 클립보드 동기화를 원탭으로 처리합니다. |
+| 로컬 웹 서버 모바일 프리뷰 및 파일 전송 | 원격 `localhost:3000`, `5173` 포트를 암호화 채널로 스마트폰 브라우저에 포워딩하고, 사진·파일 전송과 양방향 클립보드 동기화(이미지 이어받기 지원)를 원탭으로 처리합니다. |
 | 로컬 AI 도구의 안전한 원격 터미널 제어 | *설정 → MCP*에서 허용할 컴퓨터와 SSH 호스트만 선택해 로컬 에이전트가 터미널 기록 조회와 명령 실행을 수행하도록 합니다. [권한 가이드](./docs/terminal-mcp.md) |
 
 ## 연결 및 무인 운영
@@ -96,6 +98,7 @@ make build
 | [고급 사용 가이드](./docs/usage.md) | Tailscale, 기기 간 화면 분할, MCP, Skydive |
 | [원격 터미널 MCP](./docs/terminal-mcp.md) | 컴퓨터/SSH 접근 범위 설정, 연동 예시 및 권한 철회 |
 | [라이브 마이크](./docs/live-microphone.md) | 기기 간 음성 입력 전달 및 권한 안내 |
+| [Wayland 원격 제어](./docs/wayland.md#english) | GNOME, KDE Plasma 및 Sway의 Wayland 요구 사항과 설정 |
 
 ## 라이선스
 
