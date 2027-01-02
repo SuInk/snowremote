@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -32,7 +31,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -50,11 +48,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.disabled
-import androidx.compose.ui.semantics.onClick
-import androidx.compose.ui.semantics.role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -65,10 +58,7 @@ import com.anyremote.app.core.say
 /// One way to sign in on the sign-in page.
 private class SignInWay(val key: String, val name: String, val icon: @Composable () -> Unit, val start: () -> Unit)
 
-/// The one sign-in page, the same as the iPhone's and the Mac's: Tailscale, what reaches the computer
-/// from anywhere, as the one large button, the ways into the AnyRemote account as a row of round icons
-/// (GitHub, Google, Apple, Passkey), a person's own network, and 服务条款 and 隐私政策 at the foot. No
-/// fields. Opened from the line under the computers and from 设置 › 账号.
+/// Shared by the computers page and account settings.
 @Composable
 fun SignInScreen(model: AppModel, close: (() -> Unit)? = null, anyRemoteOnly: Boolean = false) {
     val acct = model.account
@@ -146,9 +136,14 @@ fun SignInScreen(model: AppModel, close: (() -> Unit)? = null, anyRemoteOnly: Bo
                     acct.providers != null && (ways.isEmpty() || (model.emailSignInRequested && acct.providers?.email == true)) ->
                         PasswordSignIn(acct, model.emailSignInRequested)
                     ways.isEmpty() -> CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
-                    else -> Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
-                        for (w in ways) RoundWay(w, busy == w.key, busy == null && !acct.working, w.key == acct.lastWay, Modifier.weight(1f))
+                    else -> Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        for (w in ways) SignInRow(w, busy == w.key, busy == null && !acct.working, w.key == acct.lastWay)
                     }
+                }
+            }
+            if (acct.providers?.googleBrowserAlternative == true && !model.emailSignInRequested) {
+                TextButton(onClick = { acct.signInWithGoogleBrowser(ctx) }, enabled = !acct.working) {
+                    Text(say("用浏览器登录 Google", "Sign in with Google in browser"))
                 }
             }
             if (!showAnyRemoteFocus && ways.isNotEmpty()) {
@@ -183,25 +178,22 @@ fun SignInScreen(model: AppModel, close: (() -> Unit)? = null, anyRemoteOnly: Bo
     }
 }
 
-/// One way into the AnyRemote account: its mark in a circle, over its name.
 @Composable
-private fun RoundWay(w: SignInWay, spinning: Boolean, enabled: Boolean, last: Boolean, modifier: Modifier) {
-    val label = "使用 ${w.name} 登录" + if (last) "，上次使用" else ""
-    Column(
-        modifier.clip(RoundedCornerShape(14.dp)).clickable(enabled = enabled, role = Role.Button, onClick = w.start)
-            .clearAndSetSemantics { contentDescription = label; role = Role.Button; if (!enabled) disabled() else onClick { w.start(); true } }
-            .alpha(if (enabled || spinning) 1f else 0.45f).padding(vertical = 6.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
+private fun SignInRow(w: SignInWay, spinning: Boolean, enabled: Boolean, last: Boolean) {
+    val name = if (w.key == "passkey") say("通行密钥", "Passkey") else w.name
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 52.dp).clip(RoundedCornerShape(14.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainer)
+            .clickable(enabled = enabled, role = Role.Button, onClick = w.start)
+            .alpha(if (enabled || spinning) 1f else 0.45f).padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceVariant, shadowElevation = 1.dp, modifier = Modifier.size(54.dp)) {
-            Box(contentAlignment = Alignment.Center) {
-                if (spinning) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp) else w.icon()
-            }
+        Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+            if (spinning) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp) else w.icon()
         }
-        Text(
-            if (w.key == "passkey") "通行密钥" else w.name, style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, modifier = Modifier.padding(top = 7.dp),
-        )
-        if (last) Text("上次使用", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, maxLines = 1)
+        Text(say("使用 $name 登录", "Sign in with $name"), Modifier.weight(1f),
+            style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
+        if (last) Text(say("上次使用", "Last used"), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
     }
 }

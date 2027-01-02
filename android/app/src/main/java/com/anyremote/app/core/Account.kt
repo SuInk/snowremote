@@ -20,6 +20,7 @@ import androidx.credentials.exceptions.GetCredentialException
 import androidx.credentials.exceptions.NoCredentialException
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
+import com.google.android.libraries.identity.googleid.GoogleIdTokenParsingException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -125,6 +126,8 @@ data class SignInProviders(
     val googleWebClientId: String? get() = googleClients?.webClientId?.takeIf { google && it.isNotEmpty() }
     val googleDesktopClientId: String? get() = googleClients?.desktopClientId?.takeIf { google && it.isNotEmpty() }
     val googleOn: Boolean get() = googleWebClientId != null || googleDesktopClientId != null
+    // With only the desktop client configured the main Google button already opens the browser.
+    val googleBrowserAlternative: Boolean get() = googleWebClientId != null && googleDesktopClientId != null
 }
 
 @Serializable
@@ -400,11 +403,16 @@ class AccountModel(private val core: Core?, private val prefs: SharedPreferences
     /// The anyremote://auth/<provider> link a Discord, Vercel, Google or passkey page ended on.
     fun finishLink(provider: String, link: String) {
         val c = core ?: return
+        // The deep link only wakes us. Consume the current local response once.
+        val callback = if (provider == "google") {
+            if (!gitHubWaiting || oauthInFlight != "google") return
+            c.accountGoogleBrowserCallback().takeIf { it.isNotEmpty() } ?: return
+        } else link
         finishWebSignIn(provider) { linkIt ->
             when {
                 provider == "passkey" && linkIt -> c.accountStatusJSON() // the page added it: read the account
-                provider == "google" && linkIt -> c.accountGoogleLinkFinish(link)
-                provider == "google" -> c.accountGoogleFinish(ACCOUNT_SERVICE, link)
+                provider == "google" && linkIt -> c.accountGoogleLinkFinish(callback)
+                provider == "google" -> c.accountGoogleFinish(ACCOUNT_SERVICE, callback)
                 provider == "discord" && linkIt -> c.accountDiscordLink(link)
                 provider == "discord" -> c.accountDiscordFinish(ACCOUNT_SERVICE, link)
                 linkIt -> c.accountCodeLink(link)
@@ -475,7 +483,17 @@ class AccountModel(private val core: Core?, private val prefs: SharedPreferences
     /// Back in the app. A GitHub link back arrives before this (onNewIntent); coming back without one
     /// means the page was closed: the sign-in was given up, which needs no error.
     fun resumed() {
-        if (gitHubWaiting && leftForBrowser) giveUpOAuth()
+        if (!gitHubWaiting || !leftForBrowser) return
+        if (oauthInFlight == "google") finishLink("google", "")
+        if (gitHubWaiting) giveUpOAuth()
+    }
+
+    // A cancelled picker must not launch a browser automatically.
+    // Keep cancellation quiet and let the user explicitly choose the browser in that case.
+    fun signInWithGoogleBrowser(context: Context, link: Boolean = false) {
+        val c = core ?: return
+        if (providers?.googleDesktopClientId == null) return
+        openWebSignIn(context, "google", link) { c.accountGoogleWebBegin(ACCOUNT_SERVICE) }
     }
 
     /// Google's account picker (Credential Manager), falling back to Custom Tab browser OAuth when
@@ -487,7 +505,7 @@ class AccountModel(private val core: Core?, private val prefs: SharedPreferences
         val clientId = p.googleWebClientId
         val canWebFallback = p.googleDesktopClientId != null
         if (clientId == null) {
-            openWebSignIn(context, "google", link) { c.accountGoogleWebBegin(ACCOUNT_SERVICE) }
+            signInWithGoogleBrowser(context, link)
             return
         }
         oauthInFlight = "google"
@@ -509,8 +527,12 @@ class AccountModel(private val core: Core?, private val prefs: SharedPreferences
                 }
             } catch (e: GetCredentialCancellationException) {
                 null
+            } catch (_: GoogleIdTokenParsingException) {
+                tryBrowser = canWebFallback
+                if (!tryBrowser) error = "未能获取 Google 登录凭据，请重试"
+                null
             } catch (e: NoCredentialException) {
-                Log.w("AccountModel", "google sign-in no credential (browser fallback=$canWebFallback): ${e.type} ${e.errorMessage}", e)
+                Log.w("AccountModel", "google sign-in no credential (browser fallback=$canWebFallback): ${e.type}")
                 tryBrowser = canWebFallback
                 if (!tryBrowser) {
                     val detail = e.errorMessage?.toString()?.trim()?.takeIf { it.isNotEmpty() }
@@ -518,7 +540,7 @@ class AccountModel(private val core: Core?, private val prefs: SharedPreferences
                 }
                 null
             } catch (e: GetCredentialException) {
-                Log.w("AccountModel", "google sign-in failed (browser fallback=$canWebFallback): ${e.type} ${e.errorMessage}", e)
+                Log.w("AccountModel", "google sign-in failed (browser fallback=$canWebFallback): ${e.type}")
                 tryBrowser = canWebFallback
                 if (!tryBrowser) {
                     val detail = e.errorMessage?.toString()?.trim()?.takeIf { it.isNotEmpty() }
@@ -529,7 +551,7 @@ class AccountModel(private val core: Core?, private val prefs: SharedPreferences
             if (idToken == null) {
                 giveUpOAuth()
                 if (tryBrowser) {
-                    openWebSignIn(context, "google", link) { c.accountGoogleWebBegin(ACCOUNT_SERVICE) }
+                    signInWithGoogleBrowser(context, link)
                 }
                 return@launch
             }

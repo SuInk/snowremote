@@ -1703,9 +1703,7 @@ extension View {
     func signInSheet(_ shown: Binding<Bool>) -> some View { modifier(SignInSheet(shown: shown)) }
 }
 
-/// The sign-in's first page: no fields, the app's icon, up to three large buttons, the other ways as a
-/// row of small icon buttons, and the service's terms at the foot. No email or password: those ways are
-/// off in the app (the form behind still shows when the service takes no other way).
+/// Show each available provider on its own row.
 private struct SignInHome: View {
     @EnvironmentObject private var model: AppModel
     let ways: [(OAuthProvider, String)]
@@ -1744,34 +1742,34 @@ private struct SignInHome: View {
                             .frame(minHeight: 76)
                             .accessibilityLabel("正在加载登录方式")
                     } else {
-                        HStack(alignment: .top, spacing: 0) {
+                        VStack(spacing: 10) {
                             ForEach(ways, id: \.0) { way in
+                                let name = way.0 == .passkey ? say("通行密钥", "Passkey") : way.1
                                 Button { go(way.0) } label: {
-                                    VStack(spacing: 7) {
-                                        ZStack {
-                                            Circle().fill(Color(.secondarySystemGroupedBackground))
-                                            if model.oauthBusy == way.0 { ProgressView() } else {
-                                                icon(way.0)
-                                                    .foregroundStyle(Color.primary)
-                                                    .scaleEffect(1.2)
-                                            }
+                                    HStack(spacing: 12) {
+                                        Group {
+                                            if model.oauthBusy == way.0 { ProgressView() }
+                                            else { icon(way.0).scaleEffect(1.15) }
                                         }
-                                        .frame(width: 54, height: 54)
-                                        .shadow(color: .black.opacity(0.06), radius: 2, y: 1)
-                                        Text(way.0 == .passkey ? say("通行密钥", "Passkey") : way.1)
-                                            .font(.caption)
-                                            .foregroundStyle(.secondary)
+                                        .frame(width: 24, height: 24)
+                                        Text(say("使用 \(name) 登录", "Sign in with \(name)"))
+                                            .font(.body.weight(.medium))
+                                            .multilineTextAlignment(.leading)
+                                        Spacer(minLength: 0)
                                         if model.lastSignInWay == way.0.rawValue {
-                                            Text("上次使用")
-                                                .font(.caption2.weight(.medium))
+                                            Text(say("上次使用", "Last used"))
+                                                .font(.caption.weight(.medium))
                                                 .foregroundStyle(Color.accentColor)
                                         }
                                     }
-                                    .frame(maxWidth: .infinity)
+                                    .foregroundStyle(.primary)
+                                    .padding(.horizontal, 16)
+                                    .padding(.vertical, 10)
+                                    .frame(maxWidth: .infinity, minHeight: 52)
+                                    .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14))
                                     .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.bouncy)
-                                .accessibilityLabel("使用 \(way.1) 登录" + (model.lastSignInWay == way.0.rawValue ? "，上次使用" : ""))
                             }
                         }
                         .disabled(model.accountBusy || model.oauthBusy != nil)

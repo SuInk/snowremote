@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"html"
-	"io"
 	"net"
 	"net/http"
 	"net/url"
@@ -12,20 +11,32 @@ import (
 	"time"
 )
 
-type bounceCloser struct {
-	once sync.Once
-	fn   func()
+// GoogleBounce holds the Android listener and its pending response.
+type GoogleBounce struct {
+	callback chan string
+	once     sync.Once
+	fn       func()
 }
 
-func (b *bounceCloser) Close() error {
+func (b *GoogleBounce) Close() error {
 	b.once.Do(b.fn)
 	return nil
 }
 
-// StartGoogleBounce opens a temporary local loopback listener that redirects Google's OAuth
-// callback onto appRedirect (e.g. "snowremote://auth/google?code=…&state=…"), allowing mobile
-// browsers / Custom Tabs to finish Google sign-in without Google Play Services.
-func StartGoogleBounce(clientID, secret, appRedirect string) (*Flow, io.Closer, error) {
+// TakeCallback lets Android finish when the user manually returns from a browser
+// that refused to launch the app. Never block the UI waiting for a response.
+func (b *GoogleBounce) TakeCallback() string {
+	select {
+	case target := <-b.callback:
+		return target
+	default:
+		return ""
+	}
+}
+
+// StartGoogleBounce receives Google's response locally. The link only wakes the
+// app, which retrieves the validated response using TakeCallback.
+func StartGoogleBounce(clientID, secret, appRedirect string) (*Flow, *GoogleBounce, error) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return nil, nil, err
@@ -33,7 +44,7 @@ func StartGoogleBounce(clientID, secret, appRedirect string) (*Flow, io.Closer, 
 	f := BeginGoogle(clientID, secret, fmt.Sprintf("http://127.0.0.1:%d/", ln.Addr().(*net.TCPAddr).Port))
 	var srv *http.Server
 	var timer *time.Timer
-	closer := &bounceCloser{fn: func() {
+	closer := &GoogleBounce{callback: make(chan string, 1), fn: func() {
 		if timer != nil {
 			timer.Stop()
 		}
@@ -48,6 +59,10 @@ func StartGoogleBounce(clientID, secret, appRedirect string) (*Flow, io.Closer, 
 			http.NotFound(w, r)
 			return
 		}
+		if q.Get("state") != f.State {
+			http.Error(w, "Invalid state", http.StatusBadRequest)
+			return
+		}
 		out := url.Values{}
 		for _, k := range []string{"code", "state", "error", "error_description"} {
 			if v := q.Get(k); v != "" {
@@ -58,11 +73,19 @@ func StartGoogleBounce(clientID, secret, appRedirect string) (*Flow, io.Closer, 
 		if enc := out.Encode(); enc != "" {
 			target += "?" + enc
 		}
-		http.Redirect(w, r, target, http.StatusFound)
-		go func() {
-			time.Sleep(500 * time.Millisecond)
-			_ = closer.Close()
-		}()
+		select {
+		case closer.callback <- target:
+		default:
+		}
+		// Some browsers block automatic navigation to custom schemes. Keep a
+		// user-initiated link available on the page even after the listener closes.
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		fmt.Fprintf(w, `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SnowRemote</title><body style="font:16px system-ui;text-align:center;padding:20vh 12px">
+<a id="back" style="display:inline-block;padding:16px;background:#2459ce;color:white;border-radius:12px;text-decoration:none" href="%s">返回 SnowRemote<br>Return to SnowRemote</a>
+<script>location.replace(document.getElementById("back").href)</script>`, html.EscapeString(appRedirect))
 	})}
 	timer = time.AfterFunc(10*time.Minute, func() { _ = closer.Close() })
 	go func() { _ = srv.Serve(ln) }()
@@ -96,14 +119,14 @@ func GoogleLoopback(ctx context.Context, clientID, secret string, open func(url 
 		case got <- answer{code, err}:
 		default:
 		}
-		msg := "已登录，可以回到 SnowRemote 了。"
+		msg := "已收到 Google 授权，请返回 SnowRemote 查看结果。<br>Google response received. Return to SnowRemote to check the result."
 		if err != nil {
-			msg = err.Error()
+			msg = html.EscapeString(err.Error())
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		fmt.Fprintf(w, `<!doctype html><meta charset="utf-8"><title>SnowRemote</title>`+
 			`<body style="font:15px -apple-system,system-ui,sans-serif;display:grid;place-items:center;height:90vh;color:#333">`+
-			`<p>%s</p><script>setTimeout(function(){window.close()},800)</script>`, html.EscapeString(msg))
+			`<p>%s</p><script>setTimeout(function(){window.close()},800)</script>`, msg)
 	})}
 	go func() { _ = srv.Serve(ln) }()
 	defer srv.Close()

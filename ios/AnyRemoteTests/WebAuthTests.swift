@@ -3,6 +3,22 @@ import XCTest
 
 @MainActor
 final class WebAuthTests: XCTestCase {
+    func testGoogleSceneReturnMatchesOnlyCurrentSession() async throws {
+        let auth = WebAuth()
+        let scheme = "com.googleusercontent.apps.test"
+        let page = try XCTUnwrap(URL(string: "https://example.invalid/?state=current"))
+        let good = try XCTUnwrap(URL(string: "\(scheme):/oauth2redirect?code=test&state=current"))
+        let stale = try XCTUnwrap(URL(string: "\(scheme):/oauth2redirect?code=test&state=old"))
+        let result = try await auth.runSession(page: page, scheme: scheme) { complete in
+            XCTAssertFalse(auth.receiveGoogleReturn(stale))
+            XCTAssertTrue(auth.receiveGoogleReturn(good))
+            complete(nil, WebAuth.Canceled())
+            return false
+        }
+        XCTAssertEqual(result, good)
+        XCTAssertFalse(auth.receiveGoogleReturn(good))
+    }
+
     func testFailedStartAndLateCallbackFinishOnlyOnce() async {
         let auth = WebAuth()
         var late: (@MainActor (URL?, Error?) -> Void)?
