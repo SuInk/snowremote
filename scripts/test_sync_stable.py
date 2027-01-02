@@ -102,6 +102,29 @@ class SyncTest(unittest.TestCase):
         sums.write_text("".join(f"{sync.digest(p)}  {p.name}\n" for p in self.root.iterdir() if p != sums))
         self.release["assets"] = [dict(name=p.name, digest="sha256:" + sync.digest(p)) for p in self.root.iterdir()]
 
+    def test_win7_manual_only(self):
+        previews = sync.win7_names("1.2.3")
+        for name in previews:
+            (self.root / name).write_bytes(name.encode())
+        self.hashes()
+        sync.prepare(self.root, self.release, self.pub)
+        stable = self.root / "stable"
+        self.assertEqual({p.name for p in stable.iterdir()}, sync.expected_assets("1.2.3") | previews)
+        self.assertNotIn("win7", (stable / "latest.json").read_text())
+        notes = sync.release_notes(self.release, "v1.2.2")
+        for name in previews:
+            self.assertIn(name, notes)
+        dest = dict(tag_name="v1.2.3", assets=[dict(name=p.name) for p in stable.iterdir()])
+        self.assertFalse(sync.needs_sync("v1.2.3", dest))
+        dest["assets"].append(dict(name="snowremote-windows-win7-386-1.2.2.zip"))
+        self.assertTrue(sync.needs_sync("v1.2.3", dest))
+
+    def test_win7_requires_both_architectures(self):
+        (self.root / "snowremote-windows-win7-386-1.2.3.zip").write_bytes(b"preview")
+        self.hashes()
+        with self.assertRaisesRegex(ValueError, "Incomplete Win7"):
+            sync.prepare(self.root, self.release, self.pub)
+
     def test_import(self):
         sync.prepare(self.root, self.release, self.pub)
         manifest = json.loads((self.root / "stable" / "latest.json").read_text())["releases"][0]
