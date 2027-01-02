@@ -5,8 +5,6 @@ import (
 	"fmt"
 
 	"github.com/egoist/mygo/ui"
-
-	"anyremote/internal/tailnet"
 )
 
 // MARK: - 登录首页
@@ -56,17 +54,9 @@ func (a *App) signInWays(c *ui.Context) []signInWay {
 		ways = append(ways, signInWay{"oauth-apple", "Apple", svg(svgAppleLogo), func() { a.signInWithApple(c, false) }})
 	}
 	if a.passkeyOn() {
-		ways = append(ways, signInWay{"oauth-passkey", "Passkey", func(c *ui.Context, size float32) {
+		ways = append(ways, signInWay{"oauth-passkey", tr("通行密钥"), func(c *ui.Context, size float32) {
 			sf(c, "person.badge.key.fill", svgKey, size).Color(t.Text)
 		}, func() { a.signInWithPasskey(c) }})
-	}
-	// The way used last comes first.
-	for i, w := range ways {
-		if w.key == "oauth-"+a.settings.LastSignInWay {
-			copy(ways[1:i+1], ways[:i])
-			ways[0] = w
-			break
-		}
 	}
 	return ways
 }
@@ -77,40 +67,8 @@ func (a *App) signInHome(c *ui.Context) bool {
 	return !a.signInMore && a.emailSent == "" && (a.oauth.providers == nil || len(a.signInWays(c)) > 0)
 }
 
-// tailscaleOffered is false so the SnowRemote account sheet stays separate from Tailscale login;
-// after signing in, a follow-up dialog reminds the user to connect built-in Tailscale.
-func (a *App) tailscaleOffered() bool { return false }
-
-// tailscaleSub is what signing in to Tailscale is for, or how it is going.
-func (a *App) tailscaleSub() string {
-	if a.tn.wantLogin {
-		return tr("请在浏览器里完成登录…")
-	}
-	if st := tailnet.Current(); st.State == tailnet.StateError && st.Error != "" {
-		return st.Error
-	}
-	return tr("两台电脑登录同一个 Tailscale 账号")
-}
-
-// tailscaleButton signs in to Tailscale on its own page, and closes the sheet it is in.
-func (a *App) tailscaleButton(c *ui.Context) ui.Element {
-	b := barButton(c, "oauth-tailscale", "circle.grid.3x3.fill", svgGrid, tr("用 Tailscale 登录"), "primary")
-	if b.Clicked() {
-		a.cancelOAuth()
-		a.tailnetLogin(c)
-		a.signInOpen = false
-	}
-	return b
-}
-
 // renderSignInHome is the sheet's first page.
 func (a *App) renderSignInHome(c *ui.Context) {
-	t := c.Theme()
-	if a.tailscaleOffered() {
-		ui.Text(c, a.tailscaleSub()).FontSize(12.5).LineHeight(1.45).TextColor(t.TextMuted).FillWidth()
-	} else {
-		ui.Text(c, tr("同一账号设备自动互信；跨网搭配内置 Tailscale")).FontSize(12.5).LineHeight(1.45).TextColor(t.TextMuted).FillWidth()
-	}
 	a.renderSignInChoices(c)
 	if a.oauth.busy != "" && !a.oauth.link {
 		a.renderWaitingFoot(c)
@@ -123,14 +81,6 @@ func (a *App) renderSignInChoices(c *ui.Context) {
 	t := c.Theme()
 	a.openPendingOAuthPage(c)
 	ways := a.signInWays(c)
-	if a.tailscaleOffered() {
-		a.tailscaleButton(c).Height(38).Radius(10).FillWidth()
-		ui.Row(c).FillWidth().Gap(10).Padding(10, 0, 4, 0).AlignItems(ui.Center).Children(func() {
-			ui.Box(c).Grow(1).Height(0.5).Background(t.Text.Alpha(0.14))
-			ui.Text(c, tr("或者登录 SnowRemote 同步设备")).FontSize(12).TextColor(t.TextMuted).SingleLine()
-			ui.Box(c).Grow(1).Height(0.5).Background(t.Text.Alpha(0.14))
-		})
-	}
 	const rowH = 190
 	switch {
 	case len(ways) == 0 && a.oauth.providersFailed:
@@ -152,10 +102,6 @@ func (a *App) renderSignInChoices(c *ui.Context) {
 		// While a browser page is out, the buttons stay where they are: the one used turns its icon
 		// into a spinner, the others dim, and the foot says what to do (waitingFoot).
 		waiting := a.oauth.busy != "" && !a.oauth.link
-		labelWidth := float32(138)
-		if english.Load() {
-			labelWidth = 160
-		}
 		for _, w := range ways {
 			label := fmt.Sprintf(tr("使用 %s 登录"), w.name)
 			mine := w.key == "oauth-"+a.oauth.busy
@@ -172,8 +118,8 @@ func (a *App) renderSignInChoices(c *ui.Context) {
 				bg = t.Text.Alpha(0.09)
 			}
 			b.Background(bg).Children(func() {
-				// Keep the marks aligned even when one button carries the last-used hint.
-				ui.Row(c).Width(labelWidth).Gap(10).AlignItems(ui.Center).Children(func() {
+				// Keep the last-used hint outside the centered label.
+				ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
 					ui.Box(c).Size(18, 18).Center().Children(func() {
 						if waiting && mine {
 							ui.Spinner(c).Size(16, 16)
@@ -191,9 +137,6 @@ func (a *App) renderSignInChoices(c *ui.Context) {
 				w.start()
 			}
 		}
-	}
-	if a.tailscaleOffered() && len(ways) > 0 {
-		ui.Text(c, tr("仅用于设备自动互信；跨网连接请搭配内置 Tailscale。")).FontSize(11.5).LineHeight(1.4).TextColor(t.TextMuted).TextAlign(ui.Center).FillWidth().Padding(4, 4, 0, 4)
 	}
 	if a.acctErr != "" {
 		ui.Text(c, a.acctErr).FontSize(12).LineHeight(1.4).TextColor(t.Danger).Padding(0, 2)

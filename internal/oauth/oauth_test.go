@@ -5,9 +5,12 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"html"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -127,17 +130,67 @@ func TestStartGoogleBounce(t *testing.T) {
 	}
 	q := u.Query()
 	hc := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	bad, err := hc.Get(q.Get("redirect_uri") + "?code=wrong&state=wrong")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bad.Body.Close()
+	if bad.StatusCode != http.StatusBadRequest {
+		t.Fatal("accepted wrong state")
+	}
 	resp, err := hc.Get(q.Get("redirect_uri") + "?code=bounce-code&state=" + url.QueryEscape(q.Get("state")))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusFound {
-		t.Fatalf("status = %d, want 302", resp.StatusCode)
+	body, err := io.ReadAll(resp.Body)
+	if err != nil || resp.StatusCode != 200 || resp.Header.Get("Cache-Control") != "no-store" {
+		t.Fatal("missing callback page")
 	}
-	loc := resp.Header.Get("Location")
+	match := regexp.MustCompile(`href="([^"]+)"`).FindSubmatch(body)
+	if len(match) != 2 || !strings.Contains(string(body), "location.replace") {
+		t.Fatal("missing callback links")
+	}
+	if html.UnescapeString(string(match[1])) != "snowremote://auth/google" || strings.Contains(string(body), "bounce-code") {
+		t.Fatal("callback code exposed in the browser page")
+	}
+	loc := closer.TakeCallback()
+	if loc == "" || closer.TakeCallback() != "" {
+		t.Fatal("manual callback must be available once")
+	}
+	if !strings.HasPrefix(loc, "snowremote://auth/google?") {
+		t.Fatal("wrong app link")
+	}
 	code, err := f.CodeFromURL(loc)
 	if err != nil || code != "bounce-code" {
 		t.Fatalf("CodeFromURL(%q) = %q, %v", loc, code, err)
+	}
+}
+
+func TestGoogleLoopbackDoesNotClaimSuccessBeforeTokenExchange(t *testing.T) {
+	token := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "unavailable", http.StatusServiceUnavailable)
+	}))
+	defer token.Close()
+	old := GoogleTokenURL
+	GoogleTokenURL = token.URL
+	defer func() { GoogleTokenURL = old }()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	var page string
+	tok, _, err := GoogleLoopback(ctx, "test", "test", func(raw string) error {
+		u, _ := url.Parse(raw)
+		q := u.Query()
+		resp, e := http.Get(q.Get("redirect_uri") + "?code=test&state=" + url.QueryEscape(q.Get("state")))
+		if e != nil {
+			return e
+		}
+		defer resp.Body.Close()
+		b, e := io.ReadAll(resp.Body)
+		page = string(b)
+		return e
+	})
+	if err == nil || tok != "" || strings.Contains(page, "已登录") || !strings.Contains(page, "Return to SnowRemote") {
+		t.Fatal("incorrect callback status")
 	}
 }

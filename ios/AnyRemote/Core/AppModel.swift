@@ -2677,6 +2677,10 @@ final class AppModel: ObservableObject {
         await fetchAccountProviders()
     }
 
+    func receiveGoogleReturn(_ url: URL) -> Bool {
+        webAuth.receiveGoogleReturn(url)
+    }
+
     /// Signs in with GitHub or Google: the page in the web-auth sheet, then the core finishes it. Closing
     /// the sheet is no error.
     /// With link, the GitHub or Google account is added to the signed-in account instead.

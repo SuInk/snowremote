@@ -212,7 +212,7 @@ fun Root(model: AppModel) {
             model.emailSignInRequested = false
         }
         Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-            SignInScreen(model, close, anyRemoteOnly = true)
+            SignInScreen(model, close)
         }
     }
     model.alert?.let { NoticeSheet("", it) { model.alert = null } }

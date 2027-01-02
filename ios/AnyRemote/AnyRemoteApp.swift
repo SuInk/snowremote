@@ -26,6 +26,7 @@ struct AnyRemoteApp: App {
                     }
                 }
                 .onOpenURL { url in
+                    if model.receiveGoogleReturn(url) { return }
                     if url.isFileURL { // shared from another app: send it to the computer
                         model.incomingFiles = [url]
                         return

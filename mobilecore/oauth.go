@@ -3,7 +3,6 @@ package mobilecore
 import (
 	"context"
 	"errors"
-	"io"
 	"sync"
 	"time"
 
@@ -35,10 +34,10 @@ type oauthPending struct {
 	discord     *oauth.Flow
 	code        *oauth.Flow // X, Vercel or a passkey
 	google      *oauth.Flow
-	googleClose io.Closer   // Android browser fallback loopback server
-	nonce       oauth.Nonce // Android's Google sign-in
-	apple       *oauth.Flow // Apple's web page (Android)
-	appleN      oauth.Nonce // the iPhone's system sheet
+	googleClose *oauth.GoogleBounce // Android browser fallback loopback server
+	nonce       oauth.Nonce         // Android's Google sign-in
+	apple       *oauth.Flow         // Apple's web page (Android)
+	appleN      oauth.Nonce         // the iPhone's system sheet
 }
 
 var errNoProvider = errors.New("账号服务当前未启用该登录方式")
@@ -270,6 +269,16 @@ func (c *Core) AccountGoogleWebBegin(serviceURL string) (string, error) {
 		_ = old.Close()
 	}
 	return f.URL, nil
+}
+
+// AccountGoogleBrowserCallback returns a pending Android callback on manual resume.
+func (c *Core) AccountGoogleBrowserCallback() string {
+	c.oauth.mu.Lock()
+	defer c.oauth.mu.Unlock()
+	if c.oauth.googleClose == nil {
+		return ""
+	}
+	return c.oauth.googleClose.TakeCallback()
 }
 
 // AccountGoogleFinish signs in with the URL Google's page ended on (AccountGoogleBegin or AccountGoogleWebBegin).

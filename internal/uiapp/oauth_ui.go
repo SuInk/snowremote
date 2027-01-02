@@ -375,14 +375,18 @@ func (a *App) signInWithGoogle(link bool) {
 		return nil
 	}
 	go func() {
-		defer cancel()
 		tok, nonce, err := oauth.GoogleLoopback(ctx, gc.DesktopClientID, gc.DesktopClientSecret, open)
+		returned := ctx.Err() == nil
+		cancel()
 		a.runUI(func() {
 			if id != a.oauth.flowID || a.oauth.busy != "google" {
 				return // given up in the meantime
 			}
 			a.oauth.busy, a.oauth.cancel = "", nil
 			a.oauth.page, a.oauth.open = nil, ""
+			if returned {
+				a.bringForward()
+			}
 			if err != nil {
 				if !errors.Is(err, oauth.ErrCanceled) {
 					a.acctErr = err.Error()
@@ -482,27 +486,11 @@ func (a *App) renderOAuthButtons(c *ui.Context) {
 			a.signInWithPasskey(c)
 		}
 	}
-	// Two providers or fewer: a full-width button each; more: two to a row, by name.
-	if len(ways) <= 2 {
-		for _, w := range ways {
-			w := w
-			label := fmt.Sprintf(tr("使用 %s 登录"), w.name)
-			if button(w.key, label, label, func() { brandIcon(c, w.icon, 16) }).Clicked() && !a.acctBusy {
-				w.start()
-			}
+	for _, w := range ways {
+		label := fmt.Sprintf(tr("使用 %s 登录"), w.name)
+		if button(w.key, label, label, func() { brandIcon(c, w.icon, 16) }).Clicked() && !a.acctBusy {
+			w.start()
 		}
-		return
-	}
-	for i := 0; i < len(ways); i += 2 {
-		ui.Row(c).FillWidth().Gap(8).Children(func() {
-			for _, w := range ways[i:min(i+2, len(ways))] {
-				w := w
-				label := fmt.Sprintf(tr("使用 %s 登录"), w.name)
-				if button(w.key, label, w.name, func() { brandIcon(c, w.icon, 15) }).Grow(1).Basis(0).Clicked() && !a.acctBusy {
-					w.start()
-				}
-			}
-		})
 	}
 }
 

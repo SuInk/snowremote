@@ -11,8 +11,24 @@ final class WebAuth: NSObject, ASWebAuthenticationPresentationContextProviding {
 
     private var pending: (id: UUID, continuation: CheckedContinuation<URL, Error>)?
 
+    private var googleReturn: (scheme: String, state: String)?
+
+    // Some browsers deliver the callback to the app scene instead of the web session.
+    func receiveGoogleReturn(_ url: URL) -> Bool {
+        guard let pending, let expected = googleReturn,
+              url.scheme == expected.scheme, url.host == nil, url.path == "/oauth2redirect",
+              let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems,
+              query.first(where: { $0.name == "state" })?.value == expected.state,
+              query.contains(where: { ($0.name == "code" || $0.name == "error") && $0.value?.isEmpty == false })
+        else { return false }
+        let current = session
+        finish(pending.id, .success(url))
+        current?.cancel()
+        return true
+    }
+
     func start(_ url: URL, callbackScheme: String, afresh: Bool = false) async throws -> URL {
-        try await runSession { complete in
+        try await runSession(page: url, scheme: callbackScheme) { complete in
             let s = ASWebAuthenticationSession(url: url, callbackURLScheme: callbackScheme) { callback, error in
                 Task { @MainActor in complete(callback, error) }
             }
@@ -25,8 +41,13 @@ final class WebAuth: NSObject, ASWebAuthenticationPresentationContextProviding {
 
     // A failed start can also deliver a callback. Cancellation callbacks can arrive
     // after a replacement sheet opens. Only the current attempt may finish once.
-    func runSession(_ launch: (@escaping @MainActor (URL?, Error?) -> Void) -> Bool) async throws -> URL {
+    func runSession(page: URL? = nil, scheme: String = "", _ launch: (@escaping @MainActor (URL?, Error?) -> Void) -> Bool) async throws -> URL {
         cancel()
+        if let page, scheme.hasPrefix("com.googleusercontent.apps."),
+           let state = URLComponents(url: page, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "state" })?.value,
+           !state.isEmpty {
+            googleReturn = (scheme, state)
+        }
         let id = UUID()
         return try await withCheckedThrowingContinuation { continuation in
             pending = (id, continuation)
@@ -48,6 +69,7 @@ final class WebAuth: NSObject, ASWebAuthenticationPresentationContextProviding {
     private func finish(_ id: UUID, _ result: Result<URL, Error>) {
         guard let pending, pending.id == id else { return }
         self.pending = nil
+        googleReturn = nil
         session = nil
         pending.continuation.resume(with: result)
     }
