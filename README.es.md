@@ -34,6 +34,7 @@ Instala SnowRemote tanto en el ordenador anfitrión como en el dispositivo contr
 | --- | --- | --- |
 | **macOS** | [Apple Silicon](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-macos-arm64.dmg) · [Intel](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-macos-amd64.dmg) | macOS 13.0+; firmado y notarizado, arrastrar a `Applications` |
 | **Windows** | [x64](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-windows-amd64.exe) · [ARM64](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-windows-arm64.exe) | Windows 10 / 11; ejecutar el instalador y permitir el firewall al iniciar |
+| **Windows 7 (Compatibilidad)** | [64 bits](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-windows-win7-amd64.exe) · [32 bits](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-windows-win7-386.exe) | Instalador de compatibilidad para Windows 7; la versión de 32 bits no incluye terminal integrado y la imagen puede tener latencia |
 | **Linux** | Ubuntu / Debian (`.deb`): [x64](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-linux-amd64.deb) · [ARM64](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-linux-arm64.deb)<br>Fedora / RHEL (`.rpm`): [x64](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-linux-amd64.rpm) · [ARM64](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-linux-arm64.rpm) | X11 o Wayland (GNOME, KDE, etc.) |
 | **Android** | [APK](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-android-arm64.apk) | Android 8.0+ (ARM64); APK firmado, actualización directa encima |
 | **iPhone / iPad** | [TestFlight](https://snowremote.com/download/ios) · [IPA](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-ios-arm64.ipa) | iOS / iPadOS 18.0+; el IPA requiere firma mediante sideload |
@@ -60,8 +61,9 @@ Instala SnowRemote tanto en el ordenador anfitrión como en el dispositivo contr
 | Seguir tareas largas y agentes de IA fuera de casa | Los terminales persisten con un búfer circular de 1 MiB ante cortes de red; dicta por voz a más de 20 apps de IA (Claude, Codex, Cursor…) con sesiones pendientes de aprobación fijadas arriba. |
 | Ver una sola ventana o dividir pantalla entre dos equipos | Transmite únicamente la ventana que necesitas, vuelve al escritorio completo o coloca dos ordenadores juntos en pantalla dividida. |
 | Gestos de trackpad en Mac y control Android a Windows | Desplazamiento con dos dedos, pellizco y deslizamiento entre páginas en trackpad de Mac; cortina negra de privacidad en Windows (`Ctrl+Shift+F11` para salir) y [móvil como micrófono en vivo](./docs/live-microphone.md). |
+| Jugar en PC desde el móvil | Modo cámara de juego móvil, joysticks virtuales, botones flotantes personalizables y distribuciones predefinidas. |
 | Administrar servidores sin instalar SnowRemote | Conéctate directamente por **SSH** (con monitor de recursos Linux en vivo), **VNC** y **RDP** indicando solo dirección y credenciales. |
-| Probar webs `localhost` en el móvil y compartir archivos | Reenvía puertos como `localhost:3000` o `5173` por el canal cifrado al navegador del móvil; envía fotos, archivos y portapapeles en ambos sentidos con un toque. |
+| Probar webs `localhost` en el móvil y compartir archivos | Reenvía puertos como `localhost:3000` o `5173` por el canal cifrado al navegador del móvil; envía fotos, archivos y portapapeles en ambos sentidos con un toque (con reanudación de imágenes). |
 | Dar acceso seguro a terminales remotos mediante MCP | Autoriza únicamente los ordenadores y servidores SSH elegidos en *Ajustes → MCP* para que tus herramientas locales consulten el historial y ejecuten comandos. [Guía de permisos MCP](./docs/terminal-mcp.md) |
 
 ## Conectividad y acceso desatendido
@@ -96,6 +98,7 @@ make build
 | [Uso avanzado](./docs/usage.md) | Tailscale, pantalla dividida, MCP y Skydive |
 | [Terminal remoto MCP](./docs/terminal-mcp.md) | Selección de equipos/SSH, ejemplos y revocación |
 | [Micrófono en vivo](./docs/live-microphone.md) | Entrada de audio entre dispositivos y permisos |
+| [Control remoto en Wayland](./docs/wayland.md#english) | Requisitos y configuración de Wayland en GNOME, KDE Plasma y Sway |
 
 ## Licencia
 

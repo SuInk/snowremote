@@ -34,6 +34,7 @@ Install SnowRemote on both the host computer and your controller (phone or anoth
 | --- | --- | --- |
 | **macOS** | [Apple Silicon](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-macos-arm64.dmg) · [Intel](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-macos-amd64.dmg) | macOS 13.0+; signed and notarized, drag to `Applications` |
 | **Windows** | [x64](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-windows-amd64.exe) · [ARM64](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-windows-arm64.exe) | Windows 10 / 11; run the installer and allow firewall access on first launch |
+| **Windows 7 (Compat)** | [64-bit](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-windows-win7-amd64.exe) · [32-bit](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-windows-win7-386.exe) | Windows 7 compatibility installer; 32-bit omits the built-in terminal and frames may lag |
 | **Linux** | Ubuntu / Debian (`.deb`): [x64](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-linux-amd64.deb) · [ARM64](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-linux-arm64.deb)<br>Fedora / RHEL (`.rpm`): [x64](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-linux-amd64.rpm) · [ARM64](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-linux-arm64.rpm) | X11 or Wayland (GNOME, KDE, etc.) |
 | **Android** | [APK](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-android-arm64.apk) | Android 8.0+ (ARM64); signed release APK with in-place upgrades |
 | **iPhone / iPad** | [TestFlight](https://snowremote.com/download/ios) · [IPA](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-ios-arm64.ipa) | iOS / iPadOS 18.0+; IPA requires sideload signing |
@@ -60,8 +61,9 @@ Install SnowRemote on both the host computer and your controller (phone or anoth
 | Keep coding tasks & AI agents moving away from your desk | Host terminals persist with a 1 MiB ring buffer across disconnects; dictate directly to 20+ AI apps (Claude, Codex, Cursor, etc.) with “Awaiting Approval / Working” sessions pinned on top. |
 | Focus on a single window or split across two computers | Stream one app window cleanly, switch to the full desktop anytime, or place two computers side by side in split view and tap either pane to type. |
 | Natural Mac trackpad & Android-to-Windows gestures | Two-finger scroll, pinch-to-zoom, and page-swipe gestures on Mac trackpads; privacy black curtain on Windows (`Ctrl+Shift+F11` to dismiss) and [live phone-as-microphone](./docs/live-microphone.md). |
+| Play PC games from your phone | Mobile game camera mode, virtual joysticks, custom floating keys, and preset layouts for touch play. |
 | Manage servers without installing SnowRemote | Connect directly over **SSH** (with live Linux CPU/RAM/disk/net stats), **VNC**, and **RDP** using just an address and credentials. |
-| Preview localhost web apps & transfer files instantly | Forward remote `localhost:3000` or `5173` over the encrypted channel to your mobile browser; share photos, files, and clipboard both ways in one tap. |
+| Preview localhost web apps & transfer files instantly | Forward remote `localhost:3000` or `5173` over the encrypted channel to your mobile browser; share photos, files, and clipboard both ways in one tap (with resumable image transfers). |
 | Let local AI tools use remote terminals safely | Grant scoped access to specific computers and SSH hosts in *Settings → MCP* so local agents can inspect terminal history and run commands. [Permissions guide](./docs/terminal-mcp.md) |
 
 ## Connectivity & Unattended Access
@@ -96,6 +98,7 @@ make build
 | [Advanced Usage](./docs/usage.md) | Tailscale, split view, MCP, and Skydive |
 | [Remote Terminal MCP](./docs/terminal-mcp.md) | Scoped computer/SSH access, examples, and revocation |
 | [Live Microphone](./docs/live-microphone.md) | Cross-device audio input and permissions |
+| [Wayland Remote Control](./docs/wayland.md#english) | Wayland requirements and setup for GNOME, KDE Plasma, and Sway |
 
 ## License
 

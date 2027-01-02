@@ -34,6 +34,7 @@ PC 画面をスマホに自動フィット、ピンチ拡大は不要。単一�
 | --- | --- | --- |
 | **macOS** | [Apple Silicon](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-macos-arm64.dmg) · [Intel](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-macos-amd64.dmg) | macOS 13.0+；署名・公証済み、`Applications` へドラッグ |
 | **Windows** | [x64](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-windows-amd64.exe) · [ARM64](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-windows-arm64.exe) | Windows 10 / 11；インストーラーを実行し初回起動時はファイアウォールを許可 |
+| **Windows 7（互換版）** | [64 ビット](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-windows-win7-amd64.exe) · [32 ビット](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-windows-win7-386.exe) | Windows 7 互換インストーラー；32 ビット版は内蔵ターミナル非対応、描画に遅延が出る場合があります |
 | **Linux** | Ubuntu / Debian (`.deb`)：[x64](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-linux-amd64.deb) · [ARM64](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-linux-arm64.deb)<br>Fedora / RHEL (`.rpm`)：[x64](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-linux-amd64.rpm) · [ARM64](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-linux-arm64.rpm) | X11 / Wayland 対応（GNOME・KDE など） |
 | **Android** | [APK](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-android-arm64.apk) | Android 8.0+（ARM64）；正式署名版、そのまま上書き更新可能 |
 | **iPhone / iPad** | [TestFlight](https://snowremote.com/download/ios) · [IPA](https://github.com/SuInk/snowremote/releases/latest/download/snowremote-ios-arm64.ipa) | iOS / iPadOS 18.0+；IPA はサイドロード署名が必要 |
@@ -60,8 +61,9 @@ PC 画面をスマホに自動フィット、ピンチ拡大は不要。単一�
 | 外出前に回した処理や AI をそのまま継続 | ホスト側ターミナルは 1 MiB リングバッファ付きで常駐し、一時的な回線断でも継続。Claude・Codex・Cursor など 20 以上の AI へ直接音声入力でき、「承認待ち・実行中」を最上部に表示します。 |
 | 単体ウィンドウ表示や 2 台同時分割 | 特定のアプリウィンドウだけを配信したり、デスクトップ全体へ切り替えたり、2 台の PC を上下・左右に並べてタップした側へすぐ入力できます。 |
 | Mac トラックパッドや Android での快適操作 | Mac トラックパッドの 2 本指スクロール・ピンチ拡大・ページスワイプに対応。Android から Windows 操作時はプライバシー黒画面（`Ctrl+Shift+F11` で解除）や[スマホのマイク共有](./docs/live-microphone.md)も利用可能。 |
+| スマホで PC ゲームを操作 | モバイル側でゲーム視点モード、仮想スティック、カスタムフローティングキーとプリセット配置に対応。 |
 | SnowRemote 未導入のサーバーも管理 | アドレスと認証情報だけで **SSH**（Linux のリソース監視付き）・**VNC**・**RDP** に直接接続でき、サーバー側への追加導入は不要です。 |
-| ローカル開発サーバーの確認とファイル共有 | リモートの `localhost:3000` や `5173` を暗号化経路のまま手元のスマホブラウザへ転送。画像・ファイル送信やクリップボード双方向同期もワンタップ。 |
+| ローカル開発サーバーの確認とファイル共有 | リモートの `localhost:3000` や `5173` を暗号化経路のまま手元のスマホブラウザへ転送。画像・ファイル送信やクリップボード双方向同期（画像の途中再開対応）もワンタップ。 |
 | ローカル AI からリモートターミナルを安全に操作 | 「設定 → MCP」で許可する PC や SSH サーバーだけを選択し、ローカルのエージェントから履歴参照やコマンド実行を行えます。[権限ガイド](./docs/terminal-mcp.md) |
 
 ## 接続と無人運用
@@ -96,6 +98,7 @@ make build
 | [高度な使い方](./docs/usage.md) | Tailscale・画面分割・MCP・Skydive |
 | [リモートターミナル MCP](./docs/terminal-mcp.md) | 対象 PC / SSH の選択、設定例、権限取り消し |
 | [ライブマイク](./docs/live-microphone.md) | クロスデバイス音声入力と権限設定 |
+| [Wayland リモート操作](./docs/wayland.md#english) | GNOME・KDE Plasma・Sway での Wayland 要件と設定 |
 
 ## ライセンス
 
