@@ -63,12 +63,15 @@ final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
             guard keyboardUp != oldValue else { return }
             stopGiving()
             if keyboardUp {
-                keyboardAnchor = (lastTapFraction, offset)
+                let useAnchor = lastTapFraction != nil || zoom <= 1.01
+                let beforeMinY = zoom <= 1.01 ? bounds.minY : restingMinY
+                keyboardAnchor = (beforeMinY, lastTapFraction, useAnchor, restingOffset)
                 layoutImage()
                 return
             }
             let before = keyboardAnchor?.offset
             keyboardAnchor = nil
+            lastTapFraction = nil
             if mode == .fitWidth {
                 // Undo only the automatic shift. A pinch or pan already
                 // cleared the anchor and placed the picture where wanted.
@@ -80,6 +83,18 @@ final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
             } else {
                 resetView()
             }
+        }
+    }
+
+    /// Re-anchors when another editable text box is clicked while the keyboard is already open.
+    var focusTick = 0 {
+        didSet {
+            guard focusTick != oldValue, keyboardUp, let tap = lastTapFraction else { return }
+            stopGiving()
+            let r = shownRect()
+            let saved = keyboardAnchor?.offset ?? offset
+            keyboardAnchor = (r.height <= bounds.height + 1 ? bounds.minY : r.minY, tap, true, saved)
+            layoutImage()
         }
     }
 
@@ -100,13 +115,20 @@ final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
     var pansBothAxes: Bool { panZoomedDesktop && !pointer && zoom > 1.01 }
     private var zoom: CGFloat = 1
     private var offset: CGPoint = .zero
+    private var restingMinY: CGFloat = 0
+    private var restingOffset: CGPoint = .zero
     private var needsInitialOffset = true
     /// The point kept above the keyboard and the pan before moving it into view.
     /// Cleared as soon as the user places the picture themselves.
-    private var keyboardAnchor: (fraction: CGFloat, offset: CGPoint)?
-    /// Where the last tap was, as a fraction of the picture's height on screen (bottom by default,
-    /// where chat apps keep their input box).
-    private var lastTapFraction: CGFloat = 0.9
+    private var keyboardAnchor: (beforeMinY: CGFloat, fraction: CGFloat?, useAnchor: Bool, offset: CGPoint)?
+    /// Where the last click landed, as a fraction of the picture's height on screen; nil until a click
+    /// happens, so opening the keyboard directly keeps the top (such as a browser's address bar) in view.
+    private var lastTapFraction: CGFloat?
+
+    func noteClick(at windowPoint: CGPoint) {
+        let f = rotated ? windowPoint.x : windowPoint.y
+        lastTapFraction = min(1, max(0, f))
+    }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -218,6 +240,7 @@ final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
         keyboardAnchor = nil
         zoom = heldZoom(scale)
         offset = .zero
+        restingOffset = .zero
         needsInitialOffset = false
         layoutImage()
     }
@@ -225,6 +248,10 @@ final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
     private func resetView() {
         zoom = 1
         offset = .zero
+        restingMinY = 0
+        restingOffset = .zero
+        keyboardAnchor = nil
+        lastTapFraction = nil
         needsInitialOffset = true
         layoutImage()
     }
@@ -305,10 +332,10 @@ final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
             offset = CGPoint(x: wide ? w : 0, y: 0) // from its left edge
             keyboardAnchor?.offset = offset // the old mode or picture no longer applies
         }
-        if let a = keyboardAnchor?.fraction, h > bounds.height {
-            // Keep the last tapped point two-thirds down the space above the keyboard, as the
-            // keyboard slides up and the space shrinks.
-            let wantY = bounds.minY + bounds.height * 0.66 - a * h
+        if let anchor = keyboardAnchor, anchor.useAnchor, h > bounds.height {
+            // Shift upward only as far as needed to keep the clicked input clear of the keyboard,
+            // leaving the top (such as a browser's address bar) visible whenever possible.
+            let wantY = ScreenDrag.keyboardStart(before: anchor.beforeMinY, length: h, from: bounds.minY, to: bounds.maxY, tap: anchor.fraction)
             offset.y = wantY - (base.midY - h / 2)
         }
         var x = base.midX - w / 2 + offset.x
@@ -319,6 +346,10 @@ final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
         // let these intermediate bounds overwrite the restored pan on iPad.
         if mode != .fitWidth || keyboardUp || !keyboardThere {
             offset = CGPoint(x: x - (base.midX - w / 2), y: y - (base.midY - h / 2))
+        }
+        if !keyboardUp, !keyboardThere {
+            restingMinY = y
+            restingOffset = offset
         }
         return CGRect(x: x, y: y, width: w, height: h)
     }
@@ -383,7 +414,9 @@ final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
     /// Zoomed in, the picture moves to keep the cursor on screen, as a Mac's zoom does: moved to an
     /// edge, the part of the computer past it comes into view.
     private func followCursor() {
-        guard let c = cursor, bounds.width > 0, zoom > 1.01 || wideFill != nil else { return }
+        let r = shownRect()
+        guard let c = cursor, bounds.width > 0,
+              zoom > 1.01 || wideFill != nil || r.width > bounds.width + 1 || r.height > bounds.height + 1 else { return }
         let margin: CGFloat = 36
         func way() -> CGPoint {
             let p = viewPoint(c)
@@ -653,6 +686,7 @@ final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
     @objc private func handleTap(_ g: UITapGestureRecognizer) {
         guard !stoppedFling else { return } // it stopped the scroll: not a click
         if pointer {
+            if let c = cursor { noteClick(at: c) }
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
             onPointerTap?(0)
             return
@@ -680,7 +714,10 @@ final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
                 moveCursor(by: CGPoint(x: loc.x - start.x, y: loc.y - start.y), velocity: .zero)
                 pressStart = loc
             case .ended, .cancelled, .failed:
-                if dragging { onDragEnd?(c) }
+                if dragging {
+                    noteClick(at: c)
+                    onDragEnd?(c)
+                }
                 dragging = false
                 pressStart = nil
             default:
@@ -698,7 +735,10 @@ final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
         case .changed:
             if dragging, let p = nearestPoint(loc) { onDragMove?(p) }
         case .ended, .cancelled, .failed:
-            if dragging, let p = nearestPoint(loc) { onDragEnd?(p) }
+            if dragging, let p = nearestPoint(loc) {
+                noteClick(at: p)
+                onDragEnd?(p)
+            }
             dragging = false
             pressStart = nil
         default:
@@ -709,8 +749,25 @@ final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
     /// What this one-finger drag does, once it has gone far enough to tell.
     private var drag: ScreenDrag?
     private var panAnchor: CGPoint?
+    private var panStart: CGPoint = .zero
     /// How far the finger had gone when the drag was noticed: it tells the way, but moves nothing.
     private var panSlop: CGPoint = .zero
+
+    func decidePan(from start: CGPoint, by t: CGPoint) -> ScreenDrag {
+        if pansBothAxes { return .movePicture }
+        let r = shownRect()
+        if rotated, ScreenDrag.edgePull(at: start.x, from: bounds.minX, to: bounds.maxX, along: t.y, across: t.x,
+                                        startHidden: r.minX < bounds.minX - 1, endHidden: r.maxX > bounds.maxX + 1) {
+            return .pullPicture
+        }
+        if !rotated, ScreenDrag.edgePull(at: start.y, from: bounds.minY, to: bounds.maxY, along: t.x, across: t.y,
+                                         startHidden: r.minY < bounds.minY - 1, endHidden: r.maxY > bounds.maxY + 1) {
+            return .pullPicture
+        }
+        return rotated
+            ? .decide(along: t.y, across: t.x, wide: r.height > bounds.height + 1, zoomed: zoom > 1.01)
+            : .decide(along: t.x, across: t.y, wide: r.width > bounds.width + 1, zoomed: zoom > 1.01)
+    }
 
     @objc private func handlePan(_ g: UIPanGestureRecognizer) {
         var t = g.translation(in: self)
@@ -723,21 +780,21 @@ final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
         case .began, .changed:
             if g.state == .began {
                 drag = nil
-                panAnchor = windowPoint(g.location(in: self))
+                panStart = g.location(in: self)
+                panAnchor = windowPoint(panStart)
                 panSlop = t
             }
             if drag == nil {
                 // Which way it goes is told from its first few points, not from one shaky move.
                 guard hypot(t.x, t.y) >= 6 else { return }
-                let r = shownRect()
-                drag = pansBothAxes ? .movePicture : rotated
-                    ? .decide(along: t.y, across: t.x, wide: r.height > bounds.height + 1, zoomed: zoom > 1.01)
-                    : .decide(along: t.x, across: t.y, wide: r.width > bounds.width + 1, zoomed: zoom > 1.01)
+                drag = decidePan(from: panStart, by: t)
                 t = CGPoint(x: t.x - panSlop.x, y: t.y - panSlop.y)
             }
             g.setTranslation(.zero, in: self)
             if drag == .movePicture {
                 pull(pansBothAxes ? t : rotated ? CGPoint(x: 0, y: t.y) : CGPoint(x: t.x, y: 0))
+            } else if drag == .pullPicture {
+                pull(rotated ? CGPoint(x: t.x, y: 0) : CGPoint(x: 0, y: t.y))
             } else if let at = panAnchor {
                 let k = Double(windowPointsPerScreenPoint())
                 // Content follows the finger, as on a phone; turned, the screen's axes swap.
@@ -745,12 +802,16 @@ final class RemoteScreenUIView: UIView, UIGestureRecognizerDelegate {
                 onScroll?(at, drag == .scroll ? dx * k : 0, dy * k)
             }
         default:
-            if g.state == .ended, let drag, drag != .movePicture, let at = panAnchor {
+            if g.state == .ended, let drag, drag != .movePicture, drag != .pullPicture, let at = panAnchor {
                 fling(g, at: at, sideways: drag == .scroll)
             }
             if drag == .movePicture {
                 let v = g.state == .ended ? g.velocity(in: self) : .zero
                 letGo(pansBothAxes ? v : rotated ? CGPoint(x: 0, y: v.y) : CGPoint(x: v.x, y: 0))
+            }
+            if drag == .pullPicture {
+                let v = g.state == .ended ? g.velocity(in: self) : .zero
+                letGo(rotated ? CGPoint(x: v.x, y: 0) : CGPoint(x: 0, y: v.y))
             }
             drag = nil
             panAnchor = nil
@@ -869,6 +930,7 @@ struct RemoteScreen: UIViewRepresentable {
         let v = RemoteScreenUIView()
         let s = session
         s.onImage = { [weak v] img in v?.show(img) }
+        s.onClickPoint = { [weak v] p in v?.noteClick(at: p) }
         v.pipLayer = s.pip?.layer
         v.onTap = { s.click(at: $0) }
         v.onRightClick = { s.click(at: $0, button: 1) }
@@ -901,5 +963,6 @@ struct RemoteScreen: UIViewRepresentable {
         v.pointerPicture = pointerPicture
         v.cursor = showCursor ? session.cursor : nil
         v.keyboardUp = session.keyboardUp
+        v.focusTick = session.textFocusTick
     }
 }

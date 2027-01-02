@@ -102,6 +102,7 @@ final class RemoteDesktopSession: ObservableObject, TypingTarget {
     private var displayTask: Task<Void, Never>?
     private var displayKey: String { "desktopDisplay.\(host.id)." }
     var setZoom: ((CGFloat) -> Void)?
+    var onClickPoint: ((CGPoint) -> Void)?
     @Published var viewport: CGSize = .zero {
         didSet { if shape.take(viewport) { scheduleDisplay() } }
     }
@@ -262,6 +263,7 @@ final class RemoteDesktopSession: ObservableObject, TypingTarget {
     }
 
     func click(at p: CGPoint, button: Int = 0) {
+        if button == 0 { onClickPoint?(p) }
         mouse("mouse_down", at: p, button: button)
         mouse("mouse_up", at: p, button: button)
     }
@@ -301,6 +303,7 @@ private struct DesktopSurface: UIViewRepresentable {
         let v = RemoteScreenUIView()
         let s = session
         s.setZoom = { [weak v] in v?.setDesktopZoom($0) }
+        s.onClickPoint = { [weak v] p in v?.noteClick(at: p) }
         v.panZoomedDesktop = true
         v.mode = .custom // fit the server's fixed-size desktop without requesting a resize
         v.accessibilityLabel = "远程桌面"

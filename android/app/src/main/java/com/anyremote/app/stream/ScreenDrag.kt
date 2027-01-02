@@ -8,6 +8,7 @@ import kotlin.math.hypot
 /// rules (ScreenDrag.swift).
 enum class ScreenDrag {
     MOVE_PICTURE,   // sideways across the part of the picture past the screen's sides
+    PULL_PICTURE,   // from the top or bottom edge, pulls a vertically overflowing picture back in
     SCROLL,         // scrolls the computer's window, both ways
     SCROLL_UP_DOWN; // scrolls it up and down only: zoomed in, sideways is the picture's
 
@@ -26,6 +27,45 @@ enum class ScreenDrag {
         fun held(offset: Float, length: Float, screen: Float): Float {
             val most = maxOf(0f, (length - screen) / 2f)
             return if (most == 0f) 0f else offset.coerceIn(-most, most)
+        }
+
+        /// Where a side of the picture `length` long starts in `lo..hi` above the keyboard, starting
+        /// from `before` (its start before the keyboard) and moving only as far as needed to keep `tap`
+        /// (0–1 along the picture) clear of the edges. Without a tap, stays at `before` (the top, at 1x).
+        fun keyboardStart(before: Float, length: Float, lo: Float, hi: Float, tap: Float?, unit: Float = 1f): Float {
+            val room = hi - lo
+            if (length <= room || room <= 0f) return (lo + hi - length) / 2f
+            val start = if (tap == null) {
+                before
+            } else {
+                val bottomMargin = minOf(72f * unit, room * 0.25f)
+                val topMargin = minOf(36f * unit, room * 0.15f)
+                val y = before + tap * length
+                val shift = when {
+                    y > hi - bottomMargin -> (hi - bottomMargin) - y
+                    y < lo + topMargin -> (lo + topMargin) - y
+                    else -> 0f
+                }
+                before + shift
+            }
+            return start.coerceIn(hi - length, lo)
+        }
+
+        /// Whether a one-finger drag starting at `at` inside `lo..hi` pulls an overflowing picture
+        /// back into view (such as pulling a browser's address bar down from above the viewport
+        /// while the keyboard is up) instead of scrolling the window's content.
+        fun edgePull(
+            at: Float, lo: Float, hi: Float,
+            along: Float, across: Float,
+            startHidden: Boolean, endHidden: Boolean,
+            unit: Float = 1f,
+        ): Boolean {
+            val room = hi - lo
+            if (room <= 0f || abs(across) <= abs(along) * 1.2f) return false
+            val zone = minOf(56f * unit, room * 0.18f)
+            if (across > 0f && startHidden && at <= lo + zone) return true
+            if (across < 0f && endHidden && at >= hi - zone) return true
+            return false
         }
 
         /// How far to move the picture along one side of the screen, from lo to hi, so a cursor at
