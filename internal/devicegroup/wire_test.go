@@ -51,6 +51,16 @@ func TestCleanLANAddrsAndWithRelayOrder(t *testing.T) {
 		t.Fatalf("WithRelay = %v, want %v", routes, want)
 	}
 
+	c.state.Devices[0].Online = false
+	c.state.Devices[0].LANAddrs = nil
+	if got := c.WithRelay(nil, hostID); !slices.Equal(got, []string{Endpoint(hostID)}) {
+		t.Fatalf("lost relay while the watch reconnects: %v", got)
+	}
+	c.state.Connected = true
+	if got := c.WithRelay(nil, hostID); len(got) != 0 {
+		t.Fatalf("dialing a confirmed offline host: %v", got)
+	}
+
 	dev := c.self
 	dev.LANAddrs = []string{"192.168.10.20:24946"}
 	p := sign(st.Identity(), dev, "", "nonce", "watch")

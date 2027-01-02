@@ -40,12 +40,16 @@ func (c *Core) resumed(away bool) {
 		if away {
 			go cli.ResumeDirect()
 		}
-		go func() {
-			if cli.CheckAlive(aliveWait, quietFor, func() { c.setChecking(cli, true) }) {
-				c.setChecking(cli, false)
-				cli.MeasureRTT() // the way there may be another now
-			}
-		}()
+		go c.checkControl(cli)
+	}
+}
+
+// A route change can silently strand the control socket even when video
+// recovers. Let the usual lost-connection handler redial only if it stops answering.
+func (c *Core) checkControl(cli *clientconn.Client) {
+	if cli.CheckAlive(aliveWait, quietFor, func() { c.setChecking(cli, true) }) {
+		c.setChecking(cli, false)
+		cli.MeasureRTT()
 	}
 }
 
@@ -66,6 +70,7 @@ func (c *Core) NetworkChanged() {
 	go tailnet.NetworkChanged(c.activePeer(cli))
 	if cli != nil {
 		go cli.ResumeDirect()
+		go c.checkControl(cli)
 	}
 }
 

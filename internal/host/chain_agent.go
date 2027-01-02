@@ -139,6 +139,14 @@ func (s *Server) keepChainFresh(ctx context.Context, sess AccountSession, wake c
 	}
 }
 
+// RestoreAccountAccess runs before the embedded host starts listening.
+// The TLS handshake still proves ownership of each saved device key.
+func (s *Server) RestoreAccountAccess(accountID, deviceID string) {
+	if s.auth.RestoreAccountAccess(accountID, deviceID) {
+		s.accountReady.Store(true)
+	}
+}
+
 // SetAccountChain updates the verified device list from the account service.
 // Active devices can connect automatically when account access is enabled.
 func (s *Server) SetAccountChain(accountID string, recs []devicechain.Record) error {

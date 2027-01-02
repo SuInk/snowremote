@@ -65,3 +65,10 @@ func (s *Server) allowDevice(hello protocol.HelloRequest, groupMember bool) erro
 	}
 	return s.auth.TrustAllowed(hello.DeviceID, hello.DeviceName, hello.PublicKey)
 }
+
+// The coordinator provides transport only. Require the same signed active
+// device identity locally, including when the peer also has a LAN grant.
+func (s *Server) relayAllowed(id, key string) bool {
+	account, _ := s.access()
+	return account && (s.inGroup(id, key) || (s.accountAvailable() && s.auth.IsChainPeer(id, key)))
+}

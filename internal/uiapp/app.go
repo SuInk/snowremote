@@ -387,6 +387,8 @@ func New(opts Options) (*App, error) {
 		a.applyKeepAwake()
 	}
 
+	// Restore the saved session before refresh can hold the session lock on network I/O.
+	go a.keepAccountFresh()
 	go a.frameDecodeWorker()
 	go a.videoDecodeWorker()
 	return a, nil
@@ -951,6 +953,11 @@ func (a *App) startEmbeddedHost() {
 	srv.OnDeviceOnline(a.noteDeviceOnline)
 	// Restore access rules before listening, even on an offline restart.
 	srv.SetGroup(a.group.State(), nil)
+	if a.acct != nil {
+		if sv := a.acct.Current(); sv != nil {
+			srv.RestoreAccountAccess(sv.AccountID, sv.DeviceID)
+		}
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	if err := srv.Start(ctx); err != nil {
 		cancel()

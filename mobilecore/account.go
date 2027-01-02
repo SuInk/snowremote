@@ -7,6 +7,7 @@ import (
 
 	"anyremote/internal/account"
 	"anyremote/internal/accountsession"
+	"anyremote/internal/devicechain"
 )
 
 // ---- The AnyRemote account: username and password ----
@@ -76,6 +77,7 @@ func accountPlatform() string {
 func (c *Core) account() *accountsession.Session {
 	c.acctOnce.Do(func() {
 		c.acctSess = &accountsession.Session{Store: c.store, DeviceName: c.deviceName, Platform: accountPlatform(),
+			OnChain: func(id string, _ []devicechain.Record) { c.group.SetAccount(id) },
 			OnSaved: func(sv *accountsession.Saved) {
 				if sv == nil {
 					c.emit(EventAccountSession, nil)
@@ -120,7 +122,13 @@ func (c *Core) AccountRestore(sessionJSON string) error {
 	if err := json.Unmarshal([]byte(sessionJSON), &s); err != nil {
 		return errors.New("保存的登录信息不完整")
 	}
-	return c.account().Restore(accountsession.Saved(s))
+	if err := c.account().Restore(accountsession.Saved(s)); err != nil {
+		return err
+	}
+	if s.DeviceID == c.store.Identity().DeviceID {
+		c.group.SetAccount(s.AccountID)
+	}
+	return nil
 }
 
 // AccountStatusJSON re-reads the account (AccountStatus JSON): whether this device was let in, the

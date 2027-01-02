@@ -117,7 +117,6 @@ func (a *App) setupAccount() {
 	if !a.signedIn() && tailnetAutoStart && a.settings.SignInProviders == nil {
 		a.loadProviders() // warm sign-in ways in the background so opening 登录 shows buttons at once
 	}
-	go a.keepAccountFresh()
 }
 
 // keepAccountFresh re-reads the account now and then, so a device removed elsewhere stops being let in
@@ -153,10 +152,16 @@ func (a *App) accountActive() bool {
 
 // pushChainToHost hands the chain this device holds to its embedded host (or takes it away).
 func (a *App) pushChainToHost() {
-	if a.localHost == nil {
+	if a.authStore == nil {
 		return
 	}
 	acct, recs := a.authStore.AccountChain()
+	if a.group != nil {
+		a.group.SetAccount(acct)
+	}
+	if a.localHost == nil {
+		return
+	}
 	if acct == "" {
 		a.localHost.LoseAccountChain() // leaving the account here is OnLeft's
 		a.acctHostErr = ""

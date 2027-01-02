@@ -19,7 +19,6 @@ import (
 )
 
 const (
-	// Give fast direct routes a chance to avoid opening a second tunnel.
 	relayDelay         = 150 * time.Millisecond
 	lanRaceTimeout     = 1500 * time.Millisecond
 	overlayRaceTimeout = 10 * time.Second
@@ -163,8 +162,8 @@ type RaceOptions struct {
 }
 
 // RaceTransport lets an online group relay compete with direct connections to
-// the same known computer. Only the winner proceeds to end-to-end authentication.
-// Without a pinned group route, keep the lightweight TCP-only race.
+// the same known computer. Only the winner sends the application Hello.
+// Without a pinned identity, keep the lightweight TCP-only race.
 func RaceTransport(ctx context.Context, rawCands []string, opts RaceOptions) (string, *Prepared) {
 	preferred, store := opts.Preferred, opts.Store
 	pinned := securechan.IsHostID(opts.ExpectedHostID)
@@ -237,6 +236,19 @@ func RaceTransport(ctx context.Context, rawCands []string, opts RaceOptions) (st
 		}
 	}
 	preferredDone := make(chan struct{})
+	verify := pinned && store != nil && (relay != "" || len(items) > 1)
+	prepare := func(p *Prepared, wait time.Duration) {
+		if verify {
+			p.err = p.open(raceCtx, store, wait, 0)
+			if p.err == nil {
+				p.err = p.verify(raceCtx, store, opts.ExpectedHostID)
+			}
+			if p.err != nil {
+				p.Close()
+			}
+		}
+		finish(p)
+	}
 	startRelay := make(chan struct{})
 	if relay != "" {
 		go func() {
@@ -246,9 +258,7 @@ func RaceTransport(ctx context.Context, rawCands []string, opts RaceOptions) (st
 			case <-startRelay:
 			case <-time.After(relayDelay):
 			}
-			p := &Prepared{endpoint: relay}
-			p.err = p.open(raceCtx, store, 0, 0)
-			finish(p)
+			prepare(&Prepared{endpoint: relay}, 0)
 		}()
 	}
 
@@ -295,38 +305,35 @@ func RaceTransport(ctx context.Context, rawCands []string, opts RaceOptions) (st
 				finish(nil)
 				return
 			}
-			p := &Prepared{endpoint: it.ep, tcp: c, via: viaNode}
-			// A TCP listener alone is not enough to displace a working relay.
-			if relay != "" {
-				wait, _ := Patience(it.ep, true, true)
-				if err := p.open(raceCtx, store, wait, 0); err != nil {
-					p.Close()
-					finish(nil)
-					return
-				}
-			}
-			finish(p)
+			wait, _ := Patience(it.ep, true, true)
+			prepare(&Prepared{endpoint: it.ep, tcp: c, via: viaNode}, wait)
 		}(it)
 	}
 
-	var relayFailure *Prepared
+	var relayFailure, directFailure *Prepared
 	for remaining := len(items); remaining > 0 || (relay != "" && relayFailure == nil); {
 		select {
 		case <-ctx.Done():
 			return "", nil
 		case p := <-results:
-			if p == nil {
-				remaining--
-				if remaining == 0 {
-					close(startRelay)
-				}
-			} else if p.err != nil {
-				// Do not retry the same failed relay when all direct paths fail.
-				relayFailure = p
-			} else {
+			if p != nil && p.err == nil {
 				return p.endpoint, p
 			}
+			if p != nil && p.endpoint == relay {
+				relayFailure = p
+				continue
+			}
+			remaining--
+			if remaining == 0 {
+				close(startRelay)
+			}
+			if p != nil && directFailure == nil {
+				directFailure = p
+			}
 		}
+	}
+	if directFailure != nil {
+		return directFailure.endpoint, directFailure
 	}
 	if relayFailure != nil {
 		return relay, relayFailure

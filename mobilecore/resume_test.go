@@ -117,6 +117,14 @@ func freezableProxy(t *testing.T, to string, frozen *atomic.Bool) string {
 // Back from the background, a connection that still works is kept, and one that died is noticed
 // within aliveWait, so that the app makes it again.
 func TestResumedNoticesALostConnection(t *testing.T) {
+	testLostConnection(t, false)
+}
+
+func TestNetworkChangedNoticesALostConnection(t *testing.T) {
+	testLostConnection(t, true)
+}
+
+func testLostConnection(t *testing.T, networkChange bool) {
 	srv, err := host.NewServer(host.Config{ListenAddr: "127.0.0.1:0", ConfigDir: t.TempDir(), FixedPIN: "24681357", Platform: &fakeMac{}})
 	if err != nil {
 		t.Fatal(err)
@@ -143,7 +151,11 @@ func TestResumedNoticesALostConnection(t *testing.T) {
 		}
 	}
 
-	c.resumed(true)
+	if networkChange {
+		c.NetworkChanged()
+	} else {
+		c.resumed(true)
+	}
 	time.Sleep(aliveWait + 500*time.Millisecond)
 	if s := r.last(); s.Phase != PhaseConnected {
 		t.Fatalf("a working connection was dropped: %+v", s)
@@ -152,12 +164,17 @@ func TestResumedNoticesALostConnection(t *testing.T) {
 		t.Fatalf("a working connection was called in doubt %d times", n)
 	}
 
-	// Away for a moment only, and the connection died in it.
-	c.StopDiscovery()
+	if !networkChange {
+		c.StopDiscovery()
+	}
 	frozen.Store(true)
 	began := time.Now()
-	c.StartDiscovery()
-	defer c.StopDiscovery()
+	if networkChange {
+		c.NetworkChanged()
+	} else {
+		c.StartDiscovery()
+		defer c.StopDiscovery()
+	}
 	for !r.last().Checking && time.Since(began) < 5*time.Second {
 		time.Sleep(10 * time.Millisecond)
 	}

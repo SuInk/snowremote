@@ -110,6 +110,11 @@ func (a *App) setupGroup() {
 			}
 		})
 	}
+	if a.acct != nil {
+		if sv := a.acct.Current(); sv != nil && sv.DeviceID == a.authStore.Identity().DeviceID {
+			g.SetAccount(sv.AccountID)
+		}
+	}
 	if !a.viewer && !a.beside {
 		go g.Run(a.scanCtx)
 	}

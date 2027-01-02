@@ -9,6 +9,7 @@ import (
 
 	"anyremote/internal/auth"
 	"anyremote/internal/devicegroup"
+	"anyremote/internal/securechan"
 	"anyremote/internal/tailnet"
 )
 
@@ -20,6 +21,8 @@ type Prepared struct {
 	via      bool
 	ws       *websocket.Conn
 	heard    *heardConn
+	sec      *securechan.Channel
+	store    *auth.Store
 	err      error
 }
 
@@ -28,6 +31,7 @@ func (p *Prepared) Close() {
 	if p == nil {
 		return
 	}
+	p.sec, p.store = nil, nil
 	if p.tcp != nil {
 		_ = p.tcp.Close()
 		p.tcp = nil
@@ -89,5 +93,20 @@ func (p *Prepared) open(ctx context.Context, store *auth.Store, dialTimeout, tcp
 		return err
 	}
 	p.ws = ws
+	return nil
+}
+
+// verify checks the pinned device before a slow or stale route can displace
+// another one. Only Connect sends Hello on the winning channel.
+func (p *Prepared) verify(ctx context.Context, store *auth.Store, expected string) error {
+	ws := p.ws
+	stop := context.AfterFunc(ctx, func() { _ = ws.Close() })
+	defer stop()
+	_ = ws.SetReadDeadline(time.Now().Add(clientHandshakeTimeout))
+	sec, err := securechan.Client(ws, store, expected, clientWriteTimeout)
+	if err != nil {
+		return err
+	}
+	p.sec, p.store = sec, store
 	return nil
 }

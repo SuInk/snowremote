@@ -1671,7 +1671,7 @@ func (c *clientConn) performHandshake() bool {
 	}
 
 	groupMember := c.srv.inGroup(hello.DeviceID, hello.PublicKey)
-	if c.relayID != "" && (hello.DeviceID != c.relayID || !groupMember) {
+	if c.relayID != "" && (hello.DeviceID != c.relayID || !c.srv.relayAllowed(hello.DeviceID, hello.PublicKey)) {
 		return false
 	}
 	// Records another device on the account brought along: taken only if they extend our chain.
@@ -1898,7 +1898,7 @@ func (c *clientConn) performHandshake() bool {
 	c.srv.auth.PinPQ(hello.DeviceID)
 
 	c.srv.clientsMu.Lock()
-	if (groupMember && !c.srv.inGroup(hello.DeviceID, hello.PublicKey)) || !c.srv.mayResume(hello, started) {
+	if (c.relayID != "" && !c.srv.relayAllowed(hello.DeviceID, hello.PublicKey)) || (groupMember && !c.srv.inGroup(hello.DeviceID, hello.PublicKey)) || !c.srv.mayResume(hello, started) {
 		c.srv.clientsMu.Unlock()
 		c.refuseResume(authEnv.RequestID, hello)
 		return false

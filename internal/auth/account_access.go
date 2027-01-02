@@ -42,19 +42,49 @@ const accessFile = "account_access.json"
 func (s *Store) KeepAccess() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.keepAccessLocked("")
+}
+
+// RestoreAccountAccess reopens only the local grants for the restored sign-in.
+// A missing chain leaves previously accepted keys usable, never new members.
+func (s *Store) RestoreAccountAccess(accountID, deviceID string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return accountID != "" && deviceID == s.identity.DeviceID && s.keepAccessLocked(accountID)
+}
+
+func (s *Store) keepAccessLocked(expected string) bool {
 	if s.keepsAccess {
-		return
+		return false
 	}
-	s.keepsAccess = true
 	var a accountAccess
-	if raw, err := os.ReadFile(filepath.Join(s.dir, accessFile)); err == nil && json.Unmarshal(raw, &a) == nil && a.AccountID != "" {
-		if a.Devices == nil {
-			a.Devices = map[string]accountDevice{}
-		}
-		s.access = &a
+	if raw, err := os.ReadFile(filepath.Join(s.dir, accessFile)); err != nil || json.Unmarshal(raw, &a) != nil {
+		a = accountAccess{}
+	}
+	if a.Devices == nil {
+		a.Devices = map[string]accountDevice{}
 	}
 	s.loadChainLocked()
+	if expected != "" {
+		if a.AccountID != "" && a.AccountID != expected {
+			return false
+		}
+		if s.chain == nil {
+			// A corrupt or unreadable chain is not an intentional removal.
+			if _, err := os.Stat(filepath.Join(s.dir, chainFile)); !os.IsNotExist(err) || a.AccountID != expected {
+				return false
+			}
+		} else if s.chain.AccountID != expected || !s.selfActiveLocked(s.chain) ||
+			(a.Seq > 0 && s.chain.HashAt(a.Seq) != a.Head) {
+			return false
+		}
+	}
+	if a.AccountID != "" {
+		s.access = &a
+	}
+	s.keepsAccess = true
 	s.settleLocked()
+	return true
 }
 
 func (a *accountAccess) clone() *accountAccess {

@@ -218,3 +218,19 @@ func (s *Store) loadChainLocked() {
 		s.askAfter = *saved.AskAfter
 	}
 }
+
+// RelayAccount returns verified account membership, never cached local grants.
+// An empty peer asks only whether this device itself is active.
+func (s *Store) RelayAccount(accountID, peer string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.loadChainLocked()
+	if accountID == "" || s.chain == nil || s.chain.AccountID != accountID || !s.selfActiveLocked(s.chain) {
+		return false
+	}
+	if peer == "" {
+		return true
+	}
+	_, ok := s.chain.Active[peer]
+	return ok && peer != s.identity.DeviceID
+}
