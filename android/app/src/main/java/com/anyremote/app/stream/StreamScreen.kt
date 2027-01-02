@@ -2115,93 +2115,26 @@ private fun ColumnScope.StreamPane(
         if (q.adaptive) update()
     }
 
-    var keyboardAnchor by remember(target.windowId) { mutableStateOf<KeyboardAnchor?>(null) }
-    var restingMinY by remember(target.windowId) { mutableFloatStateOf(0f) }
-    var restingOffset by remember(target.windowId) { mutableStateOf(Offset.Zero) }
-    fun anchoredOffset(anchor: KeyboardAnchor, box: IntSize, m: IntSize, s: Float, cur: Offset): Offset {
-        if (box.width <= 0 || box.height <= 0 || m.width <= 0 || m.height <= 0) return cur
-        val pw = m.width * s
-        val ph = m.height * s
-        val bw = box.width.toFloat()
-        val bh = box.height.toFloat()
-        val y = if (anchor.useAnchor && ph > bh) {
-            val wantMinY = ScreenDrag.keyboardStart(anchor.beforeMinY, ph, 0f, bh, anchor.tap, density.density)
-            wantMinY - (bh / 2f - ph / 2f)
-        } else {
-            cur.y
-        }
-        return Offset(ScreenDrag.held(cur.x, pw, bw), ScreenDrag.held(y, ph, bh))
-    }
-
-    LaunchedEffect(mode, turned) {
-        keyboardAnchor = null
-        input.lastLeftClickY = null
-    }
-
-    var wasTyping by remember(target.windowId) { mutableStateOf(typing) }
-    LaunchedEffect(typing) {
-        if (typing && !wasTyping) {
-            val tap = input.lastLeftClickY
-            val anchor = KeyboardAnchor(
-                beforeMinY = if (scale <= 1.01f) 0f else restingMinY,
-                tap = tap,
-                useAnchor = tap != null || scale <= 1.01f,
-                beforeOffset = restingOffset,
-            )
-            keyboardAnchor = anchor
-            offset = anchoredOffset(anchor, boxSize, measured, scale, offset)
-        } else if (!typing && wasTyping) {
-            val anchor = keyboardAnchor
-            keyboardAnchor = null
-            input.lastLeftClickY = null
-            when {
-                mode == PortraitMode.FIT_WIDTH -> if (anchor != null) offset = anchor.beforeOffset
-                wideFill != null -> offset = Offset(ScreenDrag.held(offset.x, measured.width * scale, boxSize.width.toFloat()), 0f)
-                else -> {
-                    scale = 1f
-                    offset = Offset.Zero
-                }
-            }
-        }
-        wasTyping = typing
-    }
-
-    LaunchedEffect(boxSize, measured, scale, imeUp, offset) {
-        if (typing) {
-            keyboardAnchor?.let {
-                val next = anchoredOffset(it, boxSize, measured, scale, offset)
-                if (next != offset) offset = next
-            }
-        } else if (!imeUp && boxSize.width > 0 && measured.width > 0) {
-            val clamped = clamp(offset, scale)
-            if (clamped != offset) offset = clamped
-            val ph = measured.height * scale
-            val bh = boxSize.height.toFloat()
-            restingMinY = bh / 2f - ph / 2f + clamped.y
-            restingOffset = clamped
-        }
-    }
-
     val focusTick = if (peer != null) peer.focusClicks else model.streamEvents.textBoxClicked.let { (w, n) -> if (w == target.windowId) n else 0 }
-    var lastFocus by remember(target.windowId) { mutableIntStateOf(focusTick) }
-    LaunchedEffect(focusTick) {
-        if (focusTick == lastFocus) return@LaunchedEffect
-        lastFocus = focusTick
-        val tap = input.lastLeftClickY ?: return@LaunchedEffect
-        if (!typing) return@LaunchedEffect
-        val ph = measured.height * scale
-        val bh = boxSize.height.toFloat()
-        val curMinY = bh / 2f - ph / 2f + offset.y
-        val saved = keyboardAnchor?.beforeOffset ?: offset
-        val anchor = KeyboardAnchor(
-            beforeMinY = if (ph <= bh + 1f) 0f else curMinY,
-            tap = tap,
-            useAnchor = true,
-            beforeOffset = saved,
-        )
-        keyboardAnchor = anchor
-        offset = anchoredOffset(anchor, boxSize, measured, scale, offset)
-    }
+    val keyboardPan = rememberKeyboardPan(
+        windowId = target.windowId,
+        mode = mode,
+        turned = turned,
+        typing = typing,
+        imeUp = imeUp,
+        wideFill = wideFill != null,
+        focusTick = focusTick,
+        boxW = boxSize.width,
+        boxH = boxSize.height,
+        measuredW = measured.width,
+        measuredH = measured.height,
+        densityScale = density.density,
+        input = input,
+        scale = scale,
+        offset = offset,
+        onScale = { scale = it },
+        onOffset = { offset = it },
+    )
 
     // A new mode or picture shape: start from the whole, columns from the left edge. The same shape
     // in more or fewer pixels (a pixel off, rounded) stays zoomed where it is.
@@ -2213,7 +2146,7 @@ private fun ColumnScope.StreamPane(
         if (was != null && was.first == mode && abs(was.second.width - measured.width) <= 3 && abs(was.second.height - measured.height) <= 3) return@LaunchedEffect
         scale = 1f
         val initial = if (wideFill != null) clamp(Offset(Float.MAX_VALUE, 0f), 1f) else Offset.Zero
-        offset = keyboardAnchor?.takeIf { typing }?.let { anchoredOffset(it, boxSize, measured, 1f, initial) } ?: initial
+        offset = keyboardPan.applyIfTyping(typing, boxSize.width, boxSize.height, measured.width, measured.height, 1f, density.density, initial)
     }
 
     fun unbounded(p: Offset): Offset? {
@@ -2251,7 +2184,7 @@ private fun ColumnScope.StreamPane(
         val dx = ScreenDrag.follow(p.x, 0f, boxSize.width.toFloat(), m)
         val dy = ScreenDrag.follow(p.y, 0f, boxSize.height.toFloat(), m)
         if (dx != 0f || dy != 0f) {
-            keyboardAnchor = null
+            keyboardPan.clearAnchor()
             offset = clamp(offset + Offset(dx, dy), scale)
         }
     }
@@ -2287,7 +2220,7 @@ private fun ColumnScope.StreamPane(
     // screen (ScreenDrag); two pinch to reposition or zoom, slide together to scroll, and
     // tapped, right-click.
     fun transform(two: TwoTouches) {
-        keyboardAnchor = null
+        keyboardPan.clearAnchor()
         val next = PictureTransform(scale, offset).change(
             boxSize, androidx.compose.ui.geometry.Size(base.width.toFloat(), base.height.toFloat()),
             two.focus, two.pan, two.zoom, minScale,
@@ -2409,12 +2342,12 @@ private fun ColumnScope.StreamPane(
                     when (drag) {
                         null -> {}
                         ScreenDrag.MOVE_PICTURE -> {
-                            keyboardAnchor = null
+                            keyboardPan.clearAnchor()
                             offset = clamp(offset + Offset(d.x, 0f), scale)
                             ch.consume()
                         }
                         ScreenDrag.PULL_PICTURE -> {
-                            keyboardAnchor = null
+                            keyboardPan.clearAnchor()
                             offset = clamp(offset + Offset(0f, d.y), scale)
                             ch.consume()
                         }
@@ -2626,168 +2559,249 @@ private fun ColumnScope.StreamPane(
                 .then(if (pointerOn) pointerGestures else touchGestures),
         )
         if (small) return@Box
-        if (showCursor) cursor?.let { state ->
-            val p = screenPoint(state.value)
-            Canvas(Modifier.fillMaxSize()) {
-                val window = (model.liveWindow(target.windowId)?.bounds
-                    ?: model.snapshot?.displays?.firstOrNull { it.displayId == target.windowId }?.bounds ?: target.bounds).width.toFloat()
-                val u = density.density * PointerPicture.scale(base.width * scale / density.density, window)
-                if (pointerPicture != null) { // as on the computer; an older one leaves the arrow
-                    drawImage(
-                        pointerPicture.image,
-                        dstOffset = IntOffset((p.x - pointerPicture.hotX * u).roundToInt(), (p.y - pointerPicture.hotY * u).roundToInt()),
-                        dstSize = IntSize((pointerPicture.width * u).roundToInt(), (pointerPicture.height * u).roundToInt()),
-                        filterQuality = FilterQuality.Medium,
-                    )
-                    return@Canvas
-                }
-                val arrow = Path().apply {
-                    moveTo(0f, 0f); lineTo(0f, 17f * u); lineTo(4.5f * u, 12.5f * u); lineTo(7.5f * u, 19f * u)
-                    lineTo(10f * u, 18f * u); lineTo(7f * u, 11.5f * u); lineTo(13f * u, 11.5f * u); close()
-                }
-                translate(p.x, p.y) {
-                    drawPath(arrow, Color.White)
-                    drawPath(arrow, Color.Black, style = Stroke(width = 1.2f * u))
-                }
+        val hasPicture = videoSize != IntSize.Zero || jpeg != null
+        val cursorScreenPoint = if (showCursor) cursor?.let { screenPoint(it.value) } else null
+        val aspect = if (shownSize.width > 0 && shownSize.height > 0) shownSize.width.toFloat() / shownSize.height else 1f
+        StreamPaneOverlays(
+            model = model,
+            target = target,
+            alongside = alongside,
+            peer = peer,
+            host = host,
+            connected = connected,
+            lockShown = lockShown,
+            hasPicture = hasPicture,
+            switched = switched,
+            arranging = arranging,
+            goneWindows = goneWindows,
+            shownWidthPx = base.width * scale,
+            pointerPicture = pointerPicture,
+            pointerVisible = pointerVisible,
+            cursorScreenPoint = cursorScreenPoint,
+            network = network,
+            networkPinned = networkPinned,
+            onNetworkDetails = onNetworkDetails,
+            label = label,
+            titlePref = titlePref,
+            onClose = onClose,
+            onLeave = onLeave,
+            onReady = onReady,
+            joystickEnabled = joystickEnabled && controlMode == ControlMode.JOYSTICK,
+            prefs = prefs,
+            joystickAction = joystickAction,
+            leftStickKeys = leftStickKeys,
+            onLeftStickKeys = onLeftStickKeys,
+            joystickSpeed = joystickSpeed,
+            aspect = aspect,
+            zoom = scale,
+            cursor = cursor,
+            input = input,
+            onGameCamera = { gameCamera = it },
+            onCursorMove = { next, dragging -> moveCursor(next, dragging) },
+            onJoystickScroll = { dy -> cursor?.value?.let { input.scroll(it, 0f, dy * pointsPerPixel()) } },
+        )
+    }
+}
+
+@Composable
+private fun androidx.compose.foundation.layout.BoxScope.StreamPaneOverlays(
+    model: AppModel,
+    target: StreamTarget,
+    alongside: Boolean,
+    peer: SplitComputer?,
+    host: com.anyremote.app.core.HostInfo?,
+    connected: Boolean,
+    lockShown: Boolean,
+    hasPicture: Boolean,
+    switched: Boolean,
+    arranging: Set<Long>,
+    goneWindows: Set<Long>,
+    shownWidthPx: Float,
+    pointerPicture: PointerPicture?,
+    pointerVisible: Boolean,
+    cursorScreenPoint: Offset?,
+    network: NetworkStatus?,
+    networkPinned: Boolean,
+    onNetworkDetails: () -> Unit,
+    label: String,
+    titlePref: StreamTitlePref,
+    onClose: (() -> Unit)?,
+    onLeave: () -> Unit,
+    onReady: (Boolean) -> Unit,
+    joystickEnabled: Boolean,
+    prefs: SharedPreferences?,
+    joystickAction: JoystickAction,
+    leftStickKeys: LeftStickKeys,
+    onLeftStickKeys: (LeftStickKeys) -> Unit,
+    joystickSpeed: JoystickSpeed,
+    aspect: Float,
+    zoom: Float,
+    cursor: MutableState<Offset>?,
+    input: InputSender,
+    onGameCamera: (Boolean) -> Unit,
+    onCursorMove: (Offset, Boolean) -> Unit,
+    onJoystickScroll: (Float) -> Unit,
+) {
+    val density = LocalDensity.current
+    if (cursorScreenPoint != null) {
+        Canvas(Modifier.fillMaxSize()) {
+            val window = (model.liveWindow(target.windowId)?.bounds
+                ?: model.snapshot?.displays?.firstOrNull { it.displayId == target.windowId }?.bounds ?: target.bounds).width.toFloat()
+            val u = density.density * PointerPicture.scale(shownWidthPx / density.density, window)
+            if (pointerPicture != null) { // as on the computer; an older one leaves the arrow
+                drawImage(
+                    pointerPicture.image,
+                    dstOffset = IntOffset((cursorScreenPoint.x - pointerPicture.hotX * u).roundToInt(), (cursorScreenPoint.y - pointerPicture.hotY * u).roundToInt()),
+                    dstSize = IntSize((pointerPicture.width * u).roundToInt(), (pointerPicture.height * u).roundToInt()),
+                    filterQuality = FilterQuality.Medium,
+                )
+                return@Canvas
+            }
+            val arrow = Path().apply {
+                moveTo(0f, 0f); lineTo(0f, 17f * u); lineTo(4.5f * u, 12.5f * u); lineTo(7.5f * u, 19f * u)
+                lineTo(10f * u, 18f * u); lineTo(7f * u, 11.5f * u); lineTo(13f * u, 11.5f * u); close()
+            }
+            translate(cursorScreenPoint.x, cursorScreenPoint.y) {
+                drawPath(arrow, Color.White)
+                drawPath(arrow, Color.Black, style = Stroke(width = 1.2f * u))
             }
         }
-        if (network != null && !lockShown && (videoSize != IntSize.Zero || jpeg != null)) {
-            NetworkStatusOverlay(network, networkPinned, Modifier.align(Alignment.TopStart), onNetworkDetails)
+    }
+    if (network != null && !lockShown && hasPicture) {
+        NetworkStatusOverlay(network, networkPinned, Modifier.align(Alignment.TopStart), onNetworkDetails)
+    }
+    // The window's or monitor's name, small, over the top of the picture (auto-fades by default so it never blocks remote menu bars).
+    var titleBrieflyShown by remember(target.windowId, label) { mutableStateOf(true) }
+    LaunchedEffect(target.windowId, label, titlePref) {
+        if (titlePref == StreamTitlePref.AUTO) {
+            titleBrieflyShown = true
+            delay(2000)
+            titleBrieflyShown = false
         }
-        // The window's or monitor's name, small, over the top of the picture (auto-fades by default so it never blocks remote menu bars).
-        var titleBrieflyShown by remember(target.windowId, label) { mutableStateOf(true) }
-        LaunchedEffect(target.windowId, label, titlePref) {
-            if (titlePref == StreamTitlePref.AUTO) {
-                titleBrieflyShown = true
-                delay(2000)
-                titleBrieflyShown = false
-            }
-        }
-        val showTitle = label.isNotBlank() && !lockShown && when (titlePref) {
-            StreamTitlePref.HIDDEN -> false
-            StreamTitlePref.PINNED -> true
-            StreamTitlePref.AUTO -> titleBrieflyShown
-        }
-        androidx.compose.animation.AnimatedVisibility(
-            visible = showTitle,
-            enter = fadeIn(tween(180)),
-            exit = fadeOut(tween(260)),
+    }
+    val showTitle = label.isNotBlank() && !lockShown && when (titlePref) {
+        StreamTitlePref.HIDDEN -> false
+        StreamTitlePref.PINNED -> true
+        StreamTitlePref.AUTO -> titleBrieflyShown
+    }
+    androidx.compose.animation.AnimatedVisibility(
+        visible = showTitle,
+        enter = fadeIn(tween(180)),
+        exit = fadeOut(tween(260)),
+        modifier = Modifier
+            .align(Alignment.TopCenter)
+            .padding(top = 6.dp, start = 104.dp, end = 104.dp), // clear of the corner
+    ) {
+        Text(
+            label, color = Color.White.copy(alpha = 0.85f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+            style = MaterialTheme.typography.labelMedium,
             modifier = Modifier
-                .align(Alignment.TopCenter)
-                .padding(top = 6.dp, start = 104.dp, end = 104.dp), // clear of the corner
+                .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(50))
+                .padding(horizontal = 10.dp, vertical = 3.dp),
+        )
+    }
+    if (onClose != null) {
+        FilledTonalIconButton(
+            onClick = onClose,
+            modifier = Modifier.align(Alignment.TopEnd).padding(6.dp).size(30.dp),
+        ) { Icon(Icons.Filled.Close, "关闭下半屏", Modifier.size(16.dp)) }
+    }
+    androidx.compose.animation.AnimatedVisibility(lockShown, enter = fadeIn(tween(LockMotion.FADE)), exit = fadeOut(tween(LockMotion.FADE))) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.fillMaxSize().background(Color(0xD90A0E18)).pointerInput(Unit) { detectTapGestures { } }, // not the picture's
         ) {
-            Text(
-                label, color = Color.White.copy(alpha = 0.85f), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                style = MaterialTheme.typography.labelMedium,
-                modifier = Modifier
-                    .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(50))
-                    .padding(horizontal = 10.dp, vertical = 3.dp),
+            if (peer == null) LockPage(model, asks = !alongside) else Text(say("电脑已锁定，请切换到这台电脑解锁", "Computer is locked — switch to it to unlock"), color = Color.White)
+        }
+    }
+    // The waiting message covers the old picture and takes touches meant for it.
+    // Switching usually takes a moment only: no spinner flashes over it.
+    var late by remember(target.windowId) { mutableStateOf(false) }
+    LaunchedEffect(target.windowId) {
+        delay(800)
+        late = true
+    }
+    val busy = when {
+        lockShown -> null // the lock says it
+        !connected -> if (peer != null || model.gaveUp) "连接已断开" else model.connectionProgressText
+        target.windowId in goneWindows -> null // said below
+        !hasPicture -> if (switched && !late) null else "正在接收画面…"
+        target.windowId in arranging -> "正在调整窗口…"
+        else -> null
+    }
+    val ready = busy == null && !lockShown && hasPicture
+    LaunchedEffect(ready) { onReady(ready) }
+    // Closed on the computer: nothing more comes of it.
+    val gone = !lockShown && connected && target.windowId in goneWindows
+    if (joystickEnabled && ready && !gone && prefs != null) {
+        val stick: @Composable (Boolean) -> Unit = { game ->
+            JoystickOverlay(
+                prefs = prefs,
+                action = joystickAction,
+                leftStickKeys = leftStickKeys,
+                onLeftStickKeysChange = onLeftStickKeys,
+                speed = joystickSpeed,
+                aspect = aspect,
+                zoom = zoom,
+                cursor = { cursor?.value ?: Offset(0.5f, 0.5f) },
+                onCursorMove = onCursorMove,
+                onLeftClick = { cursor?.value?.let { input.click(it, 0) } },
+                onRightClick = { cursor?.value?.let { input.click(it, 1) } },
+                onDragBegin = { input.mouseDown(it) },
+                onDragEnd = { input.mouseUp(it) },
+                onScroll = onJoystickScroll,
+                onKeyDown = { k, rep ->
+                    if (!game) input.keyHold(k, down = true, isRepeat = rep)
+                    else if (!rep) input.gamePress(k, true)
+                },
+                onKeyUp = { k -> if (game) input.gamePress(k, false) else input.keyHold(k, down = false) },
             )
         }
-        if (onClose != null) {
-            FilledTonalIconButton(
-                onClick = onClose,
-                modifier = Modifier.align(Alignment.TopEnd).padding(6.dp).size(30.dp),
-            ) { Icon(Icons.Filled.Close, "关闭下半屏", Modifier.size(16.dp)) }
-        }
-        androidx.compose.animation.AnimatedVisibility(lockShown, enter = fadeIn(tween(LockMotion.FADE)), exit = fadeOut(tween(LockMotion.FADE))) {
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier.fillMaxSize().background(Color(0xD90A0E18)).pointerInput(Unit) { detectTapGestures { } }, // not the picture's
-            ) {
-                if (peer == null) LockPage(model, asks = !alongside) else Text(say("电脑已锁定，请切换到这台电脑解锁", "Computer is locked — switch to it to unlock"), color = Color.White)
+        if (host?.gameInput == true && joystickAction == JoystickAction.WASD && !lockShown && busy == null) {
+            key2(input) {
+                GamePad(prefs, pointerVisible, onGameCamera, input::gameLook, input::gamePress, stick)
             }
+        } else {
+            stick(false)
         }
-        // The waiting message covers the old picture and takes touches meant for it.
-        // Switching usually takes a moment only: no spinner flashes over it.
-        var late by remember(target.windowId) { mutableStateOf(false) }
-        LaunchedEffect(target.windowId) {
-            delay(800)
-            late = true
+    }
+    // Nothing done here reaches the computer. Closed, it is said again the next time.
+    val blockedBy = host?.inputBlockedBy.orEmpty()
+    var blockedClosed by remember(host?.hostId, blockedBy) { mutableStateOf(false) }
+    if (blockedBy.isNotEmpty() && !blockedClosed && !lockShown && !gone && busy == null && (!alongside || peer != null)) {
+        InputBlockedNotice(blockedBy, Modifier.align(Alignment.BottomCenter).zIndex(1f)) { blockedClosed = true }
+    }
+    androidx.compose.animation.AnimatedVisibility(gone, enter = fadeIn(tween(LockMotion.FADE)), exit = fadeOut(tween(LockMotion.FADE))) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterVertically), horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.7f)).pointerInput(Unit) { detectTapGestures { } },
+        ) {
+            Text("窗口已关闭", color = Color.White, style = MaterialTheme.typography.titleMedium)
+            androidx.compose.material3.Button(onClick = onClose ?: onLeave) { Text("返回") }
         }
-        val busy = when {
-            lockShown -> null // the lock says it
-            !connected -> if (peer != null || model.gaveUp) "连接已断开" else model.connectionProgressText
-            target.windowId in goneWindows -> null // said below
-            videoSize == IntSize.Zero && jpeg == null -> if (switched && !late) null else "正在接收画面…"
-            target.windowId in arranging -> "正在调整窗口…"
-            else -> null
-        }
-        val ready = busy == null && !lockShown && (videoSize != IntSize.Zero || jpeg != null)
-        LaunchedEffect(ready) { onReady(ready) }
-        // Closed on the computer: nothing more comes of it.
-        val gone = !lockShown && connected && target.windowId in goneWindows
-        if (joystickEnabled && controlMode == ControlMode.JOYSTICK && ready && !gone && prefs != null) {
-            val aspect = if (shownSize.width > 0 && shownSize.height > 0) shownSize.width.toFloat() / shownSize.height else 1f
-            val stick: @Composable (Boolean) -> Unit = { game ->
-                JoystickOverlay(
-                    prefs = prefs,
-                    action = joystickAction,
-                    leftStickKeys = leftStickKeys,
-                    onLeftStickKeysChange = onLeftStickKeys,
-                    speed = joystickSpeed,
-                    aspect = aspect,
-                    zoom = scale,
-                    cursor = { cursor?.value ?: Offset(0.5f, 0.5f) },
-                    onCursorMove = { next, dragging -> moveCursor(next, dragging) },
-                    onLeftClick = { cursor?.value?.let { input.click(it, 0) } },
-                    onRightClick = { cursor?.value?.let { input.click(it, 1) } },
-                    onDragBegin = { input.mouseDown(it) },
-                    onDragEnd = { input.mouseUp(it) },
-                    onScroll = { dy -> cursor?.value?.let { input.scroll(it, 0f, dy * pointsPerPixel()) } },
-                    onKeyDown = { k, rep ->
-                        if (!game) input.keyHold(k, down = true, isRepeat = rep)
-                        else if (!rep) input.gamePress(k, true)
-                    },
-                    onKeyUp = { k -> if (game) input.gamePress(k, false) else input.keyHold(k, down = false) },
-                )
-            }
-            if (host?.gameInput == true && joystickAction == JoystickAction.WASD && !lockShown && busy == null) {
-                key2(input) {
-                    GamePad(prefs, pointerVisible, { gameCamera = it }, input::gameLook, input::gamePress, stick)
-                }
-            } else {
-                stick(false)
-            }
-        }
-        // Nothing done here reaches the computer. Closed, it is said again the next time.
-        val blockedBy = host?.inputBlockedBy.orEmpty()
-        var blockedClosed by remember(host?.hostId, blockedBy) { mutableStateOf(false) }
-        if (blockedBy.isNotEmpty() && !blockedClosed && !lockShown && !gone && busy == null && (!alongside || peer != null)) {
-            InputBlockedNotice(blockedBy, Modifier.align(Alignment.BottomCenter).zIndex(1f)) { blockedClosed = true }
-        }
-        androidx.compose.animation.AnimatedVisibility(gone, enter = fadeIn(tween(LockMotion.FADE)), exit = fadeOut(tween(LockMotion.FADE))) {
+    }
+    var lastBusy by remember { mutableStateOf("") } // still there while it fades
+    LaunchedEffect(busy) { if (busy != null) lastBusy = busy }
+    androidx.compose.animation.AnimatedVisibility(busy != null, enter = fadeIn(tween(LockMotion.FADE)), exit = fadeOut(tween(LockMotion.FADE))) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            // Block the remote screen behind the controls without intercepting their taps.
+            Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = 0.35f)).pointerInput(Unit) {
+                awaitEachGesture { do { val e = awaitPointerEvent(); e.changes.forEach { it.consume() } } while (e.changes.any { it.pressed }) }
+            })
             Column(
-                verticalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterVertically), horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.7f)).pointerInput(Unit) { detectTapGestures { } },
+                Modifier.padding(horizontal = 16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Text("窗口已关闭", color = Color.White, style = MaterialTheme.typography.titleMedium)
-                androidx.compose.material3.Button(onClick = onClose ?: onLeave) { Text("返回") }
-            }
-        }
-        var lastBusy by remember { mutableStateOf("") } // still there while it fades
-        LaunchedEffect(busy) { if (busy != null) lastBusy = busy }
-        androidx.compose.animation.AnimatedVisibility(busy != null, enter = fadeIn(tween(LockMotion.FADE)), exit = fadeOut(tween(LockMotion.FADE))) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                // Block the remote screen behind the controls without intercepting their taps.
-                Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = 0.35f)).pointerInput(Unit) {
-                    awaitEachGesture { do { val e = awaitPointerEvent(); e.changes.forEach { it.consume() } } while (e.changes.any { it.pressed }) }
-                })
-                Column(
-                    Modifier.padding(horizontal = 16.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp),
+                Row(
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.background(Color.Black.copy(alpha = 0.7f), RoundedCornerShape(50)).padding(horizontal = 18.dp, vertical = 12.dp),
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.background(Color.Black.copy(alpha = 0.7f), RoundedCornerShape(50)).padding(horizontal = 18.dp, vertical = 12.dp),
-                    ) {
-                        if (connected || (peer == null && !model.gaveUp)) CircularProgressIndicator(Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
-                        Text(busy ?: lastBusy, color = Color.White, textAlign = TextAlign.Center)
-                    }
-                    if (peer == null && (model.stuck || model.gaveUp) && !model.connection.connected) {
-                        if (model.gaveUp) androidx.compose.material3.Button(onClick = { model.reconnectPicked() }) { Text("重新连接") }
-                        com.anyremote.app.ui.StuckFeedback(model, "仍有问题？反馈给我们", Modifier.background(Color.Black.copy(alpha = 0.7f), RoundedCornerShape(50)), Color.White)
-                    }
+                    if (connected || (peer == null && !model.gaveUp)) CircularProgressIndicator(Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
+                    Text(busy ?: lastBusy, color = Color.White, textAlign = TextAlign.Center)
+                }
+                if (peer == null && (model.stuck || model.gaveUp) && !model.connection.connected) {
+                    if (model.gaveUp) androidx.compose.material3.Button(onClick = { model.reconnectPicked() }) { Text("重新连接") }
+                    com.anyremote.app.ui.StuckFeedback(model, "仍有问题？反馈给我们", Modifier.background(Color.Black.copy(alpha = 0.7f), RoundedCornerShape(50)), Color.White)
                 }
             }
         }
@@ -2924,8 +2938,139 @@ private data class KeyboardAnchor(
     val beforeMinY: Float,
     val tap: Float?,
     val useAnchor: Boolean,
-    val beforeOffset: Offset,
+    val beforeOffsetX: Float,
+    val beforeOffsetY: Float,
 )
+
+private class KeyboardPan {
+    var anchor by mutableStateOf<KeyboardAnchor?>(null)
+    var restingMinY = 0f
+    var restingOffsetX = 0f
+    var restingOffsetY = 0f
+
+    fun clearAnchor() {
+        anchor = null
+    }
+
+    fun anchored(a: KeyboardAnchor, boxW: Int, boxH: Int, mW: Int, mH: Int, s: Float, unit: Float, cur: Offset): Offset {
+        if (boxW <= 0 || boxH <= 0 || mW <= 0 || mH <= 0) return cur
+        val pw = mW * s
+        val ph = mH * s
+        val bw = boxW.toFloat()
+        val bh = boxH.toFloat()
+        val y = if (a.useAnchor && ph > bh) {
+            val wantMinY = ScreenDrag.keyboardStart(a.beforeMinY, ph, 0f, bh, a.tap, unit)
+            wantMinY - (bh / 2f - ph / 2f)
+        } else {
+            cur.y
+        }
+        return Offset(ScreenDrag.held(cur.x, pw, bw), ScreenDrag.held(y, ph, bh))
+    }
+
+    fun applyIfTyping(typing: Boolean, boxW: Int, boxH: Int, mW: Int, mH: Int, s: Float, unit: Float, cur: Offset): Offset {
+        val a = anchor ?: return cur
+        return if (typing) anchored(a, boxW, boxH, mW, mH, s, unit, cur) else cur
+    }
+}
+
+@Composable
+private fun rememberKeyboardPan(
+    windowId: Long,
+    mode: PortraitMode,
+    turned: Boolean,
+    typing: Boolean,
+    imeUp: Boolean,
+    wideFill: Boolean,
+    focusTick: Int,
+    boxW: Int,
+    boxH: Int,
+    measuredW: Int,
+    measuredH: Int,
+    densityScale: Float,
+    input: InputSender,
+    scale: Float,
+    offset: Offset,
+    onScale: (Float) -> Unit,
+    onOffset: (Offset) -> Unit,
+): KeyboardPan {
+    val pan = remember(windowId) { KeyboardPan() }
+    var wasTyping by remember(windowId) { mutableStateOf(typing) }
+    var lastFocus by remember(windowId) { mutableIntStateOf(focusTick) }
+
+    LaunchedEffect(mode, turned) {
+        pan.clearAnchor()
+        input.lastLeftClickY = null
+    }
+
+    LaunchedEffect(typing) {
+        if (typing && !wasTyping) {
+            val tap = input.lastLeftClickY
+            val a = KeyboardAnchor(
+                beforeMinY = if (scale <= 1.01f) 0f else pan.restingMinY,
+                tap = tap,
+                useAnchor = tap != null || scale <= 1.01f,
+                beforeOffsetX = pan.restingOffsetX,
+                beforeOffsetY = pan.restingOffsetY,
+            )
+            pan.anchor = a
+            onOffset(pan.anchored(a, boxW, boxH, measuredW, measuredH, scale, densityScale, offset))
+        } else if (!typing && wasTyping) {
+            val a = pan.anchor
+            pan.clearAnchor()
+            input.lastLeftClickY = null
+            when {
+                mode == PortraitMode.FIT_WIDTH -> if (a != null) onOffset(Offset(a.beforeOffsetX, a.beforeOffsetY))
+                wideFill -> onOffset(Offset(ScreenDrag.held(offset.x, measuredW * scale, boxW.toFloat()), 0f))
+                else -> {
+                    onScale(1f)
+                    onOffset(Offset.Zero)
+                }
+            }
+        }
+        wasTyping = typing
+    }
+
+    LaunchedEffect(boxW, boxH, measuredW, measuredH, scale, imeUp, offset) {
+        if (typing) {
+            val a = pan.anchor ?: return@LaunchedEffect
+            val next = pan.anchored(a, boxW, boxH, measuredW, measuredH, scale, densityScale, offset)
+            if (next != offset) onOffset(next)
+        } else if (!imeUp && boxW > 0 && measuredW > 0) {
+            val clamped = Offset(
+                ScreenDrag.held(offset.x, measuredW * scale, boxW.toFloat()),
+                ScreenDrag.held(offset.y, measuredH * scale, boxH.toFloat()),
+            )
+            if (clamped != offset) onOffset(clamped)
+            val ph = measuredH * scale
+            val bh = boxH.toFloat()
+            pan.restingMinY = bh / 2f - ph / 2f + clamped.y
+            pan.restingOffsetX = clamped.x
+            pan.restingOffsetY = clamped.y
+        }
+    }
+
+    LaunchedEffect(focusTick) {
+        if (focusTick == lastFocus) return@LaunchedEffect
+        lastFocus = focusTick
+        val tap = input.lastLeftClickY ?: return@LaunchedEffect
+        if (!typing) return@LaunchedEffect
+        val ph = measuredH * scale
+        val bh = boxH.toFloat()
+        val curMinY = bh / 2f - ph / 2f + offset.y
+        val prev = pan.anchor
+        val a = KeyboardAnchor(
+            beforeMinY = if (ph <= bh + 1f) 0f else curMinY,
+            tap = tap,
+            useAnchor = true,
+            beforeOffsetX = prev?.beforeOffsetX ?: offset.x,
+            beforeOffsetY = prev?.beforeOffsetY ?: offset.y,
+        )
+        pan.anchor = a
+        onOffset(pan.anchored(a, boxW, boxH, measuredW, measuredH, scale, densityScale, offset))
+    }
+
+    return pan
+}
 
 private class InputSender(private val model: AppModel, private val windowId: Long, private val peer: SplitComputer? = null) {
     private val hostId = peer?.snapshot?.host?.hostId ?: model.connection.host.hostId
