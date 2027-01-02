@@ -101,6 +101,11 @@ func (a *App) onThumbnail(th protocol.WindowThumbnail, post func(func())) {
 	}
 	bmp := ui.NewBitmap(img)
 	post(func() {
+		// A reply can finish decoding after hideWindow. Save its compressed
+		// still as usual without leaving the decoded bitmap in a hidden window.
+		if windowHidden.Load() && !a.viewer {
+			defer a.releaseHiddenBitmaps()
+		}
 		if th.WindowID == protocol.WallpaperStillID {
 			if a.conn != nil {
 				a.keepWallpaper(a.snapshot.Host.HostID, th.JPEG, bmp)
@@ -253,6 +258,9 @@ func (a *App) maybeRemotePeek(pc sideComputer, width int) {
 					return
 				}
 				a.runUI(func() {
+					if windowHidden.Load() && !a.viewer {
+						defer a.releaseHiddenBitmaps()
+					}
 					if a.screenPeek == nil {
 						a.screenPeek = map[string]*ui.Bitmap{}
 					}
@@ -365,7 +373,7 @@ func (a *App) restoreThumbnail(id uint32, data []byte) {
 			return
 		}
 		a.runUI(func() {
-			if a.reconnectSeq != seq || !a.thumbSeen[id] || a.thumbs[id] != nil {
+			if (windowHidden.Load() && !a.viewer) || a.reconnectSeq != seq || !a.thumbSeen[id] || a.thumbs[id] != nil {
 				return
 			}
 			if a.thumbs == nil {

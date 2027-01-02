@@ -126,6 +126,17 @@ func (a *App) releaseHiddenBitmaps() {
 	a.wallpapers = nil
 	a.thumbs = nil
 	a.viewerStills = nil
+	// The offline history also references screenPeek bitmaps. Reload screens
+	// from the record store, but keep window JPEGs: a retained connection can
+	// suppress unchanged thumbnails, and reconnect reads lastWindows directly.
+	a.lastScreens = nil
+	for _, saved := range a.lastWindows {
+		if saved != nil {
+			for i := range saved.Windows {
+				saved.Windows[i].bmp = nil
+			}
+		}
+	}
 }
 
 // StartHidden starts the app put away. Call it right after AttachWindow.
