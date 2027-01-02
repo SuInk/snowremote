@@ -133,11 +133,15 @@ func (a *App) setupAccount() {
 func (a *App) keepAccountFresh() {
 	t := time.NewTicker(accountChainEvery)
 	defer t.Stop()
+	renew := time.NewTicker(30 * time.Second)
+	defer renew.Stop()
 	a.runUI(a.refreshAccount) // at launch: picks up changes made while the app was closed
 	for {
 		select {
 		case <-a.scanCtx.Done():
 			return
+		case <-renew.C:
+			a.acct.RefreshIfDue(a.scanCtx)
 		case <-t.C:
 			a.runUI(a.refreshAccount)
 		}

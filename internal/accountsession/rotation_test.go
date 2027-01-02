@@ -35,7 +35,7 @@ func TestRefreshRecoveryAfterRestart(t *testing.T) {
 			_, _ = w.Write([]byte("{"))
 			return
 		}
-		_ = json.NewEncoder(w).Encode(account.RefreshResult{AccessToken: "pending", AccessExpiresAt: time.Now().Add(31 * 24 * time.Hour).Unix(), RefreshToken: "new"})
+		_ = json.NewEncoder(w).Encode(account.RefreshResult{AccessToken: "pending", AccessExpiresAt: time.Now().Add(8 * time.Hour).Unix(), RefreshToken: "new"})
 	}))
 	defer srv.Close()
 	saved := Saved{ServiceURL: srv.URL, AccountID: "example", RefreshToken: "old"}
