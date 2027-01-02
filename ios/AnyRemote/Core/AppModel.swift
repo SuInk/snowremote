@@ -577,6 +577,7 @@ final class AppModel: ObservableObject {
             .sink { [weak self] _ in
                 guard let self, self.active else { return }
                 self.core?.networkChanged()
+                self.core?.accountNetworkAvailable()
             }
         _ = NetworkWatch.shared // start watching, so 画质「自动」knows the network by the first stream
         if let raw = Keychain.get("accountSession"), let core, (try? core.accountRestore(raw)) != nil {

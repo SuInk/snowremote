@@ -89,6 +89,11 @@ func (c *Core) account() *accountsession.Session {
 	return c.acctSess
 }
 
+// AccountNetworkAvailable retries a failed token refresh when a network comes back.
+func (c *Core) AccountNetworkAvailable() {
+	c.account().NetworkAvailable()
+}
+
 func statusJSON(st accountsession.Status, err error) (string, error) {
 	if err != nil {
 		return "", err

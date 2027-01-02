@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"anyremote/internal/account"
@@ -90,8 +91,10 @@ type Session struct {
 	// renewedAt also covers an expiry refresh during AccessToken itself.
 	renewedAt time.Time
 	// A transient failure must not make every concurrent API call rotate again.
-	retryAfter time.Time
-	retryDelay time.Duration
+	retryAfter         time.Time
+	retryDelay         time.Duration
+	networkRetryQueued atomic.Bool
+	lastNetworkRetry   time.Time
 }
 
 func (s *Session) ctx() (context.Context, context.CancelFunc) {
@@ -207,6 +210,30 @@ func (s *Session) RefreshIfDue(ctx context.Context) {
 		return
 	}
 	_, _, _ = s.access(ctx)
+}
+
+// NetworkAvailable schedules at most one retry for a failed refresh. It waits
+// for any in-flight request so recovery can help even if that request has yet
+// to report its error.
+func (s *Session) NetworkAvailable() {
+	if !s.networkRetryQueued.CompareAndSwap(false, true) {
+		return
+	}
+	go func() {
+		defer s.networkRetryQueued.Store(false)
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		// An unstable route can generate multiple notifications. Keep the
+		// timer as a fallback when notifications arrive in a burst.
+		if s.cur == nil || s.retryAfter.IsZero() || time.Since(s.lastNetworkRetry) < 2*time.Second {
+			return
+		}
+		s.lastNetworkRetry = time.Now()
+		s.retryAfter = time.Time{}
+		ctx, cancel := s.ctx()
+		defer cancel()
+		_, _, _ = s.access(ctx)
+	}()
 }
 
 // access returns an unexpired access token. An early refresh is best effort:
