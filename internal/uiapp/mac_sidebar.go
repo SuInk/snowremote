@@ -5,7 +5,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/plugins/updater"
 	"github.com/egoist/mygo/ui"
 
@@ -453,7 +452,7 @@ func (a *App) renderSidebarNotices(c *ui.Context, includeExtra bool) {
 			item := item
 			rows = append(rows, func(c *ui.Context) { a.phoneFileSidebarRow(c, item) })
 		}
-		if updatesOn.Load() && mygo.Updater.Enabled() {
+		if showUpdateControls.Load() {
 			a.watchUpdates()
 			if newer, _ := updateStatus(); newer != "" {
 				rows = append(rows, func(c *ui.Context) { a.updateSidebarRow(c, newer) })
@@ -639,7 +638,7 @@ func (a *App) buildAccountMenu(c *ui.Context, m *ui.Menu) {
 			}
 		}
 	}), tr("语言"), "globe", svgNetwork)
-	if updatesOn.Load() && mygo.Updater.Enabled() {
+	if showUpdateControls.Load() {
 		it := item(m.Item(tr("检查更新…")), tr("检查更新…"), "arrow.triangle.2.circlepath", svgRefresh)
 		if v, _ := updateStatus(); v != "" {
 			it.Trailing(v)

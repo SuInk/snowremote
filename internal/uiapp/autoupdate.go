@@ -226,7 +226,7 @@ func healthyMarker(version string) string { return updatePath("update-healthy-" 
 // autoUpdateOnce checks for a newer version (always updating the sidebar reminder), and when
 // automatic install is enabled, installs and relaunches into it once the app is idle.
 func autoUpdateOnce() {
-	if !updatesOn.Load() || !mygo.Updater.Enabled() {
+	if !refreshUpdateControls() {
 		return
 	}
 	if !autoRunning.TryLock() {
