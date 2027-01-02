@@ -26,7 +26,7 @@ func pairAs(t *testing.T, srv *host.Server, ep, name string) {
 		t.Fatal(err)
 	}
 	store.SetDeviceName(name)
-	cli, _, err := clientconn.Connect(clientconn.ConnectOptions{Endpoint: ep, PIN: "246810", Store: store, ForceTCP: true})
+	cli, _, err := clientconn.Connect(clientconn.ConnectOptions{Endpoint: ep, PIN: "246810", Store: store, ForceTCP: true, Platform: "ios"})
 	if err != nil {
 		t.Fatal(err)
 	}

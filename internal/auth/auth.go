@@ -40,6 +40,7 @@ type TrustedPeer struct {
 	DeviceName string `json:"device_name"`
 	PublicKey  string `json:"public_key"`
 	PairedAt   int64  `json:"paired_at"`
+	Platform   string `json:"platform,omitempty"`
 	// Allowed: the person at this computer let it in when it asked, rather than its account or a code.
 	Allowed bool `json:"allowed,omitempty"`
 }
@@ -626,8 +627,27 @@ func (s *Store) trustLocked(deviceID, deviceName, pubKeyB64 string) error {
 		DeviceName: deviceName,
 		PublicKey:  pubKeyB64,
 		PairedAt:   time.Now().Unix(),
+		Platform:   was.Platform,
 	}
 	return s.savePeersLocked()
+}
+
+// SetPeerPlatform records the reported OS/platform (e.g. darwin, linux, windows, ios, android)
+// on an already-trusted peer so desktop UIs don't misclassify paired computers as phones.
+func (s *Store) SetPeerPlatform(deviceID, platform string) {
+	platform = strings.ToLower(strings.TrimSpace(platform))
+	if deviceID == "" || platform == "" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p, ok := s.peers[deviceID]
+	if !ok || p.Platform == platform {
+		return
+	}
+	p.Platform = platform
+	s.peers[deviceID] = p
+	_ = s.savePeersLocked()
 }
 
 // PairingLocked reports whether too many wrong codes locked pairing for now.

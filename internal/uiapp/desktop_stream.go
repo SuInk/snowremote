@@ -548,6 +548,12 @@ func (a *App) renderDesktopStreamBar(c *ui.Context, rightInset float32, floating
 				shown = fmt.Sprintf("%d ms", ms)
 			}
 			if a.streamBitmap != nil {
+				if codec := codecText(a.streamStats.Codec); codec != "" {
+					label += " · " + codec
+					if !compact {
+						shown += " · " + codec
+					}
+				}
 				label += " · " + a.frameRateText()
 				if !compact {
 					shown += " · " + a.frameRateText()

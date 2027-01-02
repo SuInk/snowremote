@@ -148,15 +148,15 @@ func StartAdvertiser(ctx context.Context, infoProvider func() protocol.HostInfo)
 
 	// Periodic LAN broadcast every 3 seconds on 24947 (and legacy 7891 for older controllers).
 	go func() {
-		bcast := &net.UDPAddr{IP: net.IPv4bcast, Port: DiscoveryUDPPort}
-		legacyBcast := &net.UDPAddr{IP: net.IPv4bcast, Port: LegacyDiscoveryUDPPort}
 		bcastConn := legacyConn
 		if bcastConn == nil {
 			bcastConn = conn
 		}
 		broadcastBoth := func() {
-			sendAnnounce(conn, BeaconMagic, bcast)
-			sendAnnounce(bcastConn, LegacyBeaconMagic, legacyBcast)
+			for _, ip := range LANBroadcastIPv4s() {
+				sendAnnounce(conn, BeaconMagic, &net.UDPAddr{IP: ip, Port: DiscoveryUDPPort})
+				sendAnnounce(bcastConn, LegacyBeaconMagic, &net.UDPAddr{IP: ip, Port: LegacyDiscoveryUDPPort})
+			}
 		}
 		ticker := time.NewTicker(3 * time.Second)
 		defer ticker.Stop()
@@ -382,9 +382,11 @@ func (s *Scanner) listenAndQueryLAN(ctx context.Context) {
 
 	sendQuery := func() {
 		raw, _ := json.Marshal(BeaconPacket{Magic: BeaconMagic, Kind: "query"})
-		_, _ = conn.WriteToUDP(raw, &net.UDPAddr{IP: net.IPv4bcast, Port: DiscoveryUDPPort})
 		legacyRaw, _ := json.Marshal(BeaconPacket{Magic: LegacyBeaconMagic, Kind: "query"})
-		_, _ = conn.WriteToUDP(legacyRaw, &net.UDPAddr{IP: net.IPv4bcast, Port: LegacyDiscoveryUDPPort})
+		for _, ip := range LANBroadcastIPv4s() {
+			_, _ = conn.WriteToUDP(raw, &net.UDPAddr{IP: ip, Port: DiscoveryUDPPort})
+			_, _ = conn.WriteToUDP(legacyRaw, &net.UDPAddr{IP: ip, Port: LegacyDiscoveryUDPPort})
+		}
 	}
 	sendQuery()
 	ticker := time.NewTicker(5 * time.Second)

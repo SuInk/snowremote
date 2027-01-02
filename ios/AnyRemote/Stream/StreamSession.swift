@@ -1304,7 +1304,7 @@ final class StreamSession: ObservableObject {
         guard let data = try? JSONSerialization.data(withJSONObject: e), let json = String(data: data, encoding: .utf8) else { return }
         if alongside && (model?.connection.answers != true || model?.snapshot?.host.screenLocked == true) { return }
         core?.sendHostInput(hostID, eventJSON: json)
-        if running, hasPicture, hostOS == "darwin", ev["kind"] as? String != "mouse_move" {
+        if running, hasPicture, ev["kind"] as? String != "mouse_move" {
             pictureCheck.afterInput { [weak self] in
                 guard let self, self.running, self.hasPicture else { return }
                 self.core?.requestWindowKeyframe(self.windowID)

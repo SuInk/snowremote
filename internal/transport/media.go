@@ -183,6 +183,7 @@ func (s *mediaSender) send(win uint32, raw []byte, key bool) error {
 		s.queue = append(s.queue, &mediaPkt{win: win, frame: frame, kind: kind, body: append(body, chunk...), born: now})
 		s.waiting += len(body) + len(chunk)
 	}
+	queueBefore := s.waiting
 	chunk := func(i int) []byte { return raw[i*mediaChunk : min(len(raw), (i+1)*mediaChunk)] }
 	for i := 0; i < n; i++ {
 		add(mediaData, i, chunk(i))
@@ -190,7 +191,7 @@ func (s *mediaSender) send(win uint32, raw []byte, key bool) error {
 	nb := mediaBlocks(n)
 	for b := 0; b < nb; b++ {
 		k := mediaBlockLen(n, nb, b)
-		m := s.parity(k, now)
+		m := s.parity(k, n, key, queueBefore, now)
 		if m == 0 {
 			continue
 		}
@@ -235,13 +236,24 @@ func (s *mediaSender) resumeAfterStandby(now time.Time) {
 	}
 }
 
-// parity is how many parity chunks go with k chunks: none while nothing is lost, near by (sending
-// again is as quick), or while the network is full, when they would only add to it.
-func (s *mediaSender) parity(k int, now time.Time) int {
-	if s.loss < 0.001 || s.rtt < 15*time.Millisecond || now.Sub(s.cutAt) < 2*time.Second {
+// parity is how many parity chunks go with k chunks:
+//   - none right after congestion (cutAt within 2s), when parity would only add to the queue;
+//   - at least 1 for small frames (total <= 4) or keyframes when the queue is light, so an isolated
+//     packet drop recovers in 0 RTT without waiting for retransmission (for a 1-chunk frame this is
+//     equivalent to sending the packet twice);
+//   - otherwise scaled with measured loss when RTT >= 15ms.
+func (s *mediaSender) parity(k, total int, key bool, queueBefore int, now time.Time) int {
+	if now.Sub(s.cutAt) < 2*time.Second {
 		return 0
 	}
-	return min(k, 1+int(float64(k)*min(3*s.loss, 0.5)))
+	base := 0
+	if (key || total <= 4) && queueBefore <= 32*1024 {
+		base = 1
+	}
+	if s.loss < 0.001 || s.rtt < 15*time.Millisecond {
+		return base
+	}
+	return max(base, min(k, 1+int(float64(k)*min(3*s.loss, 0.5))))
 }
 
 func (s *mediaSender) without(q []*mediaPkt, win uint32) []*mediaPkt {

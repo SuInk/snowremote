@@ -62,7 +62,17 @@ class NetworkStatusTest {
             n.texts(),
         )
         assertEquals(listOf("丢包率"), n.groups.flatten().filter { it.level == NetworkStatus.Level.BAD }.map { it.name })
-        assertEquals(listOf("UDP Tailscale 中继", "17 fps", "1.3 Mbps", "网络 23 ms", "画面 26 ms", "丢包 6.2%"), n.short.map { it.value })
+        assertEquals(listOf("UDP Tailscale 中继", "H265", "17 fps", "1.3 Mbps", "网络 23 ms", "画面 26 ms", "丢包 6.2%"), n.short.map { it.value })
+    }
+
+    @Test fun shortShowsCodecAndUULatencyColors() {
+        val n = NetworkStatus(StreamStats(via = "webrtc", route = "direct", codec = "hevc444", mediaRttMs = 18, lossPct = 0.0))
+        val byName = n.short.associateBy { it.name }
+        assertEquals("H265 4:4:4", byName["编码方式"]?.value)
+        assertEquals(false, byName["编码方式"]?.metric)
+        assertEquals(NetworkStatus.UU_GREEN_DARK, byName["网络延时"]?.cornerColor())
+        assertEquals(NetworkStatus.UU_GREEN_DARK, byName["丢包率"]?.cornerColor())
+        assertEquals(true, NetworkStatus.Level.FINE.handleColor().alpha < 0.45f)
     }
 
     /** An older computer tells less: what isn't known isn't there. */

@@ -1853,5 +1853,11 @@
   "服务器已存在本机公钥（%s）": "Public key already present on server (%s)",
   "服务器已存在本机公钥": "Public key already present on server",
   "已自动添加公钥到 %s": "Public key added to %s",
-  "已自动添加本机公钥到服务器": "Public key added to server"
+  "已自动添加本机公钥到服务器": "Public key added to server",
+  "停止后台被控服务并完全退出程序。": "Stop background host service and quit completely.",
+  "退出": "Quit",
+  "其他设备仍能控制这台电脑；要退出，点托盘图标里的退出或在设置中退出": "Other devices can still control this computer. To quit, use the tray menu or Settings.",
+  "其他设备仍能控制这台电脑；要退出，按 Ctrl+Q 或在设置中退出": "Other devices can still control this computer. To quit, press Ctrl+Q or use Settings.",
+  "手机连接时自适应窗口尺寸": "Adapt Window Size for Phone Connections",
+  "手机竖屏连接时自动调整前台窗口和屏幕比例；关闭后保持本机窗口尺寸与位置不变。": "Automatically resize foreground windows and display aspect for portrait phone sessions; turn off to leave local window sizes unchanged."
 }

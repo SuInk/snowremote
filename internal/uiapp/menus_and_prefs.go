@@ -82,8 +82,13 @@ func (a *App) buildNetworkMenu(m *ui.Menu) {
 		resText = fmt.Sprintf("%d × %d px", a.lastFrameW, a.lastFrameH)
 	}
 	rateText := fmt.Sprintf("%d KB/s  ·  %d FPS  ·  RTT %d ms", a.bitrateKBps, a.lastFPS, a.rttMs)
+	sub := resText
+	if codec := codecText(a.streamStats.Codec); codec != "" {
+		sub += "  ·  " + codec
+	}
+	sub += "  ·  " + rateText
 
-	m.Item(tr("当前通道：") + chName).Subtitle(resText + "  ·  " + rateText).Disabled(true)
+	m.Item(tr("当前通道：") + chName).Subtitle(sub).Disabled(true)
 
 	m.Separator()
 

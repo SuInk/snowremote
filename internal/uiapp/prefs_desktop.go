@@ -3,6 +3,7 @@ package uiapp
 import (
 	"fmt"
 	"net"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -159,10 +160,13 @@ func (a *App) renderGeneralPrefs(c *ui.Context) {
 	if activeRDP() {
 		rows = append(rows, a.rdpRow)
 	}
+	if runtime.GOOS == "windows" {
+		rows = append(rows, a.phoneFitRow)
+	}
 	prefsRows(c, rows...)
 	a.renderPermsMissing(c)
 	prefsSection(c, tr("远程画面"), func() { prefsRows(c, a.autoHideStreamBarRow) })
-	prefsSection(c, tr("启动和语言"), func() { prefsRows(c, a.loginRow, a.stayRow, a.languageRow) })
+	prefsSection(c, tr("启动和语言"), func() { prefsRows(c, a.loginRow, a.stayRow, a.languageRow, a.quitRow) })
 }
 
 func (a *App) autoHideStreamBarRow(c *ui.Context) {

@@ -144,6 +144,8 @@ type UserSettings struct {
 	FileNotifyOff         bool `json:"file_notify_off,omitempty"`
 	// 通用: closing the window quits the app, instead of putting it away (menu_bar_stay.go).
 	QuitOnClose bool `json:"quit_on_close,omitempty"`
+	// 被控端 (Windows): disable automatic foreground window/display resizing for phone clients.
+	PhoneFitOff bool `json:"phone_fit_off,omitempty"`
 	// LoginItemSet: 开机时打开 was turned on by default, or set by the user; it is left alone since
 	// (login_item.go). The system keeps whether it is on.
 	LoginItemSet bool `json:"login_item_set,omitempty"`

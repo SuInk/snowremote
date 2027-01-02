@@ -248,6 +248,7 @@ type App struct {
 	videoWaitKey      map[uint32]bool // per-window: drop deltas and keep asking until a keyframe arrives
 	activeStreamCodec string          // codec currently requested on conn ("hevc444", "hevc", "")
 	cantFullColor     bool            // host or local hardware failed HEVC 4:4:4; fall back to 4:2:0
+	cantHEVC          bool            // local HEVC decoder failed; fall back to H.264 before JPEG
 	decodeMaxW        int             // widest picture the decoder takes of the window now shown; 0: not found out
 	cantVideo         bool            // this computer's decoder failed: pictures come as JPEG
 	useRGBADecode     atomic.Bool     // decode HEVC 4:4:4 directly to 32-bit RGBA to preserve colored UI text
@@ -385,6 +386,7 @@ func New(opts Options) (*App, error) {
 		a.keepHostUp()
 	}
 	if opts.AutoStartLocalHost && !isRemoteOnly {
+		platform.SetPhoneFitDisabled(a.settings.PhoneFitOff)
 		a.applyKeepAwake()
 	}
 
@@ -421,7 +423,7 @@ func (a *App) isRelayRoute() bool {
 }
 
 func (a *App) wantFullColorVideo() bool {
-	if !a.isDesktopClient() || a.cantFullColor || !platform.CanDecodeVideoRGBA() {
+	if !a.isDesktopClient() || a.cantFullColor || a.cantHEVC || !platform.CanDecodeVideoRGBA() {
 		return false
 	}
 	switch a.settings.StreamCodec {
@@ -446,11 +448,12 @@ func (a *App) desiredStreamCodec() string {
 	if a.cantVideo || !platform.CanDecodeVideo() {
 		return ""
 	}
+	canHEVC := !a.cantHEVC && platform.CanDecodeHEVC()
 	switch a.settings.StreamCodec {
 	case "h264":
 		return "h264"
 	case "hevc":
-		if platform.CanDecodeHEVC() {
+		if canHEVC {
 			return "hevc"
 		}
 		return "h264"
@@ -458,7 +461,7 @@ func (a *App) desiredStreamCodec() string {
 		if a.wantFullColorVideo() {
 			return "hevc444"
 		}
-		if platform.CanDecodeHEVC() {
+		if canHEVC {
 			return "hevc"
 		}
 		return "h264"
@@ -466,7 +469,7 @@ func (a *App) desiredStreamCodec() string {
 	if a.wantFullColorVideo() {
 		return "hevc444"
 	}
-	if !platform.CanDecodeHEVC() {
+	if !canHEVC {
 		return "h264"
 	}
 	return "hevc"
@@ -613,6 +616,10 @@ func (a *App) SetStreamCodecPref(codec string) {
 		codec = ""
 	}
 	a.settings.StreamCodec = codec
+	a.cantVideo = false
+	if codec != "h264" {
+		a.cantHEVC = false
+	}
 	if codec == "hevc444" || codec == "" {
 		a.cantFullColor = false
 	}
@@ -1452,6 +1459,9 @@ func (a *App) connectToHost(rawCands []string, hostID string) {
 		return
 	}
 	a.endRemote(true)
+	a.cantVideo = false
+	a.cantHEVC = false
+	a.cantFullColor = false
 	a.desiredEndpoint = endpoint
 	a.desiredEndpoints = cands
 	a.desiredHost = hostID
@@ -2296,9 +2306,15 @@ func (a *App) noteDecode(stream *videoDecodeStream, began time.Time) {
 	})
 }
 
-// videoFailed asks for JPEG pictures from now on: slower, but they show, where a decoder that
-// can't decode would leave the window loading for good.
+// videoFailed downgrades HEVC to H.264 first, and falls back to JPEG only if H.264 also fails.
 func (a *App) videoFailed() {
+	if !a.cantHEVC && (a.activeStreamCodec == "hevc" || a.activeStreamCodec == "hevc444") {
+		a.cantHEVC = true
+		a.cantFullColor = true
+		log.Printf("video: HEVC decoder failed, falling back to H.264")
+		a.pushStreamSettings()
+		return
+	}
 	if !a.cantVideo {
 		a.cantVideo = true
 		log.Printf("video: the decoder does not work here, JPEG pictures instead")

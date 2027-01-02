@@ -77,7 +77,7 @@ var winFit phoneFit
 
 // begin has the display shown in a phone's shape for a stream, or changes that shape.
 func (f *phoneFit) begin(owner *winStreamCtrl, display uint32, width, height int, exact bool) {
-	if display == winAllDisplaysID || width <= 0 || height <= 0 {
+	if PhoneFitDisabled() || display == winAllDisplaysID || width <= 0 || height <= 0 {
 		return
 	}
 	f.mu.Lock()

@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/netip"
 	"net/url"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -177,6 +178,7 @@ type ConnectOptions struct {
 	Store           *auth.Store
 	ICEServers      []string
 	ForceTCP        bool
+	Platform        string // optional override for HelloRequest.Platform; defaults to runtime.GOOS
 	Callbacks       Callbacks
 	// ExpectedHostID, when set, is the host this connection must reach; the handshake fails if the
 	// other end proves a different identity.
@@ -394,11 +396,16 @@ func connect(opts ConnectOptions, tail []devicechain.Record, pre *Prepared) (*Cl
 	if (opts.UserInitiated || opts.AskApproval) && !opts.Peek {
 		intent = protocol.ConnectManual
 	}
+	plat := opts.Platform
+	if plat == "" {
+		plat = runtime.GOOS
+	}
 	helloEnv, _ := protocol.NewEnvelope(protocol.MsgHello, "init-1", protocol.HelloRequest{
 		DeviceID:    id.DeviceID,
 		DeviceName:  id.DeviceName,
 		PublicKey:   id.PublicKeyBase64(),
 		Version:     protocol.ProtocolVersion,
+		Platform:    plat,
 		ChainSeq:    chainSeq,
 		ChainHead:   chainHead,
 		ChainTail:   tail,

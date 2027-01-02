@@ -589,11 +589,91 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
         else -> "返回"
     }
 
-    val sideBar = isLandscape && !small && split == null && !typing && !skydive && voice.isIdle && over != Over.CUSTOMIZE
+    val ime = WindowInsets.ime
+    val screenDensity = LocalDensity.current
+    val imeUp by remember(ime, screenDensity) { derivedStateOf { ime.getBottom(screenDensity) > 0 } }
+    val heldModifiers = remember { mutableSetOf<String>() }
+    DisposableEffect(Unit) {
+        onDispose {
+            heldModifiers.forEach { input.keyHold(it, down = false) }
+            heldModifiers.clear()
+        }
+    }
+    fun handlePhysicalKey(e: androidx.compose.ui.input.key.KeyEvent): Boolean {
+        val mod = modifierKeyName(e.key) ?: return false
+        when (e.type) {
+            KeyEventType.KeyDown -> {
+                val rep = !heldModifiers.add(mod)
+                input.keyHold(mod, down = true, isRepeat = rep)
+            }
+            KeyEventType.KeyUp -> {
+                if (heldModifiers.remove(mod)) input.keyHold(mod, down = false)
+            }
+            else -> return false
+        }
+        return true
+    }
+
+    val sideBar = isLandscape && !small && split == null && !imeUp && !skydive && voice.isIdle && over != Over.CUSTOMIZE
     val hideStatusBar = isLandscape && !small && !inMultiWindow
     SyncStreamSystemBars(hideStatusBar)
 
-    Box(Modifier.fillMaxSize().background(Color.Black).landscapeSafeArea(isLandscape && !small, includeStatusBars = inMultiWindow)) {
+    Box(Modifier.fillMaxSize().background(Color.Black).landscapeSafeArea(isLandscape && !small, includeStatusBars = inMultiWindow).onPreviewKeyEvent(::handlePhysicalKey)) {
+        if (typing && !small) {
+            // Direct typing matching iOS (DirectTyping / KeyCatcher): decoupled from bottom bar so
+            // external physical keyboards keep the landscape sideBar without losing text input.
+            LaunchedEffect(Unit) { focus.requestFocus() }
+            NoExtractIme {
+                BasicTextField(
+                    value = field,
+                    onValueChange = { v ->
+                        val now = CaretPad.strip(v.text)
+                        val held = if (input.command && text.isEmpty()) StreamKey.typed(now) else null
+                        when {
+                            // With ⌘ held a letter is a shortcut key, even if IME started composing.
+                            held != null -> {
+                                input.key(held.name, held.modifiers)
+                                field = blank
+                            }
+                            // Keep IME pre-edit composition locally until the word is committed.
+                            now.isNotEmpty() && v.composition != null -> {
+                                field = v
+                            }
+                            // Committed text: send immediately to the remote computer and stay empty.
+                            now.isNotEmpty() -> {
+                                val submit = now.endsWith("\n")
+                                val body = now.trimEnd('\n')
+                                if (body.isNotEmpty()) input.type(body, submit = submit)
+                                else if (submit) input.key("enter", emptyList())
+                                field = blank
+                            }
+                            text.isNotEmpty() -> field = blank // composition cleared / deleted
+                            else -> {
+                                if (v.selection.collapsed) CaretPad.keys(field.text.length, field.selection.start, v.text.length, v.selection.start)
+                                    .forEach { input.key(it, emptyList()) }
+                                field = if (v.text.length != blank.text.length) blank else v
+                            }
+                        }
+                    },
+                    keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Send),
+                    keyboardActions = KeyboardActions(onSend = {
+                        if (text.isNotEmpty()) input.type(text, submit = true) else input.key("enter", emptyList())
+                        field = blank
+                    }),
+                    singleLine = true,
+                    modifier = Modifier
+                        .size(1.dp)
+                        .alpha(0f)
+                        .focusRequester(focus)
+                        .onPreviewKeyEvent { e ->
+                            if (handlePhysicalKey(e)) return@onPreviewKeyEvent true
+                            val arrow = if (text.isEmpty()) arrowName(e.key) else null
+                            if (arrow != null && e.type == KeyEventType.KeyDown) input.key(arrow, emptyList())
+                            arrow != null
+                        },
+                )
+            }
+        }
         Column(Modifier.fillMaxSize()) {
             model.snapshot?.host?.takeIf { !small && permissionsMissing(it) }?.let {
                 com.anyremote.app.ui.PermissionBanner(
@@ -709,61 +789,6 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                         // As tall as the row it stands in for, so the picture keeps its size.
                         modifier = Modifier.height(ROW_HEIGHT + 16.dp),
                     )
-                }
-                if (typing) {
-                    // Direct typing matching iOS (DirectTyping / KeyCatcher): no visible local text
-                    // box or Send buttons. Letters and committed IME words go straight to the
-                    // computer; Backspace, Enter, arrows and spacebar-slide cursor moves follow.
-                    LaunchedEffect(Unit) { focus.requestFocus() }
-                    NoExtractIme {
-                        BasicTextField(
-                            value = field,
-                            onValueChange = { v ->
-                                val now = CaretPad.strip(v.text)
-                                val held = if (input.command && text.isEmpty()) StreamKey.typed(now) else null
-                                when {
-                                    // With ⌘ held a letter is a shortcut key, even if IME started composing.
-                                    held != null -> {
-                                        input.key(held.name, held.modifiers)
-                                        field = blank
-                                    }
-                                    // Keep IME pre-edit composition locally until the word is committed.
-                                    now.isNotEmpty() && v.composition != null -> {
-                                        field = v
-                                    }
-                                    // Committed text: send immediately to the remote computer and stay empty.
-                                    now.isNotEmpty() -> {
-                                        val submit = now.endsWith("\n")
-                                        val body = now.trimEnd('\n')
-                                        if (body.isNotEmpty()) input.type(body, submit = submit)
-                                        else if (submit) input.key("enter", emptyList())
-                                        field = blank
-                                    }
-                                    text.isNotEmpty() -> field = blank // composition cleared / deleted
-                                    else -> {
-                                        if (v.selection.collapsed) CaretPad.keys(field.text.length, field.selection.start, v.text.length, v.selection.start)
-                                            .forEach { input.key(it, emptyList()) }
-                                        field = if (v.text.length != blank.text.length) blank else v
-                                    }
-                                }
-                            },
-                            keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Send),
-                            keyboardActions = KeyboardActions(onSend = {
-                                if (text.isNotEmpty()) input.type(text, submit = true) else input.key("enter", emptyList())
-                                field = blank
-                            }),
-                            singleLine = true,
-                            modifier = Modifier
-                                .size(1.dp)
-                                .alpha(0f)
-                                .focusRequester(focus)
-                                .onPreviewKeyEvent { e ->
-                                    val arrow = if (text.isEmpty()) arrowName(e.key) else null
-                                    if (arrow != null && e.type == KeyEventType.KeyDown) input.key(arrow, emptyList())
-                                    arrow != null
-                                },
-                        )
-                    }
                 }
                 // The row while typing, unless 快捷键 have a button of their own: the keys, and 收起.
                 val keysOnly = typing && over == null && StreamBarItem.KEYS in bar.hidden
@@ -1804,9 +1829,16 @@ private fun ColumnScope.StreamPane(
                     lastSize = videoSize
                 }
             },
-            onJpeg = { jpeg = it },
+            onJpeg = {
+                jpeg = it
+                input.noteFrameRendered()
+            },
             onBroken = { core?.requestWindowKeyframe(target.windowId) },
+            onFrameRendered = { input.noteFrameRendered() },
         )
+    }
+    DisposableEffect(input) {
+        onDispose { input.cancelPictureCheck() }
     }
 
     // Cap adaptive stream resolution to the physical pixels actually shown on screen (expanding
@@ -2073,7 +2105,7 @@ private fun ColumnScope.StreamPane(
             small -> fit
             // Turned with the keyboard up, there is only a strip of it: filled.
             turned && typing -> maxOf(bw / vw, bh / vh)
-            mode == PortraitMode.FIT_WIDTH -> if (turned) fit else bw / vw
+            mode == PortraitMode.FIT_WIDTH -> if (turned || bw > bh) fit else bw / vw
             // Shaped like the screen: fill it. While the keyboard is up, keep full width above it.
             else -> wideFill ?: when {
                 abs((vw.toFloat() / vh) / (rw / rh) - 1f) < 0.06f -> maxOf(rw / vw, rh / vh)
@@ -2838,6 +2870,15 @@ internal fun arrowName(k: Key): String? = when (k) {
     else -> null
 }
 
+/// The computer's name for a physical modifier key; null for any other key.
+internal fun modifierKeyName(k: Key): String? = when (k) {
+    Key.CtrlLeft, Key.CtrlRight -> "ctrl"
+    Key.ShiftLeft, Key.ShiftRight -> "shift"
+    Key.AltLeft, Key.AltRight -> "alt"
+    Key.MetaLeft, Key.MetaRight -> "cmd"
+    else -> null
+}
+
 /// How fast a scroll goes, in the window's points a second, for when the finger lets go.
 private class ScrollSpeed {
     private val tracker = VelocityTracker()
@@ -3087,8 +3128,49 @@ private class InputSender(private val model: AppModel, private val windowId: Lon
         if (windowId in arranging && kind.startsWith("mouse") && kind != "mouse_up") return
         val withId = JsonObject(ev + ("window_id" to JsonPrimitive(windowId)))
         if (peer != null) {
-            if (peer.connected && !peer.snapshot.host.screenLocked) peer.core?.sendHostInput(hostId, withId.toString())
-        } else if (model.connection.host.hostId == hostId) model.core?.sendHostInput(hostId, withId.toString())
+            if (peer.connected && !peer.snapshot.host.screenLocked) {
+                peer.core?.sendHostInput(hostId, withId.toString())
+                if (kind != "mouse_move") schedulePictureCheck()
+            }
+        } else if (model.connection.host.hostId == hostId) {
+            model.core?.sendHostInput(hostId, withId.toString())
+            if (kind != "mouse_move") schedulePictureCheck()
+        }
+    }
+
+    // If an input reaches the computer but the resulting delta frame is lost over UDP or dropped
+    // by the decoder, a static desktop may send nothing else. Ask for a fresh keyframe after a
+    // short grace window when no frame renders following interaction.
+    private var pictureCheckPending = false
+    private val pictureCheck = Runnable {
+        pictureCheckPending = false
+        val core = peer?.core ?: model.core
+        core?.requestWindowKeyframe(windowId)
+    }
+
+    private fun schedulePictureCheck() {
+        main.post {
+            if (!pictureCheckPending) {
+                pictureCheckPending = true
+                main.postDelayed(pictureCheck, 1200L)
+            }
+        }
+    }
+
+    fun noteFrameRendered() {
+        main.post {
+            if (pictureCheckPending) {
+                pictureCheckPending = false
+                main.removeCallbacks(pictureCheck)
+            }
+        }
+    }
+
+    fun cancelPictureCheck() {
+        main.post {
+            pictureCheckPending = false
+            main.removeCallbacks(pictureCheck)
+        }
     }
 
     private var fling: ScrollFling? = null

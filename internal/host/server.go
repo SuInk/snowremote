@@ -1040,6 +1040,7 @@ func (s *Server) Shutdown() error {
 type ActiveClient struct {
 	DeviceID    string
 	DeviceName  string
+	Platform    string
 	ConnectedAt time.Time
 	// StreamingWindowID is the window it is streaming, 0 when none.
 	StreamingWindowID uint32
@@ -1057,7 +1058,7 @@ func (s *Server) ActiveClients() []ActiveClient {
 	for c := range s.clients {
 		if c.authed {
 			conns = append(conns, c)
-			out = append(out, ActiveClient{DeviceID: c.deviceID, DeviceName: c.deviceName, ConnectedAt: c.connectedAt})
+			out = append(out, ActiveClient{DeviceID: c.deviceID, DeviceName: c.deviceName, Platform: c.platform, ConnectedAt: c.connectedAt})
 		}
 	}
 	s.clientsMu.Unlock()
@@ -1489,6 +1490,7 @@ type clientConn struct {
 	deviceID    string
 	deviceName  string
 	devicePub   string
+	platform    string
 	logRec      atomic.Pointer[ConnRecord] // its stay in the connection log
 	viaAccount  bool                       // let in because the device is on this host's account, not by pairing
 	connectedAt time.Time
@@ -1914,6 +1916,8 @@ func (c *clientConn) performHandshake() bool {
 	c.deviceID = hello.DeviceID
 	c.deviceName = hello.DeviceName
 	c.devicePub = hello.PublicKey
+	c.platform = hello.Platform
+	c.srv.auth.SetPeerPlatform(hello.DeviceID, hello.Platform)
 	c.viaAccount = c.srv.accountAvailable() && (c.srv.auth.IsAccountPeer(hello.DeviceID, hello.PublicKey) || c.srv.auth.IsChainPeer(hello.DeviceID, hello.PublicKey))
 	if c.viaAccount {
 		c.srv.auth.RememberAccountPeer(hello.DeviceID, hello.DeviceName, hello.PublicKey)
