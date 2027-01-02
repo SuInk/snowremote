@@ -87,3 +87,10 @@ func TestWatchPointer(t *testing.T) {
 	c.streamMu.Unlock()
 	over(second)
 }
+
+func TestHiddenPointerIsDistinctFromUnknown(t *testing.T) {
+	hidden := protocol.PointerShape{Hidden: true}
+	if samePointer(hidden, protocol.PointerShape{}) || !samePointer(hidden, hidden) {
+		t.Fatal("a hidden cursor must be reported once, even at stream start")
+	}
+}

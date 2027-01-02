@@ -896,7 +896,7 @@ struct RemoteScreen: UIViewRepresentable {
         if w.width > 0, w.height > 0 { v.windowPoints = CGSize(width: w.width, height: w.height) }
         let action = JoystickAction(rawValue: joystickActionRaw) ?? .dual
         let trackpad = session.pointer || (session.controlMode == .joystick && action.usesTrackpadScreen)
-        let showCursor = session.pointer || session.controlMode == .joystick
+        let showCursor = session.pointer || (session.controlMode == .joystick && !session.gameCamera)
         v.pointer = trackpad
         v.pointerPicture = pointerPicture
         v.cursor = showCursor ? session.cursor : nil

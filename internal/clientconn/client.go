@@ -1239,6 +1239,15 @@ func (c *Client) SendInput(ev protocol.InputEvent) error {
 	c.inputMu.Lock()
 	switch ev.Kind {
 	case protocol.InputMouseMove, protocol.InputMouseDrag:
+		// Absolute positions replace one another. Relative motion must add up.
+		if prev := c.pendingMove; prev != nil && (prev.Game || ev.Game) {
+			if prev.Game && ev.Game && prev.WindowID == ev.WindowID && prev.Kind == ev.Kind {
+				ev.DeltaX += prev.DeltaX
+				ev.DeltaY += prev.DeltaY
+			} else {
+				c.urgentInputs = append(c.urgentInputs, *prev)
+			}
+		}
 		cp := ev
 		c.pendingMove = &cp
 	case protocol.InputMouseScroll:

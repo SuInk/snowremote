@@ -38,5 +38,5 @@ func (c *clientConn) watchPointer(turn uint32) {
 }
 
 func samePointer(a, b protocol.PointerShape) bool {
-	return a.Width == b.Width && a.Height == b.Height && a.HotX == b.HotX && a.HotY == b.HotY && bytes.Equal(a.PNG, b.PNG)
+	return a.Hidden == b.Hidden && a.Width == b.Width && a.Height == b.Height && a.HotX == b.HotX && a.HotY == b.HotY && bytes.Equal(a.PNG, b.PNG)
 }

@@ -369,6 +369,7 @@ final class AppModel: ObservableObject {
     /// click in one brings the keyboard back too).
     @Published var textBoxClicked: (window: UInt32, count: Int) = (0, 0)
     /// What the computer's mouse pointer looks like now; nil when it doesn't say (an older one).
+    @Published private(set) var pointerVisible = false
     @Published private(set) var pointerPicture: PointerPicture?
     /// AI apps and agents that finished while you weren't looking ("w:<window>" / "t:<session>"):
     /// they show 待回复 until opened, and count in the tab badges.
@@ -1033,7 +1034,12 @@ final class AppModel: ObservableObject {
                 textBoxClicked = (id, textBoxClicked.count + 1)
             }
         case MobilecoreEventPointerShape:
+            if let info = try? JSONSerialization.jsonObject(with: data) as? [String: Any], info["hidden"] as? Bool == true {
+                pointerVisible = false
+                break
+            }
             let p = PointerPicture(json: data)
+            pointerVisible = p != nil
             if p != nil || pointerPicture != nil { pointerPicture = p }
         case MobilecoreEventRTT:
             if let r = try? dec.decode([String: Int].self, from: data) { rttMs = r["ms"] }
@@ -1576,6 +1582,7 @@ final class AppModel: ObservableObject {
         iconBatchTask?.cancel()
         iconBatchTask = nil
         thumbnails = [:]
+        pointerVisible = false
         pointerPicture = nil
     }
 

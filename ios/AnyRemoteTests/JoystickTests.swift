@@ -108,6 +108,23 @@ final class JoystickTests: XCTestCase {
         }
     }
 
+    @MainActor func testGameBoardInBothOrientations() async throws {
+        let defaults = UserDefaults.standard
+        let old = defaults.string(forKey: JoystickAction.key)
+        defaults.set(JoystickAction.wasd.rawValue, forKey: JoystickAction.key)
+        defer { defaults.set(old, forKey: JoystickAction.key) }
+        for wide in [true, false] {
+            let size = wide ? CGSize(width: 600, height: 320) : CGSize(width: 320, height: 520)
+            let board = GameBoard(look: { _ in }, press: { _, _ in }, area: size, wide: wide,
+                                  enabled: .constant(true)) {
+                JoystickOverlay(turned: false, aspect: 1, cursor: { .zero }, onCursorMove: { _, _ in },
+                    onLeftClick: {}, onRightClick: {}, onDragBegin: { _ in }, onDragEnd: { _ in },
+                    onScroll: { _ in }, onKeyDown: { _, _ in }, onKeyUp: { _ in })
+            }
+            try await render(board.background(Color.indigo), size: size, name: wide ? "GameWide" : "GameTall")
+        }
+    }
+
     @MainActor private func render<V: View>(_ content: V, size: CGSize, name: String) async throws {
         let host = UIHostingController(rootView: content)
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)

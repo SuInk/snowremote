@@ -81,6 +81,7 @@ struct HostInfo: Codable, Equatable {
     var frontWindow = false
     /// The window in front when its system lets no mouse or keys through because of it: on Windows,
     /// one that runs as administrator.
+    var gameInput = false
     var inputBlockedBy = ""
 
     enum CodingKeys: String, CodingKey {
@@ -95,6 +96,7 @@ struct HostInfo: Codable, Equatable {
         case wakeReady = "wake_ready", windowVoice = "window_voice"
         case microphone, skydive, spaces, appList = "app_list", frontWindow = "front_window"
         case spaceCount = "space_count", currentSpace = "current_space", spaceNames = "space_names"
+        case gameInput = "game_input"
         case inputBlockedBy = "input_blocked_by"
     }
 
@@ -119,6 +121,7 @@ struct HostInfo: Codable, Equatable {
         spaces = try c.decodeIfPresent(Bool.self, forKey: .spaces) ?? false
         frontWindow = try c.decodeIfPresent(Bool.self, forKey: .frontWindow) ?? false
         appList = try c.decodeIfPresent(Bool.self, forKey: .appList) ?? false
+        gameInput = try c.decodeIfPresent(Bool.self, forKey: .gameInput) ?? false
         inputBlockedBy = try c.decodeIfPresent(String.self, forKey: .inputBlockedBy) ?? ""
         hasGUI = try c.decodeIfPresent(Bool.self, forKey: .hasGUI) ?? false
         screenRecordingGranted = try c.decodeIfPresent(Bool.self, forKey: .screenRecordingGranted) ?? false

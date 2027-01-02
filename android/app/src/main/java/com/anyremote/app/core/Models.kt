@@ -44,6 +44,7 @@ data class HostInfo(
     /// one that runs as administrator.
     val version: String = "",
     @SerialName("device_group") val deviceGroup: Boolean = false,
+    @SerialName("game_input") val gameInput: Boolean = false,
     @SerialName("input_blocked_by") val inputBlockedBy: String = "",
     /// The power actions the computer can do (PowerAction ids).
     val power: List<String> = emptyList(),

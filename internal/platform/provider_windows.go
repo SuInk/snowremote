@@ -1264,14 +1264,26 @@ func (p *winProvider) InjectInput(ev protocol.InputEvent) error {
 
 	switch ev.Kind {
 	case protocol.InputMouseMove, protocol.InputMouseDrag:
+		if ev.Game {
+			delta := func(v float64) int32 { return int32(math.Round(max(-32767, min(32767, v)))) }
+			in := mouseINPUT{Mi: mouseInput{Flags: 1, Dx: delta(ev.DeltaX), Dy: delta(ev.DeltaY)}}
+			if !input.playInput(unsafe.Pointer(&in), 1, unsafe.Sizeof(in)) {
+				input.failed = true
+			}
+			break
+		}
 		move()
 		input.sendMouse(0x1, 0) // MOVE (0, 0): lets apps see the move
 	case protocol.InputMouseDown:
 		focus()
-		move()
+		if !ev.Game {
+			move()
+		}
 		input.withMods(mods, func() { input.sendMouse(mouseButtonFlags(ev.Button, true), 0) })
 	case protocol.InputMouseUp:
-		move()
+		if !ev.Game {
+			move()
+		}
 		input.withMods(mods, func() { input.sendMouse(mouseButtonFlags(ev.Button, false), 0) })
 	case protocol.InputMouseScroll:
 		move()

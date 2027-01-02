@@ -806,6 +806,7 @@ final class StreamSession: ObservableObject {
     /// ⌘ is held for the next key, as the terminal's Ctrl is.
     @Published var command = false
     /// The trackpad's cursor, relative to the window (the whole desktop's mouse).
+    @Published var gameCamera = false
     @Published var cursor = CGPoint(x: 0.5, y: 0.5)
     /// How fingers control the whole desktop: trackpad (鼠标), direct touch (触摸), or virtual joystick (摇杆).
     @Published var controlMode: ControlMode {
@@ -1356,6 +1357,20 @@ final class StreamSession: ObservableObject {
             modifiers = StreamKey.held(modifiers)
         }
         send(["kind": "key_shortcut", "key": name, "modifiers": modifiers])
+    }
+
+    var supportsGameInput: Bool { model?.snapshot?.host.gameInput == true }
+
+    func gameLook(_ delta: CGPoint) {
+        send(["kind": "mouse_move", "game": true, "delta_x": delta.x, "delta_y": delta.y])
+    }
+
+    func gamePress(_ id: String, down: Bool) {
+        if id.hasPrefix("m"), let button = Int(id.dropFirst()) {
+            send(["kind": down ? "mouse_down" : "mouse_up", "game": true, "button": button])
+        } else {
+            send(["kind": down ? "key_down" : "key_up", "key": id, "game": true])
+        }
     }
 
     func keyHold(_ name: String, down: Bool, isRepeat: Bool = false) {

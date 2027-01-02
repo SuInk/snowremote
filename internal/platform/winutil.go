@@ -104,6 +104,8 @@ var winOEMKeys = map[rune]uint16{
 func winVKForName(name string) (uint16, bool) {
 	n := strings.ToLower(name)
 	switch n {
+	case "shift":
+		return vkShift, true
 	case "return", "enter":
 		return vkReturn, true
 	case "tab":
