@@ -55,6 +55,7 @@ type fitWindow struct {
 	tries int
 	base  fitRect // what it was last sized for
 	sent  fitRect // where it was last moved
+	retry fitRetry
 }
 
 type phoneFit struct {
@@ -287,7 +288,16 @@ func (f *phoneFit) step(now bool) {
 	f.last = time.Now()
 	const leftButton, down = 1, 0x8000
 	if held, _, _ := pGetAsyncKeyState.Call(leftButton); !now && held&down != 0 {
-		return // something is being dragged: what is under the finger stays there
+		// A manual move or resize takes precedence even after the button
+		// is released. Ordinary clicks must not cancel the pending fit.
+		var info winGUIThreadInfo
+		info.cbSize = uint32(unsafe.Sizeof(info))
+		if ok, _, _ := pGetGUIThreadInfo.Call(0, uintptr(unsafe.Pointer(&info))); ok != 0 {
+			if w := f.moved[info.hwndMoveSize]; w != nil {
+				w.retry = fitRetry{}
+			}
+		}
+		return
 	}
 	mons := rawMonitors()
 	i := monitorIndex(f.display, len(mons))
@@ -388,11 +398,16 @@ func (f *phoneFit) front(display, base, area fitRect) fitRect {
 			return base
 		}
 		w.base = area
+		w.retry.begin(f.last)
 		place(area, moveAndSize)
 		return base
 	}
 	if zoomed != 0 {
 		return display
+	}
+	if st&sizable != 0 && w != nil && w.retry.bottomGap(f.last, area, seen) {
+		place(area, moveAndSize)
+		return base
 	}
 	part := widerRegion(base, display, seen)
 	// Off by a pixel or two is where the window puts itself; one that stays put isn't pushed again.

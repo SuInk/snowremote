@@ -1,6 +1,9 @@
 package platform
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
 func TestPhoneRegion(t *testing.T) {
 	big := fitRect{0, 0, 2560, 1440}
@@ -69,4 +72,31 @@ func TestClampMonitorOverhangAndTaskbarTrim(t *testing.T) {
 	if _, ok := trimTaskbarEdge(fitRect{100, 100, 500, 200}, fitRect{100, 240, 500, 60}); ok {
 		t.Fatal("expected >20% overlap not to be treated as minor taskbar strip")
 	}
+}
+
+func TestPhoneFitBottomGap(t *testing.T) {
+	start := time.Unix(10, 0)
+	area := fitRect{-590, 30, 590, 970}
+	short := fitRect{-590, 30, 590, 900}
+	var r fitRetry
+	r.begin(start)
+	check := func(ms int, seen fitRect, want bool) {
+		t.Helper()
+		if got := r.bottomGap(start.Add(time.Duration(ms)*time.Millisecond), area, seen); got != want {
+			t.Fatalf("at %d ms, seen %+v: retry = %v, want %v", ms, seen, got, want)
+		}
+	}
+	check(200, short, false) // asynchronous resize still pending
+	check(400, area, false)
+	check(600, fitRect{-590, 30, 590, 968}, false) // border rounding
+	check(600, fitRect{-590, 30, 480, 900}, false) // narrower
+	check(600, fitRect{-590, 50, 590, 900}, false) // moved
+	check(600, short, true)                        // app shrank back
+	check(800, short, false)
+	check(1600, short, true)
+	check(3600, short, true)
+	check(4800, short, false)           // app refuses to grow
+	r.begin(start.Add(6 * time.Second)) // new work area
+	check(6600, short, true)
+	check(12000, short, false) // an unrelated resize later in the session
 }
