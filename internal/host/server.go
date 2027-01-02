@@ -24,6 +24,7 @@ import (
 
 	"anyremote/internal/auth"
 	"anyremote/internal/catalog"
+	"anyremote/internal/clipimage"
 	"anyremote/internal/devname"
 	"anyremote/internal/discovery"
 	"anyremote/internal/platform"
@@ -57,6 +58,7 @@ type Config struct {
 
 // Server runs the snowremoted host service (native semantic AI sessions + per-app GUI streaming + persistent PTY).
 type Server struct {
+	images           clipimage.Receiver
 	blockedInput     chan struct{}
 	lastBlockedInput atomic.Int64
 	typing           typing // the keys and text devices sent (typing.go)
@@ -1470,13 +1472,15 @@ func (s *Server) UnlockWithPassword(password string, verifyOnly bool) protocol.U
 }
 
 type clientConn struct {
-	relayID   string
-	srv       *Server
-	ws        *websocket.Conn
-	writeMu   sync.Mutex
-	thumbMu   sync.Mutex          // one thumbnail batch at a time
-	thumbSent map[uint32][32]byte // what each window's last still sent to this phone hashed to, under thumbMu
-	authed    bool
+	imageChunks bool
+	imageSender clipimage.Sender
+	relayID     string
+	srv         *Server
+	ws          *websocket.Conn
+	writeMu     sync.Mutex
+	thumbMu     sync.Mutex          // one thumbnail batch at a time
+	thumbSent   map[uint32][32]byte // what each window's last still sent to this phone hashed to, under thumbMu
+	authed      bool
 	// sec carries all messages, including hello, inside device-to-device TLS.
 	sec *securechan.Channel
 
@@ -1587,6 +1591,7 @@ func (s *Server) serveWSConn(ws *websocket.Conn, relayID string) {
 	s.clientsMu.Unlock()
 
 	defer func() {
+		cc.imageSender.Cancel()
 		cc.close()
 		s.clientsMu.Lock()
 		delete(s.clients, cc)
@@ -1912,6 +1917,7 @@ func (c *clientConn) performHandshake() bool {
 		c.srv.auth.RememberAccountPeer(hello.DeviceID, hello.DeviceName, hello.PublicKey)
 	}
 	c.connectedAt = time.Now()
+	c.imageChunks = authMsg.ClipboardChunks && !hello.Peek
 	c.takesFiles, c.peek = authMsg.TakesFiles, hello.Peek
 	c.authed = true
 	c.srv.notifyAuthedLocked()
@@ -1929,9 +1935,10 @@ func (c *clientConn) performHandshake() bool {
 		}
 	}
 	ackEnv, _ := protocol.NewEnvelope(protocol.MsgHelloAck, authEnv.RequestID, protocol.HelloAck{
-		Trusted:    true,
-		Snapshot:   c.srv.Snapshot(),
-		ICEServers: c.srv.iceServers(),
+		ClipboardChunks: c.imageChunks,
+		Trusted:         true,
+		Snapshot:        c.srv.Snapshot(),
+		ICEServers:      c.srv.iceServers(),
 	})
 	if c.writeRawSync(websocket.TextMessage, mustJSON(ackEnv)) != nil {
 		return false
@@ -2316,9 +2323,33 @@ func (c *clientConn) dispatch(env protocol.Envelope) {
 			c.restoring(0, func() { c.srv.restoreWindowsOwnedBy(c) })
 		}
 
+	case protocol.MsgClipboardImage:
+		if !c.imageChunks {
+			return
+		}
+		var m clipimage.Packet
+		if json.Unmarshal(env.Payload, &m) != nil {
+			return
+		}
+		if m.Ack {
+			c.imageSender.Ack(c.deviceID, m)
+			return
+		}
+		if !c.srv.ClipboardSharing() {
+			c.srv.images.Forget(c.deviceID)
+			_ = c.sendClipPacket(clipimage.Packet{ID: m.ID, Ack: true, Next: -1})
+			return
+		}
+		ack := c.srv.images.Receive(c.deviceID, m, func(png []byte) bool {
+			return c.srv.ClipboardSharing() && c.srv.applyClipboard(protocol.ClipboardPayload{ImagePNG: png})
+		})
+		_ = c.sendClipPacket(ack)
 	case protocol.MsgClipboardSync:
 		var cp protocol.ClipboardPayload
 		if json.Unmarshal(env.Payload, &cp) == nil && c.srv.ClipboardSharing() {
+			if !cp.Chat {
+				c.srv.images.Forget(c.deviceID)
+			}
 			if c.srv.applyClipboard(cp) && cp.Text != "" {
 				c.srv.textReceived(c, cp.Text, cp.Chat)
 			}
@@ -2332,11 +2363,16 @@ func (c *clientConn) dispatch(env protocol.Envelope) {
 			if out.Text == "" {
 				if ic, ok := c.srv.plat.(platform.ImageClipboard); ok {
 					if png, _, ok := ic.ReadClipboardImage(-1); ok && len(png) > 0 && len(png) <= protocol.MaxClipboardImage {
+						if c.imageChunks {
+							c.sendImage(png)
+							return
+						}
 						out.ImagePNG = png
 					}
 				}
 			}
 		}
+		c.imageSender.Cancel()
 		if e, err := protocol.NewEnvelope(protocol.MsgClipboardSync, env.RequestID, out); err == nil {
 			_ = c.sendEnvelope(e)
 		}
@@ -3106,6 +3142,7 @@ func (c *clientConn) watchAppPopupsAndClipboard(ctx context.Context, targetWinID
 			if txt, nextChange, changed := c.srv.plat.ReadClipboard(lastClipChange); changed && txt != "" {
 				lastClipChange = nextChange
 				if len(txt) <= protocol.MaxClipboardText && c.srv.ClipboardSharing() {
+					c.imageSender.Cancel()
 					cpEnv, _ := protocol.NewEnvelope(protocol.MsgClipboardSync, "", protocol.ClipboardPayload{Text: txt})
 					_ = c.sendEnvelope(cpEnv)
 				}
@@ -3113,8 +3150,7 @@ func (c *clientConn) watchAppPopupsAndClipboard(ctx context.Context, targetWinID
 				if ic, ok := c.srv.plat.(platform.ImageClipboard); ok && c.srv.ClipboardSharing() {
 					if png, imgChange, imgChanged := ic.ReadClipboardImage(lastClipChange); imgChanged && len(png) > 0 && len(png) <= protocol.MaxClipboardImage {
 						nextChange = imgChange
-						cpEnv, _ := protocol.NewEnvelope(protocol.MsgClipboardSync, "", protocol.ClipboardPayload{ImagePNG: png})
-						_ = c.sendEnvelope(cpEnv)
+						c.sendImage(png)
 					}
 				}
 				lastClipChange = nextChange
@@ -3387,4 +3423,23 @@ func (c *clientConn) remoteAddr() string {
 		return ""
 	}
 	return c.ws.RemoteAddr().String()
+}
+
+func (c *clientConn) sendClipPacket(m clipimage.Packet) error {
+	if !m.Ack && !c.srv.ClipboardSharing() {
+		return errors.New("clipboard disabled")
+	}
+	e, err := protocol.NewEnvelope(protocol.MsgClipboardImage, "", m)
+	if err != nil {
+		return err
+	}
+	return c.sendEnvelope(e)
+}
+func (c *clientConn) sendImage(png []byte) {
+	if c.imageChunks {
+		c.imageSender.Start(c.deviceID, png, c.sendClipPacket, c.closed, nil)
+		return
+	}
+	e, _ := protocol.NewEnvelope(protocol.MsgClipboardSync, "", protocol.ClipboardPayload{ImagePNG: png})
+	_ = c.sendEnvelope(e)
 }

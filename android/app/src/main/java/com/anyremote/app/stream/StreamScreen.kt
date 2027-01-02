@@ -1068,6 +1068,12 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
                     repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
                 }
             }
+            PanelRow {
+                PanelTile(StreamBarItem.FILES.icon, say("粘贴图片到电脑", "Paste image to computer")) {
+                    over = null
+                    model.clipboard.sendImage()
+                }
+            }
         } }
         if (over == Over.CUSTOMIZE) Panel(overPanel, panelMax) {
             PanelTitle("定制工具栏", "恢复默认" to { picked = null; changeBar(bar.standard) }, "完成") { over = null }

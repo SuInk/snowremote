@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths>
+    <cache-path name="clipboard" path="clipboard/" />
     <!-- Files taken from the computer (电脑文件), shared to another app. -->
     <cache-path name="incoming" path="incoming/" />
     <!-- Downloaded APK updates for in-app upgrade (AppUpdater.kt). -->

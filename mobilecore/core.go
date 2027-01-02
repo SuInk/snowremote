@@ -64,7 +64,7 @@ const (
 	EventPointerShape = "pointer_shape" // protocol.PointerShape: what the computer's pointer looks like; no png: not known
 	EventStreamStats  = "stream_stats"  // protocol.StreamStats: how the picture is doing, once a second
 	EventFileProgress = "file_progress" // {"upload_id","sent","total"}: a file on its way to the computer
-	EventClipboard    = "clipboard"     // {"text"}: what the computer copied, for this device's clipboard
+	EventClipboard    = "clipboard"     // text, host-scoped image_png, or image_received acknowledgement
 	EventFileOffer    = "file_offer"    // protocol.FileOffer: the computer sends a file, for TakeOffer to take
 )
 
@@ -192,6 +192,7 @@ type AudioSink interface {
 
 // Core is one device's connection to a computer, with its identity.
 type Core struct {
+	images     clientconn.ClipboardImages
 	sessions   *clientconn.Sessions
 	splitDone  chan struct{}
 	splitOnce  sync.Once
@@ -448,6 +449,7 @@ func (c *Core) ConnectReport() string {
 
 // Disconnect closes the connection, or stops one being made.
 func (c *Core) Disconnect() {
+	c.images.Outgoing.Cancel()
 	c.mu.Lock()
 	c.seq++
 	cancel := c.dialCancel
@@ -498,6 +500,7 @@ func (c *Core) begin() (uint64, context.Context) {
 		mic.Close()
 	}
 	if switching {
+		c.images.Outgoing.Cancel()
 		c.CloseTerminal()
 		c.SetAudio(false)
 		c.sinkMu.Lock()
@@ -569,14 +572,15 @@ func (c *Core) dial(ctx context.Context, seq uint64, endpoint string, cands []st
 	ready := make(chan struct{})
 	defer close(ready)
 	cli, snap, err := clientconn.Connect(clientconn.ConnectOptions{
-		Sessions:       c.sessions,
-		RetainedOnly:   c.splitDone != nil,
-		Context:        ctx,
-		DialTimeout:    dialTimeout,
-		TCPTimeout:     tcpTimeout,
-		AskApproval:    picked,
-		UserInitiated:  picked,
-		ExpectedHostID: expect,
+		ClipboardImages: &c.images,
+		Sessions:        c.sessions,
+		RetainedOnly:    c.splitDone != nil,
+		Context:         ctx,
+		DialTimeout:     dialTimeout,
+		TCPTimeout:      tcpTimeout,
+		AskApproval:     picked,
+		UserInitiated:   picked,
+		ExpectedHostID:  expect,
 		OnApproval: func(code string, h protocol.HostInfo) {
 			if c.current(seq) {
 				c.setState(StateEvent{Phase: PhaseConnecting, Endpoint: endpoint, Host: h, ApprovalCode: code})
@@ -650,6 +654,14 @@ func (c *Core) dial(ctx context.Context, seq uint64, endpoint string, cands []st
 			OnPointerShape: func(p protocol.PointerShape) {
 				if c.current(seq) {
 					c.emit(EventPointerShape, p)
+				}
+			},
+			OnClipboardImage: func(data []byte) {
+				c.mu.Lock()
+				id, ok := c.state.Host.HostID, c.seq == seq && c.state.Phase == PhaseConnected
+				c.mu.Unlock()
+				if ok && id != "" {
+					c.emit(EventClipboard, map[string]any{"host_id": id, "image_png": data})
 				}
 			},
 			OnClipboard: func(text string, chat bool) {
@@ -804,6 +816,7 @@ func (c *Core) dial(ctx context.Context, seq uint64, endpoint string, cands []st
 	withRoute(&st, cli)
 	c.emit(EventPointerShape, protocol.PointerShape{}) // the last computer's; an older one never sends its own
 	c.setState(st)
+	cli.ResumeClipboardImage()
 	c.syncP2P(seq, "") // WebRTC can finish while the initial state is being published.
 	if st.TailnetEndpoint != "" {
 		go c.learnMagicDNS(ctx, seq, snap.Host.HostID, st.TailnetEndpoint)
@@ -1764,6 +1777,20 @@ func (c *Core) SendChatText(text string) error {
 		return errors.New("没有连接电脑")
 	}
 	return cli.SendChatText(text)
+}
+
+// CopyPNG sends only to the computer the person selected before the image was read.
+func (c *Core) CopyPNG(hostID string, data []byte) error {
+	c.mu.Lock()
+	cli := c.cli
+	ok := hostID != "" && cli != nil && c.state.Host.HostID == hostID && c.state.Phase == PhaseConnected
+	c.mu.Unlock()
+	if !ok {
+		return errors.New("电脑连接已改变")
+	}
+	return cli.SendClipboardImage(data, func(success bool) {
+		c.emit(EventClipboard, map[string]any{"host_id": hostID, "image_received": success})
+	})
 }
 
 // SendClipboard puts text copied on this device on the computer's clipboard.

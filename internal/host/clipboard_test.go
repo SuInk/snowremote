@@ -3,6 +3,9 @@ package host_test
 import (
 	"bytes"
 	"context"
+	"image"
+	"image/png"
+	"math/rand"
 	"strconv"
 	"strings"
 	"sync"
@@ -246,4 +249,72 @@ func waitFor(t *testing.T, ok func() bool) {
 		time.Sleep(50 * time.Millisecond)
 	}
 	t.Fatal("timed out")
+}
+
+func TestClipboardNegotiatedImages(t *testing.T) {
+	im := image.NewNRGBA(image.Rect(0, 0, 320, 320))
+	rng := rand.New(rand.NewSource(3))
+	makePNG := func() []byte {
+		rng.Read(im.Pix)
+		var buf bytes.Buffer
+		if err := png.Encode(&buf, im); err != nil {
+			t.Fatal(err)
+		}
+		return buf.Bytes()
+	}
+	hostPNG, clientPNG := makePNG(), makePNG()
+	plat := &clipProvider{img: hostPNG, chg: 1}
+	srv, err := host.NewServer(host.Config{ListenAddr: "127.0.0.1:0", ConfigDir: t.TempDir(), FixedPIN: "246810", Platform: plat})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := srv.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Shutdown()
+
+	got := make(chan []byte, 4)
+	phone, _ := auth.LoadOrCreateStore(t.TempDir(), "")
+	cli, _, err := clientconn.Connect(clientconn.ConnectOptions{
+		ClipboardImages: &clientconn.ClipboardImages{}, Endpoint: "127.0.0.1:" + itoa(srv.Port()), PIN: "246810", Store: phone,
+		Callbacks: clientconn.Callbacks{OnClipboardImage: func(b []byte) { got <- b }},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cli.Close()
+
+	_ = cli.RequestClipboard()
+	select {
+	case b := <-got:
+		if !bytes.Equal(b, hostPNG) {
+			t.Fatal("wrong host image")
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("no clipboard image from the computer")
+	}
+
+	send := func(data []byte, want bool) {
+		t.Helper()
+		done := make(chan bool, 1)
+		if err := cli.SendClipboardImage(data, func(ok bool) { done <- ok }); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case ok := <-done:
+			if ok != want {
+				t.Fatalf("received=%v want=%v", ok, want)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("missing acknowledgement")
+		}
+	}
+	send(clientPNG, true)
+	srv.SetClipboardSharing(false)
+	send(hostPNG, false)
+	if !bytes.Equal(plat.getImg(), clientPNG) {
+		t.Fatal("wrong clipboard image")
+	}
 }

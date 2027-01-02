@@ -17,7 +17,7 @@ type sentText struct {
 	change int64 // the clipboard's change count then
 }
 
-// applyClipboard returns whether to deliver a text event. Explicit messages
+// applyClipboard reports a successful image write or a text event to deliver. Explicit messages
 // still arrive for intentional repeats, without putting the same item on the
 // clipboard again. The platform hides our own writes but exposes their change ID.
 func (s *Server) applyClipboard(cp protocol.ClipboardPayload) bool {
@@ -38,7 +38,7 @@ func (s *Server) applyClipboard(cp protocol.ClipboardPayload) bool {
 	defer s.clipWriteMu.Unlock()
 	if hash == s.clipWriteHash && image == s.clipWriteImage && s.clipWriteChange > 0 {
 		if _, change, _ := s.plat.ReadClipboard(s.clipWriteChange); change == s.clipWriteChange {
-			return cp.Chat && !image
+			return image || cp.Chat
 		}
 	}
 	if image {
@@ -51,7 +51,7 @@ func (s *Server) applyClipboard(cp protocol.ClipboardPayload) bool {
 	}
 	s.clipWriteHash, s.clipWriteImage = hash, image
 	_, s.clipWriteChange, _ = s.plat.ReadClipboard(-1)
-	return !image
+	return true
 }
 
 // OnTextReceived is told of text a device put on this computer's clipboard; not of this computer's own app's.
