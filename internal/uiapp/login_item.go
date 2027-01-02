@@ -64,3 +64,15 @@ func (a *App) changeLoginItem(system loginSystem, want bool) error {
 func installedAt(goos, bundle string) bool {
 	return goos != "darwin" || strings.Contains(bundle, "/Applications/")
 }
+
+// Only an explicit opt-in changes the user's independent close preference.
+func (a *App) changeLoginPreference(system loginSystem, on, tray bool) error {
+	if err := a.changeLoginItem(system, on); err != nil {
+		return err
+	}
+	if on && tray && a.settings.QuitOnClose {
+		a.settings.QuitOnClose = false
+		a.saveSettings()
+	}
+	return nil
+}

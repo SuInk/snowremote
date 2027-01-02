@@ -130,3 +130,20 @@ func (a *App) releaseHiddenBitmaps() {
 
 // StartHidden starts the app put away. Call it right after AttachWindow.
 func (a *App) StartHidden() { a.hideWindow() }
+
+func (a *App) startInTray() bool {
+	return Windows7Build() && !a.viewer && mygo.App.WasOpenedAtLogin()
+}
+
+// A hidden window is useful only if the user can bring it back.
+func (a *App) FinishLoginLaunch() {
+	if !a.startInTray() {
+		return
+	}
+	a.syncTray()
+	if a.tray == nil {
+		a.bringForward()
+		return
+	}
+	a.hideWindow()
+}

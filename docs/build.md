@@ -30,16 +30,16 @@ GitHub Actions 的 Package clients 会将各平台上传的临时包保留三天
 - Android 读取同一仓库的 `releases/latest/download/latest.json`，按设备架构匹配 `packages` 中的正式版 APK（如 `snowremote-android-arm64.apk`）并核对 SHA-256。iOS 的 App Store 和 TestFlight 流程保持不变。
 - 本地检查需要 Python 3、`cryptography`、GitHub CLI 和含 Build Tools 的 `ANDROID_HOME`。运行 `python3 scripts/test_sync_stable.py` 和 `python3 scripts/test_release_manifest.py`。运行 `python3 scripts/sync_stable.py` 可预检待同步版本，默认不上传。
 
-## Windows 安装包与便携测试版
+## Windows 安装包与 Win7 兼容版
 
-在 macOS 或 Linux 上安装 Go、Git、Python 3.9+ 和 NSIS 后运行 `make build-windows-app`。它生成 x64、ARM64 安装包和以下两个 Win7 SP1 便携测试包。只构建便携包时运行 `make build-windows-compat`，无需 NSIS。CI 使用 `./scripts/package-ci.sh windows <空目录>` 归集四个文件并校验 SHA-256。
+在 macOS 或 Linux 上安装 Go、Git、Python 3.9+ 和 NSIS 后运行 `make build-windows-app`。它生成 x64、ARM64 安装包和以下两个 Win7 SP1 安装测试包。只构建 Win7 时运行 `make build-windows-compat`，同样需要 NSIS。CI 使用 `./scripts/package-ci.sh windows <空目录>` 归集四个文件并校验 SHA-256。
 
 | 文件（位于 `dist/windows-compat/`） | 系统 |
 | --- | --- |
-| `snowremote-windows-win7-386-<版本>.zip` | 32 位 x86，要求 SSE2 |
-| `snowremote-windows-win7-amd64-<版本>.zip` | 64 位 x64 |
+| `snowremote-windows-win7-386-<版本>.exe` | 32 位 x86，要求 SSE2 |
+| `snowremote-windows-win7-amd64-<版本>.exe` | 64 位 x64 |
 
-两包共用 `cmd/snowremote`、`cmd/snowremoted`、MyGo 构建命令和 `mygo.json` 版本。解压后运行 `SnowRemote.exe`，仅单独启动被控端时才用 `snowremoted.exe`。便携包不注册自动更新。Win7 使用 GDI 采集，不支持 ConPTY。32 位默认使用 JPEG，不支持内置终端和虚拟显示驱动。
+两包共用 `cmd/snowremote`、`cmd/snowremoted`、MyGo 构建命令和 `mygo.json` 版本。点击安装后自动打开。首次启动默认注册登录自启，使用「设置 → 通用 → 启动和语言」管理自启和托盘。请先从托盘退出旧版。测试包不注册自动更新。清单用 win7 区分 Windows 10/11 的同架构 EXE。Win7 使用 GDI 采集，不支持 ConPTY。32 位默认使用 JPEG，不支持内置终端和虚拟显示驱动。
 
 [构建脚本](../scripts/windows-compat/build.py) 在临时目录应用 [Go 1.27.5 兼容补丁](https://github.com/XTLS/go-win7/blob/build/go-1-27.diff)，重建链接器。仅 386 使用 MyGo v0.10.0 的 Win32 参数和回调适配，其他架构保留上游实现。升级依赖时需重新核对两个补丁和版本检查，在两种架构的虚拟机上分别验证启动、菜单、画面和输入。
 

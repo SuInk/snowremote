@@ -48,7 +48,9 @@ def packages(v):
 
 
 def win7_names(v):
-    return {f"snowremote-windows-win7-{arch}-{v}.zip" for arch in ("386", "amd64")}
+    # Keep the two public 1.0.6 ZIPs on refresh. Subsequent builds use NSIS.
+    ext = "zip" if v == "1.0.6" else "exe"
+    return {f"snowremote-windows-win7-{arch}-{v}.{ext}" for arch in ("386", "amd64")}
 
 
 def expected_assets(v):
@@ -142,7 +144,7 @@ def prepare(directory, release, key):
     if previews and previews != win7_names(v):
         raise ValueError("Incomplete Win7 preview pair")
     stable.mkdir()
-    # Portable previews are manual downloads only, never update candidates.
+    # The installer itself is never an update payload.
     for name in previews:
         os.link(directory / name, stable / name)
     updates.mkdir()
@@ -160,8 +162,11 @@ def prepare(directory, release, key):
         if not (updates / asset).exists():
             os.link(path, updates / asset)
 
-    for system in PLATFORMS:
-        for arch in ARCHES:
+    targets = {system: ARCHES for system in PLATFORMS}
+    if previews and v != "1.0.6":
+        targets["win7"] = ("386", "amd64")
+    for system, arches in targets.items():
+        for arch in arches:
             name = f"update-{system}-{arch}.json"
             path = directory / name
             m = json.loads(path.read_text())
@@ -316,10 +321,10 @@ def release_notes(release, previous):
                           for label, arch in (("x64", "amd64"), ("ARM64", "arm64")))
 
     win7 = ""
-    if win7_names(tag[1:]) <= {a["name"] for a in release.get("assets", [])}:
-        links = " · ".join(f"[{bits} 位]({base}/snowremote-windows-win7-{arch}-{tag[1:]}.zip)"
+    if tag != "v1.0.6" and win7_names(tag[1:]) <= {a["name"] for a in release.get("assets", [])}:
+        links = " · ".join(f"[{bits} 位]({base}/snowremote-windows-win7-{arch}-{tag[1:]}.exe)"
                            for bits, arch in ((32, "386"), (64, "amd64")))
-        win7 = f"\n| Windows 7 SP1 便携测试版 | {links} | 解压运行 SnowRemote.exe，手动更新。32 位需要 SSE2，不含内置终端。画面可能延迟。 |"
+        win7 = f"\n| Windows 7 SP1 安装测试版 | {links} | 点击安装，完成后自动打开。32 位需要 SSE2，不含内置终端。画面可能延迟。 |"
 
     path = ROOT / ".github" / "release-notes" / f"{tag}.md"
     if path.is_file():
