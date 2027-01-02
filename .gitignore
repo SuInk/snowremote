@@ -11,6 +11,10 @@ build/
 *.ipa
 *.dmg
 resources/darwin/
+resources/linux-amd64/ffmpeg
+resources/linux-arm64/ffmpeg
+resources/windows-amd64/ffmpeg.exe
+resources/windows-arm64/ffmpeg.exe
 
 # OS & editor files
 .DS_Store

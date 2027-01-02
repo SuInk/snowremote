@@ -63,8 +63,9 @@ func TestWindowsDecodeVideo(t *testing.T) {
 	if !nativeVideo() {
 		t.Skip("no decoder of Windows' own here")
 	}
-	if CanDecodeVideoRGBA() || CanDecodeHEVC() {
-		t.Fatal("would ask for video that Windows' decoder doesn't take")
+	_, ffHEVC := ffmpegCaps()
+	if !ffHEVC && (CanDecodeVideoRGBA() || CanDecodeHEVC()) {
+		t.Fatal("would ask for video that neither Windows' decoder nor ffmpeg takes")
 	}
 	pics := screenStream(t, "h264")
 	SetVideoFrameHint(1920, 1080)
