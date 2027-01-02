@@ -30,7 +30,7 @@ func (a *App) stayInMenuBar(win *mygo.Window) {
 		}
 		e.PreventDefault()
 		besides.quitAfter = a.settings.QuitOnClose
-		if !hasTray(runtime.GOOS) {
+		if !hasTray(runtime.GOOS) || a.tray == nil {
 			win.Minimize()
 			return
 		}
@@ -71,11 +71,11 @@ func (a *App) closeHides(quitting bool) bool {
 	if besides.n.Load() > 0 && !quitting {
 		return true // it isn't the last window: with QuitOnClose the app quits once those are closed
 	}
-	return !quitting && !a.settings.QuitOnClose && (a.tray != nil || !hasTray(runtime.GOOS))
+	return !quitting && !a.settings.QuitOnClose && (a.tray != nil || a.trayFailed || !hasTray(runtime.GOOS))
 }
 
-// hasTray is whether the app has an icon in the menu bar or notification area there.
-func hasTray(goos string) bool { return goos == "darwin" || goos == "windows" }
+// hasTray is whether the app can show an icon in the menu bar or system tray.
+func hasTray(goos string) bool { return goos == "darwin" || goos == "windows" || goos == "linux" }
 
 // hideWindow puts the window away. Nobody watches it then: the remote picture, its sound and the
 // previews of other computers stop, while connections, terminals and forwarded ports stay.

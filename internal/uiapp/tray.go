@@ -121,8 +121,8 @@ func (a *App) syncTray() {
 			return
 		}
 		a.tray, a.trayIcon = t, icon
-		a.syncMenuBarDock()            // StartHidden can run before the tray is ready
-		if runtime.GOOS == "windows" { // there the menu is the right button's; on a Mac a click opens it
+		a.syncMenuBarDock() // StartHidden can run before the tray is ready
+		if runtime.GOOS == "windows" || runtime.GOOS == "linux" {
 			t.OnClick(func() { a.runUI(a.bringForward) })
 		}
 	}

@@ -148,7 +148,7 @@ func (a *App) renderMacThisMacPrefs(c *ui.Context) {
 	case "general":
 		if isDesktopOS() && !a.simulateMobile {
 			prefsSection(c, tr("启动和关闭"), func() {
-				prefsRows(c, a.loginRow, a.stayRow)
+				prefsRows(c, a.loginRow, a.stayRow, a.quitRow)
 			})
 		}
 		prefsSection(c, tr("语言"), func() { prefsRows(c, a.languageRow) })
@@ -168,6 +168,9 @@ func (a *App) renderMacThisMacPrefs(c *ui.Context) {
 			}
 			if a.lanRowShows() {
 				rows = append(rows, a.lanFirewallRow)
+			}
+			if runtime.GOOS == "windows" {
+				rows = append(rows, a.phoneFitRow)
 			}
 			prefsRows(c, append(rows, a.turnedOffRows()...)...)
 			if mic := a.micRows(); len(mic) > 0 {
@@ -449,12 +452,20 @@ func (a *App) loginRow(c *ui.Context) {
 
 // stayRow is what closing the window does.
 func (a *App) stayRow(c *ui.Context) {
-	stay, hint := closeStaysText()
+	stay, hint := closeStaysTextFor(runtime.GOOS, a.tray != nil)
 	macSettingRow(c, stay, hint, func() {
 		on := !a.settings.QuitOnClose
 		if macSwitch(c.Key("gen-stay"), &on).Label(stay).Changed() {
 			a.settings.QuitOnClose = !on
 			a.saveSettings()
+		}
+	})
+}
+
+func (a *App) quitRow(c *ui.Context) {
+	macSettingRow(c, tr("退出 SnowRemote"), tr("停止后台被控服务并完全退出程序。"), func() {
+		if ui.Button(c.Key("gen-quit"), tr("退出")).TextColor(c.Theme().Danger).Clicked() {
+			mygo.App.Quit()
 		}
 	})
 }
@@ -470,6 +481,19 @@ func (a *App) awakeRow(c *ui.Context) {
 			a.settings.KeepAwakeOff = !on
 			a.saveSettings()
 			a.applyKeepAwake()
+		}
+	})
+}
+
+func (a *App) phoneFitRow(c *ui.Context) {
+	title := tr("手机连接时自适应窗口尺寸")
+	hint := tr("手机竖屏连接时自动调整前台窗口和屏幕比例；关闭后保持本机窗口尺寸与位置不变。")
+	macSettingRow(c, title, hint, func() {
+		on := !a.settings.PhoneFitOff
+		if macSwitch(c.Key("host-phonefit"), &on).Label(title).Changed() {
+			a.settings.PhoneFitOff = !on
+			platform.SetPhoneFitDisabled(a.settings.PhoneFitOff)
+			a.saveSettings()
 		}
 	})
 }
@@ -736,11 +760,19 @@ func macText(mac, other string) string {
 
 // closeStaysText is the switch for what closing the window does, and its hint.
 func closeStaysText() (title, hint string) {
-	switch runtime.GOOS {
+	return closeStaysTextFor(runtime.GOOS, runtime.GOOS == "darwin" || runtime.GOOS == "windows")
+}
+
+func closeStaysTextFor(goos string, trayActive bool) (title, hint string) {
+	switch goos {
 	case "darwin":
 		return tr("关闭窗口后留在菜单栏"), tr("关闭所有窗口后隐藏 Dock 图标，仍可远程控制。可从菜单栏重新打开或退出。")
 	case "windows":
 		return tr("关闭窗口后留在系统托盘"), tr("其他设备仍能控制这台电脑；要退出，点任务栏右下角图标里的退出")
+	case "linux":
+		if trayActive {
+			return tr("关闭窗口后留在系统托盘"), tr("其他设备仍能控制这台电脑；要退出，点托盘图标里的退出或在设置中退出")
+		}
 	}
-	return tr("关闭窗口时最小化"), tr("其他设备仍能控制这台电脑；要退出，按 Ctrl+Q")
+	return tr("关闭窗口时最小化"), tr("其他设备仍能控制这台电脑；要退出，按 Ctrl+Q 或在设置中退出")
 }

@@ -3,7 +3,7 @@ import SwiftUI
 
 /// 网络状态: the picture's numbers, all of them on a page, and the short ones over the picture.
 struct NetworkStatus {
-    /// How much a number is felt: yellow, then red.
+    /// How much a number is felt: green when healthy (for graded metrics), then yellow, then red.
     enum Level: Int, Comparable {
         case fine, slow, bad
         static func < (a: Level, b: Level) -> Bool { a.rawValue < b.rawValue }
@@ -13,13 +13,32 @@ struct NetworkStatus {
             self = v > bad ? .bad : v > slow ? .slow : .fine
         }
 
-        func color(_ fine: Color) -> Color { self == .bad ? .red : self == .slow ? .yellow : fine }
+        static let uuGreenDark = Color(red: 0.235, green: 0.910, blue: 0.525)
+        static let uuGreenLight = Color(red: 0.094, green: 0.627, blue: 0.345)
+        static let uuYellow = Color(red: 1.0, green: 0.788, blue: 0.2)
+        static let uuRed = Color(red: 1.0, green: 0.322, blue: 0.322)
+
+        func color(_ fine: Color) -> Color { self == .bad ? Self.uuRed : self == .slow ? Self.uuYellow : fine }
+
+        var handleColor: Color {
+            switch self {
+            case .bad: Self.uuRed.opacity(0.78)
+            case .slow: Self.uuYellow.opacity(0.68)
+            case .fine: .white.opacity(0.36)
+            }
+        }
     }
 
     struct Row: Equatable {
         let name: String
         let value: String
         var level = Level.fine
+        var metric = false
+
+        var cornerColor: Color { level.color(metric ? Level.uuGreenDark : .white.opacity(0.92)) }
+        func sheetColor(dark: Bool) -> Color {
+            level.color(metric ? (dark ? Level.uuGreenDark : Level.uuGreenLight) : .primary)
+        }
     }
 
     var stats: StreamStats?
@@ -67,20 +86,24 @@ struct NetworkStatus {
         return [enc, dec].compactMap { $0 }.joined(separator: "/")
     }
 
+    private var codec: String? {
+        guard let raw = stats?.codec, !raw.isEmpty else { return nil }
+        return ["hevc": "H265", "hevc444": "H265 4:4:4", "h264": "H264", "jpeg": "JPEG"][raw] ?? raw
+    }
+
     /// In groups: how quick it is, what it goes through, how it is made. What an older computer
     /// doesn't tell is left out.
     var groups: [[Row]] {
-        func row(_ name: String, _ value: String?, _ level: Level = .fine) -> Row? {
-            value.flatMap { $0.isEmpty ? nil : Row(name: name, value: $0, level: level) }
+        func row(_ name: String, _ value: String?, _ level: Level = .fine, metric: Bool = false) -> Row? {
+            value.flatMap { $0.isEmpty ? nil : Row(name: name, value: $0, level: level, metric: metric) }
         }
-        let codec = stats?.codec.map { ["hevc": "H265", "hevc444": "H265 4:4:4", "h264": "H264", "jpeg": "JPEG"][$0] ?? $0 }
         return [
-            [row("操作延时（估算）", responseMs.map { "\($0) ms" }, response),
-             row("网络延时", networkMs.map { "\($0) ms" }, network),
+            [row("操作延时（估算）", responseMs.map { "\($0) ms" }, response, metric: true),
+             row("网络延时", networkMs.map { "\($0) ms" }, network, metric: true),
              row("WebSocket 延时", stats?.via == "websocket" ? nil : rttMs.map { "\($0) ms" }),
-             row("帧延时", frameMs.map { "\($0) ms" }, frames),
+             row("帧延时", frameMs.map { "\($0) ms" }, frames, metric: true),
              row("帧率", stats == nil ? nil : fps), row("带宽占用", stats == nil ? nil : String(format: "%.1f Mbps", mbps)),
-             row("丢包率", loss, lossy)],
+             row("丢包率", loss, lossy, metric: stats?.lossPct != nil)],
             [row("加密通道", channel), row("被控端 IP", stats?.hostIP), row("控制端 IP", stats?.clientIP),
              row("被控端版本", stats?.appVersion), row("被控端系统", stats?.system),
              row("客户端版本", clientVersion), row("客户端系统", clientSystem)],
@@ -93,14 +116,15 @@ struct NetworkStatus {
     var short: [Row] {
         var out: [Row] = []
         if let channel { out.append(Row(name: "通道", value: channel)) }
+        if let codec { out.append(Row(name: "编码方式", value: codec)) }
         if stats != nil {
             out.append(Row(name: "帧率", value: fps))
             out.append(Row(name: "带宽", value: String(format: "%.1f Mbps", mbps)))
         }
-        if let responseMs { out.append(Row(name: "操作延时（估算）", value: "操作约 \(responseMs) ms", level: response)) }
-        if let networkMs { out.append(Row(name: "网络延时", value: "网络 \(networkMs) ms", level: network)) }
-        if responseMs == nil, let frameMs { out.append(Row(name: "帧延时", value: "画面 \(frameMs) ms", level: frames)) }
-        if let l = stats?.lossPct { out.append(Row(name: "丢包率", value: String(format: "丢包 %.1f%%", l), level: lossy)) }
+        if let responseMs { out.append(Row(name: "操作延时（估算）", value: "操作约 \(responseMs) ms", level: response, metric: true)) }
+        if let networkMs { out.append(Row(name: "网络延时", value: "网络 \(networkMs) ms", level: network, metric: true)) }
+        if responseMs == nil, let frameMs { out.append(Row(name: "帧延时", value: "画面 \(frameMs) ms", level: frames, metric: true)) }
+        if let l = stats?.lossPct { out.append(Row(name: "丢包率", value: String(format: "丢包 %.1f%%", l), level: lossy, metric: true)) }
         return out
     }
 
@@ -154,7 +178,7 @@ struct NetworkStatusCorner: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 1) {
             ForEach(rows, id: \.name) { r in
-                Text(r.value).foregroundStyle(r.level.color(.white.opacity(0.92)))
+                Text(r.value).foregroundStyle(r.cornerColor)
             }
         }
         .font(.system(size: 10, weight: .medium).monospacedDigit())
@@ -162,7 +186,7 @@ struct NetworkStatusCorner: View {
         .shadow(color: .black.opacity(0.85), radius: 1)
         .padding(.horizontal, 6)
         .padding(.vertical, 4)
-        .background(.black.opacity(0.30), in: RoundedRectangle(cornerRadius: 7))
+        .background(.black.opacity(0.38), in: RoundedRectangle(cornerRadius: 7))
         .padding(6)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("network-status-corner")
@@ -236,10 +260,11 @@ struct NetworkStatusOverlay: View {
                     edge = .none
                 } label: {
                     Capsule()
-                        .fill(status.worst.color(.white))
-                        .frame(width: edge.vertical ? 3 : 26, height: edge.vertical ? 26 : 3)
-                        .padding(5)
-                        .background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 6))
+                        .fill(status.worst.handleColor)
+                        .frame(width: edge.vertical ? 2.5 : 24, height: edge.vertical ? 24 : 2.5)
+                        .padding(.horizontal, edge.vertical ? 3 : 5)
+                        .padding(.vertical, edge.vertical ? 5 : 3)
+                        .background(.black.opacity(0.16), in: RoundedRectangle(cornerRadius: 5))
                         .frame(width: edge.handleSize.width, height: edge.handleSize.height, alignment: edge.alignment)
                         .contentShape(Rectangle())
                 }
@@ -286,6 +311,7 @@ struct NetworkStatusSheet: View {
     @ObservedObject var session: StreamSession
     @AppStorage(NetworkStatus.pinnedKey) private var pinned = false
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         NavigationStack {
@@ -299,7 +325,7 @@ struct NetworkStatusSheet: View {
                     Section {
                         ForEach(rows, id: \.name) { r in
                             LabeledContent(r.name) {
-                                Text(r.value).monospacedDigit().foregroundStyle(r.level.color(.primary)).textSelection(.enabled)
+                                Text(r.value).monospacedDigit().foregroundStyle(r.sheetColor(dark: colorScheme == .dark)).textSelection(.enabled)
                             }
                         }
                     }

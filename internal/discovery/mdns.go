@@ -651,7 +651,9 @@ func (s *Scanner) listenAndQueryMDNS(ctx context.Context) {
 
 	// Ephemeral UDP socket sends QU queries so unicast responses arrive even when port 5353 is busy.
 	uquery, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4zero, Port: 0})
+	var up4 *ipv4.PacketConn
 	if err == nil {
+		up4 = ipv4.NewPacketConn(uquery)
 		go func() {
 			<-ctx.Done()
 			_ = uquery.Close()
@@ -696,7 +698,11 @@ func (s *Scanner) listenAndQueryMDNS(ctx context.Context) {
 	dst := &net.UDPAddr{IP: mdnsGroupIPv4, Port: mdnsPort}
 	sendQueries := func() {
 		if uquery != nil && len(quPkt) > 0 {
-			_, _ = uquery.WriteToUDP(quPkt, dst)
+			if up4 != nil {
+				sendMDNSMulticast(uquery, up4, quPkt)
+			} else {
+				_, _ = uquery.WriteToUDP(quPkt, dst)
+			}
 		}
 		if mconn != nil && mp4 != nil && len(qmPkt) > 0 {
 			sendMDNSMulticast(mconn, mp4, qmPkt)

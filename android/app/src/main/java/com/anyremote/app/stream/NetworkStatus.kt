@@ -50,6 +50,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -69,18 +70,32 @@ data class NetworkStatus(
     val clientSystem: String = "",
     val decodedFps: Double = 0.0,
 ) {
-    /// How much a number is felt: yellow, then red.
+    /// How much a number is felt: green when healthy (for graded metrics), then yellow, then red.
     enum class Level {
         FINE, SLOW, BAD;
 
-        fun color(fine: Color) = when (this) { BAD -> Color(0xFFFF453A); SLOW -> Color(0xFFFFD60A); FINE -> fine }
+        fun color(fine: Color) = when (this) {
+            BAD -> Color(0xFFFF5252)
+            SLOW -> Color(0xFFFFC933)
+            FINE -> fine
+        }
+
+        fun handleColor() = when (this) {
+            BAD -> Color(0xFFFF5252).copy(alpha = 0.78f)
+            SLOW -> Color(0xFFFFC933).copy(alpha = 0.68f)
+            FINE -> Color.White.copy(alpha = 0.36f)
+        }
 
         companion object {
             fun of(v: Double?, slow: Double, bad: Double) = (v ?: 0.0).let { if (it > bad) BAD else if (it > slow) SLOW else FINE }
         }
     }
 
-    data class Row(val name: String, val value: String, val level: Level = Level.FINE)
+    data class Row(val name: String, val value: String, val level: Level = Level.FINE, val metric: Boolean = false) {
+        fun cornerColor(): Color = level.color(if (metric) UU_GREEN_DARK else Color.White.copy(alpha = 0.92f))
+        fun sheetColor(normal: Color, dark: Boolean): Color =
+            level.color(if (metric) (if (dark) UU_GREEN_DARK else UU_GREEN_LIGHT) else normal)
+    }
 
     private val responseMs = stats?.responseMs?.roundToInt()
     private val response = Level.of(responseMs?.toDouble(), 150.0, 300.0)
@@ -113,20 +128,29 @@ data class NetworkStatus(
         listOfNotNull(enc, dec).joinToString("/")
     }
 
+    private val codec: String? = stats?.codec?.takeIf { it.isNotEmpty() }?.let {
+        when (it) { "hevc" -> "H265"; "hevc444" -> "H265 4:4:4"; "h264" -> "H264"; "jpeg" -> "JPEG"; else -> it }
+    }
+
     /// In groups: how quick it is, what it goes through, how it is made. What an older computer
     /// doesn't tell is left out.
     val groups: List<List<Row>> = run {
-        fun row(name: String, value: String?, level: Level = Level.FINE) = value?.takeIf { it.isNotEmpty() }?.let { Row(name, it, level) }
-        val codec = when (stats?.codec) { "hevc" -> "H265"; "hevc444" -> "H265 4:4:4"; "h264" -> "H264"; "jpeg" -> "JPEG"; else -> stats?.codec }
+        fun row(name: String, value: String?, level: Level = Level.FINE, metric: Boolean = false) =
+            value?.takeIf { it.isNotEmpty() }?.let { Row(name, it, level, metric) }
         listOf(
             listOfNotNull(
-                row("操作延时（估算）", responseMs?.let { "$it ms" }, response),
-                row("网络延时", networkMs?.let { "$it ms" }, network),
+                row("操作延时（估算）", responseMs?.let { "$it ms" }, response, metric = true),
+                row("网络延时", networkMs?.let { "$it ms" }, network, metric = true),
                 row("WebSocket 延时", rttMs?.takeIf { stats?.via != "websocket" }?.let { "$it ms" }),
-                row("帧延时", frameMs?.let { "$it ms" }, frames),
+                row("帧延时", frameMs?.let { "$it ms" }, frames, metric = true),
                 row("帧率", stats?.let { fps }), row("带宽占用", stats?.let { mbps }),
                 // TCP sends lost packets again by itself and tells no one.
-                row("丢包率", stats?.lossPct?.let { one(it) + "%" } ?: if (stats?.via == "websocket") "TCP 不统计" else null, lossy),
+                row(
+                    "丢包率",
+                    stats?.lossPct?.let { one(it) + "%" } ?: if (stats?.via == "websocket") "TCP 不统计" else null,
+                    lossy,
+                    metric = stats?.lossPct != null,
+                ),
             ),
             listOfNotNull(
                 row("加密通道", channel), row("被控端 IP", stats?.hostIp), row("控制端 IP", stats?.clientIp),
@@ -143,12 +167,13 @@ data class NetworkStatus(
     /// The few to keep in sight, one short line each.
     val short: List<Row> = listOfNotNull(
         channel?.let { Row("通道", it) },
+        codec?.let { Row("编码方式", it) },
         stats?.let { Row("帧率", fps) },
         stats?.let { Row("带宽", mbps) },
-        responseMs?.let { Row("操作延时（估算）", "操作约 $it ms", response) },
-        networkMs?.let { Row("网络延时", "网络 $it ms", network) },
-        frameMs?.takeIf { responseMs == null }?.let { Row("帧延时", "画面 $it ms", frames) },
-        stats?.lossPct?.let { Row("丢包率", "丢包 ${one(it)}%", lossy) },
+        responseMs?.let { Row("操作延时（估算）", "操作约 $it ms", response, metric = true) },
+        networkMs?.let { Row("网络延时", "网络 $it ms", network, metric = true) },
+        frameMs?.takeIf { responseMs == null }?.let { Row("帧延时", "画面 $it ms", frames, metric = true) },
+        stats?.lossPct?.let { Row("丢包率", "丢包 ${one(it)}%", lossy, metric = true) },
     )
 
     /// Those that are slow now: they come over the picture by themselves (SlowNotice).
@@ -157,6 +182,8 @@ data class NetworkStatus(
 
     companion object {
         const val PINNED = "networkStatusPinned"
+        internal val UU_GREEN_DARK = Color(0xFF3CE886)
+        internal val UU_GREEN_LIGHT = Color(0xFF18A058)
         private fun one(v: Double) = String.format(Locale.US, "%.1f", v)
     }
 }
@@ -209,11 +236,12 @@ internal fun networkPanelEdge(end: IntOffset, drag: Offset, travel: IntSize, den
 
 @Composable
 private fun NetworkPanelHandle(edge: NetworkPanelEdge, level: NetworkStatus.Level, modifier: Modifier, expand: () -> Unit) {
+    val pad = if (edge.vertical) Modifier.padding(horizontal = 3.dp, vertical = 5.dp) else Modifier.padding(horizontal = 5.dp, vertical = 3.dp)
     Box(modifier.clickable(role = Role.Button, onClick = expand)
         .semantics { contentDescription = say("展开网络状态浮窗", "Show network stats") }, contentAlignment = edge.alignment) {
-        Box(Modifier.background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(6.dp)).padding(5.dp)
-            .then(if (edge.vertical) Modifier.size(3.dp, 26.dp) else Modifier.size(26.dp, 3.dp))
-            .background(level.color(Color.White), CircleShape))
+        Box(Modifier.background(Color.Black.copy(alpha = 0.16f), RoundedCornerShape(5.dp)).then(pad)
+            .then(if (edge.vertical) Modifier.size(2.5.dp, 24.dp) else Modifier.size(24.dp, 2.5.dp))
+            .background(level.handleColor(), CircleShape))
     }
 }
 
@@ -293,9 +321,9 @@ fun NetworkStatusOverlay(status: NetworkStatus, pinned: Boolean, modifier: Modif
 /// A light panel with a text shadow to keep numbers readable over bright desktops.
 @Composable
 fun NetworkStatusCorner(rows: List<NetworkStatus.Row>, modifier: Modifier = Modifier) {
-    Column(modifier.padding(6.dp).background(Color.Black.copy(alpha = 0.30f), RoundedCornerShape(7.dp)).padding(horizontal = 6.dp, vertical = 4.dp)) {
+    Column(modifier.padding(6.dp).background(Color.Black.copy(alpha = 0.38f), RoundedCornerShape(7.dp)).padding(horizontal = 6.dp, vertical = 4.dp)) {
         rows.forEach {
-            Text(it.value, color = it.level.color(Color.White.copy(alpha = 0.92f)), fontSize = 10.sp, lineHeight = 12.sp, maxLines = 1, style = TextStyle(shadow = Shadow(Color.Black, blurRadius = 3f)))
+            Text(it.value, color = it.cornerColor(), fontSize = 10.sp, lineHeight = 12.sp, maxLines = 1, style = TextStyle(shadow = Shadow(Color.Black.copy(alpha = 0.85f), blurRadius = 2.5f)))
         }
     }
 }
@@ -304,6 +332,7 @@ fun NetworkStatusCorner(rows: List<NetworkStatus.Row>, modifier: Modifier = Modi
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NetworkStatusSheet(status: NetworkStatus, pinned: Boolean, onPinned: (Boolean) -> Unit, onDismiss: () -> Unit) {
+    val dark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.verticalScroll(rememberScrollState()).navigationBarsPadding().padding(horizontal = 20.dp).padding(bottom = 16.dp)) {
             Text("网络状态", style = MaterialTheme.typography.titleLarge)
@@ -322,7 +351,7 @@ fun NetworkStatusSheet(status: NetworkStatus, pinned: Boolean, onPinned: (Boolea
                 rows.forEach {
                     Row(Modifier.fillMaxWidth().padding(vertical = 5.dp)) {
                         Text(it.name, Modifier.width(104.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
-                        Text(it.value, Modifier.weight(1f), color = it.level.color(MaterialTheme.colorScheme.onSurface), style = MaterialTheme.typography.bodyMedium)
+                        Text(it.value, Modifier.weight(1f), color = it.sheetColor(MaterialTheme.colorScheme.onSurface, dark), style = MaterialTheme.typography.bodyMedium)
                     }
                 }
             }

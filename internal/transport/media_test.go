@@ -316,3 +316,28 @@ func TestKeyframeOvertakesMissingPictures(t *testing.T) {
 		t.Fatalf("shown: %v", got)
 	}
 }
+
+func TestParityProtectsSmallFramesAndKeyframes(t *testing.T) {
+	now := time.Now()
+	s := &mediaSender{rtt: 5 * time.Millisecond}
+
+	if got := s.parity(1, 1, false, 0, now); got != 1 {
+		t.Fatalf("1-chunk delta frame on idle link: got %d parity, want 1", got)
+	}
+	if got := s.parity(4, 4, false, 0, now); got != 1 {
+		t.Fatalf("4-chunk small delta frame on idle link: got %d parity, want 1", got)
+	}
+	if got := s.parity(16, 16, true, 0, now); got != 1 {
+		t.Fatalf("keyframe on idle link: got %d parity, want 1", got)
+	}
+	if got := s.parity(16, 16, false, 0, now); got != 0 {
+		t.Fatalf("large delta frame with 0 loss: got %d parity, want 0", got)
+	}
+	if got := s.parity(1, 1, false, 64*1024, now); got != 0 {
+		t.Fatalf("backed-up queue should disable baseline parity: got %d, want 0", got)
+	}
+	s.cutAt = now.Add(-time.Second)
+	if got := s.parity(1, 1, true, 0, now); got != 0 {
+		t.Fatalf("recent congestion cut should disable parity: got %d, want 0", got)
+	}
+}

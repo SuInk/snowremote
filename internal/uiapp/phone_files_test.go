@@ -55,7 +55,7 @@ func newTestPhone(t *testing.T) *testPhone {
 func (p *testPhone) connect(t *testing.T, port int) *clientconn.Client {
 	t.Helper()
 	cli, _, err := clientconn.Connect(clientconn.ConnectOptions{
-		Endpoint: fmt.Sprintf("127.0.0.1:%d", port), PIN: "246810", Store: p.store, ForceTCP: true,
+		Endpoint: fmt.Sprintf("127.0.0.1:%d", port), PIN: "246810", Store: p.store, ForceTCP: true, Platform: "ios",
 		Callbacks: clientconn.Callbacks{
 			OnClipboard: func(s string, _ bool) { p.texts <- s },
 			OnFileOffer: func(o protocol.FileOffer) { p.files <- o },

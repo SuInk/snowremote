@@ -17,6 +17,7 @@ class VideoDecoder(
     private val onSize: (width: Int, height: Int) -> Unit,
     private val onJpeg: (Bitmap) -> Unit,
     private val onBroken: () -> Unit, // a picture couldn't be decoded: ask for a keyframe
+    private val onFrameRendered: (() -> Unit)? = null,
 ) : FrameSink {
     private data class QueuedFrame(val mime: String, val w: Int, val h: Int, val data: ByteArray, val isKey: Boolean)
 
@@ -27,6 +28,12 @@ class VideoDecoder(
     private var hasSurface = false
     private var waitingForKeyframe = true
     private var lastKeyframeReqMs = 0L
+    private var retryScheduled = false
+    private val retryHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val retryTask = Runnable {
+        synchronized(queueLock) { retryScheduled = false }
+        if (!closed) requestKeyframeThrottled()
+    }
     private var feeder: Thread? = null
     @Volatile private var closed = false
 
@@ -59,17 +66,35 @@ class VideoDecoder(
                 }
             }
         }
+        onFrameRendered?.invoke()
     }
 
     private fun requestKeyframeThrottled() {
+        if (closed) return
         val now = SystemClock.elapsedRealtime()
+        var deferMs = 0L
         val allow = synchronized(queueLock) {
-            if (now - lastKeyframeReqMs >= KEYFRAME_REQ_INTERVAL_MS) {
-                lastKeyframeReqMs = now
-                true
-            } else false
+            if (!waitingForKeyframe || retryScheduled) {
+                false
+            } else {
+                val wait = KEYFRAME_REQ_INTERVAL_MS - (now - lastKeyframeReqMs)
+                if (wait <= 0L) {
+                    lastKeyframeReqMs = now
+                    true
+                } else {
+                    retryScheduled = true
+                    deferMs = wait
+                    false
+                }
+            }
         }
-        if (allow) onBroken()
+        if (allow) {
+            onBroken()
+        } else if (deferMs > 0L) {
+            // Static desktops may send nothing else after a failed/dropped frame; defer the
+            // keyframe request instead of dropping it inside the throttle window.
+            retryHandler.postDelayed(retryTask, deferMs)
+        }
     }
 
     private fun ensureFeederLocked() {
@@ -276,22 +301,32 @@ class VideoDecoder(
                     }
                 }
                 if (i < 0) {
-                    synchronized(queueLock) {
-                        pending.clear()
-                        waitingForKeyframe = true
+                    val keepNewKey = synchronized(queueLock) {
+                        if (pending.firstOrNull()?.isKey == true) {
+                            true
+                        } else {
+                            pending.clear()
+                            waitingForKeyframe = true
+                            false
+                        }
                     }
-                    requestKeyframeThrottled() // the decoder is behind: skip to the next keyframe
+                    if (!keepNewKey) requestKeyframeThrottled() // the decoder is behind: skip to the next keyframe
                     return
                 }
                 val buf = c.getInputBuffer(i) ?: return
                 buf.clear()
                 if (data.size > buf.capacity()) {
                     c.queueInputBuffer(i, 0, 0, 0, 0)
-                    synchronized(queueLock) {
-                        pending.clear()
-                        waitingForKeyframe = true
+                    val keepNewKey = synchronized(queueLock) {
+                        if (pending.firstOrNull()?.isKey == true) {
+                            true
+                        } else {
+                            pending.clear()
+                            waitingForKeyframe = true
+                            false
+                        }
                     }
-                    requestKeyframeThrottled()
+                    if (!keepNewKey) requestKeyframeThrottled()
                     return
                 }
                 buf.put(data)
@@ -302,11 +337,16 @@ class VideoDecoder(
             } catch (e: Exception) {
                 Log.w(TAG, "queue: $e")
                 release()
-                synchronized(queueLock) {
-                    pending.clear()
-                    waitingForKeyframe = true
+                val keepNewKey = synchronized(queueLock) {
+                    if (pending.firstOrNull()?.isKey == true) {
+                        true
+                    } else {
+                        pending.clear()
+                        waitingForKeyframe = true
+                        false
+                    }
                 }
-                requestKeyframeThrottled()
+                if (!keepNewKey) requestKeyframeThrottled()
             }
         }
     }

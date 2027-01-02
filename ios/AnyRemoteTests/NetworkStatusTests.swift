@@ -56,7 +56,17 @@ final class NetworkStatusTests: XCTestCase {
         ])
         XCTAssertEqual(rows.filter { $0.level == .bad }.map(\.name), ["丢包率"])
         XCTAssertEqual(n.slow.map(\.value), ["丢包 6.2%"])
-        XCTAssertEqual(n.short.map(\.value), ["UDP Tailscale 中继", "17 fps", "1.3 Mbps", "网络 23 ms", "画面 26 ms", "丢包 6.2%"])
+        XCTAssertEqual(n.short.map(\.value), ["UDP Tailscale 中继", "H265", "17 fps", "1.3 Mbps", "网络 23 ms", "画面 26 ms", "丢包 6.2%"])
+    }
+
+    func testShortShowsCodecAndMetricFlags() throws {
+        let st = try stats(#"{"fps":60,"kb_per_frame":10,"delivery_ms":15,"width":1920,"height":1080,"direct":true,"via":"webrtc","route":"direct","media_rtt_ms":18,"loss_pct":0,"codec":"hevc444"}"#)
+        let n = NetworkStatus(stats: st, clientVersion: "", clientSystem: "")
+        let byName = Dictionary(uniqueKeysWithValues: n.short.map { ($0.name, $0) })
+        XCTAssertEqual(byName["编码方式"]?.value, "H265 4:4:4")
+        XCTAssertEqual(byName["编码方式"]?.metric, false)
+        XCTAssertEqual(byName["网络延时"]?.metric, true)
+        XCTAssertEqual(byName["丢包率"]?.metric, true)
     }
 
     /// An older computer tells less: what isn't known isn't there.

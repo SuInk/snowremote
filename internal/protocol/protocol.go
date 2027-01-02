@@ -348,6 +348,7 @@ type HelloRequest struct {
 	DeviceName string `json:"device_name"`
 	PublicKey  string `json:"public_key"` // base64 Ed25519 public key
 	Version    string `json:"version"`
+	Platform   string `json:"platform,omitempty"`
 	// The client's account device chain, if it holds one: the seq and hash of its last record. A
 	// computer on the same account lets the client ask the person there when the client is active on
 	// the chain the computer holds, and lets it in once allowed (auth/account_chain.go).

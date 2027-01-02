@@ -91,6 +91,10 @@ func IsUsableLANIPv4(ip netip.Addr) bool {
 	return !tailscale4.Contains(ip) && !fakeIPPrefix.Contains(ip)
 }
 
+func isVirtualOrTunnelInterface(iface net.Interface) bool {
+	return IsVirtualInterfaceName(iface.Name) || iface.Flags&net.FlagPointToPoint != 0 || iface.Flags&net.FlagBroadcast == 0
+}
+
 // PhysicalLANInterfaces returns UP, non-loopback network interfaces excluding virtual/tunnel ones
 // when at least one physical interface is up.
 func PhysicalLANInterfaces() []net.Interface {
@@ -103,7 +107,7 @@ func PhysicalLANInterfaces() []net.Interface {
 		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
 			continue
 		}
-		if IsVirtualInterfaceName(iface.Name) {
+		if isVirtualOrTunnelInterface(iface) {
 			fallback = append(fallback, iface)
 			continue
 		}
@@ -126,7 +130,7 @@ func LocalLANPrefixes() []netip.Prefix {
 		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
 			continue
 		}
-		isVirt := IsVirtualInterfaceName(iface.Name)
+		isVirt := isVirtualOrTunnelInterface(iface)
 		addrs, err := iface.Addrs()
 		if err != nil {
 			continue
@@ -160,6 +164,47 @@ func LocalLANPrefixes() []netip.Prefix {
 		return phys
 	}
 	return virt
+}
+
+// prefixBroadcastIPv4 returns the directed IPv4 broadcast address for pfx (e.g. 192.168.0.255 for
+// 192.168.0.106/24).
+func prefixBroadcastIPv4(pfx netip.Prefix) (net.IP, bool) {
+	if !pfx.IsValid() || !pfx.Addr().Is4() || pfx.Bits() <= 0 || pfx.Bits() >= 31 {
+		return nil, false
+	}
+	b := pfx.Addr().As4()
+	mask := net.CIDRMask(pfx.Bits(), 32)
+	out := make(net.IP, 4)
+	for i := 0; i < 4; i++ {
+		out[i] = b[i] | ^mask[i]
+	}
+	return out, true
+}
+
+// LANBroadcastIPv4s returns the subnet-directed IPv4 broadcast addresses of local physical LAN
+// interfaces plus the limited broadcast address 255.255.255.255. Directed broadcasts hit the
+// interface's subnet route directly and bypass TUN/VPN default-route hijacking.
+func LANBroadcastIPv4s() []net.IP {
+	seen := map[string]bool{}
+	var out []net.IP
+	add := func(ip net.IP) {
+		if ip == nil {
+			return
+		}
+		k := ip.String()
+		if seen[k] {
+			return
+		}
+		seen[k] = true
+		out = append(out, ip)
+	}
+	for _, pfx := range LocalLANPrefixes() {
+		if bcast, ok := prefixBroadcastIPv4(pfx); ok {
+			add(bcast)
+		}
+	}
+	add(net.IPv4bcast)
+	return out
 }
 
 // SharesLANSubnet reports whether ip belongs to any of the local LAN prefixes (or shares the same

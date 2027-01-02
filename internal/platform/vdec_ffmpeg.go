@@ -25,9 +25,20 @@ var (
 	ffmpegOnce sync.Once
 	ffmpegBin  string
 
+	ffmpegCapsOnce sync.Once
+	ffmpegH264OK   bool
+	ffmpegHEVCOK   bool
+
 	vdecHintW atomic.Int32
 	vdecHintH atomic.Int32
 )
+
+func ffmpegCaps() (h264, hevc bool) {
+	ffmpegCapsOnce.Do(func() {
+		ffmpegH264OK, ffmpegHEVCOK = probeFFmpegDecoders(findFFmpeg())
+	})
+	return ffmpegH264OK, ffmpegHEVCOK
+}
 
 func findFFmpeg() string {
 	ffmpegOnce.Do(func() {
@@ -71,11 +82,30 @@ func VideoDecoderKind() string {
 	return "software"
 }
 
-func CanDecodeVideo() bool     { return nativeVideo() || findFFmpeg() != "" }
-func CanDecodeVideoRGBA() bool { return !nativeVideo() && findFFmpeg() != "" }
+func CanDecodeVideo() bool {
+	if nativeVideo() {
+		return true
+	}
+	h264, hevc := ffmpegCaps()
+	return h264 || hevc
+}
+
+func CanDecodeVideoRGBA() bool {
+	if nativeVideo() {
+		return false
+	}
+	_, hevc := ffmpegCaps()
+	return hevc
+}
 
 // CanDecodeHEVC says whether to ask for HEVC; H.264 otherwise.
-func CanDecodeHEVC() bool { return !nativeVideo() && findFFmpeg() != "" }
+func CanDecodeHEVC() bool {
+	if nativeVideo() {
+		return false
+	}
+	_, hevc := ffmpegCaps()
+	return hevc
+}
 
 // MaxVideoSize is the largest picture the decoder takes; 0, 0 when it has no limit to mind.
 func MaxVideoSize() (w, h int) {
