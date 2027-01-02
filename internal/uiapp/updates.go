@@ -51,7 +51,7 @@ func UseUpdater() {
 type feedDir string
 
 func (d feedDir) Manifest(ctx context.Context, _ bool) (io.ReadCloser, error) {
-	return d.Open(ctx, "update-"+runtime.GOOS+"-"+runtime.GOARCH+".json")
+	return d.Open(ctx, "update-"+updatePlatform()+".json")
 }
 
 func (d feedDir) Open(ctx context.Context, rawURL string) (io.ReadCloser, error) {

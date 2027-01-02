@@ -35,11 +35,18 @@ func newReleaseSource() *releaseSource {
 	}
 }
 
+func updatePlatform() string {
+	if Windows7Build() {
+		return "win7-" + runtime.GOARCH
+	}
+	return runtime.GOOS + "-" + runtime.GOARCH
+}
+
 // Only signed manifests enter the updater. Numbered CI prereleases are
 // manual downloads. Without a signed canary, offer the stable build.
 func (s *releaseSource) Manifest(ctx context.Context, pre bool) (io.ReadCloser, error) {
-	name := "update-" + runtime.GOOS + "-" + runtime.GOARCH + ".json"
-	if pre {
+	name := "update-" + updatePlatform() + ".json"
+	if pre && !Windows7Build() {
 		if body, err := s.get(ctx, s.release+"download/canary/"+name); err == nil {
 			return body, nil
 		}
@@ -53,7 +60,7 @@ func (s *releaseSource) Manifest(ctx context.Context, pre bool) (io.ReadCloser, 
 	if err != nil {
 		return nil, err
 	}
-	return desktopManifest(data, runtime.GOOS+"-"+runtime.GOARCH)
+	return desktopManifest(data, updatePlatform())
 }
 
 // Extract the signed archive descriptor used by MyGo. Installer hashes

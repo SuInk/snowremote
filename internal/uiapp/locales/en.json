@@ -825,6 +825,8 @@
   "%d 台设备正在连接": "%d devices connected",
   "其他设备可以连接": "Other devices can connect",
   "正在控制这台电脑": "Controlling this computer",
+  "登录后在托盘启动": "Start in the system tray at sign-in",
+  "开启后，登录 Windows 时自动启动，关闭窗口后仍在后台运行。": "Start when you sign in to Windows and keep running when you close the window.",
   "开机时打开": "Open at login",
   "登录系统后自动打开，停在登录界面时不会启动": "Starts after you sign in to the computer. It won't start at the sign-in screen.",
   "登录启动设置未生效，请检查系统设置": "The login setting didn't take effect. Check your system settings.",
