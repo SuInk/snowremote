@@ -46,6 +46,13 @@ import android.view.InputDevice
 import android.graphics.SurfaceTexture
 import android.view.Surface
 import android.view.TextureView
+import android.view.ViewTreeObserver
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
@@ -84,6 +91,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.waterfall
@@ -249,8 +257,9 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
     var orientationPref by remember(target.windowId) { mutableStateOf(own.turned) }
     SyncStreamOrientation(orientationPref)
     val isLandscape = LocalConfiguration.current.run { screenWidthDp > screenHeightDp }
+    val inMultiWindow = context.findActivity()?.isInMultiWindowMode == true
     val landscapeSelected = orientationPref ?: isLandscape
-    val turned = orientationPref == true && !isLandscape && context.findActivity()?.isInMultiWindowMode == true
+    val turned = orientationPref == true && !isLandscape && inMultiWindow
     // 隐私屏保: the computer's own screens go black while this phone watches its whole desktop.
     var privacy by remember(hostId, hostInfo.os, model.privacyFailures) {
         mutableStateOf(hostInfo.os.isNotBlank() && hostInfo.os != "windows" && (own.privacy ?: prefs.getBoolean("desktopPrivacy", true)))
@@ -581,14 +590,20 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
     }
 
     val sideBar = isLandscape && !small && split == null && !typing && !skydive && voice.isIdle && over != Over.CUSTOMIZE
+    val hideStatusBar = isLandscape && !small && !inMultiWindow
+    SyncStreamSystemBars(hideStatusBar)
 
-    Box(Modifier.fillMaxSize().background(Color.Black).landscapeSafeArea(isLandscape && !small)) {
+    Box(Modifier.fillMaxSize().background(Color.Black).landscapeSafeArea(isLandscape && !small, includeStatusBars = inMultiWindow)) {
         Column(Modifier.fillMaxSize()) {
             model.snapshot?.host?.takeIf { !small && permissionsMissing(it) }?.let {
-                com.anyremote.app.ui.PermissionBanner(it, Modifier.statusBarsPadding().padding(start = 12.dp, end = 12.dp, top = 8.dp), compact = true)
+                com.anyremote.app.ui.PermissionBanner(
+                    it,
+                    Modifier.then(if (hideStatusBar) Modifier else Modifier.statusBarsPadding()).padding(start = 12.dp, end = 12.dp, top = 8.dp),
+                    compact = true,
+                )
             }
             PictureAndBar(side = sideBar, over = small, Modifier.weight(1f).fillMaxWidth(), picture = {
-            Column(Modifier.fillMaxSize().then(if (small || sideBar) Modifier else Modifier.statusBarsPadding())) {
+            Column(Modifier.fillMaxSize().then(if (small || sideBar || hideStatusBar) Modifier else Modifier.statusBarsPadding())) {
                 StreamPane(
                     model, target, alongside = false, mode = mode, turned = turned, room = room, size = size, fill = false,
                     quality = quality, codecPref = codecPref, fpsPref = fpsPref, titlePref = titlePref, privacy = privacy, typing = typing,
@@ -1130,9 +1145,9 @@ fun StreamScreen(model: AppModel, target: StreamTarget) {
             model, target,
         ) { switching = false; over = null }
         model.files.upload?.let {
-            UploadCapsule(it, Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 40.dp, start = 16.dp, end = 16.dp))
+            UploadCapsule(it, Modifier.align(Alignment.TopCenter).then(if (hideStatusBar) Modifier else Modifier.statusBarsPadding()).padding(top = 40.dp, start = 16.dp, end = 16.dp))
         } ?: model.clipboard.notice?.let {
-            ClipCapsule(it, Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 40.dp, start = 16.dp, end = 16.dp))
+            ClipCapsule(it, Modifier.align(Alignment.TopCenter).then(if (hideStatusBar) Modifier else Modifier.statusBarsPadding()).padding(top = 40.dp, start = 16.dp, end = 16.dp))
         }
     }
 }
@@ -1180,6 +1195,50 @@ internal fun SyncStreamOrientation(landscape: Boolean?) {
     }
 }
 
+/// Hides the system status bar in fullscreen landscape remote control and allows revealing it
+/// temporarily with a swipe. Re-applies on resume/focus gain and restores it when switching back
+/// to portrait, entering PiP, or leaving the remote screen.
+@Composable
+internal fun SyncStreamSystemBars(hideStatusBar: Boolean) {
+    val activity = LocalContext.current.findActivity() ?: return
+    val view = LocalView.current
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val latestHide by rememberUpdatedState(hideStatusBar)
+    val previousBehavior = remember(activity, view) {
+        WindowCompat.getInsetsController(activity.window, view).systemBarsBehavior
+    }
+    fun apply(hidden: Boolean) {
+        val controller = WindowCompat.getInsetsController(activity.window, view)
+        if (hidden) {
+            controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller.hide(WindowInsetsCompat.Type.statusBars())
+        } else {
+            controller.systemBarsBehavior = previousBehavior
+            controller.show(WindowInsetsCompat.Type.statusBars())
+        }
+    }
+    DisposableEffect(activity, view, lifecycle) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) apply(latestHide)
+        }
+        val focusListener = ViewTreeObserver.OnWindowFocusChangeListener { hasFocus ->
+            if (hasFocus && latestHide) apply(true)
+        }
+        lifecycle.addObserver(observer)
+        view.viewTreeObserver.addOnWindowFocusChangeListener(focusListener)
+        onDispose {
+            lifecycle.removeObserver(observer)
+            if (view.viewTreeObserver.isAlive) {
+                view.viewTreeObserver.removeOnWindowFocusChangeListener(focusListener)
+            }
+            apply(false)
+        }
+    }
+    LaunchedEffect(activity, view, hideStatusBar) {
+        apply(hideStatusBar)
+    }
+}
+
 /// Prevents Android landscape soft keyboards from opening a fullscreen opaque extract text box over the remote screen.
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
@@ -1199,11 +1258,15 @@ internal fun NoExtractIme(content: @Composable () -> Unit) {
     )
 }
 
-// Inset the picture, controls and panels together. The typing bar handles the IME separately.
+// Inset the picture, controls and panels together. In fullscreen landscape the status bar is
+// hidden, so use navigationBars to avoid reserving a top black strip while it hides. In
+// multi-window mode the status bar stays visible and systemBars is kept.
 @Composable
-internal fun Modifier.landscapeSafeArea(enabled: Boolean): Modifier =
-    if (enabled) windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout).union(WindowInsets.waterfall))
-    else this
+internal fun Modifier.landscapeSafeArea(enabled: Boolean, includeStatusBars: Boolean = false): Modifier =
+    if (enabled) {
+        val bars = if (includeStatusBars) WindowInsets.systemBars else WindowInsets.navigationBars
+        windowInsetsPadding(bars.union(WindowInsets.displayCutout).union(WindowInsets.waterfall))
+    } else this
 
 /// A remote picture and its toolbar: at the bottom in portrait, or on the trailing short edge in
 /// landscape, keeping the picture's Compose slot mounted across layout changes.
